@@ -12,6 +12,7 @@
       }
     ],
     "repository": "tide/timer",
+    "resultId": "r1",
     "sentAt": "2026-12-21T22:20:00Z",
     "shown": {
       "id": "s1",
@@ -34,6 +35,7 @@
     ],
     "problem": "Nobody knows.",
     "repository": "tide/timer",
+    "resultId": "r1",
     "sentAt": "2026-12-21T22:20:00Z",
     "shown": {
       "id": "s1",
@@ -57,11 +59,13 @@
     ],
     "number": 7,
     "repository": "tide/timer",
+    "resultId": "r1",
     "sentAt": "2026-12-21T22:20:00Z",
     "shown": {
       "id": "s1",
       "tries": 1
     },
+    "stands": "open",
     "state": "opened",
     "title": "Alarms"
   }

@@ -1,0 +1,13 @@
+[
+  {
+    "added": 1,
+    "path": "tools/run",
+    "removed": 0
+  },
+  {
+    "added": 1,
+    "becomes": "link",
+    "path": "tools/run",
+    "removed": 0
+  }
+]

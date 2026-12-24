@@ -569,6 +569,26 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
     shop.host.stop();
 }
 
+/// Its product still ends agents, but shows no line of them any more. That holds nobody up for good.
+#[test]
+fn lines_that_never_come_are_told_and_the_work_is_kept() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    behaves(&shop.place, &json!({ "proves": "yes", "blind": true }));
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    shop.until_said(
+        &task,
+        "The last lines of this run may be missing here, and Orchard does not ask for them again.",
+    );
+    shop.until_clean();
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let view = phase(&view, "Implement");
+    assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
+    shop.host.stop();
+}
+
 /// Only its plugin can end the agent that a Host left, so the owner has to bring it back.
 #[test]
 fn an_agent_whose_plugin_is_missing_needs_the_owner() {

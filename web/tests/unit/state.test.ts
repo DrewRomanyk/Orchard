@@ -17,6 +17,7 @@ test("a task needs the owner only if the Host's inbox says so, and shows the mos
   assert.equal(state(task("asks", "blocked"), item("approve_design"), item("question")), "question");
   assert.equal(state(task("working", "blocked"), item("approve_design")), "approve_design");
   assert.equal(state(task("done", "done"), item("branch")), "branch");
+  assert.equal(state({ ...task("done", "done"), stage: "on_its_way" }, item("pull_request")), "pull_request");
   assert.equal(state(task("result"), item("question", "waiting")), "waiting", "the page does not decide it by itself");
 });
 

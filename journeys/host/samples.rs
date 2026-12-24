@@ -1046,8 +1046,12 @@ pub fn changes() -> Changes {
         from: s("c0"),
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
-        more: 3,
-        more_become: Some(1),
+        more: vec![ChangedName {
+            path: s("tools/run"),
+            added: 1,
+            removed: 0,
+            becomes: Some(FileKind::Program),
+        }],
     }
 }
 
@@ -1058,6 +1062,7 @@ pub fn pull_request() -> PullRequest {
             host: s("github.com"),
             repository: s("tide/timer"),
             public: false,
+            internal: true,
             base: s("next"),
             branch: s("orchard/t1-alarms"),
             parent: s("c0"),
@@ -1100,6 +1105,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
     SentPullRequest {
         shown: sending_shown(),
         state,
+        result_id: s("r1"),
+        stands: open.then_some(Stands::Open),
         host: s("github.com"),
         repository: s("tide/timer"),
         base: s("next"),

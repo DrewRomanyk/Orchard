@@ -23,7 +23,7 @@ function useSet(project: Project, change: Change) {
     });
 }
 
-/** Where the project's work goes outside of this computer. Orchard only reads it so far. */
+/** Where the project's work goes outside of this computer. Reading it sends nothing. A pull request is the owner’s tap at a task. */
 export function UpstreamPart({ project, className }: { project: Project; className: string }) {
   return (
     <section aria-labelledby="upstream" className={className}>
@@ -70,7 +70,7 @@ function Connect({ project }: { project: Project }) {
       <p className="text-muted-foreground">
         Orchard looks only at your folder now. If you merge on GitHub, it notices that after your next <code>git pull</code>.
         Name the repository, and it notices by itself. It reads this one branch with the sign-in of GitHub’s
-        program <code>gh</code>, sends nothing and leaves your folder as it is.
+        program <code>gh</code>, and leaves your folder as it is. It sends work there only when you open a pull request at a task.
       </p>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Field label="Repository on GitHub">

@@ -371,24 +371,30 @@ impl Orchard {
         });
         let (from, to, changes) = changes.await?.ok_or_else(|| nothing_here("edits"))?;
         let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        let becomes = |kind| match kind {
+            Becomes::Program => FileKind::Program,
+            Becomes::Ordinary => FileKind::Ordinary,
+            Becomes::Link => FileKind::Link,
+        };
+        let more = changes.more.into_iter().map(|file| ChangedName {
+            path: file.path,
+            added: count(file.added),
+            removed: count(file.removed),
+            becomes: file.becomes.map(becomes),
+        });
         let files = changes.files.into_iter().map(|file| FileChange {
             path: file.path,
             added: count(file.added),
             removed: count(file.removed),
             patch: file.patch,
-            becomes: file.becomes.map(|kind| match kind {
-                Becomes::Program => FileKind::Program,
-                Becomes::Ordinary => FileKind::Ordinary,
-                Becomes::Link => FileKind::Link,
-            }),
+            becomes: file.becomes.map(becomes),
         });
         Ok(Changes {
             of,
             from: from.as_str().into(),
             to: to.as_str().into(),
             files: files.collect(),
-            more: count(changes.more),
-            more_become: Some(count(changes.more_become)).filter(|n| *n > 0),
+            more: more.collect(),
         })
     }
 }
@@ -396,7 +402,7 @@ impl Orchard {
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
         let (tasks, asking) = self.store.inbox(SPACE).await?;
-        let items = show::inbox(&tasks, &self.around(None).await?);
+        let items = show::inbox(&tasks, &self.around(None).await?, &self.half_sent().await?);
         Ok(Inbox {
             items,
             initiatives: asking,

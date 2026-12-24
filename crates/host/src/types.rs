@@ -132,9 +132,10 @@ words! {
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
+    /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch,
+        Done, Branch, PullRequest,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -145,6 +146,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
     /// the pull request is now.
     enum SendingState { Sending, Half, Opened, }
+    enum Stands { Open, Closed, Merged, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
@@ -295,6 +297,8 @@ sent! {
         /// Send it back with Finish.
         shown: SendingShown,
         state: SendingState,
+        /// The accepted result that it has. The task can have a later one.
+        result_id: Id,
         host: String,
         repository: String,
         base: String,
@@ -310,6 +314,8 @@ sent! {
         number: i64,
         /// Where to read it.
         address: String,
+        /// How it was when Orchard saw it. Present if it was opened.
+        stands: Stands,
         /// How far it came and why not further, or what else is in it, in a sentence.
         problem: String,
     }
@@ -1091,11 +1097,17 @@ sent! {
         /// The commit that `of` names.
         to: String,
         files: Vec<FileChange>,
-        /// Files changed beyond the ones listed.
-        more: i64,
+        /// All others that changed, without what changed in them.
+        more: Vec<ChangedName>,
+    }
+
+    /// The same as in a `FileChange`.
+    struct ChangedName {
+        path: String,
+        added: i64,
+        removed: i64,
         ;
-        /// How many of those can be run from now on, or not any more, or are links.
-        more_become: i64,
+        becomes: FileKind,
     }
 
     struct FileChange {
@@ -1156,6 +1168,8 @@ pub struct Sends {
     pub repository: String,
     /// Everybody can read it.
     pub public: bool,
+    /// Everybody in the company that owns it can read it, and nobody else.
+    pub internal: bool,
     /// The branch it is for.
     pub base: String,
     pub branch: String,
@@ -1166,7 +1180,7 @@ pub struct Sends {
     pub author: String,
     /// The last line of the commit. The rest is the title.
     pub credit: String,
-    /// The changed files that GitHub itself can run. Sending may also start programs that the task
+    /// The changed files that GitHub itself can run, without those that are gone. Sending may also start programs that the task
     /// does not change, with the repository's secrets and before anybody merges.
     pub programs: Vec<String>,
     /// Checks that had not passed when it was accepted.

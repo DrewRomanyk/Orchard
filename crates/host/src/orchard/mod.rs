@@ -119,6 +119,10 @@ pub struct Parts {
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
     upstreams: Mutex<HashMap<String, upstream::Asked>>,
+    /// The try of each half one that can still arrive, and when it ended.
+    settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
+    /// The tries that ended half, and of which nobody could find out more after waiting long enough.
+    unsure: Mutex<HashMap<String, i64>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
@@ -245,6 +249,8 @@ impl Orchard {
             trials: trials::Trials::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
+            settling: Mutex::default(),
+            unsure: Mutex::default(),
             looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),

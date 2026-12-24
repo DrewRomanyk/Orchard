@@ -67,7 +67,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
 - An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
-- GitHub, pull requests, comments and deploys
+- Comments and checks from GitHub, and deploys. Sending an accepted result to GitHub as a pull request [is built](docs/decisions/014-publishing.md), but never ran against the real GitHub.
 - More than one person, or accounts with an API key
 - Starting a next worker by itself after a usage limit or a failure
 
