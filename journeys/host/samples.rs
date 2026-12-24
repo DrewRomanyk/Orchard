@@ -20,6 +20,7 @@ pub fn run() -> Run {
         started_at: s(AT),
         publication: 3,
         revision: 1,
+        last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
         detail: None,
@@ -30,6 +31,7 @@ pub fn run() -> Run {
 
 pub fn ended(ending: Ending) -> Run {
     Run {
+        last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
@@ -432,6 +434,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         plan: plan(),
+        starts_itself: None,
+        starts_before: None,
     }
 }
 
@@ -546,6 +550,15 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         kept: available.then(kept_answer),
+        needs_restart: None,
+    }
+}
+
+pub fn tool_answer() -> ToolAnswer {
+    ToolAnswer {
+        account: an_account(),
+        at: s("2026-12-23T10:18:00Z"),
+        answered: true,
     }
 }
 
@@ -576,6 +589,48 @@ pub fn bundles() -> Bundles {
     Bundles {
         refused: all(FolderKind::ALL, refused),
         attached: vec![bundle()],
+    }
+}
+
+pub fn plugins() -> Plugins {
+    Plugins {
+        refused: vec![refused(FolderKind::Runner)],
+        attached: vec![plugin()],
+    }
+}
+
+pub fn plugin() -> Plugin {
+    Plugin {
+        id: s("t3-code"),
+        name: s("t3-code"),
+        version: s("0.1.0"),
+        description: s("Starts agents in T3 Code"),
+        folder: s("/Users/drew/orchard/runners/t3-code"),
+        reach: s("This program runs as you."),
+        data: s("/Users/drew/.orchard/private/plugins/t3-code"),
+        command: s("/usr/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs"),
+        environment: vec![s("HOME")],
+        needs: s("n1"),
+        changed: vec![s("Its files are others.")],
+        holds_agent: true,
+        accounts: vec![PluginAccount {
+            theirs: s("codex-abc"),
+            name: s("Codex through t3-code"),
+            product: s("T3 Code 0.0.30"),
+            pays: s("The plugin says: your ChatGPT plan"),
+            reach: s("Everything that you can"),
+            about: s("Data goes to OpenAI."),
+            notes: vec![s("It may go on by itself.")],
+            shown: s("f1"),
+            tool: Some(s("0.50.0")),
+            why: Some(s("T3 Code is signed out.")),
+            account: Some(s("plugin-t3-code")),
+            confirmed_at: Some(s("2026-12-23T09:30:00Z")),
+            changed: Some(s("Who pays has changed.")),
+        }],
+        agreed_at: Some(s("2026-12-23T09:00:00Z")),
+        sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
+        why: Some(s("It took too long.")),
     }
 }
 
@@ -625,6 +680,11 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
+        (
+            "ConfirmAccount",
+            json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",
@@ -667,7 +727,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"]}),
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"],
+            "startsItself": {"accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": false}}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -712,6 +773,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
         ),
+        (
+            "ByItself",
+            json!({"accountId": "a", "phaseIds": ["p"], "before": {"number": 0, "holds": false}}),
+        ),
+        ("StartsShown", json!({"number": 1, "holds": true})),
+        (
+            "StartByItself",
+            json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": true},
+            "publication": 1, "newest": 1, "plan": 1}),
+        ),
+        ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
@@ -832,7 +904,24 @@ pub fn an_account() -> Account {
 }
 
 pub fn full_task() -> Task {
-    task(full_design(), vec![phase(), full_phase()], vec![request()])
+    let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
+    Task {
+        starts_itself: Some(StartsItself {
+            number: 3,
+            account_id: s("codex"),
+            phase_ids: vec![s("p-1")],
+            by: s("Drew"),
+            at: s(AT),
+            holds: true,
+            says: s("Build starts by itself with Codex once “Alarms” is merged."),
+            stuck: Some(s("Codex has reached its limit for now.")),
+        }),
+        starts_before: Some(StartsShown {
+            number: 3,
+            holds: true,
+        }),
+        ..task
+    }
 }
 
 pub fn log() -> Vec<LogLine> {

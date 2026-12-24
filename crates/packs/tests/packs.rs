@@ -1060,6 +1060,22 @@ fn a_runner_says_how_it_is_started_and_nothing_more() {
         assert!(!why.contains("Some(") && !why.contains("s3cret"), "{why}");
     }
     copy(&fake, &copied);
+    for kept in [".git", "parts/.git"] {
+        fs::create_dir_all(copied.join(kept)).unwrap();
+        fs::write(copied.join(kept).join("part.py"), "").unwrap();
+    }
+    // Whoever opens the folder in the Finder gets one of these.
+    fs::write(copied.join("parts/.DS_Store"), "").unwrap();
+    let files = RunnerPlugin::load(&copied).unwrap().files().unwrap();
+    let has = |place: &str| files.iter().any(|(at, _)| at == Path::new(place));
+    assert!(has("parts/.git/part.py") && has("runner.py") && !has(".git/part.py"));
+    assert!(!has("parts/.DS_Store"));
+    for n in 0..1001 {
+        fs::write(copied.join("parts").join(n.to_string()), "").unwrap();
+    }
+    let many = RunnerPlugin::load(&copied).unwrap().files().unwrap_err();
+    assert!(many.why.contains("more than 1000 files"), "{}", many.why);
+    fs::remove_dir_all(copied.join("parts")).unwrap();
     let loaded = load_runners(&[fake, copied.clone()]);
     assert_eq!((loaded.ready.len(), loaded.refused.len()), (1, 1));
     fs::remove_file(copied.join("runner.py")).unwrap();

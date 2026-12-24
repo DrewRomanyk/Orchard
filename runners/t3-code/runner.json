@@ -4,5 +4,6 @@
   "version": "0.1.0",
   "description": "Runs one agent in the T3 Code of this computer, in a project of its own for each run.",
   "command": ["node", "--disable-warning=ExperimentalWarning", "./runner.mjs"],
+  "signIn": ["node", "--disable-warning=ExperimentalWarning", "./sign-in.mjs"],
   "environment": ["HOME", "T3CODE_HOME"]
 }

@@ -175,3 +175,13 @@ export function splitCommand(line: string): string[] {
   if (word !== undefined) out.push(word);
   return out;
 }
+
+/** Writes a command so that `splitCommand` reads the same words again. */
+export function joinCommand(words: string[]): string {
+  return words.map((word) => (
+    word && !/[\s'"]/.test(word) ? word
+    : !word.includes("'") ? `'${word}'`
+    : !word.includes('"') ? `"${word}"`
+    : `'${word.split("'").join(`'"'"'`)}'`
+  )).join(" ");
+}

@@ -627,3 +627,29 @@ fn an_optional_call_that_a_runner_does_not_have_does_nothing() {
         );
     }
 }
+
+/// Whoever freed the run's place has to know that it was too early.
+#[test]
+fn only_work_after_the_end_takes_the_end_back() {
+    let answers = |call: &str, answer: Value| said(&json!(call), &json!({ "answer": answer }));
+    let look = |state: Value| {
+        let nothing_new = json!({"state": state, "lines": [], "next": "0", "last": false});
+        let (mut asked, told) = answers("look", nothing_new);
+        asked["after"] = Value::Null;
+        (asked, told)
+    };
+    let works = look(json!({"is": "working", "turn": null}));
+    let over = look(json!({"is": "over", "turn": null, "end": {"is": "unknown"}}));
+    let nothing = answers("stop", json!({"left": "nothing"}));
+    for end in [&nothing, &over] {
+        let mut talk = Talk::default();
+        say(&mut talk, end).unwrap();
+        let fault = say(&mut talk, &works).unwrap_err();
+        assert!(fault.takes_the_end_back(), "{fault:?}");
+    }
+    let mut talk = Talk::default();
+    say(&mut talk, &nothing).unwrap();
+    let left = answers("stop", json!({"left": "something", "why": "It runs."}));
+    let fault = say(&mut talk, &left).unwrap_err();
+    assert!(is_contradiction(Err(fault.clone())) && !fault.takes_the_end_back());
+}

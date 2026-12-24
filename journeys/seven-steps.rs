@@ -395,20 +395,6 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
-/// A made-up `codex` that is signed in, and what changes how it answers.
-fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
-    let tools = place.path("tools");
-    std::fs::create_dir(&tools).unwrap();
-    let codex = tools.join("codex");
-    let script = "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
-                  . \"$(dirname \"$0\")/says\"\n";
-    std::fs::write(&codex, script).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let says = move |line: &str| std::fs::write(tools.join("says"), line).unwrap();
-    says("echo Logged in using ChatGPT");
-    says
-}
-
 /// The commands of some tools may write to temporary folders, so a worker could leave something in
 /// Orchard's own folder there.
 #[test]
@@ -456,8 +442,8 @@ finish
     let orchard = Orchard::start_with_old_answers(&place);
     let switch = || {
         says("echo Logged in using ChatGPT");
-        let shown = orchard.tap("/api/accounts/codex/ask", &json!({}));
-        assert_eq!(shown["available"], true, "{shown}");
+        let answer = orchard.tap("/api/accounts/codex/ask", &json!({}));
+        assert_eq!(answer["account"]["available"], true, "{answer}");
         says("echo Logged in using an API key");
     };
     let refused = |(path, mut body): (String, Value)| {
@@ -586,7 +572,7 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
             sleep(Duration::from_millis(100));
         }
     };
-    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     until_ready();
     assert_eq!(account()["kept"], Value::Null);
     let project = orchard.add_project(&place);
@@ -788,4 +774,24 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
     assert!([200, 409].contains(&status), "{path} {body}: {answer}");
     status == 200
+}
+
+/// Silence can mean a long command or a provider that hangs. The page can say how long it lasts.
+#[test]
+fn the_page_knows_when_a_working_agent_last_wrote() {
+    let place = Place::new();
+    place.script("implement", "say Reading\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, "Implement");
+    let is_there = |phase: &Value| phase["run"]["lastSign"].is_string();
+    let working = orchard.until(&task, "Implement", is_there);
+    let run = &phase(&working, "Implement")["run"];
+    assert!(text(&run["lastSign"]) >= text(&run["startedAt"]), "{run}");
+    let id = text(&phase(&working, "Implement")["id"]);
+    let stop = json!({ "generation": run["generation"] });
+    orchard.tap(&format!("/api/phases/{id}/stop"), &stop);
+    let ended = orchard.until_status(&task, "Implement", "stopped");
+    assert!(!is_there(phase(&ended, "Implement")), "it has ended");
 }

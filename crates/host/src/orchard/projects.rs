@@ -22,9 +22,12 @@ const FRESH: Duration = Duration::from_secs(3);
 /// How long a page waits for it.
 const SOON: Duration = Duration::from_secs(5);
 
+#[derive(Clone)]
 pub struct Head {
+    /// When reading began and ended.
+    began: Instant,
     read: Instant,
-    commit: Option<String>,
+    commit: Reply<String>,
 }
 
 const MOST_CHECKS: usize = 32;
@@ -88,6 +91,13 @@ pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
 
 /// The owner's repository, unless the folder leads to another one than they connected.
 fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen<'a>> {
+    if !repo.exists() {
+        return Err(Error::Refused(format!(
+            "The folder of this project is not there: {}. Put it back, or add the project again \
+             from where it is now",
+            repo.display()
+        )));
+    }
     let now = Repository::of(repo)?.git;
     if now != git {
         return Err(Error::Refused(format!(
@@ -150,9 +160,16 @@ impl Orchard {
 
     /// Reads the newest commit of the base branch from the owner's repository, now.
     pub(super) async fn read_head(&self, project: &ProjectView) -> Reply<String> {
+        let wanted = Instant::now();
         let reading = self.reading(&project.id);
         let _reading = reading.lock().await;
-        self.read_head_now(project).await
+        // Everybody who waited takes the first read that began after they wanted it. Otherwise a
+        // slow repository would be read once more for each of them.
+        let known = lock(&self.heads).get(&project.id).cloned();
+        match known.filter(|head| head.began >= wanted) {
+            Some(head) => head.commit,
+            None => self.read_head_now(project).await,
+        }
     }
 
     /// Git refuses to read a branch twice at once. Other projects never wait for this one.
@@ -181,10 +198,12 @@ impl Orchard {
     }
 
     async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
+        let began = Instant::now();
         let commit = self.read_branch(project, project.base.clone()).await;
         let head = Head {
+            began,
             read: Instant::now(),
-            commit: commit.as_ref().ok().cloned(),
+            commit: commit.clone(),
         };
         lock(&self.heads).insert(project.id.clone(), head);
         commit
@@ -204,7 +223,7 @@ impl Orchard {
         let known = || {
             let heads = lock(&self.heads);
             let head = heads.get(&project.id)?;
-            (head.read.elapsed() < FRESH).then(|| head.commit.clone())
+            (head.read.elapsed() < FRESH).then(|| head.commit.clone().ok())
         };
         if let Some(head) = known() {
             return head;

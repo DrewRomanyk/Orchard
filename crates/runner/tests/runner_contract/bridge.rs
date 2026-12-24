@@ -281,16 +281,21 @@ fn a_program_that_fails_gave_no_answer() {
         Err(NoAnswer::Died(why)) => assert!(why.contains(says), "{script}: {why}"),
         other => panic!("{script}: {other:?}"),
     };
-    died("echo 'No sign-in.' >&2; exit 3", "3. No sign-in.");
+    died("echo 'No sign-in.' >&2; exit 3", "3. Why can be in ");
     died(&format!("{NOTHING}; exit 1"), "1");
     died("kill -9 $$", "9");
     died("true", "without an answer");
     // Only the end of what it said, and nothing that steers a terminal.
-    died("printf 'a%5000s\\033[2J' end >&2; exit 1", "end[2J");
+    died("printf 'a%5000s\\033[2J' end >&2; exit 1", "last-error.txt");
+    let kept = std::fs::read_to_string(shell.file("data/last-error.txt")).unwrap();
+    assert!(
+        kept.starts_with(' ') && kept.ends_with("end[2J"),
+        "{kept:?}"
+    );
     let mut nowhere = shell.bridge("");
     nowhere.command = vec![shell.file("missing").into()];
     let told = nowhere.describe(&soon());
-    assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+    assert!(matches!(told, Err(NoAnswer::NotStarted(_))), "{told:?}");
 }
 
 #[test]
@@ -362,7 +367,7 @@ fn a_program_starts_only_with_a_folder_that_is_its_own() {
 
     let refuses = |bridge: &Bridge| {
         let told = bridge.ask(&stop, &soon());
-        assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+        assert!(matches!(told, Err(NoAnswer::NotStarted(_))), "{told:?}");
         assert!(!data.join("was").exists());
     };
     let at = |folder: PathBuf| Bridge {

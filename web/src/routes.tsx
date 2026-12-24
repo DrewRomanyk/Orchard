@@ -5,6 +5,7 @@ import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { WorkPage } from "./screens/Work.tsx";
@@ -29,6 +30,7 @@ const ROUTES = [
   route("projects/new", () => <NewProjectPage />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
+  route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("accounts", () => <AccountsPage />),
   route("packs", (_, query) => <PacksPage params={query} />),

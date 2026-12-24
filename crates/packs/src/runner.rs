@@ -9,12 +9,15 @@ use crate::{
     Checked, Invalid, Loaded, check_format, check_line, check_list, check_name, check_version,
     ensure,
     extension::{check_command, command},
-    files::Folder,
+    files::{FINDER, Folder, GIT},
     load_all, object_of_this_format,
     run::search_path,
 };
 
 const FILE: &str = "runner.json";
+/// So many files and bytes a plugin may have. Orchard reads all of them before each start.
+const FILES: usize = 1000;
+const BYTES: usize = 10 * 1024 * 1024;
 
 /// A program that starts agents, as `contracts/runner` describes it. Loading one runs nothing.
 /// Unlike an extension it can need the owner's sign-ins, so the owner has to agree to it first.
@@ -26,6 +29,7 @@ pub struct RunnerPlugin {
     /// The names of the owner's variables that it gets. For the owner to see before it runs.
     pub environment: Vec<String>,
     command: Vec<String>,
+    sign_in: Option<Vec<String>>,
     folder: Folder,
 }
 
@@ -37,7 +41,14 @@ struct RunnerFile {
     version: String,
     description: String,
     command: Vec<String>,
+    #[serde(default, rename = "signIn", deserialize_with = "there")]
+    sign_in: Option<Vec<String>>,
     environment: Vec<String>,
+}
+
+/// It can be left out, but `null` is no list.
+fn there<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(from).map(Some)
 }
 
 pub fn load_runners(folders: &[PathBuf]) -> Loaded<RunnerPlugin> {
@@ -59,9 +70,11 @@ impl RunnerPlugin {
             description: file.description,
             environment: file.environment,
             command: file.command,
+            sign_in: file.sign_in,
             folder,
         };
         plugin.command()?;
+        plugin.sign_in()?;
         Ok(plugin)
     }
 
@@ -74,6 +87,19 @@ impl RunnerPlugin {
     /// can write to the folder.
     pub fn command(&self) -> Result<Vec<OsString>, Invalid> {
         command(&self.folder, &self.command)
+    }
+
+    /// Everything in its folder, to tell whether that is still what somebody looked at.
+    pub fn files(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
+        self.folder.all(FILES, BYTES)
+    }
+
+    /// What the owner runs by hand to sign it in, if it has such a program.
+    pub fn sign_in(&self) -> Result<Option<Vec<OsString>>, Invalid> {
+        let sign_in = self.sign_in.as_ref();
+        sign_in
+            .map(|parts| command(&self.folder, parts))
+            .transpose()
     }
 
     /// Its environment: `path` without relative entries, and what it names. `own` looks up
@@ -90,12 +116,25 @@ impl RunnerPlugin {
     }
 }
 
+/// Whether it could name something that [`RunnerPlugin::files`] leaves out, wherever that stands.
+fn names_left_out(part: &str) -> bool {
+    let part = part.to_ascii_lowercase();
+    [GIT, FINDER]
+        .iter()
+        .any(|out| part.contains(&out.to_ascii_lowercase()))
+}
+
 fn check(file: &RunnerFile) -> Checked {
     check_format(file.format)?;
     check_name("name", &file.name)?;
     check_version(&file.version)?;
     check_line("description", &file.description, 1024)?;
     check_command(&file.command)?;
+    file.sign_in.as_deref().map_or(Ok(()), check_command)?;
+    let mut parts = file.command.iter().chain(file.sign_in.iter().flatten());
+    ensure(!parts.any(|part| names_left_out(part)), || {
+        format!("command and signIn may not name {GIT} or {FINDER}")
+    })?;
     check_list("environment", &file.environment, 16)?;
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
     let fits = |name: &&String| {

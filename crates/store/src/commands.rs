@@ -40,6 +40,10 @@ pub enum Refusal {
     NoLead,
     /// The owner dropped the task. It has to be taken up again first.
     Dropped,
+    /// This phase started by itself already, so there is nothing left to take back.
+    HasStarted(String),
+    /// The tool can say who is signed in and did not, so nothing can be approved beforehand on it.
+    NobodyNamed,
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),

@@ -182,6 +182,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         run,
         generation: 1,
         readable: [vec![readable], tools.readable].concat(),
+        files: tools.files,
         task: task(&root),
         mcp: McpCommand {
             program: node,
@@ -227,6 +228,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 println!("{:?}: {}", line.kind, line.text);
                 log.push_str(&line.text);
             }
+            Ok(Event::Sign) => {}
             Ok(Event::Ended(ended)) => break ended,
             Err(_) => panic!("It took too long: {:?}", run.stop(Duration::from_secs(5))),
         }

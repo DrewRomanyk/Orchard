@@ -275,6 +275,7 @@ impl Orchard {
                     output: attempt.output(),
                     sandbox,
                     readable: tools.readable,
+                    files: tools.files,
                     loopback,
                     path: tools.path,
                     env: tools.env,

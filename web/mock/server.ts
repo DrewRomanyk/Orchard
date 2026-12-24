@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -37,6 +37,15 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
+  silent = false;
+  /** What a later build changes in the page. */
+  build = (html: string) => html;
+  initiatives: InitiativeSummary[] = [];
+  /** What a tool says when the owner asks it again. Without it, nothing is new. */
+  toolSays: Partial<Account> = {};
+  /** The tools do not answer in time, so nothing starts on one with an older answer. */
+  toolsHang = false;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -54,6 +63,7 @@ export class Mock {
   readonly #live: boolean;
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
+  readonly #trials = new Map<string, Trial[]>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -269,16 +279,17 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
-    if (kind === "initiatives" && !id) return [];
+    if (kind === "initiatives" && !id) return this.initiatives;
     if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
+      if (part === "trials") return this.trials(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
@@ -309,10 +320,24 @@ export class Mock {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "settings") {
+      const project = this.project(id);
+      if (!repeat) this.#changeProject(project, body);
+      return project;
+    }
+    if (kind === "projects" && part === "trials") {
+      if (!repeat) more === "stop" ? this.#stopTrial(id, body) : this.#tryCheck(id, body);
+      return this.trials(id);
+    }
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
+    }
+    if (kind === "accounts" && part === "ask") {
+      const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
+      this.changed();
+      return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
@@ -520,6 +545,71 @@ export class Mock {
     this.changed([], [project.id]);
   }
 
+  /** Refuses what the Host refuses. */
+  #checkNew(name: string, checks: CheckCommand[]): void {
+    const plain = (text: string) => text.trim() !== "" && !/\p{Cc}/u.test(text);
+    if (!name.trim() || [...name].length > 100) throw new Refused("invalid", "Give the project a name of at most 100 characters.");
+    if (checks.length > 32) throw new Refused("invalid", "A project has at most 32 checks.");
+    checks.forEach((check, n) => {
+      if (!plain(check.name) || [...check.name].length > 100) throw new Refused("invalid", "Each check needs a name of at most 100 characters.");
+      if (checks.slice(0, n).some((other) => other.name === check.name)) throw new Refused("invalid", `Two checks are called ${check.name}.`);
+      if (!check.command.length || !check.command.every(plain)) throw new Refused("invalid", `The check ${check.name} needs a program and its arguments.`);
+    });
+  }
+
+  #changeProject(project: Project, { name, base, checks, was }: ChangeProject): void {
+    const { name: hadName, base: hadBase, checks: had } = project;
+    if (JSON.stringify({ name: hadName, base: hadBase, checks: had }) !== JSON.stringify(was)) throw outdated("The settings were changed after this was shown.");
+    this.#checkNew(name, checks);
+    if (base === "nowhere") throw new Refused("invalid", `There is no branch ${base}.`);
+    if (JSON.stringify(checks) !== JSON.stringify(had)) {
+      const keeps = (task: Task) => task.projectId === project.id && task.design.publication && task.phaseDetails.some((p) => p.status !== "done");
+      const older = project.olderChecks ?? [];
+      const all = [...older, ...this.world.tasks.filter((t) => keeps(t) && !older.some((o) => o.taskId === t.id)).map((t) => ({ taskId: t.id, title: t.title, checks: had }))]
+        .filter((o) => JSON.stringify(o.checks) !== JSON.stringify(checks));
+      delete project.olderChecks;
+      if (all.length) project.olderChecks = all;
+    }
+    Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  /** What was tried in a project, newest first. */
+  trials(id: string): Trial[] {
+    this.project(id);
+    if (!this.#trials.has(id)) this.#trials.set(id, []);
+    return this.#trials.get(id)!;
+  }
+
+  #tryCheck(id: string, { requestId, check, base, newest }: TryCheck): void {
+    const all = this.trials(id);
+    if (all.some((t) => t.id === requestId)) return;
+    this.#checkNew("Trial", [check]);
+    if (all[0]?.id !== newest) throw outdated("Another command was tried since.");
+    if (all.some((t) => t.state === "running")) throw new Refused("blocked", "Another command is being tried in this project. Wait for it or stop it.");
+    const trial: Trial = { id: requestId, check, base, state: "running", ...(base !== "nowhere" && { commit: NEWEST }) };
+    all.unshift(trial);
+    this.changed([], [id]);
+    const [program] = check.command;
+    this.#later(4, () => this.endTrial(id,
+      base === "nowhere" ? { state: "unknown", output: `There is no branch ${base}.` }
+      : PROGRAMS.has(program!) ? { state: "pass", output: "ok" }
+      : { state: "fail", output: noProgram(program!) }, requestId));
+  }
+
+  #stopTrial(id: string, { trialId }: StopTrial): void {
+    found(this.trials(id).find((t) => t.id === trialId));
+    this.#later(2, () => this.endTrial(id, { state: "cancelled", output: STOPPED }, trialId));
+  }
+
+  /** Ends what is being tried, if anything is, or only this one. */
+  endTrial(id: string, how: Pick<Trial, "state" | "output">, only?: string): void {
+    const trial = this.trials(id).find((t) => t.state === "running" && t.id === (only ?? t.id));
+    if (!trial) return;
+    Object.assign(trial, how);
+    this.changed([], [id]);
+  }
+
   #setLead(project: Project, body: SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
@@ -552,6 +642,7 @@ export class Mock {
       }
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
+      if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
@@ -734,6 +825,9 @@ function sameReceiver(phase: Phase, shown: Receiver): void {
   if (waits !== shown.outdates) throw outdated("Another result waits for you than the page showed.");
 }
 
+/** What this made-up computer has. */
+const PROGRAMS = new Set(["bun", "cargo", "dotnet", "go", "just", "make", "mise", "node", "npm", "pnpm", "python3", "sh", "true", "uv"]);
+export const noProgram = (name: string) => `Could not run. There is no program with this name: ${name}`;
 export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
 
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");

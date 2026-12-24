@@ -70,6 +70,8 @@ desk! {
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
+        /// Programs that start agents, with the accounts that they offer.
+        plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
 
@@ -85,6 +87,8 @@ desk! {
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
+        start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
+        ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
@@ -98,8 +102,12 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// From then on Orchard may run this plugin's program, with what was on screen.
+        agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
+        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
+        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
         /// Asks its tool now whether it is ready.
-        ask_tool(owner: &str, account: &str, ask: AskTool) -> Account;
+        ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
         add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
         change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;

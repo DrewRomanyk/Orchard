@@ -31,6 +31,7 @@ impl Room {
             output: make("check/output"),
             sandbox: Sandbox::try_out(&make("private")).unwrap(),
             readable: toolbox.readable,
+            files: toolbox.files,
             loopback: false,
             path: toolbox.path,
             env: toolbox.env,

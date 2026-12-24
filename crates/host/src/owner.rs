@@ -105,6 +105,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/bundles", bundles),
+        show!("/api/plugins", plugins),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -149,6 +150,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/lead/stop", stop_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/approve", approve),
+        tap!("/api/tasks/{id}/start-by-itself", start_by_itself),
+        tap!("/api/tasks/{id}/ask-first", ask_first),
         tap!("/api/tasks/{id}/checks", renew_checks),
         tap!("/api/phases/{id}/start", start),
         tap!("/api/phases/{id}/continue", resume),
@@ -163,6 +166,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/requests/{id}/take", take),
         tap!("/api/requests/{id}/ask-lead", ask_lead),
         tap!("/api/accounts/{id}/budget", set_budget),
+        tap!("/api/plugins/{id}/agree", agree_to_plugin),
+        tap!("/api/plugins/{id}/accounts", confirm_account),
         tap!("/api/accounts/{id}/ask", ask_tool),
         tap!("/api/projects/{id}/initiatives", add_initiative),
         tap!("/api/initiatives/{id}", change_initiative),

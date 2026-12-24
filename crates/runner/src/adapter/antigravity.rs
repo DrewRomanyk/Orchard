@@ -191,16 +191,18 @@ impl Adapter for Antigravity {
             return Availability {
                 version: None,
                 why_not: Some(WhyNot::no_version(&self.program, "Antigravity")),
+                who: None,
             };
         };
         Availability {
             version: Some(version),
             why_not: self.in_the_way().or_else(|| signed_out(&self.program)),
+            who: None,
         }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
             return refused(if why.passing {

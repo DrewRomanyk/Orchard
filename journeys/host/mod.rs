@@ -177,6 +177,7 @@ impl OwnerDesk for Desk {
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show plugins() -> Plugins = samples::plugins();
 
         read repository(folder: &str) -> Repository = samples::repository();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -189,6 +190,8 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
+        tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
+        tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
@@ -199,6 +202,8 @@ impl OwnerDesk for Desk {
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
         tap resume(Continue) -> Task = samples::full_task();
+        tap start_by_itself(StartByItself) -> Task = samples::full_task();
+        tap ask_first(AskFirst) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
@@ -244,12 +249,12 @@ impl OwnerDesk for Desk {
         Ok(samples::project(lead.clone()))
     }
 
-    async fn ask_tool(&self, owner: &str, account: &str, ask: AskTool) -> Reply<Account> {
+    async fn ask_tool(&self, owner: &str, account: &str, ask: AskTool) -> Reply<ToolAnswer> {
         self.note(format!(
             "{owner} ask_tool {account} {}",
             ask.request_id.as_str()
         ));
-        Ok(samples::an_account())
+        Ok(samples::tool_answer())
     }
 
     async fn set_budget(&self, owner: &str, account: &str, set: SetBudget) -> Reply<Account> {

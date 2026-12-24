@@ -107,6 +107,7 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         done(self.one.approve(tap(), task, shown).await?);
         Ok(())
@@ -485,6 +486,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);
@@ -557,7 +559,7 @@ async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
 
 /// Takes away everything that this change and later ones added to the database, which leaves a
 /// store as the version before made it.
-const AS_BEFORE: &str = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
+const AS_BEFORE: &str = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; DROP TRIGGER projects_settings; DROP TRIGGER task_checks_insert;
     DROP TRIGGER task_checks_delete; DROP VIEW check_states; DROP VIEW checks_of;
     DROP TABLE result_checks; DROP TABLE check_commands; DROP TABLE task_checks;
     PRAGMA user_version = 2;";

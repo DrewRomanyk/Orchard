@@ -5,6 +5,7 @@ import { Act, Facts, Title, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
+import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 
@@ -24,8 +25,10 @@ export function AccountsPage() {
 
 function Budget({ account, budget, children }: { account: Account; budget: SetBudget["budget"]; children: string }) {
   const change = useChange();
-  const shown = useShown(terms(account), {
-    id: "the account", name: "the name", ready: (was) => was && "whether it is available", pays: "who pays",
+  // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
+  const { ready: _, ...rests } = terms(account);
+  const shown = useShown(rests, {
+    id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
   });
   return (
@@ -41,12 +44,14 @@ function Row({ account }: { account: Account }) {
       <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
+      <Kept account={account} />
+      <AskAgain account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />
       <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ["Can reach", <Inert text={account.reach} />],
         ["Starts", account.starts === "ask"
-          ? "Only when you tap. Never by itself."
-          : "Workers start when you tap. A project’s Lead may start by itself if you allow it there."],
+          ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
+          : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
         ["Budget", budgetWord[account.budget]],
       ]} />
       {account.budget === "not_set" && (
