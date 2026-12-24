@@ -155,7 +155,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               </section>
             )}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
-            <PullRequestPart task={task} project={project} looking={params.has("send")} look={(yes) => go(address({ send: yes ? "1" : undefined }), yes ? { opened: true } : { replace: true })} />
+            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
             <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">

@@ -1256,6 +1256,8 @@ export type Sends = {
   repository: string,
   /** Everybody can read it. */
   public: boolean,
+  /** Everybody in the company that owns it can read it, and nobody else. */
+  internal: boolean,
   /** The branch it is for. */
   base: string,
   branch: string,
@@ -1269,7 +1271,7 @@ export type Sends = {
   /** The last line of the commit. The rest is the title. */
   credit: string,
   /**
-   * The changed files that GitHub itself can run. Sending may also start programs that the task
+   * The changed files that GitHub itself can run, without those that are gone. Sending may also start programs that the task
    * does not change, with the repository's secrets and before anybody merges.
    */
   programs: Array<string>,
@@ -1282,6 +1284,8 @@ export type SentPullRequest = {
   /** Send it back with Finish. */
   shown: SendingShown,
   state: SendingState,
+  /** The accepted result that it has. The task can have a later one. */
+  resultId: string,
   host: string,
   repository: string,
   base: string,
@@ -1298,6 +1302,8 @@ export type SentPullRequest = {
   number?: number,
   /** Where to read it. */
   address?: string,
+  /** How it was when Orchard saw it. Present if it was opened. */
+  stands?: Stands,
   /** How far it came and why not further, or what else is in it, in a sentence. */
   problem?: string,
 };
@@ -1374,6 +1380,8 @@ export type SkillText = {
   /** The whole `SKILL.md`, as an agent gets it. */
   text: string,
 };
+
+export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
   requestId: string,

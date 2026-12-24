@@ -366,7 +366,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     scopes("");
     let (_, sent) = shown();
     assert_eq!(sent["sends"]["public"], false);
+    assert_eq!(sent["sends"]["internal"], false);
     assert_eq!(sent["programsUnsure"], true);
+    says(json!({ "visibility": "internal" }));
+    assert_eq!(shown().1["sends"]["internal"], true);
 
     // A task that changed nothing, and one that was dropped.
     let ask = |task: &str| {
@@ -578,6 +581,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
     assert!(open["problem"].is_null(), "{open}");
+    assert_eq!(open["stands"], "open");
+    assert_eq!(open["resultId"], shown["sends"]["resultId"]);
 
     let asked = std::fs::read_to_string(github.join("asked")).unwrap();
     assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
@@ -707,6 +712,11 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let second = orchard.get(&path);
     assert_eq!(second["instead"], half["shown"]);
     assert_eq!(second["sends"]["public"], true);
+    // What the owner wrote for the first one is still theirs.
+    assert_eq!(
+        (&second["title"], &second["text"]),
+        (&json!("Alarms"), &json!("Mine"))
+    );
     assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
     // The first branch stays there, and the owner has to hear about it.
     let branches = |all: &Value| {

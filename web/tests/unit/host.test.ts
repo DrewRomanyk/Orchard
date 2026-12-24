@@ -226,6 +226,30 @@ test("it reconnects with the last cursor and loads everything", async () => {
   assert.deepEqual(host.peek(THING).value, { n: 2 });
 });
 
+test("a question that goes on to GitHub keeps nobody offline, and events do not repeat it", async () => {
+  const { wire, host } = await open();
+  const slow = "/api/tasks/t/pull-request" as Read<{ n: number }>;
+  const asked = () => wire.calls.filter(({ path }) => path === slow).length;
+  wire.held.add(`GET ${slow}`);
+  host.watch(slow);
+  await settle();
+  wire.streams[0]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(asked(), 1);
+  wire.up = false;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  wire.up = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.equal(asked(), 2, "the first answer was lost with the connection");
+  wire.calls.at(-1)!.answer(200, { n: 5 });
+  await settle();
+  assert.deepEqual(host.peek(slow).value, { n: 5 });
+});
+
 test("nothing is sent or kept while offline", async () => {
   const { wire, host } = await open();
   wire.up = false;

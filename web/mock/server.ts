@@ -565,6 +565,9 @@ export class Mock {
     this.changed([id], [task.projectId]);
   }
 
+  /** What was sent for each task. */
+  #texts = new Map<string, { title: string; text: string }>();
+
   #proposed(task: Task): PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
     const { upstream } = this.project(task.projectId);
@@ -575,23 +578,29 @@ export class Mock {
     if (earlier && earlier.state !== "half") throw new Refused("blocked", `Pull request #${earlier.number} was opened for this task already. Orchard cannot send a later result to it yet.`);
     const own = `orchard/${task.id}`;
     const { sends, ...more } = this.wouldSend;
+    const before = earlier?.resultId === last.result.id ? this.#texts.get(task.id) : undefined;
     return {
       sends: {
-        resultId: last.result.id, host, repository, public: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
+        resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
       },
       baseCommit: NEWEST,
       changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: 0 },
       title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
-      leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...more,
+      leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };
   }
 
-  #send(task: Task, { requestId, sends, instead, title }: SendPullRequest): void {
+  #send(task: Task, { requestId, sends, instead, title, text }: SendPullRequest): void {
+    // Less than the Host knows, but enough that no page can leave it out.
+    const does = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d+|@\w+|\[(?:skip|no) ci\]/i.exec(title)?.[0];
+    if (!title || title !== title.trim() || /\s{2}|[\n\t]/.test(title)) throw new Refused("invalid", "The title has to be one line of plain text.");
+    if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
     const now = this.#proposed(task);
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    this.#texts.set(task.id, { title, text });
     this.#later(3, () => this.sent(task));
   }
 
@@ -606,7 +615,7 @@ export class Mock {
   /** GitHub answered, or not. */
   sent(task: Task): void {
     const one = found(task.pullRequest);
-    if (this.github === "takes") Object.assign(one, { state: "opened", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
     this.changed([task.id], [task.projectId]);
   }
