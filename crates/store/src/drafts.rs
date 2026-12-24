@@ -23,8 +23,13 @@ pub struct NewDraft<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Left {
-    /// Its number, also if the same call left it before.
-    Here(i64),
+    /// It waits for the owner. Not `new` if the same call left it before.
+    Here {
+        number: i64,
+        new: bool,
+    },
+    /// The same call left this one before, and it does not wait any more.
+    Ended(i64),
     /// This token opens nothing any more.
     NoReader,
     /// The owner lets this tool read, and nothing else.
@@ -97,15 +102,15 @@ pub(crate) async fn end_all_of(tx: &mut SqliteConnection, space: &str, reader: &
 }
 
 /// `open_drafts` leaves these out from the moment they are too old. This takes their text away.
-async fn end_old(tx: &mut SqliteConnection) -> Result<()> {
-    sqlx::query(
+async fn end_old(tx: &mut SqliteConnection) -> Result<bool> {
+    let ended = sqlx::query(
         "UPDATE drafts SET ended='too_old', ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
             title='', outcome='', design=''
         WHERE ended IS NULL AND number NOT IN (SELECT number FROM open_drafts)",
     )
     .execute(tx)
     .await?;
-    Ok(())
+    Ok(ended.rows_affected() > 0)
 }
 
 fn view(row: &SqliteRow) -> Result<DraftView> {
@@ -179,15 +184,19 @@ impl Store {
         let Some((reader, may)) = reader else {
             return Ok(Left::NoReader);
         };
-        let before: Option<i64> =
-            sqlx::query_scalar("SELECT number FROM drafts WHERE space=? AND reader=? AND call=?")
-                .bind(space)
-                .bind(&reader)
-                .bind(call)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if let Some(before) = before {
-            return Ok(Left::Here(before));
+        let before: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT number, number IN (SELECT number FROM open_drafts) FROM drafts
+            WHERE space=? AND reader=? AND call=?",
+        )
+        .bind(space)
+        .bind(&reader)
+        .bind(call)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match before {
+            Some((number, true)) => return Ok(Left::Here { number, new: false }),
+            Some((number, false)) => return Ok(Left::Ended(number)),
+            None => {}
         }
         if !may {
             return Ok(Left::NotAllowed);
@@ -226,7 +235,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Left::Here(number))
+        Ok(Left::Here { number, new: true })
     }
 
     /// Those that wait for the owner, the oldest first.
@@ -294,11 +303,13 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// At a start, so that the text of an old one does not stay until another one comes.
-    pub async fn end_old_drafts(&self) -> Result<()> {
+    /// Whether there were any. Call it now and then: only this takes the text of an old one away, and
+    /// only then it stays gone if the clock is set back.
+    pub async fn end_old_drafts(&self) -> Result<bool> {
         let mut tx = self.write().await?;
-        end_old(&mut tx).await?;
-        tx.commit().await
+        let ended = end_old(&mut tx).await?;
+        tx.commit().await?;
+        Ok(ended)
     }
 
     /// The tasks whose first text a connected tool wrote, although the owner made them.

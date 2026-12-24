@@ -48,11 +48,12 @@ fn returned(phase: &PhaseView) -> Option<String> {
     Some(format!("{did} {order}"))
 }
 
-/// A connected tool reads what workers wrote too, so its draft can hold their wishes.
-fn origin(tool: &str) -> String {
+/// Said to its workers and to a Lead who answers one of them. A connected tool reads what workers
+/// wrote too, so its draft can hold their wishes.
+pub(super) fn origin(tool: &str) -> String {
     format!(
-        "“{tool}”, a tool that the owner connected, wrote the first text of this task and of its \
-         design. The owner made the task of it. Only the approved design is your order."
+        "“{tool}”, a tool that the owner connected, wrote the first text of this task, and perhaps \
+         of its design. The owner made the task of it. Only the approved design is your order."
     )
 }
 
@@ -351,7 +352,7 @@ impl Orchard {
         self.design_of(&view).await
     }
 
-    async fn design_of(&self, view: &TaskView) -> Reply<Option<ApprovedDesign>> {
+    pub(super) async fn design_of(&self, view: &TaskView) -> Reply<Option<ApprovedDesign>> {
         let task = &view.summary;
         let Some(approved) = &task.publication else {
             return Ok(None);

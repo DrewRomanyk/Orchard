@@ -1097,8 +1097,8 @@ sent! {
         design: String,
     }
 
-    /// What a design says about Money, Permissions, Personal data and Release. It is shown and decides
-    /// nothing.
+    /// What an outcome and a design say about Money, Permissions, Personal data and Release. It is
+    /// shown and decides nothing.
     struct Mentions {
         /// Something stands under these headings.
         under: Vec<String>,

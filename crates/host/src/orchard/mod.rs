@@ -435,6 +435,7 @@ impl Orchard {
         let mut looking: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
+            self.throw_away_old_drafts().await;
             self.ask_tools(Ask::Due);
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {

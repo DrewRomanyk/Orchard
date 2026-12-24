@@ -467,6 +467,9 @@ told! {
         request: HelpRequest,
         /// The approval the question is about.
         design: ApprovedDesign,
+        /// As in the brief of a worker there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     }
 
     /// What there is in a Lead's project, and what a new task there could use.
