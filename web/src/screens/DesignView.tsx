@@ -10,7 +10,7 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, list } from "../ui/words.ts";
+import { accountName, count, list, ONLY_YOU } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
@@ -272,7 +272,7 @@ function Editor({ task, draft, setDraft, saved, heading }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after r{latest.number}</button>
         </div>
       )}
-      <Field label="Design" hint="Plain text with # headings and - lists. Links and pictures stay as text.">
+      <Field label="Design" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <div className="btns">
