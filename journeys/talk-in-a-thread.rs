@@ -8,8 +8,8 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Asks, Ending, Handed, LeadSaid, LeadStatus, NO_RESET, Order, Progress, Reach, Refusal, Role,
-    Saving, TalkShown, TalkState, Tapped, ThreadView, Worker,
+    Asks, Ending, Handed, LeadSaid, LeadStatus, NO_RESET, Order, Progress, Reach, Refusal,
+    Reported, Role, Saving, TalkShown, TalkState, Tapped, ThreadView, Worker,
 };
 use sqlx::Result;
 
@@ -243,11 +243,20 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
         ..shown(&view)
     };
     done(write(looked).await?).unwrap();
-    let run = desk.thread(&id).await?.run;
+    let view = desk.thread(&id).await?;
     assert_eq!(
-        (&*run.account, &run.asks, run.generation),
+        (&*view.run.account, &view.run.asks, view.run.generation),
         ("other", &asks, 2)
     );
+    // Whoever writes to the agent at work names the account that gets the words.
+    let says = Some("A word for the first one only.");
+    let write = async |order| {
+        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), "empty", order);
+        wrote.await
+    };
+    assert_eq!(write(order()).await?, OLD);
+    assert_eq!(desk.says(&id).await?.len(), 1);
+    assert_eq!(done(write(other).await?), None);
     Ok(())
 }
 
@@ -321,6 +330,9 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
     assert_eq!(desk.says(&other).await?.len(), 1);
     assert_eq!(desk.says(&one).await?.len(), 2);
     assert_eq!(desk.says(&desk.project).await?, []);
+    // Feedback is shown with a project, so nobody would see one from here.
+    let told = store.keep_feedback(&first, "call", "{}").await?;
+    assert_eq!(told, Reported::WrongRole);
     // Orchard goes on with a thread only through its own tap.
     let phase = store
         .start(tap(), &first.phase, "base", &[], &[], order())

@@ -1049,6 +1049,9 @@ CREATE TABLE IF NOT EXISTS thread_messages (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS thread_messages_by_phase ON thread_messages (space, phase, seq);
+-- For the list of all threads, which says in each whether something waits.
+CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, phase)
+    WHERE speaker = 'owner' AND answer IS NULL;
 
 CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN
     INSERT INTO changes (space, project) SELECT space, id FROM threads

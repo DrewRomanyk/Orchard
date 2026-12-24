@@ -686,6 +686,8 @@ impl Lead {
 /// is ordinary.
 pub(crate) struct Newest {
     pub worker: Option<Worker>,
+    /// The account that it runs or ran on.
+    pub ran_on: Option<String>,
     pub last: LastRun,
     /// Nothing of it is left and its edits are kept.
     pub settled: bool,
@@ -720,6 +722,7 @@ impl Newest {
         else {
             return Ok(Self {
                 worker: None,
+                ran_on: None,
                 last: LastRun::Never,
                 settled: true,
                 is_proven: true,
@@ -737,6 +740,7 @@ impl Newest {
             },
             settled,
             is_proven,
+            ran_on: Some(ran_on),
             worker: Some(Worker {
                 space: space.into(),
                 phase: phase.into(),

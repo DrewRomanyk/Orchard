@@ -11,6 +11,7 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 - **At first only the talk,** in an empty folder.
 - **Then also one folder,** which the owner names at the start. The agent gets a copy of its last commit to read, and cannot change the folder. The page says that changes without a commit are missing. The talk names the commit that the agent read, also when a later message reads a newer one.
 - **No tool of Orchard that shows or changes a project.** An agent that reads a stranger's text could otherwise carry it into every project.
+- **It gives no feedback on Orchard for now.** That is shown with a project, so nobody would see it.
 - **The page says what the tool itself can do as the owner,** as it does at every start.
 
 ## What starts one
