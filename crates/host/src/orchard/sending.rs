@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Dura
 
 use orchard_core::{
     loose_words::{Does, apart, in_title, seen},
+    phase::Status,
     point::Stage,
 };
 use orchard_runner::{
@@ -58,9 +59,13 @@ struct Finished<'a> {
     parent: Commit,
     last: &'a ResultView,
     files: Commit,
-    /// All phases with their results, and those of them that changed files.
+    /// The phases with their results, and those of them that changed files.
     done: Vec<Phase<'a>>,
     worked: Vec<Phase<'a>>,
+    /// The names of those that the owner went on without.
+    without: Vec<&'a str>,
+    /// How the checks stand on `files`.
+    checks: &'a [CheckView],
 }
 
 impl<'a> Finished<'a> {
@@ -71,18 +76,22 @@ impl<'a> Finished<'a> {
         }
         let mut done = Vec::new();
         for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
+            if summary.status == Status::LeftOut {
+                continue;
+            }
             let result = summary.result.as_ref();
             let accepted = result.filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted));
             let Some(result) = accepted else {
                 return Err(blocked(format!(
                     "{} is not accepted yet. A pull request is for a task whose phases are all \
-                     accepted.",
+                     accepted or left out.",
                     summary.name
                 )));
             };
             done.push((&*summary.name, phase, result));
         }
-        let (Some((_, first, _)), Some((_, _, last))) = (done.first(), done.last()) else {
+        let ends = done.first().copied().zip(done.last().copied());
+        let Some(((_, first, _), (_, own, last))) = ends else {
             return Err(blocked("This task has no phases."));
         };
         if plan.stage == Stage::Done || show::is_merged(&plan.words, &last.id) {
@@ -100,11 +109,14 @@ impl<'a> Finished<'a> {
                 .filter(|(_, phase, result)| phase.base.as_ref() != Some(&result.commit))
                 .collect(),
             done,
+            without: show::without(&view.summary),
+            checks: &own.checks,
         })
     }
 
     /// What the owner starts from. No word in it does anything on GitHub.
-    fn text(&self, checks: &[CheckView], credit: &str) -> String {
+    fn text(&self, credit: &str) -> String {
+        let checks = self.checks;
         let mut text = String::new();
         for (name, _, result) in &self.worked {
             if self.worked.len() > 1 {
@@ -122,6 +134,14 @@ impl<'a> Finished<'a> {
                 let _ = writeln!(text, "- {}", gap.trim());
             }
             text += "\n";
+        }
+        if !self.without.is_empty() {
+            let _ = writeln!(
+                text,
+                "**Not done:** {}. The owner went on without {}.\n",
+                self.without.join(", "),
+                if self.without.len() > 1 { "them" } else { "it" },
+            );
         }
         if checks.is_empty() {
             text += "No checks ran.\n\n";
@@ -362,15 +382,11 @@ impl Orchard {
         let changes = changes.await?;
 
         let credit = format!("Made with Orchard by {}", self.who_worked(&finished).await?);
-        let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
         // What they wrote for the one before is still theirs, as long as it is about the same.
         let before = view.sending.as_ref().map(|old| &old.what);
         let (title, text) = match before.filter(|old| old.result == finished.last.id) {
             Some(old) => (old.title.clone(), old.text.clone()),
-            None => (
-                one_line(&seen(&view.summary.title)),
-                finished.text(checks, &credit),
-            ),
+            None => (one_line(&seen(&view.summary.title)), finished.text(&credit)),
         };
         self.still_the_same(&view, &project).await?;
         let Programs { run, removed } = there.programs.clone();
@@ -388,7 +404,7 @@ impl Orchard {
                 parent: finished.parent.as_str().into(),
                 author,
                 programs: run,
-                not_passed: (checks.iter())
+                not_passed: (finished.checks.iter())
                     .filter(|check| check.state != CheckState::Pass)
                     .map(|check| NotPassed {
                         name: check.name.clone(),
@@ -842,15 +858,11 @@ impl Orchard {
         let now = self.task_view(&view.summary.id).await?;
         let place = self.project_view(&project.id).await?;
         let task = |view: &TaskView| {
-            let results = view.summary.phases.iter().map(|phase| phase.result.clone());
-            let checks = view.phases.last().map(|phase| phase.checks.clone());
+            let phases = view.summary.phases.iter().zip(&view.phases);
+            let phases = phases
+                .map(|(phase, full)| (phase.status, phase.result.clone(), full.checks.clone()));
             let title = view.summary.title.clone();
-            (
-                title,
-                view.summary.plan.stage,
-                results.collect::<Vec<_>>(),
-                checks,
-            )
+            (title, view.summary.plan.stage, phases.collect::<Vec<_>>())
         };
         let settings = |project: &ProjectView| (project.base.clone(), project.upstream.clone());
         if task(&now) == task(view) && settings(&place) == settings(project) {

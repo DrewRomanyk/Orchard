@@ -12,8 +12,8 @@ use crate::{
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
     point::{News, Point, Reading, Source, Stage, Task, Word, number},
     wait::{
-        Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, in_vain, lead_may_set,
-        news, sentence, turned,
+        About, Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, in_vain,
+        lead_may_set, news, sentence, turned,
     },
 };
 
@@ -319,6 +319,11 @@ fn the_news_say_what_is_freed_and_what_waits_again() {
             if let (None, Some((on, _)), false) = (about, dropped, never.is_empty()) {
                 about = Some((title(on), News::DROPPED));
             }
+            let about = about.map(|(title, news)| About {
+                title,
+                news,
+                without: &[],
+            });
             let never: Vec<_> = never
                 .iter()
                 .map(|(step, title)| (&**step, *title))

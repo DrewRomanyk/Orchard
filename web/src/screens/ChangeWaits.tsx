@@ -10,7 +10,7 @@ import { Fields, useEdit } from "../ui/form.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { list } from "../ui/words.ts";
+import { isFinished, list } from "../ui/words.ts";
 import { WaitList } from "./Waits.tsx";
 
 /** As in `plans.rs` of the Host. */
@@ -45,7 +45,7 @@ const stepFrom = (value: string): { step: StepKind; phase?: string } => (value.s
 
 /** Every step in the order in which the task takes them, as the value of a choice, and which one it is at. */
 function stepsOf(task: Task): { steps: [value: string, name: string][]; at: number } {
-  const open = task.phaseDetails.findIndex((p) => p.status !== "done");
+  const open = task.phaseDetails.findIndex((p) => !isFinished(p));
   return {
     steps: [["designing", "Designing"], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
     at: !task.design.publication ? 0 : open < 0 ? task.phaseDetails.length + 1 : open + 1,

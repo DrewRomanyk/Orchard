@@ -146,6 +146,8 @@ export type Approval = {
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
   outdates: Array<string>,
+  /** `Task.leftOut.id`, which this ends. */
+  leftOut?: string,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
 };
@@ -182,6 +184,12 @@ export type AwaitedFlag = {
   taskId: string,
   /** Absent if it has none any more. */
   flag?: string,
+};
+
+export type BringBack = {
+  requestId: string,
+  /** `Task.leftOut.id` as on screen. */
+  leftOut: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -420,7 +428,7 @@ export type DropTask = {
   requestId: string,
   /** The publication number on screen, or 0. */
   publication: number,
-  /** The accepted result of the last phase, if every phase has one. */
+  /** The accepted result of the whole task: of its last phase that was not left out. */
   resultId?: string,
   /** The workers this stops. */
   stops: Array<SeenWorker>,
@@ -698,6 +706,12 @@ export type LeadShown = {
 
 export type LeadStatus = "idle" | "working" | "stopped";
 
+/** Goes on without the phases of `Task.rest`. */
+export type LeaveOut = {
+  requestId: string,
+  rest: Rest,
+};
+
 /**
  * Leaves one as it is that did not get to the end. It changes nothing at GitHub, and the owner
  * can still finish it.
@@ -713,6 +727,20 @@ export type LeftBranch = {
   host: string,
   repository: string,
   branch: string,
+};
+
+/**
+ * These phases have no result, and nobody reviewed the work in them. The task counts as accepted
+ * all the same. It ends if that result is reopened or a design is approved again.
+ */
+export type LeftOut = {
+  /** Send it back to bring them back. */
+  id: string,
+  phaseIds: Array<string>,
+  by: string,
+  at: string,
+  /** The work was sent without them, or can have been. So they cannot be brought back. */
+  sent: boolean,
 };
 
 export type LineStart = {
@@ -959,8 +987,9 @@ export type PhaseResult = {
  * - `stopped`: the worker ended without a result or a question.
  * - `continue`: an answer, a note or a new design waits for the next worker.
  * - `result`: a result waits for the owner.
+ * - `left_out`: the owner went on without it. See `Task.leftOut`.
  */
-export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
+export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done" | "left_out";
 
 /**
  * A program that starts agents, which the owner attached when they started Orchard. It runs only
@@ -1286,6 +1315,8 @@ export type Reopen = {
    * has none.
    */
   opens?: SeenInitiative,
+  /** `Task.leftOut.id`, which this ends. */
+  leftOut?: string,
   note: string,
 };
 
@@ -1295,6 +1326,20 @@ export type Repository = {
   git: string,
   /** If not, the owner has to confirm `git` before the folder is connected. */
   inside: boolean,
+};
+
+/**
+ * The last phases of a task, if each of them only reads and nobody works on one or waits for an
+ * answer about it. Send it back as it is to go on without them.
+ */
+export type Rest = {
+  /** The approval it is for. */
+  publication: number,
+  /** The accepted result that is then the one of the whole task. */
+  resultId: string,
+  phaseIds: Array<string>,
+  /** The newest `LeftOut.id` of the task, also if the owner took it back. */
+  last?: string,
 };
 
 export type ResultDecision = {
@@ -1748,6 +1793,10 @@ export type Task = {
    */
   startsBefore?: StartsShown,
   pullRequest?: SentPullRequest,
+  /** What the owner went on without. */
+  leftOut?: LeftOut,
+  /** What the owner can go on without now. */
+  rest?: Rest,
   id: string,
   projectId: string,
   title: string,
@@ -1782,7 +1831,7 @@ export type TaskPlan = {
 
 /**
  * Where a whole task stands. Only `done` and `dropped` are finished.
- * - `open`: not every phase is accepted.
+ * - `open`: a phase is neither accepted nor left out.
  * - `on_its_way`: accepted, but nobody said that it is merged, or on for everyone if it has a
  * flag.
  */

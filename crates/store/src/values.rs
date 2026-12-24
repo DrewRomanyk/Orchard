@@ -105,7 +105,8 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str = "f.task, f.position, f.publication, f.base, f.generation,
-    f.redo_after, f.active, f.open_question, f.has_message, f.accepted, f.proposed";
+    f.redo_after, f.active, f.open_question, f.has_message, f.accepted, f.left_out,
+    f.proposed";
 
 impl PhaseFacts {
     pub async fn read(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<Self>> {
@@ -151,6 +152,8 @@ impl PhaseFacts {
             news: new_base || row.try_get("has_message")?,
             outcome: if row.try_get("accepted")? {
                 Outcome::Accepted
+            } else if row.try_get("left_out")? {
+                Outcome::LeftOut
             } else if row.try_get("proposed")? {
                 Outcome::Proposed
             } else {

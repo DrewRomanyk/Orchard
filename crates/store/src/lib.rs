@@ -9,6 +9,7 @@ mod events;
 mod host;
 mod initiatives;
 mod leads;
+mod left_out;
 mod plugins;
 mod projects;
 mod proposals;
@@ -39,6 +40,7 @@ pub use host::{
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
+pub use left_out::{LeftOut, Rest};
 pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{NewProject, Settings};
 pub use proposals::{
@@ -112,7 +114,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 15;
+const VERSION: i64 = 16;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -176,16 +178,34 @@ impl Store {
             // It moved a task up whenever its merge was read again.
             tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
         }
-        if version == 13 {
-            // Older data has no such table yet, and gets it with this.
-            tx.execute(sqlx::raw_sql(
-                "ALTER TABLE sendings ADD COLUMN internal INTEGER NOT NULL DEFAULT 0
-                    CHECK (internal IN (0, 1));
-                ALTER TABLE sendings ADD COLUMN merged_as TEXT;
-                ALTER TABLE sendings ADD COLUMN let_be INTEGER NOT NULL DEFAULT 0
-                    CHECK (let_be IN (0, 1));",
-            ))
-            .await?;
+        if (13..16).contains(&version) {
+            // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
+            // of these, because they came one after the other.
+            let there: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM pragma_table_info('sendings')")
+                    .fetch_all(&mut *tx)
+                    .await?;
+            let columns = [
+                (
+                    "internal",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1))",
+                ),
+                ("merged_as", "TEXT"),
+                (
+                    "let_be",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1))",
+                ),
+            ];
+            for (name, is) in columns {
+                if !there.iter().any(|known| known == name) {
+                    let add = format!("ALTER TABLE sendings ADD COLUMN {name} {is}");
+                    tx.execute(&*add).await?;
+                }
+            }
+        }
+        if version < 16 {
+            // It also says which phases were left out since then.
+            tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

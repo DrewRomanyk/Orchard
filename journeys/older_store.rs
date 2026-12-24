@@ -108,6 +108,7 @@ impl Host {
             closes: &[],
             stops: &[],
             outdates: &[],
+            left_out: None,
             starts: None,
         };
         done(self.approve(tap(4), &task, approve).await?);

@@ -9,6 +9,7 @@ use crate::{
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    left_out::{ends, is_left_out},
     values::{json, new_id},
 };
 
@@ -53,6 +54,8 @@ pub struct Approve<'a> {
     pub stops: &'a [(String, i64)],
     /// The results nobody decided yet, which this makes outdated, in any order.
     pub outdates: &'a [String],
+    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
+    pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
 }
@@ -153,7 +156,8 @@ impl Store {
                 shown.plan,
             ),
             (&closes, &stops, &outdates),
-        )) + &told(shown.starts);
+        )) + &told(shown.starts)
+            + &ends(shown.left_out);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -209,6 +213,7 @@ impl Store {
             None => true,
         };
         if !same
+            || !is_left_out(&mut tx, space, task, shown.left_out).await?
             || (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {

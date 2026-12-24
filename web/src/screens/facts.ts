@@ -20,6 +20,11 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
   return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
 }
 
+/** The phases that the owner went on without. */
+export const leftOut = ({ leftOut: one, phaseDetails }: Task) => one && { id: one.id, phases: phaseDetails.filter((p) => one.phaseIds.includes(p.id)).map((p) => p.name) };
+/** What a tap that ends it says about it. */
+export const LEFT_OUT = "which phases you went on without";
+
 /** The result that waits for the owner's decision. Anything they write to the worker makes it outdated. */
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
