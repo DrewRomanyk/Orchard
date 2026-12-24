@@ -1,5 +1,4 @@
 {
   "signedIn": true,
-  "owner": "Drew",
-  "csrf": "sample-token"
+  "owner": "Drew"
 }

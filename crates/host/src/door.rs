@@ -34,7 +34,8 @@ struct Code {
 }
 
 struct Session {
-    csrf: String,
+    /// The hash of the second half, which only the page has.
+    page_key: String,
     since: Instant,
     until: Deadline,
     /// Dropped with the session, which tells the event streams.
@@ -45,10 +46,18 @@ struct Session {
 #[derive(Clone, Debug)]
 pub struct Visitor {
     pub owner: String,
-    pub csrf: String,
     token: String,
     until: Deadline,
     alive: watch::Receiver<()>,
+}
+
+/// A session that just began. Nothing gives out either half again.
+pub struct Began {
+    /// For the cookie. A browser sends it to every port of the name.
+    pub token: String,
+    /// For the page, whose storage belongs to the port too.
+    pub page_key: String,
+    pub visitor: Visitor,
 }
 
 impl Visitor {
@@ -92,9 +101,8 @@ impl Door {
         let _ = self.others.set(links);
     }
 
-    /// Trade the code for a session. Returns its token, which only the cookie carries. Every
-    /// refusal reads the same, so a guess learns nothing.
-    pub fn sign_in(&self, code: &str) -> Result<(String, Visitor), Refusal> {
+    /// Trade the code for a session. Every refusal reads the same, so a guess learns nothing.
+    pub fn sign_in(&self, code: &str) -> Result<Began, Refusal> {
         if !self.use_up(code) {
             return Err(Refusal::new(
                 Problem::SignedOut,
@@ -102,10 +110,10 @@ impl Door {
                  terminal that runs Orchard, or run `orchard link` in another one.",
             ));
         }
-        let token = random::<32>();
+        let (token, page_key) = (random::<32>(), random::<32>());
         let now = Instant::now();
         let session = Session {
-            csrf: random::<32>(),
+            page_key: hash(&page_key),
             since: now,
             until: Deadline::after(self.session_life),
             alive: watch::Sender::new(()),
@@ -120,7 +128,11 @@ impl Door {
         let token_hash = hash(&token);
         let visitor = self.visitor(&token_hash, &session);
         sessions.insert(token_hash, session);
-        Ok((token, visitor))
+        Ok(Began {
+            token,
+            page_key,
+            visitor,
+        })
     }
 
     /// Whoever is signed in already keeps that session. The code still stops working.
@@ -144,19 +156,20 @@ impl Door {
         right
     }
 
-    pub fn session(&self, token: &str) -> Option<Visitor> {
+    /// Only for both halves of one session.
+    pub fn session(&self, token: &str, page_key: &str) -> Option<Visitor> {
         let mut sessions = lock(&self.sessions);
         let token = hash(token);
         if sessions.get(&token)?.until.passed() {
             sessions.remove(&token);
         }
-        Some(self.visitor(&token, sessions.get(&token)?))
+        let session = sessions.get(&token)?;
+        (hash(page_key) == session.page_key).then(|| self.visitor(&token, session))
     }
 
     fn visitor(&self, token: &str, session: &Session) -> Visitor {
         Visitor {
             owner: self.owner.clone(),
-            csrf: session.csrf.clone(),
             token: token.into(),
             until: session.until,
             alive: session.alive.subscribe(),

@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { Host } from "./api/host.ts";
+import { inBrowser } from "./api/key.ts";
 import { App } from "./app.tsx";
 import { Pages } from "./routes.tsx";
 import { openAddress } from "./ui/route.ts";
@@ -13,7 +14,7 @@ const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);
 });
-const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload() });
+const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload(), keep: inBrowser });
 void host.open(code);
 addEventListener("beforeunload", (event) => {
   if (host.hasDrafts()) event.preventDefault();
