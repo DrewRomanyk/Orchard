@@ -254,7 +254,8 @@ impl<'a> Names<'a> {
 
     fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
         let own = On::New(line.key.clone());
-        let waits = line.waits.iter().map(|wait| {
+        let reached = view.reached.get(&line.key).into_iter().flatten();
+        let waits = line.waits.iter().zip(reached).map(|(wait, reached)| {
             let step = plans::step_name(wait.step, |place| self.phase(&own, place));
             let kept = Wait {
                 step: wait.step,
@@ -265,9 +266,16 @@ impl<'a> Names<'a> {
                 On::Task(id) => (Some(id.clone()), None),
                 On::New(key) => (None, Some(key.clone())),
             };
+            let mut says = plans::says(step, &kept, |on| self.title(on));
+            says += match (reached, &wait.on, &view.decision) {
+                (false, ..) => "",
+                (true, On::New(_), None) => " The same tap approves it.",
+                (true, ..) => " That is so already.",
+            };
             ProposalWait {
-                says: plans::says(step, &kept, |on| self.title(on)),
+                says,
                 why: wait.why.clone(),
+                reached: *reached,
                 on,
                 on_new,
             }

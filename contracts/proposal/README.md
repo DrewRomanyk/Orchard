@@ -45,6 +45,8 @@ The page shows the whole list first, and at each line what the tap does:
 > **Write a month as CSV** · Implement, Verify and Review start by themselves with Claude, the first right away.
 > **Export button** · Waits until “Write a month as CSV” is merged. You approve its design later.
 
+**A wait can be over already.** Then the read says so with `reached`, also for a design that the same tap approves. The tap does not carry it, because a wait may end at any time. A phase that waits for nothing else starts right after the tap, so the page says that beside the line.
+
 **The tap also approves which checks will test each line with `accept: true`.** A task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md), so the page names them once for the whole list, with their commands.
 
 In one step the Host then
@@ -80,9 +82,13 @@ Nothing is created, and the list stays open unless it is another one now. The pa
 | A newer list, or somebody decided already, or the base branch, an awaited flag or the tool of an account is another one now | `outdated` | This has changed since the page showed it. Look at it again. |
 | Somebody else is signed in to a chosen account now | `outdated` | Another person is signed in to this account now. Look at it again. |
 | No such list in this project | `not_found` | Orchard has no such list. |
+| `starts` names a task twice | `invalid` | A task of the list is named twice. |
+| `starts` names a task that is not in the list | `invalid` | This list has no such task, so nothing of it can start. |
+| An account that Orchard does not have | `not_found` | Orchard has no such account. |
 | The account of a line has no budget | `blocked` | Nothing was created. “…” cannot start by itself. Decide first what Claude may spend. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
 | Its budget is used up | `blocked` | Nothing was created. “…” cannot start by itself. Claude has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
 | Its tool does not say who is signed in | `blocked` | Nothing was created. “…” cannot start by itself. This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start. Or choose “Ask me first” for it. |
+| Its tool is signed out, missing or for another reason not ready | `blocked` | Nothing was created. “…” cannot start by itself. This account cannot be used now. Or choose “Ask me first” for it. |
 | An account of a plugin | `blocked` | Nothing was created. “…” cannot start by itself on this account of a plugin, because each run there needs a tap of its own. |
 | An account for a line that suggests no start | `blocked` | Nothing was created. “…” cannot start by itself, because the list does not have its design approved or names no phase. |
 | A workflow changed | `blocked` | Nothing was created. The workflow Build a change has changed since the Lead made this list. Ask it for a new one. |

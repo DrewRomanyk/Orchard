@@ -763,9 +763,12 @@ sent! {
     }
 
     struct ProposalWait {
-        /// The whole sentence is Orchard's.
+        /// The whole sentence is Orchard's. It also says so if this is reached.
         says: String,
         why: String,
+        /// It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
+        /// for nothing else can start right after the tap.
+        reached: bool,
         ;
         /// The other task if it exists already.
         on: Id,

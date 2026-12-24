@@ -800,20 +800,37 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let view = self.proposal_of(project, accept.proposal).await?;
         let tap = tap(owner, &accept.request_id);
+        // The same tap again only shows what it did.
         let made = self.store.was_made(tap).await?;
+        if !made {
+            // Or the owner would first repair an account for a list that is over.
+            let open = self.store.open_proposals(SPACE).await?;
+            if !open.iter().any(|(_, number)| *number == view.number) {
+                return Err(refused(store::Refusal::Outdated));
+            }
+        }
         let mut chosen = Vec::new();
         for one in &accept.starts {
+            let mut lines = view.list.tasks.iter();
+            let Some(line) = lines.find(|line| line.key == one.key) else {
+                let why = "This list has no such task, so nothing of it can start.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            };
             let account = self.account(&one.account_id).await?;
-            // The same tap again only shows what it did.
-            if !made {
-                self.same_person(&one.account_id, &one.signed_in)?;
+            if self.of_plugin(&account.id).is_some() {
+                let why = store::NotAccepted::Misfit(store::Misfit {
+                    line: line.key.clone(),
+                    why: store::Unfit::AccountOfPlugin,
+                });
+                return Err(lists::not_accepted(&why, &view, &[]));
             }
-            if !made && let Err(why) = may_spend(&account) {
-                let line = view.list.tasks.iter().find(|line| line.key == one.key);
-                let title = line.map_or(&one.key, |line| &line.title);
-                let why = lists::cannot_start(title, &why);
-                let why = format!("Nothing was created. {why}");
-                return Err(Refusal::new(Problem::Blocked, why));
+            if !made {
+                if let Err(why) = may_spend(&account) {
+                    let why = lists::cannot_start(&line.title, &why);
+                    let why = format!("Nothing was created. {why}");
+                    return Err(Refusal::new(Problem::Blocked, why));
+                }
+                self.same_person(&account.id, &one.signed_in)?;
             }
             let policy = self.tools.policy(&account);
             chosen.push((one, policy));

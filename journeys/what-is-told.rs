@@ -2234,6 +2234,143 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     }
 }
 
+/// Each of these the Host looks at itself, before the store sees the tap.
+#[test]
+fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
+    let place = Place::lasting();
+    place.script("lead", "hang\n");
+    place.script("implement", "hang\n");
+    attach_the_fake(&place);
+    let flow = place.path("packs/a-pack/workflows/twice");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = |about: &str| {
+        let phase = json!({
+            "name": "Implement", "purpose": "Do it.", "proof": "It is there.", "readOnly": false,
+            "skills": [],
+        });
+        let workflow = json!({
+            "version": "1.0.0", "name": "Twice", "description": about, "phases": [phase],
+        });
+        fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    };
+    workflow("As it was.");
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    let about = json!({
+        "format": 1, "name": "a-pack", "version": "1.0.0", "description": "One workflow.",
+        "skills": [], "workflows": ["twice"],
+    });
+    fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: taps::table(),
+    };
+    tap_a_plugin(&mut taps, &place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let alarms = orchard.add_task(&project, "Alarms");
+    let ask = json!({
+        "text": "I want to export a month.", "accountId": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = lead_at_work(&place);
+    let line = |key: &str, waits: Value| {
+        json!({
+            "key": key, "title": key, "outcome": "A file.", "workflow": "a-pack/twice",
+            "waits": waits, "design": { "text": DESIGN, "accept": true },
+            "starts": { "account": STAND_IN, "phases": ["Implement"] },
+        })
+    };
+    let waits = json!([
+        { "on": alarms, "until": "design_approved", "why": "w" },
+        { "onNew": "one", "until": "design_approved", "why": "w" },
+        { "onNew": "one", "until": "merged", "why": "w", "step": "merging" },
+    ]);
+    let list = json!({ "why": "w", "tasks": [line("one", json!([])), line("two", waits)] });
+    call(&place, &lead, "propose_tasks", &list).unwrap();
+    let path = format!("/api/projects/{project}/proposals");
+    let accept = format!("{path}/accept");
+    let shown = orchard.get(&path)[0].clone();
+
+    // The page can say what starts right after the tap.
+    let waits = shown["tasks"][1]["waits"].as_array().unwrap().iter();
+    let waits: Vec<_> = waits
+        .map(|wait| (text(&wait["says"]), wait["reached"] == true))
+        .collect();
+    let expected = [
+        (
+            "Implement waits until the design of “Alarms” is approved. That is so already.",
+            true,
+        ),
+        (
+            "Implement waits until the design of “one” is approved. The same tap approves it.",
+            true,
+        ),
+        ("Merging waits until “one” is merged.", false),
+    ];
+    assert_eq!(waits, expected);
+
+    let accounts = orchard.get("/api/accounts");
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let of_plugin = accounts.find(|one| !one["plugin"].is_null()).unwrap();
+    let start = |key: &str| json!({ "key": key, "accountId": STAND_IN, "kind": "stand_in", "signedIn": STAND_IN });
+    let yes = |starts: Value| {
+        json!({
+            "proposal": shown["number"], "base": shown["base"], "flags": shown["flags"],
+            "starts": starts,
+        })
+    };
+    let mut other_tool = start("two");
+    other_tool["kind"] = "codex".into();
+    let mut through = start("one");
+    through["accountId"] = of_plugin["id"].clone();
+    for (starts, status, why) in [
+        (json!([start("three")]), 400, "This list has no such task"),
+        (
+            json!([start("one"), start("one")]),
+            400,
+            "A task of the list is named twice.",
+        ),
+        (
+            json!([start("one"), other_tool]),
+            409,
+            "This has changed since",
+        ),
+        (
+            json!([through]),
+            422,
+            "Nothing was created. “one” cannot start by itself on this account of a plugin",
+        ),
+    ] {
+        let (is, said) = orchard.refused(&accept, &yes(starts));
+        assert!(is == status && said.starts_with(why), "{is}: {said}");
+    }
+    let decline = json!({ "proposal": shown["number"] });
+    let elsewhere = orchard.refused("/api/projects/none/proposals/decline", &decline);
+    assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
+    workflow("As it is now.");
+    let mut both = yes(json!([start("one"), start("two")]));
+    let (_, said) = orchard.refused(&accept, &both);
+    assert!(said.contains("The workflow Twice has changed"), "{said}");
+    workflow("As it was.");
+    assert_eq!(orchard.get(&path)[0], shown, "nothing of that decided it");
+
+    // The same tap once more only shows what it did. A second window reads that the list is over, and
+    // not what the account may spend.
+    both["requestId"] = new_id().into();
+    let done = orchard.tap(&accept, &both);
+    let budget = json!({ "budget": "not_set", "was": "no_limit" });
+    orchard.tap("/api/accounts/stand-in/budget", &budget);
+    let again = orchard.tap(&accept, &both);
+    assert_eq!(again[0]["decision"], done[0]["decision"]);
+    let (status, said) = orchard.refused(&accept, &yes(json!([start("one")])));
+    assert!(
+        status == 409 && said.starts_with("This has changed"),
+        "{said}"
+    );
+}
+
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
 /// page after a restart.
 #[test]

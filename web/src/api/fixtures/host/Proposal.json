@@ -31,6 +31,7 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
@@ -102,6 +103,7 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
@@ -165,6 +167,7 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
