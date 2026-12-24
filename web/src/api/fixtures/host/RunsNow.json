@@ -3,12 +3,14 @@
     "generation": 3,
     "name": "Build",
     "phaseId": "p-1",
+    "projectId": "pr-1",
     "taskId": "t-1",
     "title": "Quiet hours"
   },
   {
     "generation": 3,
     "name": "Lead",
-    "phaseId": "p-1"
+    "phaseId": "p-1",
+    "projectId": "pr-1"
   }
 ]

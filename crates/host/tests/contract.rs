@@ -258,6 +258,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         sign_in: None,
         why: None,
         blocked: None,
+        yes_at: None,
         ..plugin()
     };
     let unused = Reader {
@@ -521,6 +522,7 @@ fn the_host_reads_what_the_client_sends() {
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
+            "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),

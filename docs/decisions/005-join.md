@@ -60,6 +60,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
+| `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
+| `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
 | `POST /api/readers` | | `name` |
 | `POST /api/readers/:id/take-back` | | |
 | `POST /api/accounts/:id/ask` | | |

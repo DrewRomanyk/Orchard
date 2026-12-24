@@ -117,11 +117,13 @@ impl Store {
         type Known = (String, Option<String>, Option<String>, i64, Option<String>);
         let mut tx = self.write().await?;
         let known: Option<Known> = sqlx::query_as(
-            "SELECT p.id,p.agreed,p.agreed_at,count(b.number),
-                (SELECT allowed FROM taken_back WHERE number=max(b.number))
-            FROM plugins p LEFT JOIN taken_back b
-                ON b.space=p.space AND b.plugin=p.id AND b.account IS NULL
-            WHERE p.space=? AND p.folder=? AND p.name=? GROUP BY p.id",
+            "SELECT p.id,p.agreed,p.agreed_at,
+                (SELECT count(*) FROM taken_back b
+                WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL),
+                (SELECT allowed FROM taken_back b
+                WHERE b.space=p.space AND b.plugin=p.id AND b.account IS NULL
+                ORDER BY number DESC LIMIT 1)
+            FROM plugins p WHERE p.space=? AND p.folder=? AND p.name=?",
         )
         .bind(space)
         .bind(folder)

@@ -276,6 +276,25 @@ impl Orchard {
         })
     }
 
+    async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
+        let running = self.store.running_on(SPACE, yes).await?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        Ok(show::at_work(running, &tasks))
+    }
+
+    /// No other tap and no start comes between, see `owner_turn`.
+    async fn end_yes(&self, owner: &str, yes: store::Yes<'_>, take: &TakeBackYes) -> Reply<()> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &take.request_id);
+        let cut_off = self.take_back_yes(tap, yes, take).await?;
+        fault::point("yes taken back");
+        self.halt_all(&cut_off, Why::YesTakenBack);
+        // A run that waits to be closed hears why its plugin does not run now.
+        self.plugins.look_again();
+        self.everything_changed();
+        Ok(())
+    }
+
     /// The store has cut these off, because the owner ended what they are for.
     fn halt_all(&self, workers: &[store::Worker], why: Why) {
         for worker in workers {
@@ -1692,6 +1711,39 @@ impl OwnerDesk for Orchard {
         self.read_confirmed().await?;
         self.everything_changed();
         Ok(self.show_plugin(one))
+    }
+
+    async fn at_work_on_account(&self, account: &str) -> Reply<Vec<RunsNow>> {
+        self.account(account).await?;
+        self.at_work_on(store::Yes::Account(account)).await
+    }
+
+    async fn at_work_on_plugin(&self, plugin: &str) -> Reply<Vec<RunsNow>> {
+        self.plugin_called(plugin)?;
+        self.at_work_on(store::Yes::Plugin(plugin)).await
+    }
+
+    async fn take_back_plugin(
+        &self,
+        owner: &str,
+        plugin: &str,
+        take: TakeBackYes,
+    ) -> Reply<Plugin> {
+        let one = self.plugin_called(plugin)?;
+        self.end_yes(owner, store::Yes::Plugin(plugin), &take)
+            .await?;
+        Ok(self.show_plugin(one))
+    }
+
+    async fn take_back_account(
+        &self,
+        owner: &str,
+        account: &str,
+        take: TakeBackYes,
+    ) -> Reply<Account> {
+        self.end_yes(owner, store::Yes::Account(account), &take)
+            .await?;
+        Ok(self.show_account(&self.account(account).await?))
     }
 
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {

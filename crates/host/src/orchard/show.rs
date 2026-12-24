@@ -1105,24 +1105,32 @@ pub fn project(
     }
 }
 
-/// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
-pub fn pausing(
-    pause: &store::PauseView,
-    running: Vec<store::InProject>,
-    starts: Vec<(store::ToStart, Option<String>)>,
-    tasks: &[store::TaskLine],
-) -> Pausing {
-    let title = |id: &str| {
-        let task = tasks.iter().find(|task| task.id == id);
-        task.map(|task| task.title.clone()).unwrap_or_default()
-    };
+fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
+    let task = tasks.iter().find(|task| task.id == id);
+    task.map(|task| task.title.clone()).unwrap_or_default()
+}
+
+/// `tasks` has all that they can be of.
+pub fn at_work(running: Vec<store::AtWork>, tasks: &[store::TaskLine]) -> Vec<RunsNow> {
     let running = running.into_iter().map(|one| RunsNow {
-        title: one.task.as_deref().map(title),
+        title: one.task.as_deref().map(|id| title_of(tasks, id)),
         phase_id: one.phase,
         generation: one.generation,
         name: one.name,
+        project_id: one.project,
         task_id: one.task,
     });
+    running.collect()
+}
+
+/// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
+pub fn pausing(
+    pause: &store::PauseView,
+    running: Vec<store::AtWork>,
+    starts: Vec<(store::ToStart, Option<String>)>,
+    tasks: &[store::TaskLine],
+) -> Pausing {
+    let title = |id: &str| title_of(tasks, id);
     let starts = starts.into_iter().map(|(one, detail)| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
         let phase = phases.find(|phase| phase.id == one.phase);
@@ -1139,7 +1147,7 @@ pub fn pausing(
     });
     Pausing {
         newest: pause.number,
-        running: running.collect(),
+        running: at_work(running, tasks),
         starts: starts.collect(),
     }
 }

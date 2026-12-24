@@ -60,6 +60,11 @@ export type Account = {
    * as a small note. Nothing starts by itself.
    */
   plugin?: string,
+  /**
+   * Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
+   * they took that back, and then `why` says so. `TakeBackYes` sends it back.
+   */
+  confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
   risk?: Risk,
   /**
@@ -1246,7 +1251,13 @@ export type Plugin = {
    */
   holdsAgent: boolean,
   accounts: Array<PluginAccount>,
+  /** When the owner agreed to it as it is now. */
   agreedAt?: string,
+  /**
+   * When the owner agreed to it last, also if it has changed since and does not run. It would
+   * run again as it was then. `TakeBackYes` sends this back.
+   */
+  yesAt?: string,
   /** The whole command that the owner runs in a terminal to sign it in. */
   signIn?: string,
   /** Why nobody knows its accounts now. */
@@ -1761,6 +1772,7 @@ export type RunsNow = {
   generation: number,
   /** Of the phase, or `Lead`. */
   name: string,
+  projectId: string,
   /** Absent for the Lead. */
   taskId?: string,
   title?: string,
@@ -2184,6 +2196,18 @@ export type Take = {
 
 export type TakeBackReader = {
   requestId: string,
+};
+
+/**
+ * The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
+ * as new then: they read and confirm everything again before anything starts there.
+ */
+export type TakeBackYes = {
+  requestId: string,
+  /** `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes. */
+  at: string,
+  /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
+  stops: Array<SeenWorker>,
 };
 
 export type TakeUpTask = {

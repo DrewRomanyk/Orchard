@@ -14,9 +14,12 @@ use orchard_core::{AccountKind as Plan, ExecutionRoute, RoutePolicy};
 use orchard_packs::{Invalid, RunnerPlugin, load_runners};
 use orchard_runner::contract::{
     self, Ability, Bridge, Description, Limit, ListedModel, ModelList, ModelsOf, Pays,
-    Reach as Reached, Ready, Runner,
+    Reach as Reached, Ready, Request, Runner,
 };
-use orchard_store::{AccountView, Offered, PluginAccount, PluginFolder, Reach, Tap};
+use orchard_store::{
+    AccountView, KnownPlugin, Offered, PluginAccount, PluginFolder, Reach, Refusal, Tap, Tapped,
+    Worker, Yes,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,6 +51,13 @@ const UNLISTED: Duration = Duration::from_secs(60);
 /// Also a reason for the runs of a plugin, see [`plugins`].
 pub(super) const NOT_AGREED: &str = "You have not agreed to this plugin yet, or it is another one \
     since then. It does not run before you do. Look at it on the Accounts page.";
+/// The same after the owner took their yes back.
+pub(super) const TAKEN_BACK: &str = "You took back your yes to this plugin. It does not run before \
+    you agree to it again. Look at it on the Accounts page.";
+
+/// Why nothing starts on an account after the owner took their yes to it back.
+const NO_YES: &str = "You took back your yes to this account. Nothing starts on it before you confirm \
+    it again on the Accounts page.";
 
 /// The page shows this both before the owner confirms an account and before its first start.
 pub const FULL_ACCESS: &str =
@@ -107,8 +117,53 @@ impl Listed {
     }
 }
 
-/// What the owner agreed to last, and when.
-type Agreed = Option<(String, String)>;
+/// What the owner said about it.
+#[derive(Default)]
+struct Agreed {
+    /// What they agreed to last, and when, unless they took that back.
+    to: Option<(String, String)>,
+    /// How often they took one back.
+    taken_back: i64,
+    /// What the last one of those was for.
+    before: Option<String>,
+}
+
+impl Agreed {
+    fn of(known: KnownPlugin) -> Self {
+        Self {
+            to: known.agreed.zip(known.agreed_at),
+            taken_back: known.taken_back,
+            before: known.agreed_before,
+        }
+    }
+}
+
+/// What Orchard starts a plugin for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Any,
+    /// To end a run and to read its last lines, which starts nothing. Without that an agent would
+    /// work on after the owner took back their yes to its plugin.
+    End,
+}
+
+impl Purpose {
+    pub fn of(request: &Request) -> Self {
+        match request {
+            Request::Stop(_) | Request::Look(_) => Self::End,
+            _ => Self::Any,
+        }
+    }
+}
+
+/// What the page sends with a yes. Once one was taken back it is another one, so that a page from
+/// before cannot bring it back.
+fn mark(what: &str, taken_back: i64) -> String {
+    match taken_back {
+        0 => hash(what),
+        often => hash(&format!("{what} {often}")),
+    }
+}
 
 /// What was in its folder at the last look.
 struct State {
@@ -215,14 +270,14 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
         crate::data::private_folder(&data)?;
         let elsewhere = before.iter().find(|one| one.name == name);
         attached.push(Arc::new(Attached {
-            id: known.id,
+            id: known.id.clone(),
             elsewhere: elsewhere.map(|one| one.folder.clone()),
             name,
             folder,
             data,
             orchard: options.data.clone(),
             path: options.path.clone(),
-            agreed: Mutex::new(known.agreed.zip(known.agreed_at)),
+            agreed: Mutex::new(Agreed::of(known)),
             state: Mutex::new(State { found, wrong: None }),
             told: Mutex::default(),
             asking: tokio::sync::Mutex::default(),
@@ -307,8 +362,10 @@ fn program_on(path: &str, program: &OsStr) -> Result<OsString, String> {
 impl Attached {
     /// The one way to its program: looks at what is in its folder now, and gives that only if it is
     /// what the owner agreed to. So nothing of it runs and it gets no variable before, whoever asks.
+    /// After they took their yes back, it still runs to [end](Purpose::End) what it had started, as
+    /// long as it is what they had agreed to.
     /// What somebody with the owner's rights changes between this and the start is not covered.
-    fn look(&self) -> Result<Found, String> {
+    fn look(&self, purpose: Purpose) -> Result<Found, String> {
         let found = RunnerPlugin::load(&self.folder).map_err(|refused| told(&refused));
         let found = found.and_then(|plugin| {
             if plugin.name != self.name {
@@ -327,9 +384,10 @@ impl Attached {
                 };
                 drop(state);
                 // About exactly this one, because another look can have found something else since.
-                match self.agreed_to(&found.needs) {
-                    Some(_) => Ok(found),
-                    None => Err(NOT_AGREED.into()),
+                let ends = || purpose == Purpose::End && self.had_agreed_to(&found.needs);
+                match self.agreed_to(&found.needs).is_some() || ends() {
+                    true => Ok(found),
+                    false => Err(self.not_agreed().into()),
                 }
             }
             Err(why) => {
@@ -353,14 +411,39 @@ impl Attached {
 
     fn agreed_to(&self, needs: &Needs) -> Option<String> {
         let needs = needs.text();
-        let agreed = lock(&self.agreed).clone();
-        agreed.filter(|(to, _)| *to == needs).map(|(_, at)| at)
+        let agreed = lock(&self.agreed);
+        let agreed = agreed.to.as_ref().filter(|(to, _)| *to == needs);
+        agreed.map(|(_, at)| at.clone())
+    }
+
+    /// The owner took back their yes to exactly this, and gave none since.
+    fn had_agreed_to(&self, needs: &Needs) -> bool {
+        let agreed = lock(&self.agreed);
+        agreed.to.is_none() && agreed.before.as_ref() == Some(&needs.text())
+    }
+
+    /// Why nothing of it runs, if there is no yes to what it is now.
+    fn not_agreed(&self) -> &'static str {
+        let agreed = lock(&self.agreed);
+        match agreed.to.is_none() && agreed.taken_back > 0 {
+            true => TAKEN_BACK,
+            false => NOT_AGREED,
+        }
+    }
+
+    /// The store changed what the owner said about it.
+    async fn read_agreed(&self, store: &Store) -> Reply<()> {
+        let place = self.folder.to_string_lossy();
+        let known = store.know_plugin(SPACE, &self.name, &place).await?;
+        *lock(&self.agreed) = Agreed::of(known);
+        *lock(&self.told) = Told::default();
+        Ok(())
     }
 
     /// What is different from what the owner agreed to before.
     fn changed(&self) -> Vec<String> {
         let now = lock(&self.state).found.needs.clone();
-        let before = lock(&self.agreed).clone();
+        let before = lock(&self.agreed).to.clone();
         let before = before.and_then(|(to, _)| serde_json::from_str::<Needs>(&to).ok());
         let Some(before) = before else {
             // A folder that moved, or an update beside the old one. Nothing tells which plugin has
@@ -390,16 +473,26 @@ impl Attached {
         all.into_iter().flatten().collect()
     }
 
+    /// When the owner agreed to it last, whatever is in its folder by now.
+    fn yes_at(&self) -> Option<String> {
+        let agreed = lock(&self.agreed);
+        agreed.to.as_ref().map(|(_, at)| at.clone())
+    }
+
+    fn taken_back(&self) -> i64 {
+        lock(&self.agreed).taken_back
+    }
+
     /// Its real path.
     pub(super) fn folder(&self) -> &Path {
         &self.folder
     }
 
     /// How to start it for one call.
-    pub fn start(&self) -> Result<Bridge, String> {
+    pub fn start(&self, purpose: Purpose) -> Result<Bridge, String> {
         let Found {
             plugin, command, ..
-        } = self.look()?;
+        } = self.look(purpose)?;
         let env = plugin.env(&self.path, |name| std::env::var(name).ok());
         Ok(Bridge {
             command,
@@ -438,7 +531,7 @@ impl Attached {
             return Err(wrong);
         }
         if self.agreed_at().is_none() {
-            return Err(NOT_AGREED.into());
+            return Err(self.not_agreed().into());
         }
         let told = lock(&self.told).answer.clone();
         told.unwrap_or_else(|| Err(format!("Orchard is still asking the plugin {}.", self.id)))
@@ -512,7 +605,7 @@ impl Orchard {
             let was = one.found();
             // Nothing of it runs for this.
             let looked = one.clone();
-            let looked = blocking(move || looked.look()).await;
+            let looked = blocking(move || looked.look(Purpose::Any)).await;
             let answer = match looked {
                 Ok(Ok(_)) => orchard.describe(&one.id).await,
                 Ok(Err(why)) => Some(Err(why)),
@@ -685,10 +778,11 @@ impl Orchard {
             data: one.data.display().to_string(),
             command: shell(found.command.iter().map(|part| &**part)),
             environment: found.plugin.environment.clone(),
-            needs: hash(&found.needs.text()),
+            needs: mark(&found.needs.text(), one.taken_back()),
             changed: one.changed(),
             holds_agent: self.plugins.holds_agent(&one.id),
             agreed_at: one.agreed_at(),
+            yes_at: one.yes_at(),
             accounts: accounts.collect(),
             sign_in: one.sign_in(),
             why: answer.err(),
@@ -706,6 +800,9 @@ impl Orchard {
         let confirmed = confirmed
             .iter()
             .find(|known| known.plugin == one.id && known.theirs == *account.id);
+        let taken_back = confirmed.map_or(0, |known| known.taken_back) + one.taken_back();
+        // Once the owner took it back it is as new.
+        let confirmed = confirmed.filter(|known| known.holds);
         let facts = Facts::of(answer, account);
         let changed = confirmed.and_then(|known| facts.changed(&known.shown));
         let stands = confirmed.is_some() && changed.is_none();
@@ -720,7 +817,7 @@ impl Orchard {
             },
             about: said(&account.about),
             notes: notes(account),
-            shown: hash(&facts.text()),
+            shown: mark(&facts.text(), taken_back),
             tool: account.version.as_ref().map(|version| said(version)),
             why: (answer.unfit(account))
                 .or_else(|| not_ready(&one.id, account))
@@ -745,23 +842,51 @@ impl Orchard {
             return super::owner::did(before).map(drop);
         }
         let looked = one.clone();
-        let _ = blocking(move || looked.look()).await?;
+        let _ = blocking(move || looked.look(Purpose::Any)).await?;
         let (found, wrong) = one.found();
         if let Some(why) = wrong {
             return Err(types::Refusal::new(types::Problem::Blocked, why));
         }
         let now = found.needs.text();
-        if hash(&now) != needs {
+        if mark(&now, one.taken_back()) != needs {
             return Err(super::owner::outdated("This plugin changed meanwhile."));
         }
         super::owner::did(self.store.agree_to_plugin(tap, plugin, &now, needs).await?)?;
-        let place = one.folder.to_string_lossy();
-        let known = self.store.know_plugin(SPACE, &one.name, &place).await?;
-        *lock(&one.agreed) = known.agreed.zip(known.agreed_at);
-        *lock(&one.told) = Told::default();
+        one.read_agreed(&self.store).await?;
         // A run of it may wait for this to be stopped.
         self.plugins.look_again();
         Ok(())
+    }
+
+    /// The owner takes back their yes, which works whatever the plugin says or is by now. The store
+    /// has cut off the workers that this gives, and nothing starts any more.
+    pub(super) async fn take_back_yes(
+        &self,
+        tap: Tap<'_>,
+        yes: Yes<'_>,
+        take: &types::TakeBackYes,
+    ) -> Reply<Vec<Worker>> {
+        let stops = take.stops.iter();
+        let stops: Vec<_> = stops.map(|w| (w.phase_id.clone(), w.generation)).collect();
+        let done = match self.store.take_back(tap, yes, &take.at, &stops).await? {
+            Tapped::Refused(Refusal::Outdated) => {
+                return Err(super::owner::outdated(
+                    "You took this back already or said yes again since, or other agents are at \
+                     work there now.",
+                ));
+            }
+            done => super::owner::did(done)?,
+        };
+        if let Yes::Plugin(plugin) = yes {
+            (self.plugin_called(plugin)?)
+                .read_agreed(&self.store)
+                .await?;
+        }
+        self.read_confirmed().await?;
+        Ok(match done {
+            super::owner::Did::Now(cut_off) => cut_off,
+            super::owner::Did::Before(_) => vec![],
+        })
     }
 
     /// What the owner confirms, if it still is what they saw.
@@ -796,7 +921,7 @@ impl Orchard {
         })
     }
 
-    /// Reads them again, after one was confirmed.
+    /// Reads them again, after one was confirmed or taken back.
     pub(super) async fn read_confirmed(&self) -> Reply<()> {
         let confirmed = self.store.plugin_accounts(SPACE).await?;
         *lock(&self.confirmed) = confirmed;
@@ -842,6 +967,9 @@ impl Orchard {
 
     /// Everything here is about one answer of the plugin, because the next one can be different.
     fn fitting(&self, known: &PluginAccount) -> Result<(String, contract::Account), String> {
+        if !known.holds {
+            return Err(NO_YES.into());
+        }
         let id = &known.plugin;
         let one = self.plugin_called(id).map_err(|_| {
             format!(
@@ -894,6 +1022,10 @@ impl Orchard {
 
     /// What nobody can prove about the end of a run on this account.
     fn risk(&self, known: &PluginAccount) -> Option<types::Risk> {
+        // Without a yes it is only about a run that still waits for it.
+        if !known.holds && !self.plugins.waits_for_risk(&known.account) {
+            return None;
+        }
         let told = self.plugin_called(&known.plugin).ok();
         let told = told.and_then(|one| Some(one.answer().ok()?.told));
         let account = told.as_ref().and_then(|told| {
@@ -921,7 +1053,9 @@ impl Orchard {
     /// or for an account of a plugin what the owner confirmed. Each confirmation has another mark.
     pub(super) fn mark_of(&self, account: &str) -> Option<String> {
         match self.of_plugin(account) {
-            Some(known) => Some(hash(&format!("{} {}", known.confirmed_at, known.shown))),
+            Some(known) => {
+                (known.holds).then(|| hash(&format!("{} {}", known.confirmed_at, known.shown)))
+            }
             None => self.tools.who(account),
         }
     }
@@ -941,6 +1075,11 @@ impl Orchard {
             .into_iter()
             .find(|one| word(one) == known.pays)
             .map_or_else(String::new, pays);
+        shown.confirmed_at = known.holds.then(|| known.confirmed_at.clone());
+        if !known.holds {
+            // As with a tool that is gone. Earlier work still names it.
+            (shown.pays, shown.reach) = (String::new(), String::new());
+        }
         shown.starts = Starts::Ask;
         shown.risk = self.risk(&known);
         shown.plugin = Some(known.plugin.clone());

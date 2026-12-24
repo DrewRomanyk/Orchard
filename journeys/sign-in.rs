@@ -646,14 +646,24 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/accounts/:id/models", "models x"),
+    ("GET /api/accounts/:id/at-work", "at_work_on_account x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/plugins", ""),
+    ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
     ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
+    (
+        "POST /api/plugins/:id/take-back",
+        "Drew take_back_plugin x 1",
+    ),
+    (
+        "POST /api/accounts/:id/take-back",
+        "Drew take_back_account x 1",
+    ),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -818,6 +828,7 @@ fn sample_of(answer: &str) -> Value {
                 "proposals": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
+        "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),

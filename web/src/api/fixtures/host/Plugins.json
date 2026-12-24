@@ -58,7 +58,8 @@
         "reach": "This program runs as you.",
         "signIn": "ORCHARD_PLUGIN_DATA=/private node sign-in.mjs",
         "version": "0.1.0",
-        "why": "It took too long."
+        "why": "It took too long.",
+        "yesAt": "2026-12-23T09:00:00Z"
       }
     ],
     "missing": [

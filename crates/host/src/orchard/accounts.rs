@@ -579,6 +579,7 @@ impl Tools {
                 guessed: limit.guessed,
             }),
             plugin: None,
+            confirmed_at: None,
             risk: None,
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool

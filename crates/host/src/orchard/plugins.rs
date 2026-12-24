@@ -25,7 +25,12 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use super::{Orchard, Reply, attached::NOT_AGREED, blocking, lock, places, runs::log_kind};
+use super::{
+    Orchard, Reply,
+    attached::{NOT_AGREED, Purpose, TAKEN_BACK},
+    blocking, lock, places,
+    runs::log_kind,
+};
 use crate::types::{Problem, Refusal};
 
 /// How long one call may take.
@@ -42,11 +47,11 @@ const FIRST_PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 
 /// A program that the owner attached. Its files can change, so each call asks anew how to start it.
-pub(super) struct Plugin(Box<dyn Fn() -> Result<Bridge, String> + Send + Sync>);
+pub(super) struct Plugin(Box<dyn Fn(Purpose) -> Result<Bridge, String> + Send + Sync>);
 
 impl Ask for Plugin {
     fn ask(&self, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
-        (self.0)()
+        (self.0)(Purpose::of(request))
             .map_err(NoAnswer::NotStarted)?
             .ask(request, limit)
     }
@@ -124,6 +129,7 @@ impl NotYet {
         match self {
             Self::NotAttached => "not attached",
             Self::NotStarted(why) if why == NOT_AGREED => "not agreed",
+            Self::NotStarted(why) if why == TAKEN_BACK => "no yes",
             Self::NotStarted(_) => "not started",
             Self::Silent(_) => "silent",
             Self::TakenBack => "taken back",
@@ -153,6 +159,14 @@ impl NotYet {
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
                      Accounts page. Before that Orchard does not run it and cannot stop this \
                      agent, which may still be working. {nobody} meanwhile."
+                );
+            }
+            Self::NotStarted(why) if why == TAKEN_BACK => {
+                return format!(
+                    "You took back your yes to the plugin {plugin}, and it is another one now than \
+                     when you had agreed. So Orchard does not even run it to stop this agent, \
+                     which may still be working. If that is urgent, stop the agent in the product \
+                     itself. {nobody} before you agree to the plugin again."
                 );
             }
             Self::NotStarted(why) => {
@@ -298,6 +312,15 @@ impl Orchard {
         &self,
         id: &str,
         start: impl Fn() -> Result<Bridge, String> + Send + Sync + 'static,
+    ) {
+        self.attach_for(id, move |_| start());
+    }
+
+    /// The same, and `start` hears what for.
+    pub(super) fn attach_for(
+        &self,
+        id: &str,
+        start: impl Fn(Purpose) -> Result<Bridge, String> + Send + Sync + 'static,
     ) {
         let plugin = Arc::new(Strict::new(Plugin(Box::new(start))));
         lock(&self.plugins.all).insert(id.into(), plugin);

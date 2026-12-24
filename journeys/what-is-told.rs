@@ -1783,6 +1783,15 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
     let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
     assert!(without["risk"].is_null(), "the fake proves its end");
+    let back = json!({ "at": without["confirmedAt"], "stops": [] });
+    let path = format!("/api/accounts/{account}/take-back");
+    let new = taps.tap("POST /api/accounts/:id/take-back", &path, &back);
+    assert!(new["confirmedAt"].is_null() && new["available"] == false);
+    let plugin = orchard.get("/api/plugins")["attached"][0].clone();
+    let back = json!({ "at": plugin["yesAt"], "stops": [] });
+    let path = "/api/plugins/fake/take-back";
+    let new = taps.tap("POST /api/plugins/:id/take-back", path, &back);
+    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
 }
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.

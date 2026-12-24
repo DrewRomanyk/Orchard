@@ -248,6 +248,7 @@ sent! {
         generation: i64,
         /// Of the phase, or `Lead`.
         name: String,
+        project_id: Id,
         ;
         /// Absent for the Lead.
         task_id: Id,
@@ -1174,6 +1175,9 @@ sent! {
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Nothing starts by itself.
         plugin: Id,
+        /// Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
+        /// they took that back, and then `why` says so. `TakeBackYes` sends it back.
+        confirmed_at: String,
         /// Present if a run on it can end without a proof that all of it has ended.
         risk: Risk,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
@@ -1336,7 +1340,11 @@ sent! {
         holds_agent: bool,
         accounts: Vec<PluginAccount>,
         ;
+        /// When the owner agreed to it as it is now.
         agreed_at: String,
+        /// When the owner agreed to it last, also if it has changed since and does not run. It would
+        /// run again as it was then. `TakeBackYes` sends this back.
+        yes_at: String,
         /// The whole command that the owner runs in a terminal to sign it in.
         sign_in: String,
         /// Why nobody knows its accounts now.
@@ -2277,6 +2285,16 @@ received! {
         theirs: Id,
         /// From the account on screen, so nothing else is confirmed.
         shown: String,
+    }
+
+    /// The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
+    /// as new then: they read and confirm everything again before anything starts there.
+    struct TakeBackYes {
+        request_id: RequestId,
+        /// `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes.
+        at: String,
+        /// The workers on screen. All of them end. If another one began since, the tap is outdated.
+        stops: Vec<SeenWorker>,
     }
 
     struct AcceptRisk {
