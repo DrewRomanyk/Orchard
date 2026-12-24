@@ -21,6 +21,7 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
+    pauses::{self, For, PauseView},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
@@ -48,7 +49,18 @@ pub struct AccountView {
     pub budget: Budget,
     /// The owner lets it start by itself where policy allows that.
     pub balanced: bool,
+    /// `None` for every other account.
+    pub by_use: Option<PaidByUse>,
     pub limit: Option<AtLimit>,
+}
+
+/// What a tap on such an account rests on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaidByUse {
+    /// Another one as soon as any setting of the account is another.
+    pub mark: String,
+    /// Goes up whenever the owner's choice or the mark changes.
+    pub number: i64,
 }
 
 /// A run ended at the account's usage limit, and nothing says that this is over: not the time, and
@@ -82,6 +94,7 @@ pub struct ProjectView {
     /// Tasks with a phase that is not done, without those that were dropped.
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
+    pub pause: PauseView,
 }
 
 /// How the owner tries a result of a project themselves. Never a check, and no evidence.
@@ -248,6 +261,16 @@ pub struct TaskSummary {
     pub requests: Vec<RequestView>,
     pub plan: PlanView,
     pub initiative: Option<String>,
+}
+
+/// See [`Store::inbox`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxView {
+    pub tasks: Vec<TaskSummary>,
+    /// The initiatives that ask whether they are complete, each with its project.
+    pub asking: Vec<(String, String)>,
+    /// The projects that are paused now.
+    pub paused: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -619,24 +642,27 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        type Row = (String, String, String, String, bool);
+        type Row = (String, String, String, String, bool, Option<String>, i64);
         let mut limits = limits(&self.0, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
+            "SELECT id,name,kind,budget,balanced,by_use,choice FROM accounts WHERE space=? ORDER BY id",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
         let rows = rows.into_iter();
         Ok(rows
-            .map(|(id, name, kind, budget, balanced)| AccountView {
-                limit: limits.remove(&id),
-                id,
-                name,
-                kind: kind_named(&kind),
-                budget: budget_named(&budget),
-                balanced,
-            })
+            .map(
+                |(id, name, kind, budget, balanced, by_use, number)| AccountView {
+                    limit: limits.remove(&id),
+                    id,
+                    name,
+                    kind: kind_named(&kind),
+                    budget: budget_named(&budget),
+                    balanced,
+                    by_use: by_use.map(|mark| PaidByUse { mark, number }),
+                },
+            )
             .collect())
     }
 
@@ -663,6 +689,7 @@ impl Store {
             let older = older_checks(&mut tx, space, &id).await?;
             projects.push(ProjectView {
                 older,
+                pause: pauses::read(&mut tx, space, &id).await?,
                 unseen: unseen_checks(&mut tx, space, &id).await?,
                 upstream: upstream(&mut tx, space, &id).await?,
                 how_to_try: how_to_try(&mut tx, space, &id).await?,
@@ -682,71 +709,7 @@ impl Store {
     /// Every task of the space or of one project, newest change first. The page asks for this at each
     /// change, so it reads no run, result, question or design.
     pub async fn task_lines(&self, space: &str, project: Option<&str>) -> Result<Vec<TaskLine>> {
-        let mut tx = self.0.begin().await?;
-        let rows = sqlx::query(&format!(
-            "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
-                AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, {FACTS}
-            FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
-            WHERE f.space=? AND f.task IS NOT NULL ORDER BY f.position"
-        ))
-        .bind(space)
-        .fetch_all(&mut *tx)
-        .await?;
-        let known = rows.iter().map(|row| {
-            let ran: Option<i64> = row.try_get("generation")?;
-            Ok((
-                row.try_get("task")?,
-                row.try_get("name")?,
-                row.try_get("result")?,
-                row.try_get("left_out")?,
-                ran.is_some(),
-            ))
-        });
-        let board = Board::with(&mut tx, space, known.collect::<Result<_>>()?).await?;
-        let words = board.words();
-        let look = board.look(&words);
-        let mut members = members(&mut tx, space).await?;
-        let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
-        for row in &rows {
-            let its: &str = row.try_get("project")?;
-            if project.is_some_and(|project| project != its) {
-                continue;
-            }
-            let line = PhaseLine {
-                id: row.try_get("id")?,
-                name: row.try_get("name")?,
-                status: status(PhaseFacts::rules(row, Some(&look))?),
-            };
-            phases.entry(row.try_get("task")?).or_default().push(line);
-        }
-        let rows = sqlx::query(
-            "SELECT t.id, t.project, t.title, t.workflow, c.at AS updated_at
-            FROM tasks t LEFT JOIN changes c ON c.space=t.space AND c.task=t.id
-            WHERE t.space=?1 AND (?2 IS NULL OR t.project=?2)
-            ORDER BY c.at DESC, t.id DESC",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_all(&mut *tx)
-        .await?;
-        let lines = rows.iter().map(|row| {
-            let id: String = row.try_get("id")?;
-            let known = board.find(&id).ok_or(sqlx::Error::RowNotFound)?;
-            Ok(TaskLine {
-                project: row.try_get("project")?,
-                title: row.try_get("title")?,
-                workflow: row.try_get("workflow")?,
-                updated_at: row.try_get("updated_at")?,
-                phases: phases.remove(&id).unwrap_or_default(),
-                stage: look.stage(known),
-                waits: look.missing(known),
-                waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
-                flag: known.flag.clone(),
-                initiative: members.remove(&id),
-                id,
-            })
-        });
-        lines.collect()
+        lines(&mut *self.0.begin().await?, space, project).await
     }
 
     /// Every task of the space, newest change first.
@@ -757,13 +720,17 @@ impl Store {
         Ok(tasks)
     }
 
-    /// The same with how many initiatives ask the owner whether they are complete, from one moment.
-    /// The tasks say all that this needs, so it reads only the initiatives beside them.
-    pub async fn inbox(&self, space: &str) -> Result<(Vec<TaskSummary>, i64)> {
+    /// What can wait for the owner, all of it from one moment.
+    pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
         let tasks = summaries(&mut tx, space, None).await?;
         let asking = asking(&mut tx, space, &tasks).await?;
-        Ok((tasks, asking))
+        let paused = pauses::paused(&mut tx, space).await?;
+        Ok(InboxView {
+            tasks,
+            asking,
+            paused,
+        })
     }
 
     pub async fn task(&self, space: &str, task: &str) -> Result<Option<TaskView>> {
@@ -1077,6 +1044,78 @@ async fn older_checks(
     .collect()
 }
 
+/// See [`Store::task_lines`].
+pub(crate) async fn lines(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: Option<&str>,
+) -> Result<Vec<TaskLine>> {
+    let rows = sqlx::query(&format!(
+        "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
+                AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, {FACTS}
+            FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+            WHERE f.space=? AND f.task IS NOT NULL ORDER BY f.position"
+    ))
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    let known = rows.iter().map(|row| {
+        let ran: Option<i64> = row.try_get("generation")?;
+        Ok((
+            row.try_get("task")?,
+            row.try_get("name")?,
+            row.try_get("result")?,
+            row.try_get("left_out")?,
+            ran.is_some(),
+        ))
+    });
+    let board = Board::with(tx, space, known.collect::<Result<_>>()?).await?;
+    let words = board.words();
+    let look = board.look(&words);
+    let mut members = members(tx, space).await?;
+    let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
+    for row in &rows {
+        let its: &str = row.try_get("project")?;
+        if project.is_some_and(|project| project != its) {
+            continue;
+        }
+        let line = PhaseLine {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            status: status(PhaseFacts::rules(row, Some(&look))?),
+        };
+        phases.entry(row.try_get("task")?).or_default().push(line);
+    }
+    let rows = sqlx::query(
+        "SELECT t.id, t.project, t.title, t.workflow, c.at AS updated_at
+            FROM tasks t LEFT JOIN changes c ON c.space=t.space AND c.task=t.id
+            WHERE t.space=?1 AND (?2 IS NULL OR t.project=?2)
+            ORDER BY c.at DESC, t.id DESC",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    let lines = rows.iter().map(|row| {
+        let id: String = row.try_get("id")?;
+        let known = board.find(&id).ok_or(sqlx::Error::RowNotFound)?;
+        Ok(TaskLine {
+            project: row.try_get("project")?,
+            title: row.try_get("title")?,
+            workflow: row.try_get("workflow")?,
+            updated_at: row.try_get("updated_at")?,
+            phases: phases.remove(&id).unwrap_or_default(),
+            stage: look.stage(known),
+            waits: look.missing(known),
+            waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
+            flag: known.flag.clone(),
+            initiative: members.remove(&id),
+            id,
+        })
+    });
+    lines.collect()
+}
+
 async fn lead(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1096,7 +1135,10 @@ async fn lead(
         budget: Budget::NoLimit,
         balanced: true,
     };
-    let skip = lead.may_take(tx, open, lead.questions).await?.err();
+    let skip = lead
+        .may_take(tx, open, lead.questions, For::Lead(project))
+        .await?
+        .err();
     let run = sqlx::query(concat!(
         "SELECT r.*, 0 AS revision, w.stopped, w.automatic, ",
         models!(),

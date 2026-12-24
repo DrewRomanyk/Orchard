@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, phase, resume, start, text};
+use program::{Orchard, Place, approval, keep_account as keep, new_id, phase, resume, start, text};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -312,26 +312,6 @@ fn install(place: &Place) {
         fs::write(&tool, script).unwrap();
         fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
     }
-}
-
-/// As `orchard account add` writes it. Its own tests are beside it, because it needs a terminal.
-fn keep(place: &Place, program: &str, address: &str, script: &str) {
-    let private = place.data().join("private");
-    fs::create_dir_all(&private).unwrap();
-    for folder in [place.data(), private.clone()] {
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let accounts = json!([{
-        "name": "Work",
-        "program": program,
-        "address": address,
-        "models": ["main.models.opus", "main.models.small"],
-        "headers": { "x-mode": "coding", "x-team": "bells" },
-        "command": ["sh", "-c", script],
-    }]);
-    let file = private.join("accounts.json");
-    fs::write(&file, accounts.to_string()).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// A new token each time. It is never in one piece, so a search for it finds only what leaked.
@@ -725,6 +705,134 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Every run costs money, so a worker's question starts the Lead there only once the owner said yes
+/// for the account and in the project. Other settings of the account end the first yes.
+#[test]
+fn a_question_starts_claude_code_as_the_lead_only_after_the_owner_allowed_the_account() {
+    starts_the_lead_only_when_allowed("claude");
+}
+
+#[test]
+fn a_question_starts_codex_as_the_lead_only_after_the_owner_allowed_the_account() {
+    starts_the_lead_only_when_allowed("codex");
+}
+
+fn starts_the_lead_only_when_allowed(program: &str) {
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(9));
+    install(&place);
+    keep(&place, program, &gateway.address, "echo $(echo made-up)");
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    assert_eq!(work["starts"], "ask");
+    let path = format!("/api/accounts/{}", text(&work["id"]));
+    let project = host.add_project(&place);
+    host.tap(
+        &format!("{path}/budget"),
+        &json!({ "budget": "no_limit", "was": "not_set" }),
+    );
+    let lead = json!({ "accountId": work["id"], "startsItself": true });
+    let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
+    assert_eq!(shown["lead"]["startsItself"], true);
+    let because = |host: &Orchard, title: &str| {
+        let task = host.add_task(&project, title);
+        host.start_phase(&task, "Implement");
+        for _ in 0..400 {
+            if let Some(asked) = host.task(&task)["requests"].get(0) {
+                return asked["ownerBecause"].clone();
+            }
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the worker asked nothing")
+    };
+    let no = "The Lead may not start by itself on this account.";
+    assert_eq!(because(&host, "One"), no);
+    assert_eq!(gateway.asked().len(), 0);
+
+    let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
+    // A plan has no such choice, and an old page allows nothing.
+    for plan in ["claude", "codex"] {
+        let (status, why) = host.refused(&format!("/api/accounts/{plan}/starts"), &yes);
+        assert_eq!(status, 422);
+        assert!(why.contains("is not paid by use"), "{why}");
+    }
+    let starts = format!("{path}/starts");
+    let mut old = yes.clone();
+    old["byUse"]["mark"] = "another".into();
+    let (status, why) = host.refused(&starts, &old);
+    assert_eq!(status, 409, "{why}");
+    assert_eq!(host.tap(&starts, &yes)["starts"], "balanced");
+    assert_eq!(because(&host, "Two"), Value::Null);
+    let has_asked = || !gateway.asked().is_empty();
+    for _ in 0..400 {
+        if has_asked() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(has_asked(), "the Lead did not start");
+    host.stop();
+
+    let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["starts"], "balanced", "nothing changed");
+    host.stop();
+    keep(
+        &place,
+        program,
+        &gateway.address,
+        "echo $(echo made-otherwise)",
+    );
+    let host = Orchard::start(&place);
+    let now = ready(&host);
+    assert_eq!((&now["id"], &now["starts"]), (&work["id"], &json!("ask")));
+    assert_ne!(now["byUse"], work["byUse"]);
+    assert_eq!(because(&host, "Three"), no);
+    assert_eq!(host.refused(&starts, &yes).0, 409);
+    let again = json!({ "starts": "balanced", "byUse": now["byUse"] });
+    assert_eq!(host.tap(&starts, &again)["starts"], "balanced");
+    host.stop();
+
+    // Taken away and added again as it was: that is a new account for the owner.
+    let file = place.data().join("private/accounts.json");
+    let same = fs::read(&file).unwrap();
+    fs::write(&file, "[]").unwrap();
+    let host = Orchard::start(&place);
+    ready(&host);
+    host.stop();
+    fs::write(&file, same).unwrap();
+    let host = Orchard::start(&place);
+    let back = ready(&host);
+    let known = (&back["id"], &back["starts"], &back["budget"]);
+    assert_eq!(known, (&work["id"], &json!("ask"), &json!("not_set")));
+    assert_eq!(because(&host, "Four"), no);
+    host.stop();
+}
+
+/// A plan has other rules for what may start by itself, so it cannot pass for such an account.
+#[test]
+fn the_token_of_a_claude_plan_starts_nothing_and_is_not_shown() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let command = "a=sk-ant-; echo ${a}oat01-made-up";
+    keep(&place, "claude", &gateway.address, command);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let log = work(&host, &place, text(&account["id"]));
+    let why = "It could not start. The command printed a token that begins like the one of a Claude plan.";
+    assert!(log.contains(why), "{log}");
+    assert!(!place.path("tools/seen").exists(), "no agent began");
+    assert_eq!(gateway.asked().len(), 0);
+    host.stop();
+    let shown = holding(&place.data(), "sk-ant-oat");
+    assert!(shown.is_empty(), "{shown:?}");
+}
+
 #[test]
 fn an_account_that_the_owner_took_away_says_so() {
     let place = Place::lasting();
@@ -742,6 +850,136 @@ fn an_account_that_the_owner_took_away_says_so() {
         text(&account["why"]).starts_with("It was not among your accounts when Orchard started."),
         "{account:#}"
     );
+    host.stop();
+}
+
+/// The tap that lets Verify start by itself on the account.
+fn beforehand(host: &Orchard, task: &str, account: &str) -> (String, Value) {
+    let shown = host.task(task);
+    let approval = approval(&shown);
+    let tap = json!({
+        "accountId": account, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
+        "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(account),
+        "publication": approval["publication"], "newest": approval["newest"],
+        "plan": approval["plan"],
+    });
+    (format!("/api/tasks/{task}/start-by-itself"), tap)
+}
+
+/// A pause holds although the owner allowed everything, and nobody runs the command for a token
+/// meanwhile. The list before "Go on" says what the changed account will not start.
+#[test]
+fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    let done =
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    place.script("implement", done);
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    let account = format!("/api/accounts/{}", text(&work["id"]));
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    host.tap(&format!("{account}/budget"), &no_limit);
+    let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
+    host.tap(&format!("{account}/starts"), &yes);
+    let project = host.add_project(&place);
+    let lead = json!({ "accountId": work["id"], "startsItself": true });
+    host.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let (path, approve) = beforehand(&host, &task, text(&work["id"]));
+    host.tap(&path, &approve);
+    place.script(
+        "implement",
+        r#"
+wait 3
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    let alarms = host.add_task(&project, "Alarms");
+    host.start_phase(&alarms, "Implement");
+    let pause = format!("/api/projects/{project}/pause");
+    host.tap(&pause, &json!({ "newest": 0 }));
+    // The tap names the checks as they stand, so they have to be over.
+    host.until_checked(&task, "Implement");
+    host.accept(&task, "Implement", true);
+    host.until_status(&alarms, "Implement", "asks");
+    let question = host.task(&alarms)["requests"][0].clone();
+    assert_eq!(question["with"], "owner", "{question:#}");
+    let first = |host: &Orchard| host.get(&pause)["starts"][0].clone();
+    assert_eq!(first(&host)["name"], "Verify");
+    assert_eq!(first(&host)["detail"], Value::Null);
+    host.stop();
+
+    let command = format!("{}; true", counts(&place));
+    keep(&place, "claude", &gateway.address, &command);
+    let host = Orchard::start(&place);
+    ready(&host);
+    let next = first(&host);
+    let why = "Work was changed since you approved this, so it asks you again.";
+    assert_eq!(next["detail"], why);
+    thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!place.path("token-runs").exists(), "nobody needed a token");
+    let starts = json!([{ "phaseId": next["phaseId"], "approval": next["approval"] }]);
+    let on = json!({ "pause": 1, "starts": starts });
+    host.tap(&format!("/api/projects/{project}/go-on"), &on);
+    wait_for(|| host.task(&task)["startsItself"]["holds"] == false);
+    assert_eq!(phase(&host.task(&task), "Verify")["run"], Value::Null);
+    assert!(!place.path("token-runs").exists());
+    assert_eq!(gateway.asked().len(), 0);
+    host.stop();
+}
+
+/// The owner allows the account again after it came back. What they approved for the one before
+/// still starts nothing.
+#[test]
+fn what_was_approved_beforehand_ends_with_the_account() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "claude", &gateway.address, "echo $(echo made-up)");
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    let id = text(&work["id"]);
+    let budget = format!("/api/accounts/{id}/budget");
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    host.tap(&budget, &no_limit);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let (path, approve) = beforehand(&host, &task, id);
+    let shown = host.tap(&path, &approve);
+    assert_eq!(shown["startsItself"]["holds"], true);
+    host.stop();
+    let host = Orchard::start(&place);
+    assert_eq!(host.task(&task)["startsItself"]["holds"], true);
+    host.stop();
+
+    let file = place.data().join("private/accounts.json");
+    let same = fs::read(&file).unwrap();
+    fs::write(&file, "[]").unwrap();
+    Orchard::start(&place).stop();
+    fs::write(&file, same).unwrap();
+    let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["id"], work["id"]);
+    assert_eq!(host.tap(&budget, &no_limit)["budget"], "no_limit");
+    // The tap names the checks as they stand, so they have to be over.
+    host.until_checked(&task, "Implement");
+    host.accept(&task, "Implement", true);
+    thread::sleep(std::time::Duration::from_secs(2));
+    let shown = host.task(&task);
+    let why = "It does not start by itself any more, because its account was taken away, or a \
+               phase started on another one.";
+    assert_eq!(shown["startsItself"]["says"], why);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+    assert_eq!(gateway.asked().len(), 0);
     host.stop();
 }
 

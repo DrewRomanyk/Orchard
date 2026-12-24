@@ -21,9 +21,9 @@ use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
     LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Offered,
-    Order, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach,
-    Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
-    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
+    Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck,
+    Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside,
+    Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -86,6 +86,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         account,
         publication,
         plan: 0,
+        pause: PauseShown::default(),
         policy: OPEN,
         reach: Reach::HostOnly,
         asks: &orchard_store::Asks::NOTHING,
@@ -2598,6 +2599,137 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     assert_eq!(woken, LeadStarted::Skipped(Skip::NotAllowed));
     assert_eq!(team.wake(project).await?, LeadStarted::NothingWaits);
     assert_eq!(team.two.repair("home").await?.leads, Vec::<String>::new());
+    Ok(())
+}
+
+/// Decision 003: the owner's yes for the account and the one in the project both have to be there,
+/// and the first one is only for the settings that the account had then.
+#[tokio::test]
+async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Result<()> {
+    let team = Team::open().await?;
+    let project = &team.project;
+    let claude = AccountKind::Claude;
+    let know = async |id: &str, mark: Option<&str>| {
+        let known = team.one.know_account("home", id, id, claude, false, mark);
+        known.await
+    };
+    let shown = async |id: &str| {
+        let all = team.two.accounts("home").await?;
+        Ok::<_, sqlx::Error>(all.into_iter().find(|one| one.id == id).unwrap())
+    };
+    let allow = async |may: bool| {
+        let shown = shown("work").await?.by_use.unwrap();
+        done(team.one.set_starts(tap(), "work", may, &shown).await?);
+        Ok::<_, sqlx::Error>(())
+    };
+    let ask = async || {
+        let id = team.question_from(project, &asking("Louder?")).await?;
+        team.with(&id).await
+    };
+    let not_allowed = skipped(Skip::NotAllowed);
+
+    know("work", Some("a")).await?;
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    team.set_lead(project, Some("work")).await?;
+    let ticked = Some(("work".into(), true));
+    assert_eq!(team.lead_now(project).await?, ticked);
+    assert_eq!(ask().await?, not_allowed, "only the project's yes");
+    // The tap of another page comes late: it was allowed and taken back since.
+    let (late, before) = (tap(), shown("work").await?.by_use.unwrap());
+    allow(true).await?;
+    allow(false).await?;
+    let old = team.two.set_starts(late, "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    assert!(!shown("work").await?.balanced);
+    // Nor does one for other settings, and the same tap again only says what it did.
+    let now = shown("work").await?.by_use.unwrap();
+    let mark = "b".into();
+    let other = orchard_store::PaidByUse { mark, ..now };
+    let old = team.one.set_starts(tap(), "work", true, &other).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    let first = tap();
+    done(team.one.set_starts(first, "work", true, &now).await?);
+    let again = team.two.set_starts(first, "work", true, &now).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let more = team.two.set_starts(first, "work", true, &other).await?;
+    assert_eq!(more, Refusal::Conflict.into());
+    let was = Some(("work", true));
+    let without = (team.one).set_lead(tap(), project, Some("work"), false, was, None);
+    done(without.await?);
+    assert_eq!(ask().await?, not_allowed, "only the account's yes");
+    team.set_lead(project, Some("work")).await?;
+    set_budget(&team.one, "work", Budget::NotSet).await?;
+    assert_eq!(ask().await?, not_allowed, "no budget");
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    // The same settings at the next start change nothing.
+    know("work", Some("a")).await?;
+    assert_eq!(ask().await?, WITH_LEAD);
+
+    // The Host knows it as a plan, whatever is stored.
+    let task = team.new_task(project).await?;
+    let worker = team.start(&team.phases_of(&task).await?[0]).await?;
+    let plan = RoutePolicy {
+        route: claude.route(),
+        ..OPEN
+    };
+    let question = asking("?");
+    let asked = (team.one).ask(&worker, saving(0, "c"), &question, plan);
+    let Asked::New(id) = asked.await? else {
+        panic!()
+    };
+    assert_eq!(team.with(&id).await?, not_allowed);
+
+    // Other settings, and then a plan in its place.
+    know("work", Some("b")).await?;
+    assert!(!shown("work").await?.balanced);
+    assert_eq!(ask().await?, not_allowed);
+    allow(true).await?;
+    assert_eq!(ask().await?, WITH_LEAD);
+    let before = shown("work").await?.by_use.unwrap();
+    know("work", None).await?;
+    assert!(!shown("work").await?.balanced);
+    let old = team.one.set_starts(tap(), "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    done(team.one.set_balanced(tap(), "work", true, false).await?);
+    assert_eq!(ask().await?, not_allowed, "a plan");
+
+    // One that was taken away and comes back is as a new one. The others keep their choices.
+    know("work", Some("b")).await?;
+    allow(true).await?;
+    team.one.forget_by_use("home", "by-use-", &["work"]).await?;
+    assert_eq!(ask().await?, WITH_LEAD, "it is still there");
+    let codex = shown("codex").await?;
+    let before = shown("work").await?.by_use.unwrap();
+    // One of these went before there were marks, and only its ID tells.
+    know("by-use-old", None).await?;
+    set_budget(&team.one, "by-use-old", Budget::NoLimit).await?;
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
+    assert_eq!(shown("codex").await?, codex);
+    let old = shown("by-use-old").await?;
+    assert_eq!(old.budget, Budget::NotSet);
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
+    assert_eq!(shown("by-use-old").await?, old);
+    know("work", Some("b")).await?;
+    let back = shown("work").await?;
+    assert_eq!((back.balanced, back.budget), (false, Budget::NotSet));
+    let old = team.one.set_starts(tap(), "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    assert_eq!(ask().await?, not_allowed);
+
+    // Data that calls a plan paid by use is put right before anything starts.
+    let wrong = "UPDATE accounts SET by_use='a', balanced=1 WHERE id='claude'";
+    sqlx::query(wrong).execute(&team.raw).await?;
+    know("claude", None).await?;
+    assert!(!shown("claude").await?.balanced);
+    set_budget(&team.one, "claude", Budget::NoLimit).await?;
+    team.set_lead(project, Some("claude")).await?;
+    assert_eq!(
+        team.lead_now(project).await?,
+        Some(("claude".into(), false))
+    );
+    assert_eq!(ask().await?, not_allowed);
+    let none = "UPDATE accounts SET kind='antigravity', by_use='a' WHERE id='claude'";
+    assert!(sqlx::query(none).execute(&team.raw).await.is_err());
     Ok(())
 }
 

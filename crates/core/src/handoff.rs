@@ -39,6 +39,8 @@ pub enum Blocked {
     /// The agent of another phase of this task may still be working. The worker itself is fine.
     OtherPhaseRuns,
     AskOwner,
+    /// The owner paused the project, and this is no start of theirs.
+    Paused,
 }
 
 /// `policy` is dispatch policy's answer for whoever is asking. `by_owner` is true if that is

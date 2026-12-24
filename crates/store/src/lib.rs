@@ -10,6 +10,7 @@ mod host;
 mod initiatives;
 mod leads;
 mod left_out;
+mod pauses;
 mod plugins;
 mod projects;
 mod proposals;
@@ -41,6 +42,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
 pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -216,8 +218,8 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        // What the owner asks a tool for, and what a review says. It adds only what is missing, so
-        // it needs no number.
+        // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
+        // adds only what is missing, so it needs no number.
         for (table, column, is) in [
             ("runs", "asked_model", "TEXT"),
             ("runs", "asked_effort", "TEXT"),
@@ -235,6 +237,12 @@ impl Store {
                 "review",
                 "TEXT CHECK (review IN ('clear', 'findings'))",
             ),
+            (
+                "accounts",
+                "by_use",
+                "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
+            ),
+            ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
                 .bind(table)

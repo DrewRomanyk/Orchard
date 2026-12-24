@@ -507,6 +507,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         plan: plan(),
+        pace: 2,
         starts_itself: None,
         starts_before: None,
         pull_request: None,
@@ -529,12 +530,58 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        paused: lead.as_ref().map(|_| paused()),
         unseen_checks: lead.as_ref().map(|_| vec![s("test")]),
         running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         lead,
+    }
+}
+
+pub fn paused() -> Paused {
+    Paused {
+        number: 2,
+        at: s(AT),
+        by: s("Drew"),
+        goes_on: vec![s("t-1")],
+    }
+}
+
+pub fn waits_there() -> WaitsThere {
+    WaitsThere {
+        project_id: s("pr-2"),
+        questions: 1,
+        others: 2,
+    }
+}
+
+pub fn pausing() -> Pausing {
+    let run = |task: Option<&str>| RunsNow {
+        phase_id: s("p-1"),
+        generation: 3,
+        name: s(task.map_or("Lead", |_| "Build")),
+        task_id: task.map(s),
+        title: task.map(|_| s("Quiet hours")),
+    };
+    let start = |detail: Option<&str>| StartsThen {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        phase_id: s("p-1"),
+        name: s("Build"),
+        account_id: s("codex"),
+        approval: 4,
+        at: s(AT),
+        detail: detail.map(s),
+    };
+    Pausing {
+        newest: 2,
+        running: vec![run(Some("t-1")), run(None)],
+        starts: vec![
+            start(None),
+            start(Some("Codex has reached its limit for now.")),
+        ],
     }
 }
 
@@ -591,6 +638,41 @@ pub fn downloads() -> Downloads {
             check: ["sh", "-c", "cd web && bun test"].map(s).into(),
         }],
         more: 1,
+    }
+}
+
+pub fn incoming() -> Incoming {
+    let file = |path, was, holds, steers| TheirFile {
+        path: s(path),
+        was,
+        holds,
+        steers,
+    };
+    Incoming {
+        host: s("github.com"),
+        id: VersionOf {
+            scope: s("tide/timer"),
+            name: s("12"),
+        },
+        version: "a1".repeat(20),
+        read_at: s("2026-12-24T10:00:00.000Z"),
+        link: s("https://github.com/tide/timer/pull/12"),
+        title: s("Ring later on Sundays"),
+        text: s("Nobody wants to wake up then."),
+        text_cut: false,
+        onto: s("next"),
+        base: "b2".repeat(20),
+        whose: Whose::OthersCopy,
+        files: vec![
+            file("AGENTS.md", FileWas::Changed, FileHolds::Ordinary, true),
+            file("ring.sh", FileWas::Added, FileHolds::Program, false),
+            file("old", FileWas::Removed, FileHolds::Link, false),
+            file("sounds", FileWas::Added, FileHolds::Submodule, false),
+        ],
+        more: 0,
+        steering: 1,
+        author: Some(s("sam")),
+        copy: Some(s("sam/timer")),
     }
 }
 
@@ -703,6 +785,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        by_use: available.then(|| PaidByUse {
+            mark: s("m2"),
+            number: 3,
+        }),
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
@@ -881,6 +967,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("AskTool", json!({"requestId": "1"})),
         (
+            "SetStarts",
+            json!({"requestId": "1", "starts": "balanced", "byUse": {"mark": "m2", "number": 3}}),
+        ),
+        (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
         ),
@@ -1017,6 +1107,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"taskId": "t-1", "flag": "new-export"}),
         ),
         ("StartsShown", json!({"number": 1, "holds": true})),
+        ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},
@@ -1027,16 +1118,26 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
+            "PauseProject",
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+        ),
+        (
+            "GoOn",
+            json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
+        ),
+        ("SeenStart", json!({"phaseId": "p", "approval": 4})),
+        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
-            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"],
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
             "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
-            "asks": {"model": "big", "effort": "high"}}),
+            "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
@@ -1078,7 +1179,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
         ),
         (
             "AcceptProposal",
@@ -1093,7 +1194,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
-            "working": false, "waiting": ["m1"], "reviewed": true}),
+            "working": false, "waiting": ["m1"], "reviewed": true, "pause": 1}),
         ),
     ])
 }

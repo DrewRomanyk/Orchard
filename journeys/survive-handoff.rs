@@ -2,7 +2,7 @@
 
 mod older_store;
 
-use older_store::Host;
+use older_store::{Host, done};
 use orchard_core::{
     Budget, ExecutionRoute, RoutePolicy, Subscription,
     delivery::Interest,
@@ -1192,14 +1192,40 @@ async fn only_chosen_people_send_themselves_and_never_on_claude() -> Result<()> 
     };
     for policy in [on(CLAUDE), ask_me, no_budget] {
         assert_eq!(
-            host.sends_itself("home", "verify", policy).await?,
+            host.sends_itself("home", "verify", "any", policy).await?,
             [0_i64; 0]
         );
         assert_eq!(take(host, &worker, policy).await?, 0);
     }
+    // What the owner said about the account counts too, whatever the Host allows.
+    done(
+        host.set_balanced(tap("choice 1"), "any", false, true)
+            .await?,
+    );
+    let sends = async || {
+        host.sends_itself("home", "verify", "any", on(CHATGPT))
+            .await
+    };
+    assert_eq!(sends().await?, [0_i64; 0], "Ask me");
+    assert_eq!(take(host, &worker, on(CHATGPT)).await?, 0);
+    done(
+        host.set_balanced(tap("choice 2"), "any", true, false)
+            .await?,
+    );
+    let (none, no_limit) = (Budget::NotSet, Budget::NoLimit);
+    done(
+        host.set_budget(tap("choice 3"), "any", none, no_limit)
+            .await?,
+    );
+    assert_eq!(sends().await?, [0_i64; 0], "no budget");
+    assert_eq!(take(host, &worker, on(CHATGPT)).await?, 0);
+    done(
+        host.set_budget(tap("choice 4"), "any", no_limit, none)
+            .await?,
+    );
     let ready = hosts
         .two
-        .sends_itself("home", "verify", on(CHATGPT))
+        .sends_itself("home", "verify", "any", on(CHATGPT))
         .await?;
     assert_eq!(ready.len(), 2, "a comment and a review from Sam");
     assert_eq!(take(host, &worker, on(CHATGPT)).await?, 2);
@@ -1303,12 +1329,13 @@ async fn automatic_batches_stop_until_there_is_a_new_commit() -> Result<()> {
         };
         host.record(comment).await?;
     }
+    host.ready("work", "verify").await?;
     for (space, phase, ready) in [
         ("home", "verify", 0),
         ("home", "merge", 1),
         ("work", "verify", 1),
     ] {
-        let ids = host.sends_itself(space, phase, on(CHATGPT)).await?;
+        let ids = host.sends_itself(space, phase, "any", on(CHATGPT)).await?;
         assert_eq!(ids.len(), ready, "{space} {phase}");
     }
     let shown = [host.held("home", "verify").await?[1].id];
@@ -1385,7 +1412,8 @@ async fn everyone_can_be_chosen_but_only_on_purpose() -> Result<()> {
     ] {
         host.record(other).await?;
     }
-    let ready = async |policy| host.sends_itself("home", "verify", policy).await;
+    host.ready("home", "verify").await?;
+    let ready = async |policy| host.sends_itself("home", "verify", "any", policy).await;
     let no_limit = |route| RoutePolicy {
         budget: Budget::NoLimit,
         ..on(route)

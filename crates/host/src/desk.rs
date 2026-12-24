@@ -74,6 +74,8 @@ desk! {
         /// The newest list of new tasks, or nothing.
         proposals(project: &str) -> Vec<Proposal>;
         feedback(project: &str) -> Vec<Feedback>;
+        /// What pausing the project or going on would be about now.
+        pausing(project: &str) -> Pausing;
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
@@ -86,6 +88,9 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// Reads the pull request behind a link, now. It keeps its commit in Orchard's copy, and
+        /// nothing else.
+        incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
 
@@ -93,6 +98,12 @@ desk! {
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
         set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
+        /// From then on only the owner's taps start anything in it, also in the next Host.
+        pause(owner: &str, project: &str, pause: PauseProject) -> Project;
+        go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// This task goes on, and the others of its paused project do not.
+        choose_task(owner: &str, task: &str, choose: InPause) -> Task;
+        hold_task(owner: &str, task: &str, hold: InPause) -> Task;
         /// The project's present checks count for this task from now on.
         renew_checks(owner: &str, task: &str, renew: RenewChecks) -> Task;
         /// Runs a command as a check would, and answers before it ends.
@@ -124,6 +135,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Whether an account that is paid by use may start by itself.
+        set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// From then on Orchard may run this plugin's program, with what was on screen.

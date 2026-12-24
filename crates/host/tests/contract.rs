@@ -78,6 +78,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Downloads", vec![json(&downloads())]);
+    let unknown = Incoming {
+        author: None,
+        copy: None,
+        ..incoming()
+    };
+    add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -171,12 +177,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Inbox",
         vec![json(&Inbox {
             items,
-            initiatives: 1,
+            asks: vec!["i-1".into()],
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            paused: vec![waits_there()],
         })],
     );
+    add("Pausing", vec![json(&pausing())]);
+    add("Paused", vec![json(&paused())]);
+    add("WaitsThere", vec![json(&waits_there())]);
+    add("RunsNow", pausing().running.iter().map(json).collect());
+    add("StartsThen", pausing().starts.iter().map(json).collect());
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),
@@ -372,6 +384,8 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "Answered",
     "Preparing",
+    "TheirFile",
+    "VersionOf",
     "CompletionWarning",
     "Corrected",
     "Decided",
@@ -470,6 +484,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "PauseProject" => reads::<PauseProject>(name, &body, required),
+            "GoOn" => reads::<GoOn>(name, &body, required),
+            "SeenStart" => reads::<SeenStart>(name, &body, required),
+            "InPause" => reads::<InPause>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
@@ -488,6 +506,7 @@ fn the_host_reads_what_the_client_sends() {
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
+            "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
@@ -503,6 +522,7 @@ fn the_host_reads_what_the_client_sends() {
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
+            "PaidByUse" => reads::<PaidByUse>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),

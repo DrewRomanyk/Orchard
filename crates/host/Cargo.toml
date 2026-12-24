@@ -87,6 +87,10 @@ name = "try-a-result"
 path = "../../journeys/try-a-result.rs"
 
 [[test]]
+name = "review-a-pull-request"
+path = "../../journeys/review-a-pull-request.rs"
+
+[[test]]
 name = "right-repository"
 path = "../../journeys/right-repository.rs"
 

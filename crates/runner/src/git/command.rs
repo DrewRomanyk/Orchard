@@ -108,9 +108,23 @@ pub(super) fn said(stderr: &[u8], limit: usize) -> String {
 /// and nothing that left the group can hold this up. `name` is for people.
 pub fn output_within(
     name: &str,
+    command: Command,
+    limit: Duration,
+    input: &[u8],
+) -> Result<Output> {
+    output_while(name, command, limit, input, &|| Ok(()))
+}
+
+/// How often to look whether something may go on.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// The same, and it also ends as soon as `may_go_on` says no. Its reason is then the error.
+fn output_while(
+    name: &str,
     mut command: Command,
     limit: Duration,
     input: &[u8],
+    may_go_on: &dyn Fn() -> Result<()>,
 ) -> Result<Output> {
     let until = Instant::now() + limit;
     command
@@ -129,11 +143,20 @@ pub fn output_within(
         ends(id);
         ended.send(())
     });
-    let left = until.saturating_duration_since(Instant::now());
-    let in_time = wait.recv_timeout(left).is_ok();
+    let (in_time, went_on) = loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if wait.recv_timeout(left.min(LOOK)).is_ok() {
+            break (true, may_go_on());
+        }
+        let went_on = may_go_on();
+        if left.is_zero() || went_on.is_err() {
+            break (false, went_on);
+        }
+    };
     // Its status is not collected yet, so the number is still ours.
     let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
     let status = child.wait()?;
+    went_on?;
     if !in_time {
         return refused(format!(
             "{name} did not finish within {} seconds",
@@ -249,6 +272,15 @@ impl Git {
     /// Ends git and everything it started after `limit`.
     pub fn output_within(self, limit: Duration, input: &[u8]) -> Result<Output> {
         output_within("Git", self.command(), limit, input)
+    }
+
+    /// The same, and it also ends as soon as `may_go_on` says no.
+    pub fn output_while(
+        self,
+        limit: Duration,
+        may_go_on: &dyn Fn() -> Result<()>,
+    ) -> Result<Output> {
+        output_while("Git", self.command(), limit, b"", may_go_on)
     }
 
     pub fn run(self, input: &[u8]) -> Result<Vec<u8>> {

@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Asker};
 use orchard_store::{
-    Approve, NewPhase, NewProject, NewTask, Order, Progress, Reach, Replaced, Saving, Store, Tap,
-    Tapped, Worker,
+    Approve, NewPhase, NewProject, NewTask, Order, PauseShown, Progress, Reach, Replaced, Saving,
+    Store, Tap, Tapped, Worker,
 };
 use sqlx::Result;
 
@@ -30,7 +30,7 @@ impl Deref for Host {
     }
 }
 
-fn done<T>(tapped: Tapped<T>) -> T {
+pub fn done<T>(tapped: Tapped<T>) -> T {
     match tapped {
         Tapped::Done(done) => done,
         Tapped::Repeat(_) | Tapped::Refused(_) => panic!("the setup was refused"),
@@ -42,6 +42,7 @@ fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
         account: "any",
         publication: 1,
         plan: 0,
+        pause: PauseShown::default(),
         policy,
         reach,
         asks: &orchard_store::Asks::NOTHING,
