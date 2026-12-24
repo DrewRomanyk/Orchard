@@ -10,7 +10,7 @@ import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { checkWord, count, list, short } from "../ui/words.ts";
+import { checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
 import { Files } from "./Files.tsx";
 
@@ -34,6 +34,7 @@ const isMerged = (task: Task, result: string | undefined) =>
 export function PullRequestPart({ task, project, ...open }: Looking & { task: Task; project: Project | undefined }) {
   const result = delivered(task);
   const may = task.stage === "on_its_way" && result !== undefined && !isMerged(task, result);
+  const without = withoutOf(task.phaseDetails);
   const sent = task.pullRequest;
   if (sent) return <Card><Sent task={task} project={project} sent={sent} result={result} may={may} {...open} /></Card>;
   if (!may || !project) return null;
@@ -43,7 +44,7 @@ export function PullRequestPart({ task, project, ...open }: Looking & { task: Ta
   if (open.looking) return <Card><Proposal task={task} project={project} look={open.look} /></Card>;
   return (
     <Card>
-      <p>Everything of this task is accepted. Orchard can send it to <Name of={project.upstream.repository} /> as one commit on a branch of its own.</p>
+      <p>{without ? <>This task is accepted<Inert text={without} />.</> : "Everything of this task is accepted."} Orchard can send it to <Name of={project.upstream.repository} /> as one commit on a branch of its own.</p>
       <Button className="justify-self-start" onClick={() => { open.look("1"); focusOn(HEAD); }}>Open a pull request…</Button>
       <p className="text-sm text-muted-foreground">First you see all that would be sent. None of it leaves this computer before you send it.</p>
     </Card>
@@ -130,6 +131,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
   const write = (next: Partial<Written>) => keep({ ...written, ...next });
   const change = useChange();
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
+  const without = withoutOf(task.phaseDetails);
   return (
     <>
       <Facts rows={[
@@ -169,6 +171,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           {of.programsUnsure && <p>This changes workflow files. GitHub takes those only from some sign-ins, and did not say whether from yours. If not, it refuses the branch.</p>}
         </div>
       )}
+      {without && <p className="note"><b>You accepted it<Inert text={without} />.</b> The text that Orchard proposes says so.</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard sends the branch and opens the pull request, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
