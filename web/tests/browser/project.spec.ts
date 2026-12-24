@@ -706,11 +706,11 @@ test("read older Lead messages in place and retry a failed page", async ({ page,
     n: i + 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z",
     text: `Letter ${i + 1}`, state: i < 101 ? "answered" : "waits",
   })));
+  await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
   await orchard.open("projects/prj-orchard/lead");
   const more = page.getByRole("button", { name: "Load older messages" });
   const rows = page.getByRole("group", { name: "You", exact: true });
   await expect(rows).toHaveCount(100);
-  await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
   await more.click();
   await expect(page.getByText("Could not load older messages.")).toBeVisible();
   await expect(more).toBeFocused();
@@ -759,10 +759,10 @@ test("an older message to the Lead never shows a state that may be over", async 
 test("older messages that arrive after the conversation moved far on are not shown", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.world.leadTalk.set("prj-orchard", letters(1, 201));
-  await orchard.open("projects/prj-orchard/lead");
   let release = () => {};
   const held = new Promise<void>((done) => { release = done; });
   await page.route("**/lead/messages?before=102", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await orchard.open("projects/prj-orchard/lead");
   const more = page.getByRole("button", { name: "Load older messages" });
   await more.click();
   await expect(page.getByRole("button", { name: "Loading older messages…" })).toBeVisible();

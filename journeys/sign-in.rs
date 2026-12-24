@@ -635,7 +635,7 @@ const DOES: [(&str, &str); 74] = [
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     (
         "GET /api/projects/:id/lead/messages",
-        "lead_talk x LogPart { after: None, before: None }",
+        "lead_talk x LogPart { after: None, before: Some(7) }",
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
@@ -826,7 +826,8 @@ async fn every_route_does_its_own_work_for_the_owner() {
                 .replace(":revision", "1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")
-                .replace("=x", "=c1"),
+                .replace("=x", "=c1")
+                .replace("=n", "=7"),
             about,
         );
         let answers = about.split('→').next_back().unwrap().split([' ', ',']);
