@@ -643,7 +643,7 @@ export class Mock {
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
-      title: task.title, text: `${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      title: task.title, text: `${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };
   }

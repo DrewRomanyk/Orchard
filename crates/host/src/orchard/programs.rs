@@ -49,6 +49,24 @@ impl Programs {
         here.for_project(project, &home)
     }
 
+    /// The brief of a run through a plugin. Its commands run in the shell of that product, which
+    /// knows nothing of what the project pins. So the worker puts it before each command itself.
+    pub(super) fn tell_outside(&self, worker: &Worker, product: &str, tools: &Toolbox) {
+        let usual = self.here.get().map(|here| (&*here.path, &*here.env));
+        let first = usual.and_then(|usual| pinned(tools, usual));
+        let missing = tools.missing.iter().map(|one| not_installed(one));
+        let commands = Commands {
+            tried_in: format!(
+                "Nothing was tried. Your commands run in {product} and not in Orchard's sandbox, \
+                 so what your skills say about the limits of that sandbox need not hold for you."
+            ),
+            run: vec![],
+            do_not_run: missing.collect(),
+            first,
+        };
+        lock(&self.told).insert(runs::key(worker), commands);
+    }
+
     pub fn told(&self, worker: &Worker) -> Option<Commands> {
         lock(&self.told).get(&runs::key(worker)).cloned()
     }
@@ -149,6 +167,35 @@ fn first(set: &str) -> String {
     )
 }
 
+fn not_installed(pinned: &str) -> String {
+    format!("{pinned}: the project pins it, but it is not installed here")
+}
+
+/// What the tools of this project have beyond the usual path and variables, for a shell.
+fn pinned(tools: &Toolbox, (path, env): (&str, &[(String, String)])) -> Option<String> {
+    let usual: Vec<_> = env::split_paths(path).collect();
+    let own = env::split_paths(&tools.path).filter(|folder| !usual.contains(folder));
+    let own = env::join_paths(own).ok()?.into_string().ok()?;
+    let mut sets: Vec<String> = (tools.env.iter().filter(|one| !env.contains(one)))
+        .map(|(name, value)| format!("{name}={}", quoted(value)))
+        .collect();
+    if !own.is_empty() {
+        sets.push(format!("PATH={}:\"$PATH\"", quoted(&own)));
+    }
+    (!sets.is_empty()).then(|| {
+        format!(
+            "This project pins its programs, and your shell can miss them or find others. Begin \
+             each command line with `export {};`",
+            sets.join(" ")
+        )
+    })
+}
+
+/// One word for a shell, whatever is in it.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
     let mut commands = Commands {
         tried_in: match place {
@@ -159,10 +206,7 @@ fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
         }
         .into(),
         run: vec![],
-        do_not_run: missing
-            .iter()
-            .map(|pinned| format!("{pinned}: the project pins it, but it is not installed here"))
-            .collect(),
+        do_not_run: missing.iter().map(|pinned| not_installed(pinned)).collect(),
         first: None,
     };
     for Tried { name, outcome } in tried {
@@ -200,5 +244,33 @@ mod tests {
             "npm: Operation not permitted",
         ];
         assert_eq!(commands.do_not_run, not);
+    }
+
+    #[test]
+    fn a_shell_outside_gets_only_what_the_project_adds() {
+        let usual = (
+            "/usr/bin:/bin",
+            &[("OPENSSL_CONF".into(), "/dev/null".into())][..],
+        );
+        let mut tools = Toolbox {
+            path: "/usr/bin:/bin".into(),
+            env: usual.1.to_vec(),
+            readable: vec![],
+            files: vec![],
+            missing: vec![],
+        };
+        assert_eq!(pinned(&tools, usual), None);
+        tools.path = "/it's/pnpm 12:/rust/bin:/usr/bin:/bin".into();
+        tools.env.push(("RUSTUP_TOOLCHAIN".into(), "1.95.0".into()));
+        let first = pinned(&tools, usual).unwrap();
+        let set = first.split('`').nth(1).unwrap();
+        let said = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("{set} echo \"$RUSTUP_TOOLCHAIN $PATH\"")])
+            .env("PATH", "/usr/bin")
+            .output()
+            .unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        assert_eq!(said, "1.95.0 /it's/pnpm 12:/rust/bin:/usr/bin\n");
+        assert!(!first.contains("OPENSSL"));
     }
 }
