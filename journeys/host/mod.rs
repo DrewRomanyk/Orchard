@@ -38,6 +38,8 @@ pub struct Desk {
     pub slow: Mutex<Duration>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
+    /// So many calls find the Host too busy before one is taken.
+    pub busy: Mutex<u32>,
     /// Counts the edits in the worker's folder.
     pub edits: Mutex<u32>,
     pub kept: Mutex<Kept>,
@@ -163,6 +165,11 @@ impl OwnerDesk for Desk {
         Ok(samples::log())
     }
 
+    async fn lead_talk(&self, project: &str, part: LogPart) -> Reply<Vec<LeadMessage>> {
+        self.note(format!("lead_talk {project} {part:?}"));
+        Ok(vec![samples::lead_message(None)])
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])
@@ -170,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0 };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, leads: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -193,6 +200,7 @@ impl OwnerDesk for Desk {
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
+        tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
@@ -299,6 +307,11 @@ impl WorkerDesk for Desk {
     }
 
     async fn reach(&self, _worker: &Worker) -> Reply<()> {
+        let mut busy = self.busy.lock().unwrap();
+        if *busy > 0 {
+            *busy -= 1;
+            return Err(Refusal::new(Problem::Busy, "Too busy. Try again."));
+        }
         Ok(())
     }
 
@@ -332,6 +345,9 @@ impl WorkerDesk for Desk {
             questions: vec![],
             news: vec![],
             news_left_out: 0,
+            conversation: vec![],
+            conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -428,6 +444,14 @@ impl WorkerDesk for Desk {
                 state: HelpState::Open,
                 with: With::Owner,
             })
+        })
+        .await
+    }
+
+    async fn reply_to_owner(&self, by: &Worker, call: &str, reply: ReplyToOwner) -> Reply<Replied> {
+        self.change(by, call, Tool::ReplyToOwner, |_| {
+            self.note(format!("reply {} {}", reply.answers, reply.text));
+            Ok(Replied { message: 1 })
         })
         .await
     }

@@ -137,6 +137,7 @@ pub fn phase() -> Phase {
         blocked_by: None,
         branch: None,
         base_commit: None,
+        base_problem: None,
         run: None,
         save: None,
         result: None,
@@ -183,6 +184,7 @@ pub fn full_phase() -> Phase {
         blocked_by: Some(s("Its design is not approved.")),
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
+        base_problem: Some(s("Each has commits that the other has not.")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -412,6 +414,22 @@ pub fn initiative() -> Initiative {
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },
+    }
+}
+
+/// One of the owner in this state, or one of the Lead.
+pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
+    LeadMessage {
+        n: 2,
+        from: if state.is_some() {
+            With::Owner
+        } else {
+            With::Lead
+        },
+        by: s(if state.is_some() { "Drew" } else { "codex" }),
+        at: s(AT),
+        text: s("What is left?"),
+        state,
     }
 }
 
@@ -850,6 +868,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SeenCheck",
             json!({"name": "test", "state": "fail", "attempt": 2}),
+        ),
+        (
+            "WriteToLead",
+            json!({"requestId": "1", "text": "What is left?", "accountId": "codex",
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         (
             "AskLead",

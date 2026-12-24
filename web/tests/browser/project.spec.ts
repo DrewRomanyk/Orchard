@@ -357,6 +357,12 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
   await expect(part).toContainText("It cannot be read since");
   await expect(part).toContainText("Until then it goes by what it read last.");
   await audit(page);
+  const apart = "main in your folder is at aaaaaaaaaaaa, and next at github.com/tide/timer is at bbbbbbbbbbbb. Each has commits that the other has not.";
+  delete project(orchard).upstream!.problemSince;
+  project(orchard).upstream!.problem = apart;
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(part).toContainText(apart);
+  await expect(part).not.toContainText("It cannot be read");
   await part.getByRole("button", { name: "Stop reading it" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toHaveValue("");
 });

@@ -87,7 +87,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
         </Button>
       </p>
-      {result.decision ? <Decided result={result} phase={phase} />
+      {result.decision ? <Decided result={result} phase={phase} dropped={task.stage === "dropped"} />
+        : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
@@ -95,13 +96,13 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   );
 }
 
-function Decided({ result, phase }: { result: PhaseResult; phase: Phase }) {
+function Decided({ result, phase, dropped }: { result: PhaseResult; phase: Phase; dropped: boolean }) {
   const d = result.decision!;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {d.note && <p>With the note <Quote text={d.note} /></p>}
-      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} />}
+      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={dropped} />}
     </div>
   );
 }

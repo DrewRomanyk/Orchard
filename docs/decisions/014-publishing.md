@@ -38,7 +38,7 @@ Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#ques
 
 The repository stays the only source. GitHub only says which commit to look for. **So Orchard has to look for the commit that was sent, besides the accepted one.** Today it knows only the accepted one, and even a plain merge would stay "not merged". This belongs to the step that sends.
 
-**The next task starts from the merged state, without anybody's hands.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both. If the place does not answer, it takes the last known one and says how old it is. A step that waits for a merge goes on waiting then.
+**The next task starts from the merged state, without anybody's hands.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both. If the place does not answer, it takes the last known one and says how old it is. A merge that Orchard saw there before goes on counting then, because only a rewritten branch could undo it, and the next good read notices that. A step whose merge it has not seen yet goes on waiting. Whether something is merged is asked of each of the two branches by itself, so also when each has commits of its own, what one of them has counts.
 
 ## Nothing twice
 

@@ -931,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 62] = [
+const STILL: [(&str, &str); 65] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -961,6 +961,9 @@ const STILL: [(&str, &str); 62] = [
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
+    ("talk_for_lead", "about the Lead's own run"),
+    ("reply_to_owner", "a word to the owner"),
+    ("write_to_lead", "a word to the project's Lead"),
     ("act", "needs a worker that is not cut off"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
@@ -1008,7 +1011,8 @@ fn writers() -> BTreeSet<String> {
         for method in text.split("\n    pub async fn ").skip(1) {
             let body = method.split("\n    }\n").next().unwrap();
             let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
-            let locks = body.contains("self.write()") || body.contains(".execute(&self.0)");
+            let code: String = body.split_whitespace().collect();
+            let locks = code.contains("self.write()") || code.contains("self.change(");
             let taps = body.contains("tap: Tap<'_>");
             if taps || (locks && writes.iter().any(|word| body.contains(word))) {
                 names.insert(body.split(['(', '<']).next().unwrap().to_owned());

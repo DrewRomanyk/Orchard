@@ -4,16 +4,16 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Output, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::mpsc::{self, Receiver},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::{
     error::{Result, failed, refused},
-    group::spawning,
+    group::{ends, spawning},
     text::plain,
 };
 
@@ -74,13 +74,73 @@ fn new_enough(version: &str) -> Result<()> {
 /// For what works on files Orchard has already, which ends by itself.
 const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
-fn read(from: Option<impl Read>) -> Vec<u8> {
-    let mut all = Vec::new();
-    if let Some(mut from) = from {
-        // What a killed program left unsaid is not used.
-        let _ = from.read_to_end(&mut all);
-    }
+/// How long the last words of a program that ended may take to arrive.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// Reads on a thread of its own, which can be left alone if something never closes its end.
+fn read(from: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let (done, all) = mpsc::channel();
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        if let Some(mut from) = from {
+            // What a killed program left unsaid is not used.
+            let _ = from.read_to_end(&mut all);
+        }
+        let _ = done.send(all);
+    });
     all
+}
+
+/// Runs a program of the owner's in a group of its own. Nothing of the group is left afterwards,
+/// and nothing that left the group can hold this up. `name` is for people.
+pub fn output_within(
+    name: &str,
+    mut command: Command,
+    limit: Duration,
+    input: &[u8],
+) -> Result<Output> {
+    let until = Instant::now() + limit;
+    command
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawning(&mut command)?;
+    let (mut stdin, input) = (child.stdin.take(), input.to_vec());
+    // It may stop reading early. Its exit status says whether that matters.
+    thread::spawn(move || stdin.take().map(|mut pipe| pipe.write_all(&input)));
+    let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));
+    let (ended, wait) = mpsc::channel();
+    let id = child.id();
+    thread::spawn(move || {
+        ends(id);
+        ended.send(())
+    });
+    let left = until.saturating_duration_since(Instant::now());
+    let in_time = wait.recv_timeout(left).is_ok();
+    // Its status is not collected yet, so the number is still ours.
+    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+    let status = child.wait()?;
+    if !in_time {
+        return refused(format!(
+            "{name} did not finish within {} seconds",
+            limit.as_secs()
+        ));
+    }
+    let until = Instant::now() + LAST_WORDS;
+    let all = |from: Receiver<Vec<u8>>| {
+        from.recv_timeout(until.saturating_duration_since(Instant::now()))
+    };
+    match (all(out), all(err)) {
+        (Ok(stdout), Ok(stderr)) => Ok(Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        _ => refused(format!(
+            "{name} left something running that does not let go of its output"
+        )),
+    }
 }
 
 pub struct Git {
@@ -162,46 +222,7 @@ impl Git {
 
     /// Ends git and everything it started after `limit`.
     pub fn output_within(self, limit: Duration, input: &[u8]) -> Result<Output> {
-        let mut command = self.command();
-        command
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = spawning(&mut command)?;
-        let mut stdin = child.stdin.take();
-        thread::scope(|scope| {
-            // Git may stop reading early. Its exit status says whether that matters.
-            scope.spawn(move || stdin.take().map(|mut pipe| pipe.write_all(input)));
-            let group = Pid::from_child(&child);
-            let (ended, wait) = mpsc::channel::<()>();
-            let watch = scope.spawn(move || {
-                let late = wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
-                if late {
-                    // Its status is not collected before this thread ends, so the number is ours.
-                    let _ = kill_process_group(group, Signal::KILL);
-                }
-                late
-            });
-            let (out, err) = (child.stdout.take(), child.stderr.take());
-            let err = scope.spawn(move || read(err));
-            let out = read(out);
-            let err = err.join().unwrap_or_default();
-            drop(ended);
-            let late = watch.join().unwrap_or(true);
-            let status = child.wait()?;
-            if late {
-                return refused(format!(
-                    "Git did not finish within {} seconds",
-                    limit.as_secs()
-                ));
-            }
-            Ok(Output {
-                status,
-                stdout: out,
-                stderr: err,
-            })
-        })
+        output_within("Git", self.command(), limit, input)
     }
 
     pub fn run(self, input: &[u8]) -> Result<Vec<u8>> {
@@ -225,7 +246,6 @@ impl Git {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn a_git_that_would_ignore_a_setting_is_refused() {
@@ -265,5 +285,27 @@ mod tests {
             .output_within(Duration::from_secs(1), b"");
         assert!(looked.unwrap_err().to_string().contains("did not finish"));
         assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn nothing_that_is_left_behind_holds_this_up() {
+        let sh = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            let began = Instant::now();
+            let ended = output_within("It", command, Duration::from_secs(2), b"");
+            assert!(began.elapsed() < Duration::from_secs(10), "{script}");
+            ended.map_err(|error| error.to_string())
+        };
+        // It closed what it writes to, and goes on.
+        let late = sh("exec >&- 2>&-; sleep 60").unwrap_err();
+        assert!(late.contains("It did not finish"), "{late}");
+        // It ended, and something of it holds the output.
+        let ended = sh("sleep 60 & echo $!").unwrap();
+        let left = String::from_utf8(ended.stdout).unwrap();
+        let left: u32 = left.trim().parse().unwrap();
+        while crate::group::runs(left) {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }

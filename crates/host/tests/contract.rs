@@ -102,6 +102,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Initiative", vec![json(&initiative()), json(&confirmed)]);
     add("NewsLine", vec![json(&news())]);
+    let talk = all(TalkState::ALL, |state| json(&lead_message(Some(state))));
+    add(
+        "LeadMessage",
+        [vec![json(&lead_message(None))], talk].concat(),
+    );
     add("Design", vec![json(&design()), json(&full_design())]);
     add("Publication", vec![json(&full_design().publication)]);
     add("DesignRevision", vec![json(&revision())]);
@@ -147,6 +152,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Inbox {
             items,
             initiatives: 1,
+            leads: vec!["project-1".into()],
         })],
     );
     let mut accounts = all(AccountKind::ALL, |k| {
@@ -379,6 +385,7 @@ fn the_host_reads_what_the_client_sends() {
             "RunChecks" => reads::<RunChecks>(name, &body, required),
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
+            "WriteToLead" => reads::<WriteToLead>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),

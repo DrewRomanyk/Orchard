@@ -68,6 +68,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead
  * GET    /api/projects/:id/lead/notes      Changes
+ * GET    /api/projects/:id/lead/messages   LeadMessage[]   The newest 100, oldest first. See below.
+ * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/budget SetBudget → Account
@@ -89,8 +91,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * names the messages that the next worker or the Lead gets. A result of a check never refuses a tap.
  *
  * A log answers with at most 500 lines at a time. `?after=n` asks for the ones after line n, and
- * `?before=n` for the ones right before it. Line 1 is the first one. The news work the same, with at
- * most 100 at a time.
+ * `?before=n` for the ones right before it. Line 1 is the first one. The news and the messages
+ * of a Lead work the same, with at most 100 at a time.
  *
  * The event stream without a cursor first sends an empty `Changed`, which means load everything.
  * It also sends an event named "ping" every 15 seconds. A client that hears nothing for 40 seconds

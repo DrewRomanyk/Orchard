@@ -13,7 +13,7 @@ use orchard_store::{ProjectView, UpstreamView};
 use tokio::time::timeout;
 
 use super::{Orchard, Reply, lock, runner, runs::now};
-use crate::types::{Problem, Refusal};
+use crate::types::Refusal;
 
 /// How long a start waits for it. It is asked on, and what was read last counts until then.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -53,6 +53,8 @@ pub struct Asked {
     failed: u32,
     /// Since when it cannot be read, and why.
     pub problem: Option<(i64, String)>,
+    /// Why it and the branch in the owner's folder do not fit together.
+    pub apart: Option<String>,
 }
 
 impl Asked {
@@ -84,10 +86,14 @@ impl Orchard {
         let Some(upstream) = &project.upstream else {
             return;
         };
+        let wanted = Instant::now();
         let turn = self.reading(&format!("{} upstream", project.id));
         let _turn = turn.lock().await;
         let mut asked = self.asked(project);
-        if !asked.is_due(now_please) {
+        // Everybody who waited takes the first answer to a question that was asked after they came.
+        // Otherwise each of them would wait once more for a host that does not answer.
+        let meanwhile = asked.began.is_some_and(|began| began >= wanted);
+        if meanwhile || !asked.is_due(now_please) {
             return;
         }
         asked.began = Some(Instant::now());
@@ -110,10 +116,11 @@ impl Orchard {
             }
         };
         lock(&self.upstreams).insert(project.id.clone(), asked);
-        // A page hears of a failure once, however long it lasts.
+        // A page hears of a failure once, however long it lasts. Nothing of this is stored, so the
+        // store cannot tell it.
         if news {
             self.forget_head(&project.id);
-            self.changed();
+            self.everything_changed();
         }
     }
 
@@ -121,10 +128,11 @@ impl Orchard {
     pub(super) fn asked(&self, project: &ProjectView) -> Asked {
         let known = lock(&self.upstreams).get(&project.id).cloned();
         let same = known.filter(|asked| asked.of == project.upstream);
-        same.unwrap_or_else(|| Asked {
+        Asked {
             of: project.upstream.clone(),
-            ..Asked::default()
-        })
+            apart: self.apart(project),
+            ..same.unwrap_or_default()
+        }
     }
 
     pub(super) async fn read_upstream(&self, project: &str, of: &UpstreamView) -> Reply<Commit> {
@@ -164,23 +172,36 @@ impl Orchard {
         runner(move || copy.known_upstream(&from)).await
     }
 
-    /// The newer one of `own`, the commit in the owner's folder, and what was read last from the
-    /// upstream.
-    pub(super) async fn or_newer(&self, project: &ProjectView, own: String) -> Reply<String> {
+    /// The commit that was read last from the project's upstream, if it has one.
+    pub(super) async fn known_theirs(&self, project: &ProjectView) -> Reply<Option<String>> {
         let Some(upstream) = &project.upstream else {
-            return Ok(own);
+            return Ok(None);
         };
-        let Some(theirs) = self.known_upstream(project, upstream).await? else {
-            return Ok(own);
-        };
-        let copy = self.copy_of(&project.id).await?;
-        let (first, second) = (Commit::parse(&own)?, theirs.clone());
-        match runner(move || copy.newer(&first, &second)).await? {
-            Newer::First => Ok(own),
-            Newer::Second => Ok(theirs.as_str().into()),
-            Newer::Neither => Err(apart(project, upstream, &own, theirs.as_str())),
-        }
+        let known = self.known_upstream(project, upstream).await?;
+        Ok(known.map(|commit| commit.as_str().into()))
     }
+
+    /// The newer one of `own`, the commit in the owner's folder, and `theirs`. If each has
+    /// something of its own, a sentence about that.
+    pub(super) async fn newer(
+        &self,
+        project: &ProjectView,
+        own: &str,
+        theirs: &str,
+    ) -> Reply<Result<String, String>> {
+        let copy = self.copy_of(&project.id).await?;
+        let (first, second) = (Commit::parse(own)?, Commit::parse(theirs)?);
+        Ok(match runner(move || copy.newer(&first, &second)).await? {
+            Newer::First => Ok(own.into()),
+            Newer::Second => Ok(theirs.into()),
+            Newer::Neither => Err(apart(project, own, theirs)),
+        })
+    }
+}
+
+/// The upstream's branch for people.
+pub(super) fn name(of: &UpstreamView) -> String {
+    format!("{} at {}/{}", of.branch, of.host, of.repository)
 }
 
 fn sign_in(program: PathBuf, host: &str, var: impl Fn(&str) -> Option<String>) -> SignIn {
@@ -193,19 +214,16 @@ fn sign_in(program: PathBuf, host: &str, var: impl Fn(&str) -> Option<String>) -
     }
 }
 
-fn apart(project: &ProjectView, upstream: &UpstreamView, own: &str, theirs: &str) -> Refusal {
-    let why = format!(
-        "{} in your folder is at {}, and {} at {}/{} is at {}. Each has commits that the other \
-         has not, so Orchard does not know where to start. Bring them together in your folder, \
-         for example with git pull.",
+fn apart(project: &ProjectView, own: &str, theirs: &str) -> String {
+    format!(
+        "{} in your folder is at {}, and {} is at {}. Each has commits that the other has not, so \
+         Orchard does not know where to start. Bring them together in your folder, for example \
+         with git pull.",
         project.base,
         &own[..12],
-        upstream.branch,
-        upstream.host,
-        upstream.repository,
+        project.upstream.as_ref().map(name).unwrap_or_default(),
         &theirs[..12],
-    );
-    Refusal::new(Problem::Blocked, why)
+    )
 }
 
 #[test]
