@@ -7,7 +7,7 @@ import { Act, More, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { type Change, useSeenEnd } from "../ui/use.ts";
 import { howItEnded, tooLong } from "../ui/words.ts";
-import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
@@ -114,6 +114,7 @@ export function ToLead({ project, paused, lead, talk, written, focus, change }: 
       {starts && account && <Through account={account} who="Lead" />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
+      {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) => {
         const told = written?.told ?? {
           ...(text && { text }), ...chosenAccount(was.lead), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed, ...was.pause,
