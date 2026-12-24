@@ -77,6 +77,16 @@ const looked = async (page: Page) => {
 
 const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: "2026-12-21T09:00:00Z" });
 
+test("a start says why nobody knows where it begins", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-logs-build");
+  delete phase.baseCommit;
+  phase.baseProblem = "Each has commits that the other has not.";
+  await orchard.open("tasks/t-logs");
+  const begin = page.getByRole("region", { name: /^Start/ });
+  await expect(begin).toContainText("Each has commits that the other has not.");
+  await expect(begin.getByRole("button", { name: /^Start/ })).toHaveAccessibleDescription("Not possible yet. The reason is above.");
+});
+
 const CASES: Record<string, Case> = {
   start: {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",

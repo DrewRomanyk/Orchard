@@ -62,7 +62,15 @@
       }
     ],
     "openTasks": 1,
-    "repo": "/code/orchard"
+    "repo": "/code/orchard",
+    "upstream": {
+      "branch": "main",
+      "host": "github.com",
+      "problem": "The branch could not be read.",
+      "problemSince": "2026-12-21T22:20:00Z",
+      "readAt": "2026-12-21T22:20:00Z",
+      "repository": "tide/timer"
+    }
   },
   {
     "base": "main",
@@ -119,7 +127,15 @@
       }
     ],
     "openTasks": 1,
-    "repo": "/code/orchard"
+    "repo": "/code/orchard",
+    "upstream": {
+      "branch": "main",
+      "host": "github.com",
+      "problem": "The branch could not be read.",
+      "problemSince": "2026-12-21T22:20:00Z",
+      "readAt": "2026-12-21T22:20:00Z",
+      "repository": "tide/timer"
+    }
   },
   {
     "base": "main",
@@ -167,6 +183,14 @@
       }
     ],
     "openTasks": 1,
-    "repo": "/code/orchard"
+    "repo": "/code/orchard",
+    "upstream": {
+      "branch": "main",
+      "host": "github.com",
+      "problem": "The branch could not be read.",
+      "problemSince": "2026-12-21T22:20:00Z",
+      "readAt": "2026-12-21T22:20:00Z",
+      "repository": "tide/timer"
+    }
   }
 ]
