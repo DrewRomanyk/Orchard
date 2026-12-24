@@ -156,6 +156,45 @@ test("a session that ended by itself says so instead of falling silent, and that
   assert.equal(browser.shown.size, 0);
 });
 
+test("an Orchard that is away is told once, by one window, and that goes when it answers or nothing is wanted", async () => {
+  const says = ["Orchard is not answering, so you hear nothing new from it"];
+  const browser = new Browser(), page = browser.window(), other = browser.window();
+  await page.hear([], "all", true);
+  await page.hear([item("a")], "all", true);
+  browser.rang = [];
+  await page.reach(true, "all", true);
+  await other.reach(true, "all", false);
+  assert.deepEqual(browser.rang, says);
+  assert.equal(browser.shown.size, 2);
+  // The owner put it away. Neither the same window nor the one that goes on for it says it again.
+  browser.shown.delete("away");
+  await page.reach(true, "bare", true);
+  await other.reach(true, "all", true);
+  assert.deepEqual(browser.rang, says);
+  await page.reach(false, "all", true);
+  await page.reach(true, "all", true);
+  assert.equal(browser.rang.length, 2);
+  await page.reach(false, "all", true);
+  // What waited before still does.
+  assert.equal(browser.shown.size, 1);
+  assert.ok(!browser.shown.has("away"));
+
+  for (const over of [
+    (at: Teller) => at.reach(true, undefined, true),
+    (at: Teller) => at.hear([], undefined, true),
+    () => tellEnd(browser.board, async () => true, true),
+  ]) {
+    const at = browser.window();
+    await at.reach(true, "all", true);
+    assert.ok(browser.shown.has("away"));
+    await over(at);
+    assert.ok(!browser.shown.has("away"));
+  }
+  await browser.window(true).reach(true, "all", true);
+  await browser.window().reach(true, undefined, true);
+  assert.ok(!browser.shown.has("away"));
+});
+
 test("after signing out, or while the owner looks, nothing is left on show and nothing is said", async () => {
   for (const [seen, byItself] of [[false, false], [true, true]] as const) {
     const browser = new Browser(), page = browser.window();
