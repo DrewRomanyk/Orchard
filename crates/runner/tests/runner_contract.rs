@@ -155,31 +155,32 @@ fn a_room_that_holds_too_much_is_refused() {
     let closed = all["closed"].as_array().unwrap().iter();
     let closed: Vec<_> = closed.map(|one| Path::new(one.as_str().unwrap())).collect();
     let fits = plan(&all["room"]).unwrap();
-    assert_eq!(fits.check(home, &closed, Some(&fits)), Ok(()));
-    for case in all["refused"].as_array().unwrap() {
+    let with = |change: &Value| {
         let mut line = all["room"].clone();
-        for (key, value) in case["change"].as_object().unwrap() {
+        for (key, value) in change.as_object().unwrap() {
             line[key] = value.clone();
         }
-        let changed = plan(&line);
-        assert_eq!(
-            changed.is_some(),
-            case.get("rule").is_some(),
-            "{}",
-            case["why"]
-        );
-        if let Some(changed) = changed {
-            let told = changed.check(home, &closed, None);
-            assert!(is_contradiction(told), "{}", case["why"]);
+        plan(&line)
+    };
+    let same = with(&all["same"]).unwrap();
+    for one in [&fits, &same] {
+        assert_eq!(one.check(home, &closed, Some(&fits)), Ok(()));
+    }
+    for case in all["refused"].as_array().unwrap() {
+        let told = with(&case["change"]).map(|changed| changed.check(home, &closed, None));
+        let because = case.get("because").map(|why| why.as_str().unwrap());
+        match (told, because) {
+            (None, None) => {}
+            (Some(Err(NoAnswer::Contradiction(why))), Some(because)) => assert_eq!(why, because),
+            (told, _) => panic!("{}: {told:?}", case["why"]),
         }
     }
     for (key, value) in all["changed"].as_object().unwrap() {
-        let mut line = all["room"].clone();
-        line[key] = value.clone();
-        let changed = plan(&line).unwrap();
+        let changed = with(&json!({ key: value })).unwrap();
         assert_eq!(changed.check(home, &closed, None), Ok(()), "{key}");
         let told = changed.check(home, &closed, Some(&fits));
-        assert!(is_contradiction(told), "The owner confirmed another {key}");
+        let another = NoAnswer::Contradiction("The owner confirmed another room");
+        assert_eq!(told, Err(another), "{key}");
     }
 }
 
@@ -196,15 +197,13 @@ fn a_room_holds_only_what_is_really_there() {
     let _socket = std::os::unix::net::UnixListener::bind(at("socket")).unwrap();
     let mut line = load("refused-rooms.json")["room"].clone();
     line["program"] = json!(at("tool/host"));
-    line["readable"] = json!([at("tool")]);
-    line["writable"] = json!(at("sign-in"));
+    line["readable"] = json!([at("tool"), at("sign-in")]);
     assert_eq!(plan(&line).unwrap().check_disk(), Ok(()));
     for (key, value) in [
         ("readable", json!([at("link")])),
         ("program", json!(at("link/host"))),
         ("readable", json!([at("gone")])),
         ("readable", json!([at("socket")])),
-        ("writable", json!(at("tool"))),
         ("program", json!(at("tool"))),
     ] {
         let mut changed = line.clone();

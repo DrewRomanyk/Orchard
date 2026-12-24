@@ -114,10 +114,40 @@ Nowhere does this undo what a tool started on another computer.
 
 **What would change my mind.** To the trait alone: both outside plugins end up written in Rust and released together with Orchard. To programs alone: the built-in runner has to run as another user or in a container. To a stream from the plugin: looking once a second is measurably too slow or too costly.
 
-**A room that the Host holds.** Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
+### A room that the Host holds
 
-- It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing is added to a call that exists.
-- What stays open: whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
+Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
+
+It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing is added to a call that exists.
+
+**The mark comes before the room.** A run without the mark of `go` is settled without any proof, because no agent can have started. In a room, something runs before `go` is sent. So the Host sets the same mark before it starts the room, and [the table above](#when-the-host-dies) stays true. That needs nothing new in the store.
+
+**Two proofs, and both are needed.** The guard writes into the run's folder that it is about to start the room, and at the end that nothing of the room is left. The room has numbers of its own for its processes, so the system ends all of them with the first one. The plugin's `stop` is about the rest.
+
+| The guard's record | `stop` | The place |
+|---|---|---|
+| Ended, or the start never began | `nothing` | Free |
+| Ended, or the start never began | `something` or `unknown` | Taken, and the Host asks again. `detached` can be accepted by the owner, as for any plugin. |
+| Not ended, torn or not readable | Whatever it says | Taken. The Host ends the room again. The owner's accepted risk does not help, because this is no doubt about the plugin. |
+
+**A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
+
+**Nothing to write, also no sign-in.** Omnigent links the owner's `auth.json` into the home folder of each session, so that a renewal by Codex reaches the owner's file. This was tried with Codex 0.180.0, made-up sign-ins and a server that takes each one once:
+
+| The file is | Its sign-in ran out | What came of it |
+|---|---|---|
+| Reached through a link into its real folder | One Codex, or two at once | Works. A new file replaces the old one, and of two one reads what the other wrote. |
+| Mounted by itself, to write | One Codex | It renews, cannot put the new file there, and fails. The owner's file keeps the old sign-in, which is used up. |
+| Mounted by itself, to write | One in the room and the owner's own | The owner's own was faster and works. The one in the room fails. |
+| Mounted by itself, only to read, server that renews in reach | One Codex | The same harm as above |
+| Mounted by itself, only to read, that server out of reach | One Codex | It fails, and the owner's sign-in stays good |
+| The same, and the sign-in still lasts | One Codex | Works, also if it was renewed 20 days ago |
+
+To write safely, a room would need the owner's whole `.codex` folder. That holds their history and settings, and a changed setting would run outside later. So the file is there to read, and the server that renews is not among the servers.
+
+The price: a run that outlasts the sign-in fails, and a plugin has to see to it before the start that enough time is left. How long OpenAI lets an old sign-in work after a newer one was given is not known here. An agent in the room can still read the file, also the part that renews, and the shared server can through it.
+
+**What stays open:** whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
 
 ## 4. What each runner has today
 
@@ -187,7 +217,7 @@ If one of these is different, nothing runs, and the page says what changed. An u
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does. `room` counts both ways.
 
 #### When a start or a look goes wrong
 
@@ -258,6 +288,7 @@ The first version had thirteen cases, and a runner that started two agents and s
 | `last` | The Host knows when to begin the wait for a finish on its way |
 | `calls` | Something new breaks no old plugin |
 | `room`, for each account | The guard has one owner, and the owner sees all that is in the room |
+| The mark of `go` before the room starts | Nobody takes the place while something in a room still runs |
 | [Rules](../../scripts/runner_rules.py) beside the schemas | Lines that contradict each other are refused |
 | A bench that counts effects, and deaths around each one | A runner cannot pass with the right words |
 | A `look` that holds nothing while it waits | A stop does not wait for news |

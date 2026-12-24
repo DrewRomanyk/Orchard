@@ -278,14 +278,13 @@
       "description": "Everything that Orchard adds to an empty room besides the system's programs, the run's own folders and Orchard's tools. The owner confirms exactly this.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["call", "is", "program", "args", "readable", "writable", "servers"],
+      "required": ["call", "is", "program", "args", "readable", "servers"],
       "properties": {
         "call": { "const": "room" },
         "is": { "const": "room" },
         "program": { "description": "The first program in the room. All of the room ends with it.", "$ref": "#/$defs/path" },
         "args": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 4000 } },
-        "readable": { "description": "Files and folders that are there to read, at the same place.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
-        "writable": { "description": "One file that a program in the room may change, for a sign-in that renews itself. Never a folder.", "oneOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }] },
+        "readable": { "description": "Files and folders that are there to read, at the same place. Nothing of the owner's is there to write.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
         "servers": { "description": "Every server that something in the room can reach, by its name and port. Orchard lets nothing else through.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/server" } }
       }
     },

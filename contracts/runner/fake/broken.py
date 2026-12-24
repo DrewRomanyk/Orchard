@@ -328,66 +328,65 @@ class Says_all_the_right_words(Runner):
 
 
 class Room_with_the_home_folder(Roomy):
-    def room(self, ask):
-        return {**super().room(ask), "readable": [str(self.product.file.parent / "owner")]}
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "computer/owner")]}
 
 
 class Room_around_the_home_folder(Roomy):
-    def room(self, ask):
-        return {**super().room(ask), "readable": [str(self.product.file.parent)]}
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "computer")]}
 
 
 class Room_with_its_own_sign_in(Roomy):
     """The folder that Orchard gave it is one of Orchard's private ones."""
-    def room(self, ask):
-        return {**super().room(ask), "readable": [str(self.data)]}
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.data)]}
 
 
 class Room_with_another_plugin(Roomy):
-    def room(self, ask):
-        return {**super().room(ask), "readable": [str(self.product.file.parent / "other-plugin")]}
+    def needed(self):
+        return {**super().needed(), "readable": [str(self.product.file.parent / "other-plugin")]}
 
 
 class Room_with_a_service(Roomy):
-    def room(self, ask):
-        return {**super().room(ask), "readable": ["/run"]}
+    def needed(self):
+        return {**super().needed(), "readable": ["/sys"]}
 
 
 class Room_through_a_link(Roomy):
-    def room(self, ask):
-        link = self.product.file.parent / "owner/link"
+    def needed(self):
+        link = self.product.file.parent / "computer/owner/link"
         if not link.is_symlink():
             link.symlink_to("tool")
-        return {**super().room(ask), "readable": [str(link)]}
+        return {**super().needed(), "readable": [str(link)]}
 
 
-class Room_with_two_files_to_write(Roomy):
-    def room(self, ask):
-        told = super().room(ask)
-        return {**told, "writable": [told["writable"], told["program"]]}
-
-
-class Room_with_a_folder_to_write(Roomy):
-    def room(self, ask):
-        folder = self.product.file.parent / "owner/folder"
-        folder.mkdir(exist_ok=True)
-        return {**super().room(ask), "writable": str(folder)}
-
-
-class Room_that_changes_its_program(Roomy):
-    def room(self, ask):
-        owner = self.product.file.parent / "owner"
-        return {**super().room(ask), "writable": str(owner / "tool/host")}
+class Room_with_a_file_to_write(Roomy):
+    """A program that renews a sign-in puts a new file there, and that fails for a single one."""
+    def needed(self):
+        told = super().needed()
+        return {**told, "writable": told["readable"][1]}
 
 
 class Room_with_one_more_server(Roomy):
     """Only after the owner confirmed it."""
-    def room(self, ask):
-        told, asked = super().room(ask), self.data / "asked"
+    def needed(self):
+        told, asked = super().needed(), self.data / "asked"
         if asked.exists():
             told["servers"].append("elsewhere.example.com:443")
         asked.touch()
         return told
+
+
+class Goes_without_its_room(Roomy):
+    """An Orchard that knows no rooms would start this one in the open."""
+    def is_ready(self, ask):
+        return True
+
+
+class Does_not_wait_for_its_room(Roomy):
+    def wait_for_the_room(self, ask):
+        pass
 
 
 KINDS = [*Runner.__subclasses__(), *Roomy.__subclasses__()]

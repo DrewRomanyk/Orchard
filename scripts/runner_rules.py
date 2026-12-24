@@ -86,25 +86,27 @@ def touches(one, other):
 def check_room(room, home, closed, confirmed=None):
     """What Orchard refuses to put into a room, by the names alone. closed are Orchard's own
     folders, also this runner's, and those of the other plugins."""
-    to_read, to_write = (room["program"], *room["readable"]), room["writable"]
-    for path in (*to_read, *filter(None, [to_write])):
+    for path in (room["program"], *room["readable"]):
         ensure(path != home and not inside(home, path), "It is the home folder, or that is in it")
         reaches = any(touches(path, one) for one in closed)
         ensure(not reaches, "It reaches into a folder of Orchard or of another plugin")
         ensure(not any(touches(path, one) for one in RUNNING), "It reaches into the running system")
-    own = to_write is None or not any(touches(to_write, one) for one in to_read)
-    ensure(own, "It may change what it runs or only reads")
-    ensure(confirmed in (None, room), "The owner confirmed another room")
+    same = confirmed is None or in_any_order(room) == in_any_order(confirmed)
+    ensure(same, "The owner confirmed another room")
+
+
+def in_any_order(room):
+    """The arguments keep theirs, because that has a meaning."""
+    return room | {name: sorted(room[name]) for name in ("readable", "servers")}
 
 
 def check_disk(room):
     """The same names lead there, and to something that a room can hold."""
-    files = [room["program"], *filter(None, [room["writable"]])]
-    for path in (*files, *room["readable"]):
+    for path in (room["program"], *room["readable"]):
         ensure(os.path.exists(path), "Something of it is not there")
         ensure(os.path.realpath(path) == path, "It goes through a link")
         kind = os.stat(path).st_mode
-        plain = stat.S_ISREG(kind) or stat.S_ISDIR(kind) and path not in files
+        plain = stat.S_ISREG(kind) or stat.S_ISDIR(kind) and path != room["program"]
         ensure(plain, "It is another kind of file")
 
 

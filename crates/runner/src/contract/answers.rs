@@ -300,8 +300,6 @@ pub struct RoomPlan {
     pub program: FullPath,
     pub args: Few<Argument, 0, 20>,
     pub readable: Set<FullPath, 0, 20>,
-    /// One file, for a sign-in that renews itself.
-    pub writable: Option<FullPath>,
     /// Nothing else can be reached.
     pub servers: Set<Server, 0, 20>,
 }

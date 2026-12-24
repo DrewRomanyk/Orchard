@@ -26,16 +26,23 @@ fn touches(one: &Path, other: &Path) -> bool {
     one.starts_with(other) || other.starts_with(one)
 }
 
+/// As a set, because its order means nothing.
+fn sorted<T: Ord>(all: &[T]) -> Vec<&T> {
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort();
+    all
+}
+
 impl RoomPlan {
-    fn files(&self) -> impl Iterator<Item = &FullPath> {
-        std::iter::once(&self.program).chain(&self.writable)
+    fn paths(&self) -> impl Iterator<Item = &FullPath> {
+        std::iter::once(&self.program).chain(self.readable.iter())
     }
 
     /// By names alone, so [`RoomPlan::check_disk`] belongs to it. All of these are real paths.
     /// `closed` are Orchard's own folders, also the one of this plugin, and those of the other
     /// plugins. `confirmed` is what the owner agreed to, once they did.
     pub fn check(&self, home: &Path, closed: &[&Path], confirmed: Option<&Self>) -> Fits {
-        for path in self.files().chain(self.readable.iter()) {
+        for path in self.paths() {
             let path = Path::new(&**path);
             ensure(
                 !home.starts_with(path),
@@ -50,23 +57,24 @@ impl RoomPlan {
                 "It reaches into the running system",
             )?;
         }
-        let mut to_read = std::iter::once(&self.program).chain(self.readable.iter());
         ensure(
-            !self.writable.as_ref().is_some_and(|own| {
-                to_read.any(|path| touches(Path::new(&**own), Path::new(&**path)))
-            }),
-            "It may change what it runs or only reads",
-        )?;
-        ensure(
-            confirmed.is_none_or(|before| before == self),
+            confirmed.is_none_or(|before| self.is_same(before)),
             "The owner confirmed another room",
         )
+    }
+
+    /// The arguments keep their order, because that has a meaning.
+    fn is_same(&self, other: &Self) -> bool {
+        self.program == other.program
+            && self.args == other.args
+            && sorted(&self.readable) == sorted(&other.readable)
+            && sorted(&self.servers) == sorted(&other.servers)
     }
 
     /// Whether the same names lead there, and to something that a room can hold. Look again before
     /// each start.
     pub fn check_disk(&self) -> Fits {
-        for path in self.files().chain(self.readable.iter()) {
+        for path in self.paths() {
             let place = Path::new(&**path);
             let real = fs::canonicalize(place);
             ensure(real.is_ok(), "Something of it is not there")?;
@@ -74,9 +82,8 @@ impl RoomPlan {
                 real.is_ok_and(|real| real == place),
                 "It goes through a link",
             )?;
-            let only_a_file = self.files().any(|file| file == path);
             let holds = fs::metadata(place)
-                .is_ok_and(|kind| kind.is_file() || kind.is_dir() && !only_a_file);
+                .is_ok_and(|kind| kind.is_file() || kind.is_dir() && *path != self.program);
             ensure(holds, "It is another kind of file")?;
         }
         Ok(())
