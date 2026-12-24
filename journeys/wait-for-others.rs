@@ -662,7 +662,7 @@ async fn a_lead_writes_to_the_owner_only_when_they_wrote() -> Result<()> {
 async fn data_from_before_gets_the_new_rule_about_reading_again() -> Result<()> {
     let mut desk = Desk::open().await?;
     let before = "DROP VIEW ran_on;
-        DROP TABLE plugin_runs;
+        DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins;
         DROP TRIGGER words_read;
         DROP TRIGGER words_update;
         CREATE TRIGGER words_update AFTER UPDATE OF fresh, on_for ON words BEGIN
@@ -2016,6 +2016,31 @@ async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() ->
         assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
     }
     assert!(store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// Whatever the Host says about the account, the store knows that a plugin runs its agent.
+#[tokio::test]
+async fn nothing_starts_by_itself_through_a_plugin() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    store.know_plugin("home", "t3-code", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','')",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let start = store.start_approved("home", &phase, "base", order(), Some("drew"));
+    let no = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(start.await?.unwrap_err(), no);
+    let no = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(desk.by_itself(&task, &[0]).await?, Tapped::Refused(no));
+    done(desk.start(&task, 0).await?);
     Ok(())
 }
 

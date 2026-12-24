@@ -5,11 +5,12 @@ import { Button } from "../components/button.tsx";
 import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Quote, Summary, Wait, When } from "../ui/parts.tsx";
+import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
 import { DesignView, type Reading } from "./DesignView.tsx";
+import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
 import { CheckLine, checksFor } from "./Result.tsx";
@@ -30,7 +31,8 @@ export function Shown({ id, view, phase, show, revision, of, reading }: {
   return (
     <div className="shown">
       <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
-      {show === "design" ? <DesignView task={view.task} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
+      {show === "checks" && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
+      {show === "design" ? <DesignView task={view.task} project={view.project} projectUnread={view.projectUnread} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
         : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
         : show === "checks" ? <Checks key={phase.id} phase={phase} />
@@ -121,12 +123,7 @@ function Checks({ phase }: { phase: Phase }) {
             {checks.map((c) => (
               <li key={c.name} className="py-1.75">
                 <CheckLine check={c} />
-                {c.output && (
-                  <details open={["fail", "cancelled", "unknown"].includes(c.state)}>
-                    <Summary>Output</Summary>
-                    <pre><Inert text={c.output} /></pre>
-                  </details>
-                )}
+                {c.output && <Output text={c.output} state={c.state} />}
               </li>
             ))}
           </ul>

@@ -804,6 +804,7 @@ mod tests {
             program: PathBuf::new(),
             packs: vec![],
             bundles: vec![],
+            runners: vec![],
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: String::new(),

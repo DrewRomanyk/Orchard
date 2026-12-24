@@ -182,6 +182,7 @@ impl OwnerDesk for Desk {
         show accounts() -> Vec<Account> = vec![samples::an_account()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show plugins() -> Plugins = samples::plugins();
 
         read repository(folder: &str) -> Repository = samples::repository();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -194,6 +195,8 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
+        tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
+        tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_project(ChangeProject) -> Project = samples::project(None);

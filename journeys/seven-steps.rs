@@ -553,6 +553,9 @@ mcp) echo "No MCP servers configured." ;;
 plugin) echo "[]" ;;
 models) echo "Gemini" ;;
 *)
+    { env; ls; } > "$HOME/given"
+    while [ "$1" != --log-file ]; do shift; done
+    echo "E1223 13:09:27.030751  1 mcp.go:4] no tools for kim@example.com" > "$2"
     echo '{"event":"init","init":{"tools":["run_command"]}}'
     echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls -la"},"output":"Command exited with code 0."}}}'
     exec sleep 600 ;;
@@ -573,6 +576,7 @@ esac
         assert!(began.elapsed().as_secs() < 60, "{account}");
         sleep(Duration::from_millis(100));
     }
+    place.add_to_main("mise.toml", "[env]\nBELL = 'low'\n");
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
@@ -585,7 +589,16 @@ esac
         (&run["ending"], text(&run["detail"])),
         (&json!("failed"), why)
     );
+    // The tool runs outside its sandbox, and mise there would run what a worker wrote.
+    let given = std::fs::read_to_string(home.join("given")).unwrap();
+    assert!(given.lines().any(|line| line == "mise.toml"), "{given}");
+    assert!(!given.contains("MISE_"), "{given}");
     assert!(orchard.stop().success());
+    // Why it had none may be in the tool's own log, which the owner alone can read.
+    let logs = std::fs::read_dir(place.data().join("private/tool-logs")).unwrap();
+    let logs = logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap());
+    let kept = "E1223 13:09:27.030751  1 mcp.go:4] no tools for [address]\n";
+    assert_eq!(logs.collect::<Vec<_>>(), [kept]);
 }
 
 /// A tool that is only slow or fails once is not gone. But no worker starts on what it said before.
@@ -808,4 +821,24 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
     assert!([200, 409].contains(&status), "{path} {body}: {answer}");
     status == 200
+}
+
+/// Silence can mean a long command or a provider that hangs. The page can say how long it lasts.
+#[test]
+fn the_page_knows_when_a_working_agent_last_wrote() {
+    let place = Place::new();
+    place.script("implement", "say Reading\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, "Implement");
+    let is_there = |phase: &Value| phase["run"]["lastSign"].is_string();
+    let working = orchard.until(&task, "Implement", is_there);
+    let run = &phase(&working, "Implement")["run"];
+    assert!(text(&run["lastSign"]) >= text(&run["startedAt"]), "{run}");
+    let id = text(&phase(&working, "Implement")["id"]);
+    let stop = json!({ "generation": run["generation"] });
+    orchard.tap(&format!("/api/phases/{id}/stop"), &stop);
+    let ended = orchard.until_status(&task, "Implement", "stopped");
+    assert!(!is_there(phase(&ended, "Implement")), "it has ended");
 }
