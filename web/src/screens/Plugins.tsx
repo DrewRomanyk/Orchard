@@ -234,13 +234,19 @@ function Accept({ account, risk: { says, number, acceptedAt } }: { account: Acco
 }
 
 /** Before a start on an account of a plugin, of a worker or of a project's Lead. */
-export function Through({ account, who }: { account: Account; who: "worker" | "Lead" }) {
+const WHAT_STARTS = {
+  worker: "This one starts. Nothing else starts in this task after it",
+  Lead: "The Lead starts this time, but not again",
+  thread: "This one starts. Nothing else starts in this thread after it",
+};
+
+export function Through({ account, who }: { account: Account; who: "worker" | "Lead" | "thread" }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />
       {account.risk && account.risk.acceptedAt === undefined && (
         <p className="note">
-          <Inert text={account.risk.says} /> {who === "worker" ? "This one starts. Nothing else starts in this task after it" : "The Lead starts this time, but not again"} until you accept that on <Accounts />.
+          <Inert text={account.risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
         </p>
       )}
     </>
