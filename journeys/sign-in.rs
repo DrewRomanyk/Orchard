@@ -852,6 +852,7 @@ fn sample_of(answer: &str) -> Value {
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),
+        "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
