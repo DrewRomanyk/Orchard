@@ -70,7 +70,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
 
@@ -87,8 +87,8 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   const again = () => { setAsking(true); void host.again(path).finally(() => setAsking(false)); };
   // Asking GitHub takes a while, so no event does it. This is all that Orchard itself knows of it. The words of a
   // failure are not in it: the question itself can change them, and would be asked without end.
-  const { shown: tried, state } = sent ?? {};
-  const rests = JSON.stringify([delivered(task), tried, state, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
+  const { shown: tried, state, stands, changed } = sent ?? {};
+  const rests = JSON.stringify([delivered(task), tried, state, stands, changed, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
   const asked = useRef(rests);
   useEffect(() => {
     if (asked.current === rests) return;
@@ -120,11 +120,13 @@ const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure 
 
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
   const { sends, changes, leaves, instead } = of;
+  const { onto } = sends;
   const key = `send ${task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   const written: Written = !kept || kept.about === sends.resultId ? { ...kept, about: sends.resultId }
     : { about: sends.resultId, oldTitle: kept.title ?? kept.oldTitle ?? "", old: kept.text ?? kept.old ?? "" };
-  const [title, text] = [written.title ?? of.title, written.text ?? of.text];
+  // The text belongs to the pull request, and that is there already.
+  const [title, text] = [written.title ?? of.title, onto ? "" : written.text ?? of.text];
   const write = (next: Partial<Written>) => keep({ ...written, ...next });
   const change = useChange();
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
@@ -135,26 +137,27 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       <Facts rows={[
         ["Goes to", <><Name of={sends.repository} /> at <Inert text={sends.host} />. <b>{readers(sends)}</b></>],
         ["For", <Name of={sends.base} />],
-        ["New branch", <Name of={sends.branch} />],
+        ...(onto ? [["Goes onto", <>pull request #{onto}, on top of what you sent before</>] as [string, ReactNode]] : []),
+        [onto ? "Branch" : "New branch", <Name of={sends.branch} />],
       ]} />
-      {instead && <p className="note">It takes the place of the one that did not get to the end.</p>}
+      {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
-      <Field label="Title" hint="It is also the first line of the commit.">
+      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? `The title and text of #${onto} stay as they are. You can change them on GitHub.` : "It is also the first line of the commit."}>
         {(ids) => <input {...ids} value={title} readOnly={change.busy} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
-      {written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
-      <Field label="Text" hint={again ? "It is what you sent before. It is sent as it is." : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
+      {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
+      {!onto && <Field label="Text" hint={again ? "It is what you sent before. It is sent as it is." : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
-      </Field>
+      </Field>}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
       <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border pt-3" aria-labelledby="one-commit">
         <h4 id="one-commit" className="font-semibold">One commit</h4>
         <Facts rows={[
           ["Author", <><Inert text={sends.author} /> <span className="text-muted-foreground">as your git says{sends.public ? ", for everybody to read" : ""}</span></>],
           ["Last line", <Inert text={sends.credit} />],
-          ["Starts from", <code>{short(sends.parent)}</code>],
+          [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
         ]} />
         <Files changes={changes} closed />
       </section>
@@ -169,14 +172,14 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           {of.programsUnsure && <p>This changes workflow files. GitHub takes those only from some sign-ins, and did not say whether from yours. If not, it refuses the branch.</p>}
         </div>
       )}
-      {without && <p className="note"><b>You accepted it<Inert text={without} />.</b> The text {says ? "says so" : "does not say so"}.</p>}
+      {without && <p className="note"><b>You accepted it<Inert text={without} />.</b>{!onto && ` The text ${says ? "says so" : "does not say so"}.`}</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
       <Conflicts of={of} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
-        <p><b>With this tap it leaves your computer.</b> Orchard sends the branch and opens the pull request, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
+        <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem && "Change the title first."} late="Still asking GitHub…" onAct={(was) =>
-            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: written.text ?? was.text }, {
+            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: was.sends.onto ? "" : written.text ?? was.text }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
             })}><span>Send it to <Inert text={sends.repository} /></span></Act>
           <Button variant="outline" onClick={leave}>Not now</Button>
@@ -229,22 +232,25 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = sent.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined;
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
-  if (sent.state === "half" && may && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} look={look} sent={sent} /></>;
-  const merged = task.plan.merged.includes(sent.resultId);
   const own = result === sent.resultId;
+  // An open one has what was accepted then. A closed one can be followed by another one for the same result.
+  const next = may && sent.state === "opened" && (!own || sent.stands === "closed");
+  if ((next || (sent.state === "half" && may)) && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} look={look} sent={sent} /></>;
+  const merged = task.plan.merged.includes(sent.resultId);
   // Somebody says so, and a no of somebody else holds. The part for the merge names both, for the result of now.
   const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const into = project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />;
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
+  const link = address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named;
   return (
     <>
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
-      {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.letBe && " You left it as it is."}</p>}
+      {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.onto && <> It is a later commit for {link}.</>}{sent.letBe && " You left it as it is."}</p>}
       {sent.state === "opened" && (
-        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
+        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {link}</p>
       )}
       {problem}
-      {merged ? <p><b>Your work is in {into}.</b></p>
+      {merged ? <p><b>{own ? "Your work" : "What you sent"} is in {into}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
             {against ? <>It is said to be in {into}, but somebody said no to that, and a no holds.{own && " Below stands who said what."}</>
@@ -255,14 +261,20 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
                 : "Merge it on GitHub, in whichever way you like. Orchard sees it by itself.")}
           </p>
         )}
-      {!merged && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
+      {(!merged || !own) && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
       <Facts rows={[
-        ["Title", <Inert text={sent.title} />],
+        [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
         ["Branch", <><Name of={sent.branch} /> for <Name of={sent.base} /></>],
         ["Commit", <code>{short(sent.commit)}</code>],
         ["You sent it", <When at={sent.sentAt} />],
       ]} />
       <Branches all={sent.left} now={false} />
+      {next && project && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
+          <Button className="justify-self-start" onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Send the later result…" : "Open another pull request…"}</Button>
+          <p className="text-sm text-muted-foreground">First you see all that would be sent. None of it leaves this computer before you send it.</p>
+        </div>
+      )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
     </>
   );
@@ -275,7 +287,10 @@ function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; resu
     return <p>This task is dropped. {half ? "Orchard sends nothing more of it." : sent.stands === "open" && "The pull request was open when Orchard looked last. Close it on GitHub if nobody should merge it."}</p>;
   }
   if (result === undefined) return <p>The work on this task goes on. {half ? "What is accepted next can be sent then." : "The pull request has what was accepted before."}</p>;
-  if (result !== sent.resultId) return <p>A later result is accepted since. {half ? "So this one goes no further." : "The pull request has the older one, and Orchard cannot send it a later one yet."}</p>;
+  if (result !== sent.resultId) return <p>A later result is accepted since. {half ? "So this one goes no further."
+    : sent.stands !== "open" ? "The pull request had the older one."
+    : sent.changed ? "Orchard does not send it there, because somebody changed the pull request. Close that on GitHub first. Then Orchard can open another one."
+    : "The pull request has the older one."}</p>;
   return null;
 }
 

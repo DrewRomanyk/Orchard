@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{ProjectView, SendingState, SendingView, Stood};
+use orchard_store::{NewSending, ProjectView, SendingState, Stood};
 use tokio::time::timeout;
 
 use super::{Orchard, Reply, SPACE, lock, runner, sending::opened, upstream::pause};
@@ -86,7 +86,7 @@ impl Orchard {
             .into_iter()
             .filter(|(task, _)| about.is_none_or(|about| about.contains(task)));
         for (_, one) in ours {
-            let SendingState::Opened { stood, .. } = one.state else {
+            let SendingState::Opened { stood, number, .. } = one.state else {
                 continue;
             };
             let known = lock(&self.followed).get(&one.id).cloned();
@@ -97,7 +97,7 @@ impl Orchard {
                 Turn::Rest => continue,
                 Turn::Stop => return,
             }
-            let answer = self.how_it_stands(&one).await;
+            let answer = self.how_it_stands(&one.what, number).await;
             let silent = answer.is_err();
             let answer = answer.unwrap_or_else(|refusal| Err(refusal.message));
             let (failed, problem) = known.map_or((0, None), |known| (known.failed, known.problem));
@@ -142,11 +142,12 @@ impl Orchard {
     }
 
     /// The inner error is an answer that says nothing about this one.
-    async fn how_it_stands(&self, one: &SendingView) -> Reply<Result<SendingState, String>> {
-        let SendingState::Opened { number, .. } = one.state else {
-            return Ok(Ok(one.state.clone()));
-        };
-        let request = self.request(one)?;
+    pub(super) async fn how_it_stands(
+        &self,
+        what: &NewSending,
+        number: i64,
+    ) -> Reply<Result<SendingState, String>> {
+        let request = self.request(what)?;
         let number = u64::try_from(number).unwrap_or_default();
         Ok(runner(move || request.stands(number)).await?.map(opened))
     }

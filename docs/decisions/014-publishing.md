@@ -62,8 +62,9 @@ The tap is written down before anything is sent, with everything that goes into 
 | GitHub's list of pull requests or of commits is full, at 100 | What is not in it can be behind it. So nobody knows, and Orchard opens nothing. |
 | Our branch arrived, and is gone now | It is never sent a second time. Orchard says it, and a new tap can send it anew. |
 | More people can read the repository than at the tap, because it became public or internal | "Finish" is refused. The owner looks again and sends it anew. |
-| A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
-| A later result, and the pull request is merged or closed | A new branch and a new pull request. Its commit goes on top of the one that was sent, if the base branch has that, and otherwise on the commit that the task started from. |
+| A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. The push says which commit it expects there, so it changes nothing if somebody was faster. The title and text of the pull request stay as they are at GitHub, and only the commit gets a line of its own. |
+| A later result, and the pull request is merged or closed | A new branch and a new pull request, whose text names the old one. Its commit goes on top of the newest one that was sent and that the base branch has, and otherwise on the commit that the task started from. After a squash the base branch has none of them, so there it can conflict. If somebody took a part of the merged work back since, Orchard refuses, because only what came later would arrive. |
+| Its pull request is merged or closed right before the later commit arrives | The commit is on the branch, and in no pull request. Orchard says so, and "Send it anew" makes another one. |
 | Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |
 
 **Why never on top of the base branch of now.** The accepted files are a whole state of the project, and they do not have what others merged since. On top of the newest base, the commit would take all of that out again. From the older commit, GitHub brings both together, and shows a conflict if there is one.
@@ -96,7 +97,7 @@ Each is one small or medium pull request.
 
 1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
 2. What would be sent, only to read, with every refusal. Built, except for the refusals about an earlier pull request of the same task, which need the record of step 3.
-3. The tap: record, commit, push, pull request, and going on after a stop. Built, without a later result for a pull request that is there. That is refused for now and comes after the page. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
+3. The tap: record, commit, push, pull request, and going on after a stop. Built, also for a later result. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
 4. The page: a card in the task that shows all of it before the tap, and how it went after it. Built, and tested against the mock only. Orchard's other work never makes the open card ask GitHub again. It does so when somebody opens it, taps "Look again", or when this task's result, its pull request or the project's place changed.
 5. Merges by squash or rebase, and the state of the pull request. Built, and tested against the stand-in only.
 

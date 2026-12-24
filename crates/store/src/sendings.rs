@@ -1,7 +1,7 @@
 //! What the owner sent to the place of a project, one pull request for each tap. See decision 014.
 
 use orchard_core::point::{self, Point, Reading};
-use sqlx::{Result, Row, SqliteConnection};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
@@ -35,6 +35,19 @@ pub struct NewSending {
     /// Seconds since 1970, for the author and the committer.
     pub at: i64,
     pub commit: String,
+    /// The number of the open pull request that gets this on top of `parent`. Without one, this
+    /// opens a pull request of its own.
+    pub onto: Option<i64>,
+}
+
+/// The last one of a task that was opened before the one that counts now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Before {
+    pub id: String,
+    pub number: i64,
+    /// How it was when Orchard asked last.
+    pub stood: Stood,
+    pub what: NewSending,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +118,7 @@ pub struct SendingView {
     pub let_be: bool,
     /// Branches of earlier ones that this one took the place of. They can still be there.
     pub left: Vec<LeftBranch>,
+    pub before: Option<Before>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,7 +131,16 @@ pub struct LeftBranch {
 impl SendingView {
     /// What the one that takes its place leaves there, if that one has the branch `new`.
     pub fn leaves(&self, new: (&str, &str, &str)) -> Vec<LeftBranch> {
-        let own = (self.there.branch != Some(false)).then(|| LeftBranch {
+        // What was merged is in the project anyway.
+        let merged = matches!(
+            self.state,
+            SendingState::Opened {
+                stood: Stood::Merged,
+                ..
+            }
+        );
+        let may_stay = self.there.branch != Some(false) && !merged;
+        let own = may_stay.then(|| LeftBranch {
             host: self.what.host.clone(),
             repository: self.what.repository.clone(),
             branch: self.what.branch.clone(),
@@ -144,6 +167,33 @@ fn word(known: Option<bool>) -> &'static str {
     }
 }
 
+fn what(row: &SqliteRow) -> Result<NewSending> {
+    Ok(NewSending {
+        result: row.try_get("result")?,
+        host: row.try_get("host")?,
+        repository: row.try_get("repository")?,
+        public: row.try_get("public")?,
+        internal: row.try_get("internal")?,
+        base: row.try_get("base")?,
+        branch: row.try_get("branch")?,
+        parent: row.try_get("parent")?,
+        files: row.try_get("files")?,
+        author: row.try_get("author")?,
+        title: row.try_get("title")?,
+        text: row.try_get("text")?,
+        credit: row.try_get("credit")?,
+        at: row.try_get("at")?,
+        commit: row.try_get("commit_id")?,
+        onto: row.try_get("onto")?,
+    })
+}
+
+fn stood(row: &SqliteRow) -> Result<Stood> {
+    let word: String = row.try_get("stood")?;
+    let known = Stood::ALL.iter().find(|(_, name)| *name == word);
+    Ok(known.map_or(Stood::Open, |(stood, _)| *stood))
+}
+
 const STOPPED: &str = "Orchard was stopped while it sent this.";
 
 /// The one that counts for the task.
@@ -152,16 +202,36 @@ pub(crate) async fn sending(
     space: &str,
     task: &str,
 ) -> Result<Option<SendingView>> {
-    let row = sqlx::query("SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside'")
-        .bind(space)
-        .bind(task)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let row = sqlx::query(
+        "SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside' AND later IS NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(row) = row else { return Ok(None) };
+    let before = sqlx::query(
+        "SELECT * FROM sendings WHERE space=? AND task=? AND later IS NOT NULL
+        ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let before = before.map(|row| {
+        Ok::<_, sqlx::Error>(Before {
+            id: row.try_get("id")?,
+            stood: stood(&row)?,
+            number: row.try_get("number")?,
+            what: what(&row)?,
+        })
+    });
     let left = sqlx::query(
         "SELECT DISTINCT o.host, o.repository, o.branch FROM sendings o
         JOIN sendings n ON n.space=o.space AND n.task=o.task AND n.state<>'set_aside'
-        WHERE o.space=? AND o.task=? AND o.state='set_aside' AND o.branch_there<>'no'
+            AND n.later IS NULL
+        WHERE o.space=? AND o.task=? AND (o.state='set_aside' OR o.later IS NOT NULL)
+            AND o.branch_there<>'no' AND o.stood IS NOT 'merged'
             AND (o.host,o.repository,o.branch)<>(n.host,n.repository,n.branch)
         ORDER BY o.host, o.repository, o.branch",
     )
@@ -180,34 +250,14 @@ pub(crate) async fn sending(
     let number: Option<i64> = row.try_get("number")?;
     Ok(Some(SendingView {
         id: row.try_get("id")?,
-        what: NewSending {
-            result: row.try_get("result")?,
-            host: row.try_get("host")?,
-            repository: row.try_get("repository")?,
-            public: row.try_get("public")?,
-            internal: row.try_get("internal")?,
-            base: row.try_get("base")?,
-            branch: row.try_get("branch")?,
-            parent: row.try_get("parent")?,
-            files: row.try_get("files")?,
-            author: row.try_get("author")?,
-            title: row.try_get("title")?,
-            text: row.try_get("text")?,
-            credit: row.try_get("credit")?,
-            at: row.try_get("at")?,
-            commit: row.try_get("commit_id")?,
-        },
+        what: what(&row)?,
         state: match (number, &*state) {
-            (Some(number), _) => {
-                let word: String = row.try_get("stood")?;
-                let stood = Stood::ALL.iter().find(|(_, name)| *name == word);
-                SendingState::Opened {
-                    number,
-                    as_sent: row.try_get("as_sent")?,
-                    stood: stood.map_or(Stood::Open, |(stood, _)| *stood),
-                    merged_as: row.try_get("merged_as")?,
-                }
-            }
+            (Some(number), _) => SendingState::Opened {
+                number,
+                as_sent: row.try_get("as_sent")?,
+                stood: stood(&row)?,
+                merged_as: row.try_get("merged_as")?,
+            },
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
                 why: row.try_get("problem")?,
@@ -222,6 +272,7 @@ pub(crate) async fn sending(
         tries: row.try_get("tries")?,
         let_be: row.try_get("let_be")?,
         left: left.collect::<Result<_>>()?,
+        before: before.transpose()?,
     }))
 }
 
@@ -248,10 +299,42 @@ async fn still_so(
     Ok(same_place && accepted.as_ref() == Some(&what.files))
 }
 
+/// Whether `new` can come after `old` without a second open pull request for the task. One that did
+/// not get to the end is replaced, if there is certainly no pull request with it. An open one gets
+/// `new` on top of what was sent to it, as long as nobody changed it. One that was closed or merged
+/// gets nothing more.
+fn may_follow(old: &SendingView, new: &NewSending) -> bool {
+    let onto = |number, before: &NewSending| {
+        new.onto == Some(number)
+            && new.parent == before.commit
+            && (&new.host, &new.repository, &new.branch)
+                == (&before.host, &before.repository, &before.branch)
+    };
+    match &old.state {
+        SendingState::Sending => false,
+        SendingState::Half { .. } => {
+            let fits = |before: &Before| match (before.stood, new.onto) {
+                (Stood::Open, _) => onto(before.number, &before.what),
+                (_, onto) => onto.is_none(),
+            };
+            let fits = old.before.as_ref().map_or(new.onto.is_none(), fits);
+            old.there.request == Some(false) && fits
+        }
+        SendingState::Opened {
+            number,
+            as_sent,
+            stood,
+            ..
+        } => match new.onto {
+            Some(_) => *stood == Stood::Open && *as_sent && onto(*number, &old.what),
+            None => *stood != Stood::Open,
+        },
+    }
+}
+
 impl Store {
-    /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen
-    /// that did not get to the end, and that this one replaces. That has to be one of which nobody
-    /// opened a pull request for certain, or there could be two. Gives what has to be sent.
+    /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
+    /// see [`may_follow`]. Gives what has to be sent.
     pub async fn send(
         &self,
         tap: Tap<'_>,
@@ -261,7 +344,7 @@ impl Store {
     ) -> Result<Tapped<SendingView>> {
         let space = tap.space;
         // Without the time and what follows from it, because a repeated tap has a later one.
-        let what = json(&(
+        let all = (
             ("send", task, &new.result, instead),
             (
                 &new.host,
@@ -272,7 +355,10 @@ impl Store {
             ),
             (&new.parent, &new.author, &new.credit),
             (&new.title, &new.text),
-        ));
+        );
+        let what = new
+            .onto
+            .map_or_else(|| json(&all), |onto| json(&(&all, onto)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(&new.result))
@@ -284,35 +370,44 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         let earlier = sending(&mut tx, space, task).await?;
-        let replaced = match (&earlier, instead) {
-            (None, None) => true,
-            (Some(old), Some((id, tries))) => {
-                let half = matches!(old.state, SendingState::Half { .. });
-                let none = old.there.request == Some(false);
-                half && none && (&*old.id, old.tries) == (id, tries)
-            }
+        let follows = match (&earlier, instead) {
+            (None, None) => new.onto.is_none(),
+            (Some(old), Some(shown)) => (&*old.id, old.tries) == shown && may_follow(old, new),
             _ => false,
         };
-        if !replaced || !still_so(&mut tx, space, (&project, task), new).await? {
+        if !follows || !still_so(&mut tx, space, (&project, task), new).await? {
             return Ok(Refusal::Outdated.into());
         }
         let left = earlier.as_ref().map(|old| {
             let new = (&*new.host, &*new.repository, &*new.branch);
             old.leaves(new)
         });
-        if let Some(old) = earlier {
-            sqlx::query("UPDATE sendings SET state='set_aside' WHERE space=? AND id=?")
-                .bind(space)
-                .bind(&old.id)
-                .execute(&mut *tx)
-                .await?;
-        }
         // One tap, one of these.
         let id = tap.request;
+        if let Some(old) = &earlier {
+            sqlx::query(
+                "UPDATE sendings SET later=iif(state='opened',?1,NULL),
+                    state=iif(state='opened','opened','set_aside') WHERE space=?2 AND id=?3",
+            )
+            .bind(id)
+            .bind(space)
+            .bind(&old.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let before = earlier.and_then(|old| match old.state {
+            SendingState::Opened { number, stood, .. } => Some(Before {
+                id: old.id,
+                stood,
+                number,
+                what: old.what,
+            }),
+            _ => old.before,
+        });
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                files,author,title,text,credit,at,sent_by,commit_id,onto,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -333,6 +428,7 @@ impl Store {
         .bind(new.at)
         .bind(tap.owner)
         .bind(&new.commit)
+        .bind(new.onto)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
@@ -349,6 +445,7 @@ impl Store {
             tries: 1,
             let_be: false,
             left: left.unwrap_or_default(),
+            before,
         }))
     }
 
@@ -504,7 +601,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let tasks: Vec<String> = sqlx::query_scalar(
             "SELECT s.task FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
-            WHERE s.space=? AND t.project=? AND s.state='opened'
+            WHERE s.space=? AND t.project=? AND s.state='opened' AND s.later IS NULL
                 AND (s.stood<>'merged' OR s.as_sent=1 AND s.merged_as IS NULL)
             ORDER BY s.rowid",
         )

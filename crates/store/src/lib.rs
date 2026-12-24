@@ -53,7 +53,7 @@ pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
-pub use sendings::{LeftBranch, NewSending, SendingState, SendingView, Stood, There};
+pub use sendings::{Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
@@ -114,7 +114,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 16;
+const VERSION: i64 = 17;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -178,7 +178,7 @@ impl Store {
             // It moved a task up whenever its merge was read again.
             tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
         }
-        if (13..16).contains(&version) {
+        if (13..17).contains(&version) {
             // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
             // of these, because they came one after the other.
             let there: Vec<String> =
@@ -195,6 +195,8 @@ impl Store {
                     "let_be",
                     "INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1))",
                 ),
+                ("onto", "INTEGER"),
+                ("later", "TEXT"),
             ];
             for (name, is) in columns {
                 if !there.iter().any(|known| known == name) {
@@ -202,6 +204,8 @@ impl Store {
                     tx.execute(&*add).await?;
                 }
             }
+            // It allowed no later one beside one that was opened.
+            tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
         if version < 16 {
             // It also says which phases were left out since then.

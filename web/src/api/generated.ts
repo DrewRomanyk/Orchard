@@ -1269,7 +1269,10 @@ export type PullRequest = {
   leaves: Array<LeftBranch>,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
-  /** One that did not get to the end, and that this one would replace. Send it back too. */
+  /**
+   * The one that was sent before: one that did not get to the end and that this one would
+   * replace, or one that was opened and that this one comes after. Send it back too.
+   */
   instead?: SendingShown,
   /**
    * GitHub takes the files in `programs` only from some sign-ins, and did not say whether
@@ -1535,11 +1538,17 @@ export type Sends = {
   programs: Array<string>,
   /** Checks that had not passed when it was accepted. */
   notPassed: Array<NotPassed>,
+  /**
+   * The number of the open pull request that this goes onto, as another commit on top of what was
+   * sent before. Its title and text stay as they are at GitHub, so `text` is empty and only the
+   * commit gets the title. Absent if this opens a new one.
+   */
+  onto?: number,
 };
 
 /** What the owner sent of the task. */
 export type SentPullRequest = {
-  /** Send it back with Finish. */
+  /** Send it back with Finish, or with one that comes after it. */
   shown: SendingShown,
   state: SendingState,
   /** The accepted result that it has. The task can have a later one. */
@@ -1564,6 +1573,12 @@ export type SentPullRequest = {
    * shows that the work is in.
    */
   changed: boolean,
+  /**
+   * It went onto a pull request that was open already, or should. Then `title` is only that
+   * of the commit.
+   */
+  onto: boolean,
+  /** Present if it was opened, or if it goes onto one that is open. */
   number?: number,
   /** Where to read it. */
   address?: string,
