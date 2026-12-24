@@ -3396,6 +3396,8 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     orchard.accept(&alarms, "Implement", true);
     until("it starts", || run(&orchard, &alarms) != Value::Null);
     assert_eq!(run(&orchard, &alarms)["asks"], asks);
+    // Its worker calls the tool too, and on a busy computer late.
+    until("it ended", || run(&orchard, &alarms)["ending"].is_string());
 
     // The tool has another list by the time that the others could start.
     offers(&["five"]);
