@@ -377,6 +377,31 @@ test("a change that never gets an answer becomes unknown", async (t) => {
   assert.equal(host.isUnsure("/api/act"), true);
 });
 
+test("a change that asks GitHub may take longer, and says nothing about the Host", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const path of ["/api/tasks/t/pull-request", "/api/tasks/t/pull-request/finish"]) {
+    const { wire, host } = await open({ silence: 40, patience: 100 });
+    wire.held.add(`POST ${path}`);
+    const wait = async (rounds: number) => {
+      for (let i = 0; i < rounds; i++) {
+        wire.streams[0]!.send(": hello\n\n");
+        await settle();
+        t.mock.timers.tick(10);
+      }
+    };
+    const late = host.change(path, {});
+    await wait(9);
+    wire.posts()[0]!.answer(200, { n: 2 });
+    assert.deepEqual(await late, { kind: "done", value: { n: 2 } });
+    const never = host.change(path, {});
+    await wait(10);
+    assert.deepEqual(await never, { kind: "unknown" });
+    assert.equal(host.isUnsure(path), true);
+    assert.equal(host.status().online, true);
+    assert.equal(wire.streams.length, 1);
+  }
+});
+
 for (const how of ["drop", "close"] as const) {
   test(`offline starts at once when the stream ends (${how}) and lasts until everything is loaded`, async () => {
     const { wire, host } = await open();
