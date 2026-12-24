@@ -131,10 +131,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
             "Next: deal with these, then name their IDs in `handled` when you save."
         }
         (Tool::SaveProgress, Role::Worker) => {
-            "Saved. Orchard runs the project's checks on this commit by itself. You do not have to \
-             wait for them or ask for their results. Those that are there when you call \
-             take_messages come with it. Finish when your own proof is complete. If a check fails \
-             after that, the owner sees it beside your result and can send it back."
+            "Saved. If your task has checks, Orchard runs them on your newest save by itself. You \
+             do not have to wait for them or ask for their results, and finish_phase needs none. \
+             New results come with take_messages. Finish when your own proof is complete. If a \
+             check fails after that, the owner sees it beside your result and can send it back."
         }
         (Tool::SaveProgress, Role::Lead) => "Saved.",
         (Tool::ReadPlan, _) => {
@@ -276,7 +276,8 @@ mod tests {
         assert_eq!(repeat.text, first.text);
     }
 
-    /// Without this, one asks for the results again and again, or runs everything itself.
+    /// Without this, one asks for the results again and again, or runs everything itself. A task
+    /// can also have no checks, so neither text may promise any.
     #[test]
     fn a_worker_reads_that_it_does_not_wait_for_checks() {
         let skill = concat!(
@@ -288,6 +289,8 @@ mod tests {
         for text in [skill, after(Role::Worker)] {
             assert!(text.contains("You do not have to wait for them"), "{text}");
             assert!(text.contains("own proof is complete"), "{text}");
+            assert!(text.contains("If your task has checks"), "{text}");
+            assert!(text.contains("owner sees it beside your result"), "{text}");
         }
         assert!(!after(Role::Lead).contains("checks"), "it saves only notes");
     }
