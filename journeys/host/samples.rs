@@ -407,7 +407,7 @@ pub fn initiative() -> Initiative {
         warning: CompletionWarning {
             results: vec![s("r-1")],
             open: vec![warned(
-                "“Quiet hours” is cancelled. Its work so far is kept.",
+                "“Quiet hours” is dropped. Its work so far is kept.",
             )],
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],

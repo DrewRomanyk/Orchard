@@ -38,7 +38,7 @@
     {
       "name": "It was never accepted",
       "task": { "approved": true, "result": null }, "words": [],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept."
     },
     {
       "name": "It was accepted, and nobody said whether it is merged",
@@ -88,7 +88,7 @@
       "name": "Its result was taken back while its flag is on",
       "task": { "approved": true, "result": null, "flag": "new-charts" }, "flagIsOnFor": "10%",
       "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. What an earlier result merged stays merged. Its flag stays on for 10%."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept. What an earlier result merged stays merged. Its flag stays on for 10%."
     },
     {
       "name": "It is merged, and only the owner said something about the flag",
@@ -109,13 +109,13 @@
       "name": "Its result was taken back after it was merged",
       "task": { "approved": true, "result": null, "flag": "new-charts" },
       "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 }],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. What an earlier result merged stays merged. Its flag stays as it is."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept. What an earlier result merged stays merged. Its flag stays as it is."
     },
     {
       "name": "The same, and the repository cannot be read now",
       "task": { "approved": true, "result": null },
       "words": [{ "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1, "fresh": false }],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. What an earlier result merged stays merged."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept. What an earlier result merged stays merged."
     },
     {
       "name": "Its merge was undone before its result was taken back",
@@ -124,13 +124,13 @@
         { "by": "repository", "point": "merged", "yes": true, "result": "r1", "at": 1 },
         { "by": "owner", "point": "merged", "yes": false, "result": "r1", "at": 2 }
       ],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept."
     },
     {
       "name": "Something was said about the flag of an earlier result and nothing about its merge",
       "task": { "approved": true, "result": null, "flag": "new-charts" },
       "words": [{ "by": "flags", "point": "flag_some", "yes": true, "result": "r1", "flag": "new-charts", "at": 1 }],
-      "says": "“Draw with the new engine” is cancelled. Its work so far is kept. Its flag stays as it is."
+      "says": "“Draw with the new engine” is dropped. Its work so far is kept. Its flag stays as it is."
     },
     {
       "name": "An earlier result is merged and the newer one is not",
