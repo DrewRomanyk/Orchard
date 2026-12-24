@@ -54,6 +54,8 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 
 State and facts are whole in each `seen`. Only lines can go missing, and then `missing` says so. Orchard stores the lines together with `next` and asks for what comes `after` it. That also confirms them, so it asks once more after the last one.
 
+`model` is the one that answered. A runner whose product does not always say that also names the one that was `asked` for. Orchard never shows that one as the one that worked.
+
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
 All text is untrusted, also a reason or a model's name.

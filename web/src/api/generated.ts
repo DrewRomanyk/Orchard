@@ -781,6 +781,12 @@ export type MissingPlugin = {
   folder: string,
 };
 
+export type Model = {
+  name: string,
+  /** It worked. Otherwise the tool was only asked for it, and did not say which one worked. */
+  answered: boolean,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,
@@ -1423,6 +1429,11 @@ export type Run = {
    * nobody has read all of it yet.
    */
   closing?: boolean,
+  /**
+   * Those that a plugin named, in that order. None if it named none. Absent for a run that
+   * Orchard looked after itself.
+   */
+  models?: Array<Model>,
 };
 
 export type RunChecks = {

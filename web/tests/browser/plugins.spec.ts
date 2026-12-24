@@ -208,3 +208,33 @@ test("the log of a run that is still being closed does not count as read", async
   await readWorkerLog(page);
   await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
 });
+
+test("a run through a plugin says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [review, task] = mock.phase("t-pays-review");
+  const main = page.getByRole("main");
+  await orchard.open("tasks/t-pays");
+  const worker = page.getByRole("region", { name: "Worker of Review" });
+  await expect(worker).toBeVisible();
+  // Orchard's own runs never say it, so the page does not either.
+  await expect(worker).not.toContainText(/model/i);
+  const models = (...named: [string, boolean][]) => {
+    review.run!.models = named.map(([name, answered]) => ({ name, answered }));
+    mock.changed([task.id]);
+  };
+  models();
+  await expect(worker).toContainText("Model not known.");
+  models(["gpt-one", false]);
+  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
+  await expect(worker).toContainText("Model: gpt-one, then gpt-two.");
+  await audit(page);
+
+  const [build] = mock.phase("t-late-build");
+  build.run!.models = [{ name: "gpt-one", answered: true }];
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await expect(page.getByRole("article", { name: "Result of Build" })).toContainText("Model: gpt-one");
+  await main.getByText("2 workers so far").click();
+  await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
+  await audit(page);
+});

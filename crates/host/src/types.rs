@@ -678,6 +678,15 @@ sent! {
         /// True while something of an ended one may still run. Its log can still grow until then, so
         /// nobody has read all of it yet.
         closing: bool,
+        /// Those that a plugin named, in that order. None if it named none. Absent for a run that
+        /// Orchard looked after itself.
+        models: Vec<Model>,
+    }
+
+    struct Model {
+        name: String,
+        /// It worked. Otherwise the tool was only asked for it, and did not say which one worked.
+        answered: bool,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
