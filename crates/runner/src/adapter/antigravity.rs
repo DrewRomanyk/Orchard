@@ -624,8 +624,15 @@ mod tests {
                 "parameters": input, "error": { "message": error },
             } }))
         };
-        let read = step("read_file", json!({ "Path": "/work/a.txt", "StartLine": 3 }), "");
-        assert_eq!(read, [LogLine::new(LineKind::Read, "read_file /work/a.txt")]);
+        let read = step(
+            "read_file",
+            json!({ "Path": "/work/a.txt", "StartLine": 3 }),
+            "",
+        );
+        assert_eq!(
+            read,
+            [LogLine::new(LineKind::Read, "read_file /work/a.txt")]
+        );
         let refused = format!("tool call denied by pre-tool hook: {REFUSED}");
         assert_eq!(step(NOTES, json!({ "steps": "one" }), &refused), []);
         // If it ran, the hook did not do its work. And whatever could reach out stays in the log.
