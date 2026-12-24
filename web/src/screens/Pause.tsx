@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { GoOn, InPause, Paused, PauseProject, Pausing, Project, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Place, Wait, When } from "../ui/parts.tsx";
+import { Act, More, Place, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
@@ -43,17 +43,16 @@ export function PauseArea({ project, tasks }: { project: Project; tasks: TaskSum
 const one = ({ phaseId, generation }: { phaseId: string; generation: number }) => `${phaseId} ${generation}`;
 
 /** Who is at work: a phase with its task, or the Lead. */
-function Workers({ running }: { running: Pausing["running"] }) {
-  return (
-    <ul className="pl-4.5">
-      {running.map((worker) => (
-        <li key={one(worker)}>
-          {worker.taskId === undefined ? "The Lead"
-            : <><Inert text={worker.name} /> of <a className="text-primary" href={href(["tasks", worker.taskId], { phase: worker.phaseId })}><Inert text={worker.title ?? "a task"} /></a></>}
-        </li>
-      ))}
-    </ul>
-  );
+function Worker({ of, lead = "the Lead" }: { of: Pausing["running"][number]; lead?: string }) {
+  return of.taskId === undefined ? lead
+    : <><Inert text={of.name} /> of <a className="text-primary" href={href(["tasks", of.taskId], { phase: of.phaseId })}><Inert text={of.title ?? "a task"} /></a></>;
+}
+
+/** Several in one sentence: "a, b, and c". */
+function InOneLine({ parts }: { parts: { key: string; is: ReactNode }[] }) {
+  return parts.map(({ key, is }, at) => (
+    <Fragment key={key}>{at > 0 && (at < parts.length - 1 ? ", " : parts.length === 2 ? " and " : ", and ")}{is}</Fragment>
+  ));
 }
 
 function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) {
@@ -73,13 +72,12 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="pausing">
       <h2 id="pausing" tabIndex={-1} className="font-sans text-lg font-semibold">Pause <Inert text={project.name} />?</h2>
-      <p>Then nothing in it starts by itself, also not what you approved to start when it is ready. That waits until the project goes on. Your own taps still start work, one task at a time.</p>
-      <p>Nothing in it asks you meanwhile. “Needs you” says in one line what waits.</p>
+      <p>Nothing in it starts by itself then, not even what you approved, and nothing in it asks you. Your own taps still start work, one task at a time.</p>
       <Wait of={read} what="who is at work">
-        {() => running.length === 0 ? <p>Nobody is at work in it now.</p> : (
+        {() => running.length > 0 && (
           <fieldset>
             <legend className="font-semibold">{running.length === 1 ? "One is at work now. What about it?" : `${running.length} are at work now. What about them?`}</legend>
-            <Workers running={running} />
+            <ul className="pl-4.5">{running.map((worker) => <li key={one(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
             <Choices className="mt-2">
               <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={running.length === 1 ? "Let it finish" : "Let them finish"}>
                 Nothing starts after that. A worker that asks something then waits quietly for your answer.
@@ -111,42 +109,53 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, "ask-pause");
   const goOn = paused.goesOn.flatMap((id) => tasks?.find((task) => task.id === id) ?? []);
+  const { questions = 0, others = 0 } = there ?? {};
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="paused">
-      <h2 id="paused" tabIndex={-1} className="font-sans text-lg font-semibold"><Inert text={project.name} /> is paused</h2>
-      <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing in it starts by itself, and nothing in it asks you.</p>
-      {running.length > 0 && <div><p>Still at work:</p><Workers running={running} /></div>}
-      {goOn.length > 0 && (
-        <div>
-          <p>{goOn.length === 1 ? "This task goes on" : "These tasks go on"} all the same:</p>
-          <ul className="pl-4.5">{goOn.map(({ id, title }) => <li key={id}><a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a></li>)}</ul>
-        </div>
-      )}
-      {there && <p>{waitsThere(there)} here. Once the project goes on, {there.questions + there.others === 1 ? "it asks" : "they ask"} you again.</p>}
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h2 id="paused" tabIndex={-1} className="font-sans text-lg font-semibold">Paused</h2>
+        <p className="text-muted-foreground">by <Inert text={paused.by} />, <When at={paused.at} /></p>
+      </div>
       {/* The list from before the pause can still be here. What it leaves out is no news to the owner. */}
       <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} starts={pausing.starts} />}</Wait>
+      <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
+        {running.length > 0 && <p>Still at work: <InOneLine parts={running.map((worker) => ({ key: one(worker), is: <Worker of={worker} /> }))} />.</p>}
+        {goOn.length > 0 && <p>Goes on all the same: <InOneLine parts={goOn.map(({ id, title }) => ({ key: id, is: <a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a> }))} />.</p>}
+        {questions + others > 0 && <p>{waitsThere({ questions, others })}.</p>}
+      </div>
     </section>
+  );
+}
+
+/** This many stand there at once. The rest is one tap away, and the button counts them all. */
+const AT_ONCE = 5;
+
+function Starts({ list }: { list: Pausing["starts"] }) {
+  const accounts = useAccounts().value;
+  return (
+    <ul className="pl-4.5">
+      {list.map((next) => (
+        <li key={next.phaseId}>
+          <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <Inert text={accountName(accounts, next.accountId)} />, approved <When at={next.at} />
+          {next.detail !== undefined && <>. <b>Not at once:</b> <Inert text={next.detail} /></>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
 function Ends({ project, paused, starts }: { project: Project; paused: Paused; starts: Pausing["starts"] }) {
   const change = useChange(PLACE);
-  const accounts = useAccounts().value;
   const shown = useShown({ pause: paused.number, starts }, { pause: "the pause", starts: "what starts then" });
+  const more = starts.slice(AT_ONCE);
   return (
     <>
       {starts.length > 0 && (
-        <div id="starts-then">
+        <div>
           <p><b>{starts.length === 1 ? "One agent starts" : `${starts.length} agents start`} as soon as you tap,</b> because you approved that before:</p>
-          <ul className="pl-4.5">
-            {starts.map((next) => (
-              <li key={next.phaseId}>
-                <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <Inert text={accountName(accounts, next.accountId)} />. You approved it <When at={next.at} />.
-                {next.detail !== undefined && <> <b>Not at once:</b> <Inert text={next.detail} /></>}
-              </li>
-            ))}
-          </ul>
+          <Starts list={starts.slice(0, AT_ONCE)} />
+          {more.length > 0 && <More title={`and ${more.length} more`}>{() => <Starts list={more} />}</More>}
         </div>
       )}
       <Act look="go" change={change} shown={shown} onAct={(was) =>
@@ -155,6 +164,7 @@ function Ends({ project, paused, starts }: { project: Project; paused: Paused; s
         }, { say: `${project.name} goes on`, focus: "ask-pause" })}>
         Go on{starts.length > 0 && ` and start ${count(starts.length, "agent")}`}
       </Act>
+      {starts.length === 0 && <p className="text-sm text-muted-foreground">Nothing starts then.</p>}
     </>
   );
 }
