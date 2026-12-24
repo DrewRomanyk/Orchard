@@ -647,7 +647,8 @@ case "$*" in
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
     number=$(cat number 2>/dev/null || echo 7)
-    one="{\"number\":$number,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
+    says=$(sed 's/.*\("title":"[^"]*"\).*/\1/' posted)
+    one="{\"number\":$number,$says,\"body\":null,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;
@@ -1199,6 +1200,20 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let why_not = || why_not(&orchard, &path);
     assert!(why_not().contains("#7 was opened for this result already"));
 
+    // Every worker says what it did, and somebody changes the words at GitHub.
+    let tells = |summary: &str| {
+        let done = json!({ "summary": summary, "gaps": [], "handled": "$ids" });
+        let script = format!(
+            "call take_messages {{}}\nappend notes.txt x\ncall finish_phase {done}\nfinish\n"
+        );
+        place.script("implement", &script);
+    };
+    tells("**Rings** at half the volume, fixes #12. More.");
+    let all = github.join("all");
+    let there_now = std::fs::read_to_string(&all).unwrap();
+    let there_now = there_now.replace("\"title\":\"Alarms\"", "\"title\":\"Alarms ring\"");
+    let there_now = there_now.replace("\"body\":null", "\"body\":\"At eight.\"");
+    std::fs::write(&all, there_now).unwrap();
     better(&orchard, &task, "Quieter.");
     let would = orchard.get(&path);
     let sends = &would["sends"];
@@ -1206,8 +1221,13 @@ fn a_later_result_goes_onto_the_open_pull_request() {
         (&sends["onto"], &sends["parent"], &sends["branch"]),
         (&json!(7), &first["commit"], &first["branch"])
     );
-    assert_eq!(would["title"], "Alarms: later changes");
+    assert_eq!(
+        would["title"],
+        "**Rings** at half the volume, fixes issue #12"
+    );
     assert_eq!(would["text"], "");
+    let stays = json!({ "title": "Alarms ring", "text": "At eight." });
+    assert_eq!(would["stays"], stays, "as it is there now");
     assert_eq!(would["instead"], first["shown"]);
     assert_eq!(would["changes"]["files"][0]["added"], 1, "only what is new");
     let mut words = send_all(&would);
@@ -1290,8 +1310,9 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     );
     assert_ne!(sends["branch"], first["branch"]);
     assert_eq!(would["conflicts"], json!([]));
-    let says = "It comes after #7, which was merged.\n\n";
-    assert!(text(&would["text"]).starts_with(says), "{would}");
+    assert!(would.get("stays").is_none(), "a new one has no words yet");
+    let after = "It comes after #7, which was merged.\n\n";
+    assert!(text(&would["text"]).starts_with(after), "{would}");
     send(&would);
     let third = ended(&orchard, &task, 1);
     assert_eq!(
@@ -1302,8 +1323,13 @@ fn a_later_result_goes_onto_the_open_pull_request() {
 
     // Somebody takes the merge of number 7 back, while number 8 is open on top of it. That one can
     // be merged without a conflict, and then only a part of the work would be there.
+    tells("Calls `@tide/bells` again.");
     better(&orchard, &task, "Once more.");
     let would = orchard.get(&path);
+    assert_eq!(
+        would["title"], "Alarms: later changes",
+        "a title calls them all the same"
+    );
     assert_eq!(
         (&would["sends"]["onto"], &would["sends"]["parent"]),
         (&json!(8), &third["commit"])

@@ -25,7 +25,9 @@ pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
 pub use newer::{Apart, Joined};
 pub use owner::{Chosen, Repository};
-pub use publish::{Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Stood};
+pub use publish::{
+    Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Stood, Words,
+};
 pub use sending::{Place, Programs, author};
 pub use taken::{Sent, TakenBack};
 pub use upstream::{Newer, SignIn, Upstream};

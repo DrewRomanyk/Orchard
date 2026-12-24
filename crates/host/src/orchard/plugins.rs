@@ -12,13 +12,13 @@ use std::{
 use orchard_packs::visible;
 use orchard_runner::{
     contract::{
-        Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
-        Request, Run, Runner, Seen, State, Strict,
+        Answer, Ask, Because, Bridge, Facts, FullPath, Id, Left, Limit, Look, Looked, Missing,
+        NoAnswer, Request, Run, Runner, Seen, State, Strict,
     },
     plain,
     room::{FULL, Fits, Room},
 };
-use orchard_store::{LogKind, PluginRun, Worker};
+use orchard_store::{LogKind, Named, PluginRun, Worker};
 use tokio::{
     sync::watch,
     time::{Instant, sleep},
@@ -236,6 +236,7 @@ pub(super) struct Tail {
     room: Room,
     /// Bytes of text that the plugin gave since this was made, also if the log had no room.
     read: usize,
+    model: Option<Named>,
 }
 
 impl Tail {
@@ -273,6 +274,13 @@ pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
 pub(super) fn said(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     plain(visible(&words.join(" ")).as_bytes(), 1000)
+}
+
+/// The model that answered, or else the one that the product was asked for.
+fn named(facts: &Facts) -> Option<Named> {
+    let answered = facts.model.is_some();
+    let model = said(facts.model.as_ref().or(facts.asked.as_ref())?);
+    (!model.is_empty()).then_some(Named { model, answered })
 }
 
 pub(super) fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
@@ -438,7 +446,7 @@ impl Orchard {
             if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
                 return Ok(false);
             }
-            self.store_lines(worker, tail, &seen).await?;
+            self.store_seen(worker, tail, &seen).await?;
             // The plugin keeps some lines until it is asked for what comes after them.
             whole = seen.last && seen.lines.is_empty();
         }
@@ -454,12 +462,18 @@ impl Orchard {
 
     /// Stores what one look brought, as far as the log has room. The place moves on in any case, so
     /// that `after` is always what the store has.
-    pub(super) async fn store_lines(
+    pub(super) async fn store_seen(
         &self,
         worker: &Worker,
         tail: &mut Tail,
         seen: &Seen,
     ) -> Reply<()> {
+        if let Some(named) = named(&seen.facts).filter(|named| tail.model.as_ref() != Some(named)) {
+            if self.store.name_model(worker, &named).await? {
+                self.changed();
+            }
+            tail.model = Some(named);
+        }
         // It counts only once the store has the lines.
         let mut room = tail.room.clone();
         let (mut lines, mut full, mut read) = (Vec::new(), Vec::new(), 0);
