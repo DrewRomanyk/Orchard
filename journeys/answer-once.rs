@@ -200,10 +200,10 @@ impl FromThePage for Store {
 
     async fn shows(&self, phase: &str) -> Result<Option<(PhaseSummary, PhaseView)>> {
         let place = self.place("home", phase).await?;
-        let Some(task) = place.and_then(|place| place.task) else {
+        let Some(task) = place.as_ref().and_then(|place| place.task()) else {
             return Ok(None);
         };
-        let task = self.task("home", &task).await?.unwrap();
+        let task = self.task("home", task).await?.unwrap();
         let mut phases = task.summary.phases.into_iter().zip(task.phases);
         Ok(phases.find(|(p, _)| p.id == phase))
     }
@@ -437,7 +437,7 @@ impl Team {
 
     async fn phase(&self, phase: &str) -> Result<PhaseView> {
         let place = self.two.place("home", phase).await?.unwrap();
-        let task = self.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let task = self.two.task("home", place.task().unwrap()).await?.unwrap();
         Ok(task.phases.into_iter().find(|p| p.id == phase).unwrap())
     }
 

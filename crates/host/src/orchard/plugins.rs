@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use orchard_core::RunFor;
 use orchard_packs::visible;
 use orchard_runner::{
     contract::{
@@ -313,9 +314,10 @@ impl Orchard {
             files: own::<FullPath>(notes.to_string_lossy())?,
         };
         let account = self.store.account_of(worker).await?;
-        let nobody = match self.standing(worker).await?.task {
-            Some(_) => "Nothing else starts in this task",
-            None => "This Lead does not start again",
+        let nobody = match self.standing(worker).await?.is_for {
+            RunFor::Task { .. } => "Nothing else starts in this task",
+            RunFor::Lead { .. } => "This Lead does not start again",
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let (lines, bytes, is_full) = self.store.log_size(worker, FULL).await?;
         let count = |n: i64| usize::try_from(n).unwrap_or(usize::MAX / 1000);
