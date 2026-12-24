@@ -7,7 +7,7 @@ import type {
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -705,6 +705,14 @@ export class Mock {
       const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title);
       delete task.plan.says;
       if (says !== undefined) task.plan.says = says;
+      const first = phaseDetails[0];
+      if (first && !first.run) {
+        const { base, upstream } = this.project(task.projectId);
+        const unseen = task.plan.waits.filter(({ on, notInBase }, i) => notInBase && list[i]!.step <= 1 && this.task(on).projectId === task.projectId);
+        const without = startsWithout(first.name, upstream?.branch ?? base, [...new Set(unseen.map(({ on }) => title(on)))]);
+        delete first.startsWithout;
+        if (without !== undefined) first.startsWithout = without;
+      }
       const phase = phaseDetails[accepted];
       if (phase && at === accepted + 1) {
         if (says === undefined) this.#unblock(task);

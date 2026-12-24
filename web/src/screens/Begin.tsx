@@ -16,7 +16,7 @@ import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
-import { Unseen, useUnseen, WaitList } from "./Waits.tsx";
+import { WaitList } from "./Waits.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
 function handedOn(task: Task, phase: Phase) {
@@ -74,7 +74,6 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
-  const unseen = useUnseen(task, phase);
   const [chosen, setChosen] = useState(last?.accountId);
   const shown = useShown(accounts && {
     design: approved(task),
@@ -87,7 +86,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: handedOn(task, phase),
     needsReview: phase.needsReview,
     waiting: instructions(phase.waiting),
-    unseen: unseen.map(({ id }) => id),
+    without: phase.startsWithout,
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
@@ -100,7 +99,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: earlierChanged,
     needsReview: "whether you have to look at its log",
     waiting: "what the next worker is told",
-    unseen: (was, now) => (now.some((id) => !was.includes(id)) ? "which merged code it may not get" : undefined),
+    without: (_, now) => (now === undefined ? undefined : "which merged code it may not get"),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
@@ -181,7 +180,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Facts rows={what(account, task, phase)} />
       {account && <RunsAs account={account} />}
       <Plan task={task} />
-      <Unseen tasks={unseen} project={view.project} goesOn={last && phase.baseCommit} />
+      {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout} /></p>}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
