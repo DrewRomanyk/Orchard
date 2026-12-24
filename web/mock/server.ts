@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, OpenInitiative,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -334,6 +334,7 @@ export class Mock {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "initiatives") return this.#initiative(repeat ? this.initiative(repeat) : this.#newInitiative(id, body));
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);
@@ -363,7 +364,7 @@ export class Mock {
     }
     if (kind === "initiatives") {
       const one = this.initiative(id);
-      if (!repeat) part === "complete" ? this.#complete(one, body) : this.#openAgain(one, body);
+      if (!repeat) part === "complete" ? this.#complete(one, body) : part === "reopen" ? this.#openAgain(one, body) : this.#changeInitiative(one, body);
       return this.#initiative(one);
     }
     let task: Task;
@@ -439,6 +440,31 @@ export class Mock {
       unchecked: [],
       waitedForBy: [...new Set(open.flatMap((task) => task.waitedForBy))].filter((id) => !one.tasks.includes(id)),
     } };
+  }
+
+  /** The limits of the Host, in `plans.rs`. */
+  #aim(aim: { name: string; goal: string; reachedWhen: string }): void {
+    for (const [what, text, most] of [["The name", aim.name, 80], ["The goal", aim.goal, 1200], ["How one sees that the goal is reached", aim.reachedWhen, 1200]] as const) {
+      if (!text.trim()) throw new Refused("invalid", `${what} is empty.`);
+      if ([...text.trim()].length > most) throw new Refused("invalid", `${what} is longer than ${most} characters.`);
+    }
+  }
+
+  #newInitiative(projectId: string, { requestId: _, ...aim }: NewInitiative): InitiativeSummary {
+    this.#aim(aim);
+    const one: InitiativeSummary = { id: `i-${randomUUID()}`, projectId: this.project(projectId).id, version: 1, state: "empty", tasks: [], running: [], ...aim };
+    this.initiatives.push(one);
+    this.changed([], [projectId]);
+    return one;
+  }
+
+  #changeInitiative(one: InitiativeSummary, { requestId: _, version, ...aim }: ChangeInitiative): void {
+    this.#aim(aim);
+    if (one.confirmedAt) throw new Refused("blocked", `“${one.name}” is complete. Open it again first.`);
+    if (one.version !== version) throw outdated("This initiative has changed.");
+    delete one.wantedBy;
+    Object.assign(one, aim, { version: version + 1 });
+    this.changed(one.tasks, [one.projectId]);
   }
 
   #complete(one: InitiativeSummary, { requestId: _, version, ...seen }: Complete): void {
