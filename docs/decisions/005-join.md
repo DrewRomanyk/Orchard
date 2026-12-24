@@ -56,9 +56,12 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `reviewed`, and `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
+| `POST /api/readers` | | `name` |
+| `POST /api/readers/:id/take-back` | | |
 | `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
@@ -78,6 +81,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 Seven of these are compared by the Host and not by the store: `signedIn` with what the tool said last, `sends` with everything that would be sent now, `problem` with the sentence that the page has now, `git` and the first phase's `baseCommit` with the repository itself, `fingerprint` with the pack on disk, and `branch` with the two names that the page offers. The owner's words go to one worker, so a note and an answer name the one on screen and whether it was at work. What an account may spend is not on the list, because the store applies the present setting to every start. `plan` is the version of a task's flag and waits, so the owner approves them with the design and starts nothing that waits for something else than what was shown. `open` and `unchecked` carry everything that was known about each task, as [the contract](../../contracts/initiative/README.md#completing-with-open-tasks) says. `waiting` leaves out the results of checks, which may come in at any time and never refuse a tap. Signing in and out carry nothing.
 
 **`signedIn` is a mark of a person and shows nobody.** The page reads it with the account and sends it back with every tap that starts something, now or later. The Host asks the tool first and then compares. So a tap is for whoever was signed in on that screen, and not for somebody who signed in since. It is absent if the tool does not say. The start gets the mark of the tap and not the result of another look, so nobody who signs in during the tap is taken for the right person. A message or a question to a Lead at work starts nothing, so there it is not compared. Two people whom a tool names in no way, such as by an address or a team, look the same.
+
+**On an account of a plugin `signedIn` is a mark of the confirmation.** The account's ID already stands for who is signed in there. Each time the owner confirms the account again the mark is another one, so a screen with the earlier details starts nothing. A confirmation and a start take turns in the Host, so none slips in between the comparison and the start.
 
 **What only the owner can change does not take back their approval.** A tap compares the project's base branch and the flags that a list waits for. If one of them changes after the tap, the approval to start by itself stays, because that change is a later choice of the same person. The settings say so beside the branch. A Lead cannot change either. It can name another flag for a draft of its own only until another task waits for that flag. From then on Orchard asks the owner.
 

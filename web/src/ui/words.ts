@@ -151,6 +151,11 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
+/** What works on an account, whatever the owner called it. Not for one of a plugin: there `kind` says who pays, and nobody knows the tool. */
+export const toolWord: Record<Account["kind"], string> = {
+  codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", stand_in: "The stand-in",
+};
+
 /** Which model worked. Never a guess: a tool can be asked for one and use another. */
 export function modelWord({ models, asks }: Run): string | undefined {
   const names = (answered: boolean) => (models ?? []).filter((one) => one.answered === answered).map((one) => one.name);
@@ -179,6 +184,9 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+/** One command for a shell on a Mac or Linux, word for word. */
+export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 

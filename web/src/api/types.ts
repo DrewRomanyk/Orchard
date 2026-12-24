@@ -37,6 +37,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
  * GET    /api/projects/:id/downloads       Downloads  Commands for the owner's terminal. Reads the lock files on the base branch, and runs nothing
+ * GET    /api/projects/:id/pull-request?link=x  Incoming  Reads that open pull request at GitHub now, which can take a minute. Makes no task and runs nothing
  * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project
  * POST   /api/phases/:id/preview StartPreview → Preview[]  Starts the project's program from this result, and answers before its page is there
  * POST   /api/previews/stop {previewId} → Preview[]
@@ -95,6 +96,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
+ * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
@@ -102,6 +104,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
  * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
+ * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
+ * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read
+ * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.

@@ -76,6 +76,11 @@ struct Newer {
 }
 
 #[derive(Deserialize)]
+struct Link {
+    link: String,
+}
+
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -107,6 +112,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.news(part).await.map(Json)
             },
         ),
+        show!("/api/readers", readers),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/packs", packs),
@@ -149,6 +155,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/projects/{id}/pull-request",
+            async |State(app): Host<D>, Path(id): Given, Query(Link { link }): Query<Link>| {
+                app.desk.incoming(&id, &link).await.map(Json)
+            },
+        ),
+        read(
             "/api/phases/{id}/changes",
             async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
                 app.desk.changes(&id, &edits.of).await.map(Json)
@@ -168,6 +180,13 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.add_project(&by.owner, new).await.map(Json)
             },
         ),
+        change(
+            "/api/readers",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(allow)| {
+                app.desk.allow_reader(&by.owner, allow).await.map(Json)
+            },
+        ),
+        tap!("/api/readers/{id}/take-back", take_back_reader),
         change(
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
@@ -208,6 +227,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/requests/{id}/take", take),
         tap!("/api/requests/{id}/ask-lead", ask_lead),
         tap!("/api/accounts/{id}/budget", set_budget),
+        tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/risk", accept_risk),
         tap!("/api/plugins/{id}/agree", agree_to_plugin),
         tap!("/api/plugins/{id}/accounts", confirm_account),

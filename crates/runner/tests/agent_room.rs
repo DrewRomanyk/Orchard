@@ -161,7 +161,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
     }
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
+fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + 15 * SECOND;
     while !done() {
         assert!(Instant::now() < end, "waited too long: {what}");

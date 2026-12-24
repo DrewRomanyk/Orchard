@@ -11,7 +11,7 @@ function confirmed(orchard: Orchard) {
   const theirs = offered();
   Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
   const account: Account = {
-    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id,
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0",
     risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
   };
   mock.world.accounts.push(account);
@@ -158,6 +158,25 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
+});
+
+test("a start is for the confirmation of the account that was on screen", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  account.risk!.acceptedAt = "2026-12-23T10:00:00Z";
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  const go = card.getByRole("button", { name: "Start with Codex through t3-code" });
+  // The owner confirms it again on another device, and this page has not heard of it yet.
+  account.signedIn = "confirmed-1";
+  await go.click();
+  await expect(card).toContainText("You confirmed this account again since this page showed it.");
+  expect(orchard.sent()[0]?.body).toMatchObject({ accountId: account.id, signedIn: "confirmed-0" });
+  orchard.mock.changed();
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("what you confirmed about Codex through t3-code");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await go.click();
+  await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ signedIn: "confirmed-1" });
 });
 
 test("a list of a plugin that leaves models out helps, and another name still goes through", async ({ page, orchard }) => {

@@ -323,7 +323,10 @@ struct Apple {
 impl Apple {
     fn find() -> Option<Self> {
         let ask = |program: &str, args: &[&str]| {
-            let answer = asked(Path::new(program), args, &[], PATIENCE)?;
+            // `xcrun` notes each new home in the cache of whoever runs this. The answer is the same
+            // without one.
+            let home = [("HOME", "/dev/null")];
+            let answer = asked(Path::new(program), args, &[], &home, PATIENCE)?;
             let said = answer.out.trim().to_owned();
             (answer.success && Path::new(&said).is_dir()).then_some(said)
         };

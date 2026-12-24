@@ -746,6 +746,7 @@ fn files_that_conflict_with_the_base_branch_are_named_before_the_send() {
         .args(["merge-tree", "--write-tree", &theirs, &accepted])
         .env("GIT_DIR", &copy)
         .env("HOME", &home)
+        .env("PATH", path_for_another_home())
         .output()
         .unwrap();
     assert!(ran.exists(), "the trap does not work: {ordinary:?}");
@@ -2276,7 +2277,7 @@ fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
     assert_eq!(sent(&bells)["stands"], "open");
     let problem = sent(&alarms)["problem"].clone();
     assert!(
-        text(&problem).contains("There is no tide/timer"),
+        text(&problem).contains("There is no pull request #7 in tide/timer"),
         "{problem}"
     );
 
@@ -3851,7 +3852,8 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
     let task = orchard.add_task(&project, "Alarms");
-    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Implement"]);
+    let phases = ["Implement", "Verify"];
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &phases);
     hold.on();
     orchard.tap(&path, &body);
     hold.until_there();
@@ -3862,8 +3864,11 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
         phase["run"]["endedAt"].is_string()
     });
     let run = &phase(&shown, "Implement")["run"];
-    let why = "It could not start. Somebody else is signed in to Claude Code now.";
+    let why = "It could not start. Somebody else is signed in to Claude Code now. You approved one \
+               start by itself, and this was it. The next one needs your tap.";
     assert_eq!(run["detail"], why, "{run:#}");
+    let later = "Verify starts by itself with Claude Code once Implement is accepted.";
+    assert_eq!(shown["startsItself"]["says"], later);
     let ran = std::fs::read_to_string(ran).unwrap();
     assert!(ran.lines().all(|line| line == "auth"), "{ran}");
 }

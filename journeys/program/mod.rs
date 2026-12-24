@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_runner::room::FULL;
+use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -40,6 +40,13 @@ pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
+
+/// A review that found nothing.
+pub const CLEAR: &str = r#"
+call take_messages {}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+finish
+"#;
 
 /// A folder with the owner's repository, scripts for the stand-ins and Orchard's data.
 pub struct Place {
@@ -61,6 +68,7 @@ impl Place {
         fs::create_dir_all(place.repo()).unwrap();
         fs::create_dir_all(place.scripts()).unwrap();
         place.script("default", "crash 3");
+        place.script("review", CLEAR);
         let repo = place.repo();
         fs::write(repo.join("README.md"), "Bells\n").unwrap();
         fs::write(repo.join("todo.sh"), "! grep -r TODO --include='*.txt' .\n").unwrap();
@@ -312,6 +320,12 @@ pub fn path() -> String {
     format!("{}:/usr/bin:/bin", node.display())
 }
 
+/// The same for programs with a `HOME` of their own. Apple's shim for git would note each of these in
+/// the cache of whoever runs this test. A toolbox has the real git before it.
+pub fn path_for_another_home() -> String {
+    Toolbox::new(&path(), &env::home_dir().unwrap()).path
+}
+
 /// A running Orchard with a signed-in owner.
 pub struct Orchard {
     program: Child,
@@ -391,6 +405,27 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
     let line = tools.join(format!("{name}-says"));
     move |says: &str| fs::write(&line, says).unwrap()
+}
+
+/// An account that is paid by use, as `orchard account add` writes it. Its own tests are beside it,
+/// because it needs a terminal. The Host reads it when it starts.
+pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
+    let private = place.data().join("private");
+    fs::create_dir_all(&private).unwrap();
+    for folder in [place.data(), private.clone()] {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let accounts = json!([{
+        "name": "Work",
+        "program": program,
+        "address": address,
+        "models": ["main.models.opus", "main.models.small"],
+        "headers": { "x-mode": "coding", "x-team": "bells" },
+        "command": ["sh", "-c", script],
+    }]);
+    let file = private.join("accounts.json");
+    fs::write(&file, accounts.to_string()).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// The contract's fake as the owner would attach it, with a sign-in of its own.
@@ -500,7 +535,11 @@ impl Orchard {
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
-        let path = format!("{}:{}", tools.display(), path());
+        let rest = match variable {
+            Some(("HOME", _)) => path_for_another_home(),
+            _ => path(),
+        };
+        let path = format!("{}:{rest}", tools.display());
         Self::serve(program, &own, variable, &path)
     }
 

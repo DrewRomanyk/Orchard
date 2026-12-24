@@ -58,7 +58,8 @@ const MOST: usize = 100;
 /// The connections to the Host's tools, which the Host counts itself.
 pub const MOST_TO_TOOLS: usize = 8;
 /// How many names of one room the system looks for at the same time. Nothing can interrupt that, so
-/// some can outlast the room. They hold nothing that another room needs.
+/// some can outlast the room. Each counts as an open file until the system has answered, so the ones
+/// of many rooms cannot pile up without an end. Until then other rooms have less.
 const MOST_LOOKUPS: usize = 8;
 /// The log has a line for each connection up to this many. After that it has the sums at the end.
 const MOST_LINES: usize = 200;
@@ -71,7 +72,7 @@ const LONGEST_NAME: usize = 100;
 static FILES: AtomicUsize = AtomicUsize::new(0);
 
 /// So many of them. Dropping this gives them back.
-struct Files(usize);
+pub(crate) struct Files(usize);
 
 impl Files {
     fn take(count: usize) -> Option<Self> {
@@ -149,21 +150,31 @@ enum To {
 }
 
 impl WayOut {
+    /// What [`open`](Self::open) needs, so that a room for which nothing is left is refused before
+    /// anything of it exists.
+    pub(crate) fn files(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) -> Result<Files> {
+        // The door with its end, the ports with the last one, and what the Host's tools can have.
+        let files = Files::take(2 + ports(servers, tools).len() + 1 + MOST_TO_TOOLS);
+        files.map_or_else(
+            || {
+                refused(
+                    "All closed rooms together already use as many open files as they may. Try again \
+                     when a run has ended",
+                )
+            },
+            Ok,
+        )
+    }
+
     /// Waits in `folder`, which has to be new, for the ports of the room: those of [`local`], and one
     /// for everything else.
     pub(crate) fn open(
         folder: &Path,
         servers: BTreeMap<String, Reach>,
         tools: Option<Tools>,
+        files: Files,
     ) -> Result<Self> {
         let ports = ports(&servers, tools.as_ref());
-        // The door with its end, the ports with the last one, and what the Host's tools can have.
-        let Some(files) = Files::take(2 + ports.len() + 1 + MOST_TO_TOOLS) else {
-            return refused(
-                "All closed rooms together already use as many open files as they may. Try again when \
-                 a run has ended",
-            );
-        };
         // What is there already is somebody else's.
         let door = Arc::new(through(folder, UnixListener::bind)?);
         let (send, news) = channel();
@@ -537,11 +548,19 @@ impl Placed {
             return Err(No::NotConfirmed);
         };
         let end = Instant::now() + NO_ANSWER;
-        let Some(Ok(all)) = self.look_up(server, Instant::now() + PATIENCE) else {
-            if !shared.state().is_closed {
-                shared.say_once(self.no_answer(server, "has no address here"));
+        let all = match self.look_up(server, Instant::now() + PATIENCE) {
+            Ok(all) => all,
+            Err(why) => {
+                if why.kind() == io::ErrorKind::QuotaExceeded {
+                    shared.say_once(format!(
+                        "All rooms together had too many open files, so Orchard did not look for \
+                         {server}."
+                    ));
+                } else if !shared.state().is_closed {
+                    shared.say_once(self.no_answer(server, "has no address here"));
+                }
+                return Err(No::NotThere);
             }
-            return Err(No::NotThere);
         };
         let Ok(here) = Here::now() else {
             shared.say_once(format!(
@@ -578,15 +597,22 @@ impl Placed {
 
     /// All addresses of this server, asked for once. The system looks for them on a thread of its
     /// own, because nothing can interrupt it.
-    fn look_up(&self, server: &str, end: Instant) -> Option<io::Result<Vec<SocketAddr>>> {
+    fn look_up(&self, server: &str, end: Instant) -> io::Result<Vec<SocketAddr>> {
         let shared = &self.shared;
-        shared.wait(end, |state| {
+        let late = || io::Error::from(io::ErrorKind::TimedOut);
+        let place = shared.wait(end, |state| {
             let has_place = state.looks_up < MOST_LOOKUPS;
             has_place.then(|| state.looks_up += 1)
+        });
+        place.ok_or_else(late)?;
+        let file = Files::take(1).ok_or_else(|| {
+            shared.state().looks_up -= 1;
+            io::Error::from(io::ErrorKind::QuotaExceeded)
         })?;
         let (name, number, room) = (server.to_owned(), self.number, Arc::downgrade(shared));
         let looks = thread::Builder::new().spawn(move || {
             let found = name.to_socket_addrs().map(Iterator::collect);
+            drop(file);
             let Some(shared) = room.upgrade() else {
                 return;
             };
@@ -601,9 +627,10 @@ impl Placed {
         });
         if let Err(why) = looks {
             shared.state().looks_up -= 1;
-            return Some(Err(why));
+            return Err(why);
         }
-        shared.wait(end, |state| state.found.remove(&number))
+        let found = shared.wait(end, |state| state.found.remove(&number));
+        found.ok_or_else(late)?
     }
 
     /// The room knows of it before it stands, so the end of the room ends it at once.

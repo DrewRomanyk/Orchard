@@ -349,7 +349,13 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
-                let detail = format!("It could not start. {}", refusal.message);
+                let mut detail = format!("It could not start. {}", refusal.message);
+                // Its other phases still start by themselves.
+                let standing = self.standing(worker).await;
+                if standing.is_ok_and(|now| now.automatic && now.task.is_some()) {
+                    detail += " You approved one start by itself, and this was it. The next one needs \
+                               your tap.";
+                }
                 (End::new(Ending::Failed, detail), None)
             }
         }
@@ -456,6 +462,7 @@ impl Orchard {
         let none = || Refusal::new(Problem::NotFound, "This account has no token of its own.");
         let command = self.tools.token(account).ok_or_else(none)?;
         let token = self.tokens.fresh(command).await;
+        let token = token.and_then(|token| token.for_tool());
         token.map_err(|why| Refusal::new(Problem::Blocked, why))
     }
 

@@ -16,9 +16,10 @@ use serde::de::DeserializeOwned;
 
 use crate::{
     crowd::Caller,
-    desk::WorkerDesk,
+    desk::{ReaderDesk, WorkerDesk},
     door::Visitor,
     proof::{Asked, CALL, is_key},
+    reader::plainly,
     secret::hash,
     server::{App, own_name},
     types::{Problem, Refusal, RequestId},
@@ -84,7 +85,12 @@ fn forbidden(message: &str) -> Refusal {
 }
 
 pub fn is_operation(path: &str) -> bool {
-    is_under(path, "/api") || is_under(path, "/worker")
+    is_under(path, "/api") || is_for_programs(path)
+}
+
+/// For `orchard mcp`, which uses the plain address and wants a proof with each answer.
+fn is_for_programs(path: &str) -> bool {
+    is_under(path, "/worker") || is_under(path, "/reader")
 }
 
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -96,8 +102,7 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
     let path = request.uri().path();
     let operation = is_operation(path);
     let left_behind = is_left_behind(&request, app.port);
-    let asked =
-        (is_under(path, "/worker") && !left_behind).then(|| Asked::from(&request, &app.key));
+    let asked = (is_for_programs(path) && !left_behind).then(|| Asked::from(&request, &app.key));
     let mut response = match right_name(&request, app.port) {
         _ if left_behind => remove_yourself(),
         Ok(()) => next.run(request).await,
@@ -144,7 +149,7 @@ fn right_name(request: &Request, port: u16) -> Result<(), Response> {
     let address = format!("127.0.0.1:{port}");
     let path = request.uri().path();
     let asked = name_in(request);
-    let right = if is_under(path, "/worker") {
+    let right = if is_for_programs(path) {
         &address
     } else {
         &own
@@ -281,20 +286,14 @@ pub async fn worker<D: WorkerDesk>(
     next: Next,
 ) -> Result<Response, Refusal> {
     let headers = request.headers();
-    let browser = [
-        header::COOKIE,
-        header::ORIGIN,
-        header::REFERER,
-        SEC_FETCH_SITE,
-    ];
-    if browser.iter().any(|name| headers.contains_key(name)) {
+    if comes_from_a_browser(headers) {
         return Err(forbidden("Only a running worker can use this."));
     }
     let over = || {
         let message = "This run has ended, or it never existed.";
         Refusal::new(Problem::SignedOut, message)
     };
-    let token = hash(bearer(headers).ok_or_else(over)?);
+    let token = token_hash(headers).ok_or_else(over)?;
     let call = only(headers, &CALL).and_then(|call| RequestId::try_from(call.to_string()).ok());
     // Before looking at the run, because the call before this one may end it.
     let turn = match is_change(&request) {
@@ -316,6 +315,43 @@ pub async fn worker<D: WorkerDesk>(
     }
     request.extensions_mut().insert(worker);
     Ok(run(&app, request, next, turn).await)
+}
+
+/// The credential of a connected tool, which only reads. It is none of a run and none of the owner.
+pub async fn reader<D: ReaderDesk>(
+    State(app): State<App<D>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, Refusal> {
+    let headers = request.headers();
+    if comes_from_a_browser(headers) {
+        return Err(forbidden("Only a connected tool can use this."));
+    }
+    let over = || {
+        let message = "The owner does not let this tool read, or not any more.";
+        Refusal::new(Problem::SignedOut, message)
+    };
+    let token = token_hash(headers).ok_or_else(over)?;
+    if !app.desk.may_read(&token).await.map_err(plainly)? {
+        return Err(over());
+    }
+    known(&request);
+    is_json(&request)?;
+    Ok(run(&app, request, next, ()).await)
+}
+
+fn comes_from_a_browser(headers: &HeaderMap) -> bool {
+    let browser = [
+        header::COOKIE,
+        header::ORIGIN,
+        header::REFERER,
+        SEC_FETCH_SITE,
+    ];
+    browser.iter().any(|name| headers.contains_key(name))
+}
+
+fn token_hash(headers: &HeaderMap) -> Option<String> {
+    bearer(headers).map(hash)
 }
 
 /// The connection has shown who it is, so strangers cannot push it out.

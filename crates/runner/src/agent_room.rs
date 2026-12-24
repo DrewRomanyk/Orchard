@@ -179,6 +179,8 @@ impl AgentRoom {
             stdin: None,
         };
 
+        // Before the note, because this can be refused only for now.
+        let files = WayOut::files(&servers, Some(&needs.tools))?;
         let mut guard = guard.clone();
         guard.args.push(HOLDS.into());
         let waiting = Waiting::start(&guard, &run.guard_record())?;
@@ -187,7 +189,7 @@ impl AgentRoom {
             return refused("This run had a room already, or was ended before it got one");
         }
         // Only now, so that no second start gets as far as this.
-        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()))?;
+        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files)?;
         let said = Said {
             last: String::new(),
             way_out,

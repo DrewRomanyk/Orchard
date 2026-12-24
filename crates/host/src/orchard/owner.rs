@@ -465,19 +465,7 @@ impl Orchard {
 
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
-        let known = self.store.inbox(SPACE).await?;
-        let items = show::inbox(
-            &known.tasks,
-            &self.around(None).await?,
-            &self.half_sent().await?,
-        );
-        let lists = self.store.open_proposals(SPACE).await?.into_iter();
-        let more = show::More {
-            leads: self.store.leads_to_start(SPACE).await?,
-            proposals: lists.map(|(project, _)| project).collect(),
-            plugins: self.holding_plugins(),
-        };
-        Ok(show::needs(&known, items, more))
+        Ok(self.needs().await?.1)
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -512,6 +500,7 @@ impl OwnerDesk for Orchard {
                 };
                 let why = known.err().map(|why| why.message);
                 let why = why.or_else(|| self.why_not_start(&account.id));
+                let why = why.or_else(|| self.why_not_as_approved(&one, &account));
                 starts.push((one, why));
             }
         }
@@ -908,6 +897,11 @@ impl OwnerDesk for Orchard {
         self.downloads_of(&self.project_view(project).await?).await
     }
 
+    async fn incoming(&self, project: &str, link: &str) -> Reply<Incoming> {
+        self.read_incoming(&self.project_view(project).await?, link)
+            .await
+    }
+
     async fn try_check(&self, _: &str, project: &str, body: TryCheck) -> Reply<Vec<Trial>> {
         check_new("A trial", std::slice::from_ref(&body.check))?;
         self.project_view(project).await?;
@@ -1180,6 +1174,7 @@ impl OwnerDesk for Orchard {
                 purpose: &phase.purpose,
                 proof: &phase.proof,
                 read_only: phase.read_only,
+                review: phase.review == Some(true),
                 skills: &phase.skills,
             })
             .collect();
@@ -1610,6 +1605,25 @@ impl OwnerDesk for Orchard {
         Ok(self.show_account(&self.account(account).await?))
     }
 
+    async fn set_starts(&self, owner: &str, account: &str, set: SetStarts) -> Reply<Account> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let view = self.account(account).await?;
+        if self.tools.by_use(account).is_none() {
+            let why = format!(
+                "{} is not paid by use, so you cannot choose this for it.",
+                view.name
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let PaidByUse { mark, number } = set.by_use;
+        let shown = store::PaidByUse { mark, number };
+        let may = set.starts == Starts::Balanced;
+        did(self.store.set_starts(tap, account, may, &shown).await?)?;
+        self.changed();
+        Ok(self.show_account(&self.account(account).await?))
+    }
+
     async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &risk.request_id);
@@ -1619,6 +1633,23 @@ impl OwnerDesk for Orchard {
         self.plugins.look_again();
         self.everything_changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn readers(&self) -> Reply<Vec<Reader>> {
+        self.show_readers().await
+    }
+
+    async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
+        self.let_read(owner, &allow).await
+    }
+
+    async fn take_back_reader(
+        &self,
+        owner: &str,
+        reader: &str,
+        take: TakeBackReader,
+    ) -> Reply<Vec<Reader>> {
+        self.take_back(owner, reader, &take).await
     }
 
     async fn agree_to_plugin(

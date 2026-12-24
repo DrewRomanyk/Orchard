@@ -52,8 +52,8 @@ async fn token<D: WorkerDesk>(
 /// What the model reads, and whether its run is over.
 #[derive(Debug, Serialize)]
 pub(crate) struct Said {
-    text: String,
-    ended: bool,
+    pub text: String,
+    pub ended: bool,
 }
 
 async fn call<D: WorkerDesk>(
@@ -127,7 +127,7 @@ async fn perform<D: WorkerDesk>(
     }
 }
 
-fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
+pub(crate) fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
     serde_json::from_value(arguments).map_err(|error| {
         Refusal::new(
             Problem::Invalid,
@@ -136,7 +136,7 @@ fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
     })
 }
 
-fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
+pub(crate) fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
     let value = answer?;
     Ok(serde_json::to_string_pretty(&value).expect("an answer is JSON"))
 }
@@ -331,7 +331,7 @@ mod tests {
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
-            json!({"summary": "Done.", "gaps": ["Windows"], "handled": ["m-1"]}),
+            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"]}),
         );
         fits::<AnswerQuestion>(
             Tool::AnswerQuestion,
