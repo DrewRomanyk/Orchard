@@ -508,7 +508,7 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         let (path, mut body) = start(&host.task(&task), "Implement");
         host.choose(&mut body, &account);
         body["asks"] = json!({ "model": "--model" });
-        assert_eq!(host.refused(&path, &body).0, 422);
+        assert_eq!(host.refused(&path, &body).0, 400);
         // The gateway knows more about its models than Orchard does.
         let asks = json!({ "model": "main.models.small", "effort": "xhigh" });
         body["asks"] = asks.clone();
@@ -582,10 +582,10 @@ fn an_effort_that_the_tool_does_not_have_starts_nothing() {
     host.choose(&mut body, "codex");
     body["asks"] = json!({ "model": "six", "effort": "high" });
     let why = "six does not have the effort high. It has low, ultra.";
-    assert_eq!(host.refused(&path, &body), (409, why.into()));
+    assert_eq!(host.refused(&path, &body), (422, why.into()));
     body["asks"] = json!({ "effort": "high" });
     let why = "No model of this tool has the effort high.";
-    assert_eq!(host.refused(&path, &body), (409, why.into()));
+    assert_eq!(host.refused(&path, &body), (422, why.into()));
     let models = host.get("/api/accounts/codex/models");
     let six = json!([{ "name": "six", "title": "Six", "efforts": ["low", "ultra"] }]);
     assert_eq!(models, json!({ "models": six }));

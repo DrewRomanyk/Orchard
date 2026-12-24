@@ -52,6 +52,15 @@ Orchard keeps no list of models, because such a list gets old. It asks the tool,
 - **Antigravity** lists its models only when signed in. Nobody has looked at that answer yet, so Orchard does not ask.
 - **An account that is paid by use** has the models that the owner named. How hard they can think is not known.
 
+**The owner chooses with the tap that starts or continues a worker.** They can take one of the list or write a name, and choose the effort. The page always says beside the button what is chosen.
+
+- **At first nothing is chosen,** and the tool takes what it takes by itself. A worker that goes on in the same phase with the same account starts with the choice of the last one. What was chosen last for a phase of this name on this account, in any task of the project, is one tap away. A choice never goes along to another account.
+- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. If the tool refuses the name, the run fails with the tool's own reason. We tried that with both tools.
+- **A name that is not in the list goes to the tool as it is,** because a list can be older than a model. An effort that the tool's list does not give to the model starts nothing. Codex would pass on any word, and Claude Code would go on without it.
+- **A plugin** gets a model or one of three efforts if it says that it can choose them.
+- **What was asked for is kept with the run.** It is no proof of what answered.
+- **Not built yet:** a choice for work that starts by itself, and for the Lead. Both take what the tool takes by itself.
+
 A test looks at the installed programs: `cargo test -p orchard-runner --test real real_tools_say -- --ignored --nocapture`.
 
 ### Approving a task may start it later
@@ -116,7 +125,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 - **The Host gets the token, and the tool asks the Host.** The tool could run the command itself. Then the command would stand in a file or an argument of each run, and would run once for each of them. So the tool gets a small helper of Orchard's that proves its run, as `orchard mcp` does. The Host runs the command, hands the answer to the run that asked, and writes it nowhere: no log, no page, no evidence, no arguments. If a gateway repeats a token in an error, the log says "(a token)" there, also where only its start is left. For this the Host remembers the last tokens while it runs, only in memory. The tool asks its helper again when a token has ended, so the run goes on.
 - **Each run gets an empty settings folder of its own.** So a plan that the owner is signed in with never steps in and pays, and no token of it reaches a gateway.
-- **Only the first model of the account does work,** also the small work that Claude Code does on the side. Codex does not know names of a gateway, says so once in each log, and uses its settings for an unknown model. Choosing another model is not built yet.
+- **Only one model does the work of a run,** the one that the owner chose or else the first of the account, also the small work that Claude Code does on the side. Codex does not know names of a gateway, says so once in each log, and uses its settings for an unknown model.
 - **"To no other address" is shown by a test and not enforced.** [A test](../../journeys/paid-by-use.rs) runs each real tool where every other address in the world is a trap. The tool itself runs outside of the sandbox of its commands, so another version of it could do something else. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about enforcing it.
 - **Settings that an organization manages win over the account.** If they send the tool somewhere else, nothing starts, and the owner reads where it would go. Nothing starts either if they give Claude Code a token, a key or a command for one of their own. We tried each with the real tool: it goes along beside the token of the account or in its place, so somebody else would pay and Orchard would not know that token.
 - **An approval beforehand ends** if the address, the models, a header or the command change.

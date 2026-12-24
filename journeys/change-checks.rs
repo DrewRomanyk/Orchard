@@ -714,7 +714,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     for number in [17, 0] {
         sqlx::raw_sql(before).execute(&desk.raw).await?;
         let back = format!("PRAGMA user_version = {number}");
-        sqlx::raw_sql(&*back).execute(&desk.raw).await?;
+        sqlx::raw_sql(&back).execute(&desk.raw).await?;
         let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
         let asks = store.standing(&worker).await?.unwrap().asks;
         assert_eq!(asks, orchard_store::Asks::NOTHING);
