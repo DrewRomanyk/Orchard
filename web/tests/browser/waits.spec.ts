@@ -262,6 +262,202 @@ test("the owner reads that a change of the waits ends what starts by itself", as
   await expect(page.getByText("It does not start by itself any more, because its flag or what it waits for changed.")).toBeVisible();
 });
 
+/** Accepted and not merged, as far as anybody said. */
+function accepted(orchard: Orchard, flag?: string): Task {
+  const task = orchard.mock.task("t-index");
+  task.stage = "on_its_way";
+  task.plan = { ...task.plan, words: [], ...(flag !== undefined && { flag }) };
+  return task;
+}
+
+test("the owner says that a result is merged, which frees what waits for it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "List every journey in one index");
+  await form.getByRole("button", SAVE).click();
+  const waits = page.getByRole("region", { name: "What it waits for" });
+  await expect(waits).toContainText("Orchard cannot see whether “List every journey in one index” is merged. Say so once it is true.");
+  await waits.getByRole("link", { name: "List every journey in one index" }).click();
+
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await expect(merged).toContainText("Nobody said so yet.");
+  await merged.getByText("Say it by hand").click();
+  const say = merged.getByRole("button", { name: "Say so" });
+  await expect(say).toHaveAttribute("aria-disabled", "true");
+  await expect(merged.getByRole("radio")).toHaveCount(2);
+  await expect(merged).not.toContainText("Agents may start");
+  await merged.getByRole("radio", { name: "It is merged" }).check();
+  const warning = merged.getByText("Agents may start right after this.").locator("../..");
+  await expect(warning.getByRole("listitem")).toHaveText(/^Keep long logs readable\. .*Orchard cannot see whether “List every journey in one index” is merged\./);
+  await expect(warning.getByRole("link")).toHaveAttribute("href", "#/tasks/t-logs");
+  await expect(merged).toContainText("It holds until you, the base branch or a connector says no after this.");
+  await merged.getByLabel("Note (optional)").fill("Squashed as 4711");
+  await audit(page);
+  await say.click();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
+  await expect(merged).toContainText(/Drew: merged, .+“Squashed as 4711”/);
+  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
+
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Orchard does not see the merge of “List every journey in one index”");
+});
+
+test("before the tap the page says what one word sets and which no it overrules", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard, "journey-index");
+  const at = new Date().toISOString();
+  const word = { resultId: "res-index-r", at, readAt: at, proof: "" };
+  task.plan.words = [
+    { ...word, number: 5, by: "repository", point: "merged", reached: false, fresh: true, proof: "Reverted in 88aa" },
+    { ...word, number: 6, by: "connector", name: "Flags", flag: "journey-index", point: "flag_some", reached: true, fresh: false, onFor: "10%" },
+    // About a flag that it had before, so it counts for nothing.
+    { ...word, number: 7, by: "connector", name: "Flags", flag: "old-name", point: "flag_everyone", reached: false, fresh: true },
+  ];
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged and on?" });
+  await expect(merged).toContainText(/The base branch: not merged, .+“Reverted in 88aa”/);
+  await expect(merged).toContainText(/Flags: on for some people, 10%, .+Until it is read again, this does not count\./);
+  await expect(merged).toContainText("Counts as not merged.");
+  await expect(merged).toContainText("Does not count as on for some people now.");
+  await expect(merged.getByText("Nobody said so yet.")).toHaveCount(1);
+  await merged.getByText("Say it by hand").click();
+  await expect(merged.getByRole("radio")).toHaveCount(6);
+  await merged.getByRole("radio", { name: "It is on for everyone", exact: true }).check();
+  await expect(merged).toContainText("With this you also say that it is merged and on for some people.");
+  const overrules = merged.getByText("This overrules:").locator("../..");
+  await expect(overrules.getByRole("listitem")).toHaveText(/^The base branch: not merged/);
+  await audit(page);
+
+  // Another word arrives, so the owner looks again.
+  task.plan.words.push({ ...word, number: 8, by: "connector", name: "Flags", flag: "journey-index", point: "flag_everyone", reached: false, fresh: true });
+  mock.changed(["t-index"]);
+  await expect(merged).toContainText("Changed while you were here: what is known about it");
+  await expect(overrules.getByRole("listitem")).toHaveCount(2);
+  await merged.getByRole("button", { name: "I read what changed" }).click();
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { flag: "journey-index", newest: 8, point: "flag_everyone", reached: true } });
+
+  // What the owner said themselves is no news to them.
+  await expect(merged.getByRole("heading", { name: "Is it merged and on?" })).toBeFocused();
+  await expect(merged.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await expect(merged.getByRole("button", { name: "Say so" })).toHaveAccessibleDescription("Choose what is so.");
+  await merged.getByRole("radio", { name: "It is not on for everyone" }).check();
+  await expect(merged).toContainText("It holds until you say yes here, also if the base branch or a connector says yes.");
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(page.locator("#main header p").first()).not.toHaveText(/^Done/);
+});
+
+test("if sources contradict each other, the page says first which one counts", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard, "journey-index");
+  const at = new Date().toISOString();
+  const word = { resultId: "res-index-r", at, readAt: at, proof: "", fresh: true };
+  const commit = "a1b2c3d4".repeat(5);
+  task.plan.words = [
+    { ...word, number: 2, by: "repository", point: "merged", reached: true, proof: `next at ${"0f9e8d7c".repeat(5)} has ${commit}` },
+    { ...word, number: 3, by: "owner", name: "Drew", point: "merged", reached: false },
+    { ...word, number: 4, by: "connector", name: "Flags", flag: "journey-index", point: "flag_some", reached: true },
+  ];
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged and on?" });
+  await expect(merged).toContainText("Counts as not merged. A no holds until whoever said it says yes, or you do.");
+  await expect(merged).toContainText("“next at 0f9e8d7 has a1b2c3d”");
+  await expect(merged).toContainText("Counts as on for some people. What waits for this waits all the same, because it does not count as merged.");
+  await audit(page);
+  task.plan.words.push({ ...word, number: 5, by: "owner", name: "Drew", point: "merged", reached: true });
+  mock.changed(["t-index"]);
+  await expect(merged).toContainText("Counts as merged.");
+  await expect(merged).not.toContainText("waits all the same");
+});
+
+test("only what is on screen about an accepted result holds the owner's word, and so does a task that begins to wait", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  const at = new Date().toISOString();
+  const word = { at, readAt: at, proof: "", fresh: true, by: "repository" as const, point: "merged" as const };
+  await orchard.open("tasks/t-logs");
+  await expect(page.getByRole("region", { name: "Start Build" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Is it merged?" }), "not every phase is accepted").toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-index`);
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await merged.getByText("Say it by hand").click();
+  await merged.getByRole("radio", { name: "It is merged" }).check();
+  await merged.getByLabel("Note (optional)").fill("Squashed");
+  const say = merged.getByRole("button", { name: "Say so" });
+  const news = merged.getByRole("group", { name: "What changed" });
+
+  // A word about an older result is not on screen, but the Host wants its number.
+  task.plan.words.push({ ...word, number: 7, resultId: "res-older", reached: true });
+  mock.changed(["t-index"]);
+  await page.waitForResponse("**/api/tasks/t-index");
+  await expect(news).toHaveCount(0);
+
+  const other = mock.task("t-logs");
+  task.waitedForBy = ["t-logs"];
+  other.waits = [{ on: "t-index", says: "Build waits until “List every journey in one index” is merged." }];
+  mock.changed(["t-index", "t-logs"]);
+  await expect(news).toContainText("the tasks that wait for this one");
+  await expect(say).toHaveAttribute("aria-disabled", "true");
+  await news.getByRole("button", { name: "I read what changed" }).click();
+
+  // The result is another one now. The choice stays to be read again, and the note is not taken for this one.
+  const last = task.phaseDetails.at(-1)!;
+  last.result = { ...last.result!, id: "res-index-new" };
+  mock.changed(["t-index"]);
+  await expect(news).toContainText("the accepted result");
+  await expect(merged.getByRole("radio", { name: "It is merged" })).toBeChecked();
+  await expect(merged).toContainText("You wrote this for something that changed since.");
+  await news.getByRole("button", { name: "I read what changed" }).click();
+  await merged.getByRole("button", { name: "Use it here" }).click();
+
+  // The page has not heard of this one yet, so the Host refuses.
+  task.plan.words.push({ ...word, number: 8, resultId: "res-index-new", reached: false });
+  await say.click();
+  await expect(page.getByRole("alert")).toContainText("What is known about this task has changed.");
+  await news.getByRole("button", { name: "I read what changed" }).click();
+  await say.click();
+  await expect(merged).toContainText(/Drew: merged, .+“Squashed”/);
+  expect(orchard.sent().map(({ body }) => body.newest)).toEqual([7, 8]);
+});
+
+test("a word whose answer was lost is recognized, and nothing says that it is not known", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await merged.getByText("Say it by hand").click();
+  await merged.getByRole("radio", { name: "It is merged" }).check();
+  await merged.getByLabel("Note (optional)").fill("Squashed");
+  mock.loseAnswers = true;
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(merged).toContainText(/Drew: merged, .+“Squashed”/);
+  mock.loseAnswers = false;
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(merged.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await expect(merged.getByLabel("Note (optional)")).toHaveValue("");
+  await expect(merged.getByRole("heading", { name: "Is it merged?" })).toBeFocused();
+  // The browser itself repeats a request whose connection broke.
+  expect(new Set(orchard.sent().map(({ body }) => body.requestId)).size).toBe(1);
+});
+
+test("the focus stays on the task if the result is taken back while the owner writes about it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await merged.getByText("Say it by hand").click();
+  await merged.getByLabel("Note (optional)").fill("Squashed");
+  task.stage = "open";
+  task.phaseDetails.at(-1)!.status = "result";
+  mock.changed(["t-index"]);
+  await expect(merged).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeFocused();
+});
+
 test("the search for a task finds words inside a title, tells the projects apart and offers nothing that is over", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.task("t-council").title = mock.task("t-late").title;

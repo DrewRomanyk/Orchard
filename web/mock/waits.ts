@@ -2,6 +2,7 @@
 // contracts/waits/cases.json, like the ones of the Host.
 
 import type { NewWait, Point, PointRead, Task, Word } from "../src/api/types.ts";
+import { counts, outside } from "../src/ui/points.ts";
 
 const POINTS: Point[] = ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"];
 const at = (point: Point) => POINTS.indexOf(point);
@@ -17,20 +18,10 @@ export interface Known {
   words: Pick<Word, "number" | "by" | "name" | "point" | "reached" | "resultId" | "fresh" | "flag">[];
 }
 
-/** The points outside Orchard that `point` needs, itself included. */
-const outside = (task: Known, point: Point) => POINTS.filter((p) => at(p) > at("accepted") && p !== "done" && at(p) <= at(point) && (task.flag !== undefined || p === "merged"));
-
-function said(task: Known, point: Point): PointRead {
-  const about = task.words.filter((w) => w.point === point && w.resultId === task.result && (point === "merged" || w.flag === task.flag));
-  const heard = about.filter((w) => !about.some((other) => other.by === w.by && other.name === w.name && other.number > w.number));
-  const yes = heard.find((w) => w.by === "owner" && w.reached);
-  return heard.some((w) => !w.reached && (!yes || w.number >= yes.number)) ? "not_yet" : heard.some((w) => w.reached && w.fresh) ? "reached" : "unknown";
-}
-
 function alive(task: Known, point: Point): PointRead {
   if (task.flag === undefined && ofFlag(point)) return "no_flag";
   if (!task.approved || (at(point) >= at("accepted") && task.result === undefined)) return "not_yet";
-  const all = outside(task, point).map((p) => said(task, p));
+  const all = outside(task.flag).filter((p) => at(p) <= at(point)).map((p) => counts(task.words, { resultId: task.result!, flag: task.flag }, p));
   return all.includes("not_yet") ? "not_yet" : all.includes("unknown") ? "unknown" : "reached";
 }
 
