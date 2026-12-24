@@ -213,7 +213,7 @@ A plugin's program runs as the owner, without a sandbox. So a yes holds for exac
 - its name and version, the full path of its program, its arguments and the names of its variables,
 - a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top and the `.DS_Store` that the Finder writes are left out, and a manifest that names one of them is refused.
 
-If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
+If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. So is the same name in another folder: if the plugin moved, or a newer one lies beside it, the page says that it is not the one from the old folder and that it has to be connected again. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 

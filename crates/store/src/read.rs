@@ -304,7 +304,10 @@ pub struct PhaseView {
     /// The project's checks on that save.
     pub checks: Vec<CheckView>,
     pub evidence: Vec<EvidenceView>,
-    /// What the current or next worker has not handled, oldest first.
+    /// Why the phase needs another worker although it had a result, if the owner said so.
+    pub returned: Option<Returned>,
+    /// What the current or next worker has not handled. What somebody said comes before the
+    /// results of checks, each oldest first.
     pub waiting: Vec<MessageView>,
     /// What the owner or the Lead said since the last accepted result and a worker marked as
     /// handled, oldest first. An answer about an earlier approval is left out: it decides nothing.
@@ -341,6 +344,14 @@ pub struct EvidenceView {
     pub commit: String,
     /// It is about the current save.
     pub current: bool,
+}
+
+/// What the owner did with the newest result of a phase. Their note says why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Returned {
+    SentBack,
+    /// They had accepted it.
+    Reopened,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1499,7 +1510,7 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
         WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
         AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
-    ORDER BY d.seq";
+    ORDER BY e.kind='check_changed', d.seq";
 
 /// A worker marks a message as handled by itself, and that is no proof. So what was said stays
 /// readable until the owner accepted a result of the worker that took it up, or of a later one. It
@@ -1541,7 +1552,10 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
             AND a.state='sent') AS unknown_outcome,
         EXISTS (SELECT 1 FROM unsettled u WHERE u.space=f.space AND u.task=f.task
-            AND u.phase<>f.phase) AS other_runs
+            AND u.phase<>f.phase) AS other_runs,
+        (SELECT iif(n.decision='accepted' AND n.superseded=0,NULL,n.decision) FROM results n
+            WHERE n.space=f.space AND n.phase=f.phase AND n.generation>p.redo_after
+            ORDER BY n.generation DESC LIMIT 1) AS returned
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         LEFT JOIN saves s ON s.space=f.space AND s.phase=f.phase AND s.number=f.save
         LEFT JOIN workers w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
@@ -1593,6 +1607,11 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             },
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
+            returned: match row.try_get("returned")? {
+                Some("sent_back") => Some(Returned::SentBack),
+                Some(_) => Some(Returned::Reopened),
+                None => None,
+            },
             waiting: waiting.remove(&id).unwrap_or_default(),
             taken_up: taken_up.remove(&id).unwrap_or_default(),
             went_ahead: facts.went_ahead,
