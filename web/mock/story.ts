@@ -205,6 +205,10 @@ export function story(now = Date.now()): World {
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
       ],
+      howToTry: {
+        command: ["sh", "-c", "node web/scripts/offline.mjs && cd web && exec node_modules/.bin/vite --mode mock"],
+        opens: "/needs#code=orchard-demo", note: "This shows sample data. A change of the Host is not in it.",
+      },
       lead: {
         accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
