@@ -30,7 +30,8 @@ pub struct Report<'a> {
     pub first: bool,
 }
 
-/// The accepted result of a whole task, with the commit that has to be merged.
+/// The accepted result of a whole task, with the commit that has to be merged. If it was sent, it
+/// comes once more with the commit that was made for that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedCommit {
     pub task: String,
@@ -220,11 +221,16 @@ impl Store {
         project: &str,
     ) -> Result<Vec<AcceptedCommit>> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT p.task, r.id, r.files FROM phases p JOIN results r
-            ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
-            WHERE p.space=? AND p.project=? AND p.task IS NOT NULL AND p.position=
-                (SELECT max(l.position) FROM phases l WHERE l.space=p.space AND l.task=p.task)
-            ORDER BY r.rowid",
+            "WITH accepted AS (SELECT p.space, p.task, r.id, r.files, r.rowid AS turn
+                FROM phases p JOIN results r
+                ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
+                WHERE p.space=? AND p.project=? AND p.task IS NOT NULL AND p.position=
+                    (SELECT max(l.position) FROM phases l WHERE l.space=p.space AND l.task=p.task))
+            SELECT task, id, files FROM (
+                SELECT task, id, files, turn FROM accepted
+                UNION SELECT a.task, a.id, s.commit_id, a.turn FROM accepted a
+                    JOIN sendings s ON s.space=a.space AND s.result=a.id)
+            ORDER BY turn",
         )
         .bind(space)
         .bind(project)

@@ -16,8 +16,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report, Shown, Store,
-    TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    LeadStarted, Moved, NewSending, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -931,7 +931,9 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 70] = [
+const STILL: [(&str, &str); 72] = [
+    ("sent", "how a tap from before went"),
+    ("stopped_sending", "how a tap from before went"),
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -1118,6 +1120,26 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("reopen", said == Tapped::Refused(NO)).await?;
     let said = store.retry_branch(tap(), &accepted, "orchard/x").await?;
     check("retry_branch", said == Tapped::Refused(NO)).await?;
+    let new = NewSending {
+        result: result.clone(),
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        public: false,
+        base: "main".into(),
+        branch: "orchard/x".into(),
+        parent: "base".into(),
+        files: "save".into(),
+        author: "Kim <kim@example.com>".into(),
+        title: "Alarms".into(),
+        text: String::new(),
+        credit: "Made with Orchard".into(),
+        at: 1,
+        commit: "sent".into(),
+    };
+    let said = store.send(tap(), &undecided, &new, None).await?;
+    check("send", said == Tapped::Refused(NO)).await?;
+    let said = store.send_on(tap(), &undecided, ("s1", 1)).await?;
+    check("send_on", said == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
