@@ -165,14 +165,18 @@ impl Orchard {
 
     /// The owner stops the one on screen. One that has ended is what they wanted.
     pub(super) fn end_preview(&self, id: &str) -> Reply<()> {
-        let mut one = lock(&self.previews.0);
-        let one = one.as_mut().filter(|one| one.preview.id == id);
+        let mut held = lock(&self.previews.0);
+        let one = held.as_mut().filter(|one| one.preview.id == id);
         let one = one.ok_or_else(|| nothing_here("page to stop"))?;
         one.stop.store(true, Ordering::SeqCst);
         if goes_on(&one.preview) {
             one.preview.state = PreviewState::Stopping;
             one.preview.address = None;
         }
+        let project = one.preview.project_id.clone();
+        drop(held);
+        // Another page still shows the link, and the program can take long to end.
+        self.tell_project(&project);
         Ok(())
     }
 

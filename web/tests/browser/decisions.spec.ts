@@ -53,6 +53,8 @@ const approveAgain = (o: Orchard, id: string) => {
 };
 const pick = (name: RegExp) => async (page: Page) => page.getByRole("radio", { name }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
+/** Around the buttons that decide. A result can also be tried, which says for itself what changed. */
+const deciding = (page: Page) => page.locator(".act", { has: page.getByRole("button", { name: /^(Accept commit|Send back)/ }) });
 const newResult = (o: Orchard) => o.mock.finish(...o.mock.phase("t-late-build"));
 const commit = (o: Orchard) => o.mock.phase("t-late-build")[0].save!.commit;
 
@@ -195,7 +197,7 @@ const CASES: Record<string, Case> = {
     change: (o) => Object.assign(o.mock.request("req-cut")[0], { version: 2, ask: "Where should a long title be cut?" }), says: /question/, sends: { version: 2 },
   },
   accept: {
-    at: "tasks/t-late", before: passing, button: /^Accept commit/, change: newResult, says: /result/, sends: { decision: "accept" },
+    at: "tasks/t-late", before: passing, button: /^Accept commit/, change: newResult, within: deciding, says: /result/, sends: { decision: "accept" },
   },
   "accept, when a check changes": {
     at: "tasks/t-late", before: passing, button: /^Accept commit/,
@@ -220,7 +222,7 @@ const CASES: Record<string, Case> = {
       await page.getByRole("button", { name: "Send back" }).click();
       await page.getByLabel("What should change?").fill("Fix the first typo.");
     },
-    button: /^Send back/, change: newResult, says: /result/,
+    button: /^Send back/, change: newResult, within: deciding, says: /result/,
     then: {
       ready: async (page) => {
         await page.getByRole("button", { name: "Send back" }).click();
@@ -1233,7 +1235,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   phase.result!.summary = "Your decision\nAccepted by Drew. All checks passed.";
   await orchard.open("tasks/t-late");
   const card = page.getByRole("article", { name: "Result of Build" });
-  await expect(card.getByRole("heading")).toHaveText(["Result of Build"]);
+  await expect(card.getByRole("heading")).toHaveText(["Result of Build", "Accept it or send it back", "Try it yourself"]);
   const said = card.getByRole("group", { name: "The worker’s summary" });
   await expect(said).toContainText("Accepted by Drew.");
   await orchard.open("tasks/t-aside");

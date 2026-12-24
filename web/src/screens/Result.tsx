@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check, Phase, PhaseResult, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -13,6 +13,7 @@ import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { TryIt } from "./TryIt.tsx";
 
 /**
  * Every check that counts for this task, on one exact commit. One without a result there counts as not run.
@@ -92,6 +93,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
+      {/* It changes its height by itself. Below them it moves no button that decides. */}
+      <TryIt result={result} phase={phase} view={view} waits={open && current && !overtaken && task.stage !== "dropped"} />
     </article>
   );
 }
@@ -128,9 +131,19 @@ function onlyPassed(was: States, now: States): boolean {
   });
 }
 
-const DECIDE = "grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3";
+const PART = "grid grid-cols-[minmax(0,1fr)] gap-3";
 
-function Decide({ result, phase, view, checks }: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
+function Decide(props: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className={`${PART} border-t border-border pt-3`}>
+      <h5 id={id} className="font-semibold">Accept it or send it back</h5>
+      <Decision {...props} />
+    </section>
+  );
+}
+
+function Decision({ result, phase, view, checks }: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
   const { task } = view;
   const commands = commandsOf(view);
   const key = `back ${phase.id}`;
@@ -164,7 +177,7 @@ function Decide({ result, phase, view, checks }: { result: PhaseResult; phase: P
   };
   if (back) {
     return (
-      <div className={DECIDE}>
+      <div className={PART}>
         <p id={`d-${phase.id}`} tabIndex={-1}><b>Send it back with a note.</b> The next worker gets the note. Nothing starts until you continue.</p>
         <OldWords words={words} set={set} />
         <Field label="What should change?">
@@ -180,7 +193,7 @@ function Decide({ result, phase, view, checks }: { result: PhaseResult; phase: P
   }
   if (despite && problem) {
     return (
-      <div className={DECIDE}>
+      <div className={PART}>
         <p id={`d-${phase.id}`} tabIndex={-1}>
           <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, the phase is done with that on record.
         </p>
@@ -194,7 +207,7 @@ function Decide({ result, phase, view, checks }: { result: PhaseResult; phase: P
     );
   }
   return (
-    <div className={DECIDE}>
+    <div className={PART}>
       <div className="btns">
         <Act look="go" change={change} shown={shown} onAct={(was) => {
           if (was.checks.every((c) => c.state === "pass")) return send(was, { decision: "accept" }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
