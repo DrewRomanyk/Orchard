@@ -154,6 +154,8 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await orchard.open("accounts");
   await expect(page.getByRole("button", { name: "Take that back for Codex through t3-code" })).toBeVisible();
   await page.getByRole("button", { name: "Go on using Codex through t3-code" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("whether you accepted it");
+  await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
 });
