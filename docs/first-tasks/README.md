@@ -31,6 +31,7 @@ Give Orchard's own project these checks.
 | `second_mount` | The same |
 | `programs` | The same |
 | `checks` | The same, and `ps` |
+| `port` | The same, and `nettop`. On Linux it is empty. |
 | `process` | `ps`, which needs rights that no program in a sandbox gets |
 | `locks` | To lock files with flags and access lists. The sandbox forbids both, because a check could keep its folders from ever being removed. |
 | `sign-in` | A local port |

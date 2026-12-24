@@ -57,6 +57,24 @@ const LANGUAGE: &str = match cfg!(target_os = "macos") {
     false => "C.UTF-8",
 };
 
+/// What a room can reach. Never the internet.
+///
+/// On Linux all three are the same, see [`CheckRoom::LOOPBACK_OPENS`]. There every room has a
+/// network of its own, with only the servers in it that it started itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Network {
+    Closed,
+    /// Every server on this computer, which tests of a server need. So it also reaches other
+    /// local services. Ask the owner.
+    Loopback,
+    /// Only this port of this computer, to listen and to connect. For a server that the owner
+    /// opens in a browser. See [`crate::Attempt::who_listens`].
+    ///
+    /// macOS cannot tell a server on this computer's own address from one on all addresses. So here
+    /// and with `Loopback`, other computers in the same network can reach one that listens on all.
+    Port(u16),
+}
+
 /// A place to run a project's checks. The code there may have been written by a worker, so it
 /// gets no network and can write to its own folders only.
 #[derive(Debug, Clone)]
@@ -74,21 +92,14 @@ pub struct CheckRoom {
     pub readable: Vec<PathBuf>,
     /// The `files` of a [`crate::Toolbox`]. One that is gone by now is left out.
     pub files: Vec<PathBuf>,
-    /// Lets a check talk to servers on this computer, which tests of a server need. It can then
-    /// also reach other local services, so ask the owner. macOS cannot tell a server on this
-    /// computer's own address from one on all addresses, so other computers in the same network
-    /// can reach a check that listens on all of them while it runs.
-    ///
-    /// On Linux this changes nothing, see [`CheckRoom::LOOPBACK_OPENS`]. There every check can use
-    /// servers that it started itself, and never reaches another one.
-    pub loopback: bool,
+    pub network: Network,
     /// Both from a [`crate::Toolbox`].
     pub path: String,
     pub env: Vec<(String, String)>,
 }
 
 impl CheckRoom {
-    /// Whether `loopback` opens anything on this system. Where it does not, tell the owner.
+    /// Whether [`Network::Loopback`] opens anything on this system. Where it does not, tell the owner.
     pub const LOOPBACK_OPENS: bool = cfg!(not(target_os = "linux"));
 
     /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].

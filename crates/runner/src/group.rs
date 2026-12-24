@@ -488,6 +488,14 @@ impl Tree {
         }
     }
 
+    /// Goes on from what somebody else saw.
+    pub fn with(group: u32, seen: &[Seen]) -> Self {
+        Self {
+            group: Some(group),
+            outside: seen.iter().map(|p| (p.id, p.started.clone())).collect(),
+        }
+    }
+
     /// What is there now.
     pub fn look(&mut self) -> io::Result<Vec<Seen>> {
         let table = Table::read()?;

@@ -18,7 +18,7 @@ use std::{
 };
 
 use common::room::{Room, wrapped};
-use orchard_runner::{Sandbox, Toolbox};
+use orchard_runner::{Network, Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -325,7 +325,7 @@ fn there_is_no_network() {
     assert!(!room.sh(ask));
     assert!(!room.sh(name));
     // Only this computer opens up, and only when asked for.
-    room.room.loopback = true;
+    room.room.network = Network::Loopback;
     assert!(room.sh(&get));
     assert!(!room.sh(ask));
 }
