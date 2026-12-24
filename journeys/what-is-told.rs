@@ -1490,7 +1490,8 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     let left = taps.tap(route, &format!("{path}/leave-out"), &leave);
     let id = json!({ "leftOut": left["leftOut"]["id"] });
     let route = "POST /api/tasks/:id/bring-back";
-    taps.tap(route, &format!("{path}/bring-back"), &id);
+    let back = taps.tap(route, &format!("{path}/bring-back"), &id);
+    let leave = json!({ "rest": back["rest"] });
     orchard.tap(&format!("{path}/leave-out"), &leave);
     let path = format!("/api/tasks/{task}/pull-request");
     let shown = orchard.get(&path);
