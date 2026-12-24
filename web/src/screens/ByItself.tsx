@@ -13,6 +13,7 @@ import { Kept } from "./AskAgain.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, approved, designChanged, notReady, terms, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
+import { Unseen, useUnseen } from "./Waits.tsx";
 
 /** What the owner chose so far. */
 interface Chosen {
@@ -60,6 +61,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
   const phases = unstarted(task);
   const account = accounts?.find((a) => a.id === chosen.accountId);
   const names = phases.filter((p) => chosen.phaseIds.includes(p.id));
+  const unseen = useUnseen(task, names[0]);
   return (
     <>
       {phases.length > 1 && (
@@ -93,6 +95,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
             {account.starts === "ask" && " Anything you did not approve like this still asks you."}
           </p>
           <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
+          <Unseen tasks={unseen} />
           {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
           <p className="text-sm text-muted-foreground">
             If a phase fails, only that phase asks you again; later ones still start by themselves. All of it ends if the design, the flag, what this task waits for or the account changes.

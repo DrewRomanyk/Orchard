@@ -1,0 +1,80 @@
+import type { Task, Wait } from "../../src/api/types.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+/** What the Host would say. The mock does not have its rules yet. */
+function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "on">)[], says?: string): Task {
+  const { mock } = orchard;
+  const task = mock.task(id);
+  const plan = list.map((one): Wait => ({ step: "phase", phase: "Build", until: "merged", reads: one.says ? "not_yet" : "reached", why: "", byOwner: false, notInBase: false, ...one }));
+  task.plan = { ...task.plan, version: task.plan.version + 1, waits: plan, ...(says && { says }) };
+  task.waits = plan.flatMap(({ on, says: line }) => (line === undefined ? [] : [{ on, says: line }]));
+  for (const { on } of plan) mock.task(on).waitedForBy = [id];
+  const [build] = task.phaseDetails;
+  if (says) Object.assign(build!, { status: "blocked", blockedBy: says });
+  return task;
+}
+
+const LATE = "Build waits until “Refuse late saves from a stopped worker” is merged.";
+const PAYS = "Build waits until “Show who pays before every start” is accepted.";
+
+test("a task that is held back says by which others and why, and those say it too", async ({ page, orchard }) => {
+  const title = orchard.mock.task("t-logs").title;
+  waits(orchard, "t-logs", [
+    { on: "t-index", why: "It lists them." },
+    { on: "t-late", why: "Its log is what gets long.", says: LATE, byOwner: true },
+    { on: "t-pays", until: "accepted", says: PAYS },
+  ], "Build waits until “Show who pays before every start” is accepted and “Refuse late saves from a stopped worker” is merged.");
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "What it waits for" });
+  await expect(card.getByRole("listitem")).toHaveText([
+    `${LATE} Why: “Its log is what gets long.” This counts as yours, so the Lead cannot loosen it.`, PAYS,
+  ]);
+  await expect(page.getByRole("main").getByText("Build waits until"), "each reason stands there once").toHaveCount(2);
+  await card.getByText("1 thing that it waited for is there").click();
+  await expect(card).toContainText("List every journey in one index is merged. Build waited for it. Why: “It lists them.”");
+  await audit(page);
+
+  await card.getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
+  await expect(page).toHaveURL(/#\/tasks\/t-late$/);
+  const others = page.getByRole("heading", { name: "Others wait for this" }).locator("..");
+  await expect(others.getByRole("listitem")).toHaveText(title + LATE);
+  await audit(page);
+
+  // Once it is merged, the other one is not finished and still builds on it.
+  orchard.mock.task("t-logs").waits = [];
+  orchard.mock.changed(["t-logs"], ["prj-orchard"]);
+  await expect(others.getByRole("listitem")).toHaveText(`${title}Not held back by this any more`);
+  await others.getByRole("link", { name: title }).click();
+  await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
+});
+
+test("a start says which merged code the worker may not get, and holds if that is news", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const wait = { on: "t-index", notInBase: true };
+  waits(orchard, "t-logs", [{ ...wait, notInBase: false }]);
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  const missing = start.getByText("Orchard does not see the merge of “List every journey in one index” in next. A worker that starts now may not get that code.");
+  await start.getByRole("radio", { name: "Claude Code" }).check();
+  await expect(start.getByText("1 thing that it waited for is there")).toBeVisible();
+  await expect(page.getByRole("region", { name: "What it waits for" }), "the card for the start lists it").toHaveCount(0);
+  await expect(missing).toHaveCount(0);
+
+  mock.task("t-logs").plan.waits[0]!.notInBase = true;
+  mock.changed(["t-logs"]);
+  await expect(missing).toBeVisible();
+  await expect(start).toContainText("which merged code it may not get");
+  await audit(page);
+
+  // Code of another project never gets into this one.
+  mock.task("t-index").projectId = "prj-pack";
+  mock.changed(["t-index", "t-logs"], ["prj-orchard", "prj-pack"]);
+  await expect(missing).toHaveCount(0);
+});
+
+test("a finished task does not list what it waited for", async ({ page, orchard }) => {
+  waits(orchard, "t-index", [{ on: "t-late", says: LATE }]);
+  await orchard.open("tasks/t-index");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What it waits for" })).toHaveCount(0);
+});
