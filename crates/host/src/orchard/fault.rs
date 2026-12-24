@@ -5,11 +5,9 @@
 /// see [`hold`].
 #[cfg(debug_assertions)]
 pub fn point(name: &str) {
-    use std::{
-        process::Command,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     hold(name);
+    die_soon(name);
     static SEEN: AtomicUsize = AtomicUsize::new(0);
     let Ok(wanted) = std::env::var("ORCHARD_DIE_AT") else {
         return;
@@ -21,11 +19,42 @@ pub fn point(name: &str) {
     let seen = SEEN.fetch_add(1, Ordering::SeqCst) + 1;
     if times.parse() == Ok(seen) {
         eprintln!("Dying at {name}.");
-        let own = std::process::id().to_string();
-        let _ = Command::new("/bin/kill").args(["-9", &own]).status();
-        loop {
-            std::thread::park();
-        }
+        die();
+    }
+}
+
+#[cfg(debug_assertions)]
+fn die() -> ! {
+    let own = std::process::id().to_string();
+    let _ = std::process::Command::new("/bin/kill")
+        .args(["-9", &own])
+        .status();
+    loop {
+        std::thread::park();
+    }
+}
+
+/// `ORCHARD_DIE_SOON` names a file. With `3 12` in it, the Host dies 12 ms after the third point
+/// that it comes to from then on, wherever it is by then.
+#[cfg(debug_assertions)]
+fn die_soon(name: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SEEN: AtomicUsize = AtomicUsize::new(0);
+    let Some(file) = std::env::var_os("ORCHARD_DIE_SOON") else {
+        return;
+    };
+    let Ok(when) = std::fs::read_to_string(file) else {
+        return;
+    };
+    let (points, wait) = when.split_once(' ').expect("two numbers");
+    let seen = SEEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if points.parse() == Ok(seen) {
+        let wait = std::time::Duration::from_millis(wait.parse().expect("a number"));
+        eprintln!("Dying {wait:?} after {name}.");
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            die();
+        });
     }
 }
 
