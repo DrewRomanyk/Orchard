@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
     Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
-    instructions_stay_inside, probe, spellings, text,
+    instructions_stay_inside, probe, spellings, takes_any_case, text,
 };
-use crate::{error::Result, run::Launch, toolbox::tool_folders};
+use crate::{claude_names::STEERS, error::Result, run::Launch, toolbox::tool_folders};
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -145,6 +145,35 @@ impl Claude {
         Ok((closed, open))
     }
 
+    /// Its sandbox puts an empty file in the place of each forbidden name while a command runs, and
+    /// `git add .` fails at those. A save does not read this list, so it hides no edit.
+    #[cfg(target_os = "linux")]
+    fn let_git_pass(folder: &std::path::Path) -> Result<()> {
+        use crate::{claude_names::FORBIDDEN, error::refused};
+        use std::{fs, io::Write};
+        let git = folder.join(".git");
+        if !fs::symlink_metadata(&git).is_ok_and(|git| git.is_dir()) {
+            return Ok(());
+        }
+        let names = STEERS.iter().chain(&FORBIDDEN);
+        let lines: String = names.map(|name| format!("/{name}\n")).collect();
+        let why = "# Claude Code's sandbox puts empty files here while a command runs.\n";
+        // A worker had this folder before, so nothing here is written through a link.
+        let info = git.join("info");
+        match fs::symlink_metadata(&info) {
+            Ok(info) if info.is_dir() => {}
+            Ok(_) => return refused(format!("{} is not a folder", info.display())),
+            Err(_) => fs::create_dir(&info)?,
+        }
+        let new = info.join("exclude.new");
+        match fs::remove_file(&new) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        fs::File::create_new(&new)?.write_all(format!("{why}{lines}").as_bytes())?;
+        Ok(fs::rename(new, info.join("exclude"))?)
+    }
+
     fn settings(&self, assignment: &Assignment) -> Result<Value> {
         // Two slashes start an absolute path in a permission rule.
         let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
@@ -164,11 +193,13 @@ impl Claude {
         // Its sandbox opens this again if it is there, whatever else is closed.
         #[cfg(target_os = "linux")]
         deny_write.push("/tmp/claude".into());
-        // What steers the next run. The disk takes many spellings for each.
-        for name in [".claude", ".mcp.json"]
-            .iter()
-            .flat_map(|name| spellings(name))
-        {
+        // Each name that is not there gets an empty file on Linux while a command runs, so there are
+        // no more names than the disk needs.
+        let any_case = takes_any_case(&assignment.folder);
+        for name in STEERS.iter().flat_map(|name| match any_case {
+            true => spellings(name),
+            false => vec![(*name).to_owned()],
+        }) {
             deny.push(format!("Edit(/{folder}/{name})"));
             deny.push(format!("Edit(/{folder}/{name}/**)"));
             deny_write.push(format!("{folder}/{name}"));
@@ -248,6 +279,8 @@ impl Adapter for Claude {
         let assignment = &check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
+        #[cfg(target_os = "linux")]
+        Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
         let tools = tool_folders(&env::home_dir().unwrap_or_default());
         let others = assignment

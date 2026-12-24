@@ -95,22 +95,24 @@ impl Store {
     /// Record the process of a worker before telling it to go. Without a true answer, do not let
     /// it go: it was fenced meanwhile, or another process or a plugin is already recorded.
     pub async fn record_process(&self, worker: &Worker, process: &Process) -> Result<bool> {
-        let recorded = sqlx::query(
-            "UPDATE runs SET process_group=?1, process_started=?2
+        let recorded = self
+            .change(
+                sqlx::query(
+                    "UPDATE runs SET process_group=?1, process_started=?2
             WHERE space=?3 AND phase=?4 AND generation=?5
             AND (process_group IS NULL OR (process_group=?1 AND process_started=?2))
             AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
                 AND w.generation=?5 AND w.state='active')
             AND NOT EXISTS (SELECT 1 FROM plugin_runs p WHERE p.space=?3 AND p.phase=?4
                 AND p.generation=?5)",
-        )
-        .bind(process.group)
-        .bind(&process.started)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
+                )
+                .bind(process.group)
+                .bind(&process.started)
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(recorded.rows_affected() == 1)
     }
 
@@ -168,19 +170,21 @@ impl Store {
     /// Record what the Host found after the worker's last save, once nothing of it is running.
     /// `None` means there was nothing. False means it may still run or this was recorded before.
     pub async fn set_aside(&self, worker: &Worker, found: Option<&SetAside>) -> Result<bool> {
-        let recorded = sqlx::query(
-            "UPDATE runs SET aside_ref=?1, aside_files=?2
+        let recorded = self
+            .change(
+                sqlx::query(
+                    "UPDATE runs SET aside_ref=?1, aside_files=?2
             WHERE space=?3 AND phase=?4 AND generation=?5 AND aside_files IS NULL
             AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
                 AND w.generation=?5 AND w.stopped=1)",
-        )
-        .bind(found.map(|found| &found.reference))
-        .bind(found.map_or(0, |found| found.files))
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
+                )
+                .bind(found.map(|found| &found.reference))
+                .bind(found.map_or(0, |found| found.files))
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(recorded.rows_affected() == 1)
     }
 
@@ -200,29 +204,28 @@ pub(crate) async fn add_lines(
     worker: &Worker,
     lines: &[(LogKind, &str)],
 ) -> Result<i64> {
-    let mut n: i64 =
-        sqlx::query_scalar("SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?")
-            .bind(&worker.space)
-            .bind(&worker.phase)
-            .fetch_one(&mut *tx)
-            .await?;
-    for (kind, text) in lines {
-        n += 1;
+    let shown = lines.iter().map(|(kind, text)| {
         let shown = first(text, LOG_BYTES);
         let cut = if shown.len() < text.len() { "…" } else { "" };
-        sqlx::query(
-            "INSERT INTO log_lines(space,phase,n,generation,kind,text) VALUES (?,?,?,?,?,?)",
-        )
+        [kind.name().to_owned(), format!("{shown}{cut}")]
+    });
+    // One statement for all of them, because everybody else who writes waits for it.
+    sqlx::query(
+        "INSERT INTO log_lines(space,phase,n,generation,kind,text)
+        SELECT ?1,?2,l.key+1+(SELECT coalesce(max(n),0) FROM log_lines WHERE space=?1 AND phase=?2),
+            ?3,l.value->>0,l.value->>1 FROM json_each(?4) l ORDER BY l.key",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(json(&shown.collect::<Vec<_>>()))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query_scalar("SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?")
         .bind(&worker.space)
         .bind(&worker.phase)
-        .bind(n)
-        .bind(worker.generation)
-        .bind(kind.name())
-        .bind(format!("{shown}{cut}"))
-        .execute(&mut *tx)
-        .await?;
-    }
-    Ok(n)
+        .fetch_one(tx)
+        .await
 }
 
 pub(crate) async fn fence(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {

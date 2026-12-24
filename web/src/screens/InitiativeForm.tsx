@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
+import { Day, Fields, HALF_A_DAY, useEdit } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useNothingShown } from "../ui/shown.ts";
@@ -16,19 +17,25 @@ interface Aim {
   reachedWhen: string;
   wantedBy: string;
 }
-/** What the owner is writing, and what was saved when they began. */
-type Draft = Aim & { was: Aim };
 
 const EMPTY: Aim = { name: "", goal: "", reachedWhen: "", wantedBy: "" };
 const aimOf = ({ name, goal, reachedWhen, wantedBy = "" }: InitiativeSummary): Aim => ({ name, goal, reachedWhen, wantedBy });
 const trimmed = ({ name, goal, reachedWhen, wantedBy }: Aim): Aim => ({ name: name.trim(), goal: goal.trim(), reachedWhen: reachedWhen.trim(), wantedBy });
 const sent = ({ wantedBy, ...aim }: Aim) => ({ ...aim, ...(wantedBy && { wantedBy }) });
 
-const missing = ({ name, goal, reachedWhen }: Aim) =>
+/** As in `plans.rs` of the Host, which counts the same way. */
+const NAME = 80;
+const TEXT = 1200;
+const over = (what: string, text: string, most: number) => {
+  const long = [...text].length;
+  return long > most ? `${what} has ${long} characters. At most ${most} are possible.` : undefined;
+};
+const missing = ({ name, goal, reachedWhen }: Aim, half: boolean) =>
   !name ? "Give the initiative a name."
   : !goal ? "Write its goal."
   : !reachedWhen ? "Write how one can see that the goal is reached."
-  : undefined;
+  : half ? HALF_A_DAY
+  : over("The name", name, NAME) ?? over("The goal", goal, TEXT) ?? over("How one sees that it is reached", reachedWhen, TEXT);
 
 function Page({ to, back, title, name, children }: { to: string; back: string; title: ReactNode; name: string; children: ReactNode }) {
   return (
@@ -42,7 +49,7 @@ function Page({ to, back, title, name, children }: { to: string; back: string; t
   );
 }
 
-function Fields({ aim, set }: { aim: Aim; set: (next: Partial<Aim>) => void }) {
+function AimFields({ aim, set, half }: { aim: Aim; set: (next: Partial<Aim>) => void; half: (yes: boolean) => void }) {
   return (
     <>
       <Field label="Name">
@@ -55,7 +62,7 @@ function Fields({ aim, set }: { aim: Aim; set: (next: Partial<Aim>) => void }) {
         {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}
       </Field>
       <Field label="Wanted by (optional)" hint="Only for you to see. Nothing happens on that day.">
-        {(ids) => <input {...ids} type="date" value={aim.wantedBy} onChange={(e) => set({ wantedBy: e.target.value })} />}
+        {(ids) => <Day ids={ids} value={aim.wantedBy} set={(wantedBy) => set({ wantedBy })} half={half} />}
       </Field>
     </>
   );
@@ -78,6 +85,7 @@ function Create({ project }: { project: Project }) {
   const [aim = EMPTY, keep] = useDraft<Aim>(key);
   const change = useChange(undefined, true);
   const unsure = useUnsure(path);
+  const [half, setHalf] = useState(false);
   const set = (part: Partial<Aim>) => {
     const next = { ...aim, ...part };
     keep(same(next, EMPTY) ? undefined : next);
@@ -85,9 +93,9 @@ function Create({ project }: { project: Project }) {
   return (
     <Page to={href(["projects", project.id])} back={project.name} name="New initiative" title="New initiative">
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
-      <fieldset className="grid grid-cols-[minmax(0,1fr)] gap-5" disabled={unsure}><Fields aim={aim} set={set} /></fieldset>
+      <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure path={path} what="initiative" where="the project" />}
-      <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim))} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
+      <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
         say: "Initiative created. Nothing has started.", sent: key, next: ({ id }) => go(href(["initiatives", id])),
       })}>Create initiative</Act>
     </Page>
@@ -98,30 +106,39 @@ export function ChangeInitiativePage({ id }: { id: string }) {
   return <WaitPage of={useRead(paths.read.initiative(id))} name="initiative">{(initiative) => <Change initiative={initiative} />}</WaitPage>;
 }
 
+const rows = ({ name, goal, reachedWhen, wantedBy }: Aim): [string, ReactNode][] => [
+  ["Name", <Inert text={name} />], ["Goal", <Inert text={goal} />], ["Reached when", <Inert text={reachedWhen} />], ["Wanted by", wantedBy ? dayOf(wantedBy) : "No day"],
+];
+
 function Change({ initiative }: { initiative: Initiative }) {
   const { id, name, version, state } = initiative;
   const key = `initiative ${id}`;
   const saved = aimOf(initiative);
-  const [draft, keep] = useDraft<Draft>(key);
-  const aim = draft ?? { ...saved, was: saved };
-  const wanted = trimmed(aim);
   const change = useChange();
+  const { now, wanted, nothing, arrived, outdated, written, edit, goOn, drop } = useEdit(key, saved, trimmed, change);
+  const [half, setHalf] = useState(false);
   const shown = useNothingShown();
-  const set = (part: Partial<Draft>) => {
-    const next = { ...aim, ...part };
-    keep(same(trimmed(next), next.was) && same(next.was, saved) ? undefined : next);
-  };
-  // What was written stays as it is. Only the owner can say whether it still fits.
-  const outdated = !same(aim.was, saved) && !same(wanted, saved);
-  const over = state === "completing" || state === "completed";
+  const complete = state === "completing" || state === "completed";
   return (
     <Page to={href(["initiatives", id])} back={name} name={`Change ${name}`} title={<>Change <Inert text={name} /></>}>
-      {over ? <p>This initiative is complete. To change it, <a className="text-primary" href={href(["initiatives", id])}>open it again</a> first.</p> : (
+      {complete ? (
         <>
-          {outdated && <Newer saved={saved} keep={() => { set({ was: saved }); focusOn("save"); }} drop={() => { keep(undefined); focusOn("save"); }} />}
-          <Fields aim={aim} set={set} />
+          <p>This initiative is complete. To change it, <a className="text-primary" href={href(["initiatives", id])}>open it again</a> first.</p>
+          {written && (
+            <section aria-labelledby="yours" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-3">
+              <h2 id="yours" className="text-lg font-semibold">What you wrote is not saved</h2>
+              <p>It stays here, and you can go on with it once the initiative is open again.</p>
+              <Facts rows={rows(now)} />
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          {arrived && <p role="status" className="note">What you wrote is saved.</p>}
+          {outdated && <Newer saved={saved} keep={() => { goOn(); focusOn("save"); }} drop={() => { drop(); focusOn("save"); }} />}
+          <Fields change={change}><AimFields aim={now} set={edit} half={setHalf} /></Fields>
           <div id="save" tabIndex={-1}>
-            <Act look="go" change={change} shown={shown} off={outdated ? "First decide what counts, above." : same(wanted, saved) ? "Nothing is changed." : missing(wanted)}
+            <Act look="go" change={change} shown={shown} off={outdated ? "First decide what counts, above." : half ? HALF_A_DAY : nothing ? "Nothing is changed." : missing(wanted, half)}
               onAct={() => void change.send<Initiative, ChangeInitiative>(paths.initiative(id), { version, ...sent(wanted) }, {
                 say: "Saved", shows: paths.read.initiative(id), sent: key, next: () => go(href(["initiatives", id])),
               })}>Save</Act>
@@ -136,10 +153,7 @@ function Newer({ saved, keep, drop }: { saved: Aim; keep: () => void; drop: () =
   return (
     <div role="group" aria-label="Changed since you began" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
       <p role="status"><b>This initiative changed since you began to write.</b> Saved now is:</p>
-      <Facts rows={[
-        ["Name", <Inert text={saved.name} />], ["Goal", <Inert text={saved.goal} />], ["Reached when", <Inert text={saved.reachedWhen} />],
-        ["Wanted by", saved.wantedBy ? dayOf(saved.wantedBy) : "No day"],
-      ]} />
+      <Facts rows={rows(saved)} />
       <p>If you go on, everything becomes what you wrote below.</p>
       <div className="btns">
         <Button variant="outline" onClick={keep}>Go on with what I wrote</Button>

@@ -302,6 +302,7 @@ async fn host(
         .run(async {
             stop.await;
             data.forget_links();
+            orchard.hurry();
         })
         .await;
     if !orchard.close(LAST_WORK).await || !answered {

@@ -20,10 +20,12 @@ test("a task needs the owner only if the Host's inbox says so, and shows the mos
   assert.equal(state(task("result"), item("question", "waiting")), "waiting", "the page does not decide it by itself");
 });
 
-test("a task that needs nothing is working, waiting or done", () => {
+test("a task that needs nothing is working, on its way, waiting or done, and only the Host says that it is done", () => {
   assert.equal(state(task("done", "working"), item("working", "working")), "working");
   assert.equal(state(task("asks", "blocked"), item("question", "waiting")), "waiting", "the Lead looks at it");
   assert.equal(state(task("done", "blocked")), "waiting");
   assert.equal(state({ ...task("done", "working"), stage: "dropped" }), "dropped", "whatever its phases still say");
-  assert.equal(state(task("done", "done"), item("done", "settled"), item("lead_answered", "settled")), "done");
+  const accepted = (stage: TaskSummary["stage"]) => state({ ...task("done", "done"), stage }, item("done", "settled"), item("lead_answered", "settled"));
+  assert.equal(accepted("on_its_way"), "on_its_way", "nobody said that it is merged");
+  assert.equal(accepted("done"), "done");
 });
