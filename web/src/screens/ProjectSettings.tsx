@@ -4,11 +4,12 @@ import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTr
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Field, Missing, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { Act, CommandWords, Field, Missing, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
+import { HowToTryPart } from "./HowToTry.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
 import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
@@ -138,6 +139,7 @@ function Form({ project }: { project: Project }) {
           <Button variant="link" className="justify-self-start px-0" onClick={() => { set(undefined); focusOn("save"); }}>Drop my changes</Button>
         )}
       </section>
+      <HowToTryPart project={project} className={PART} />
       <UpstreamPart project={project} className={PART} />
     </div>
   );
@@ -191,12 +193,7 @@ function CheckFields({ n, check, project, base, trials, edit, remove }: {
           {(ids) => <input {...ids} value={check.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
         </Field>
       </div>
-      {command.command.length > 0 && (
-        <p className="text-sm text-muted-foreground">Runs {command.command.map((word, i) => <span key={i}><code><Inert text={word || "(empty)"} /></code> </span>)}</p>
-      )}
-      {command.command.length === 1 && /\s/.test(command.command[0]!) && (
-        <p>This looks for one program whose name has spaces in it. For a program with arguments, take the quotes away.</p>
-      )}
+      <CommandWords command={command.command} />
       <div>
         <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
         {check.loopback && (

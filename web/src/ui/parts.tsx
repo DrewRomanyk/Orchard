@@ -34,6 +34,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
 }) {
   const { online } = useStatus();
   const id = useId();
+  const own = useId();
   const button = useRef<HTMLButtonElement>(null);
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
@@ -44,9 +45,10 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
   return (
     <div className="act">
       <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} then={button} why={id} />}
+      {changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       <button
         ref={button}
+        id={own}
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
@@ -73,8 +75,9 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
   return <span className="hint" role="status">{long && late ? late : text}</span>;
 }
 
-/** While the page is offline, the button that this is about says so, and `why` is where. */
-function Changed({ shown, then, why }: { shown: Shown<object>; then: RefObject<HTMLButtonElement | null>; why: string }) {
+/** Named after the button that it is about, because there can be several. While the page is offline, that button says so, and `why` is where. */
+function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefObject<HTMLButtonElement | null>; about: string; why: string }) {
+  const id = useId();
   const { online } = useStatus();
   const box = useRef<HTMLDivElement>(null);
   // It goes once it was read. The focus does not go with it, but to the button that it was about.
@@ -87,7 +90,8 @@ function Changed({ shown, then, why }: { shown: Shown<object>; then: RefObject<H
   const press = () => { pressed.current = shown.round; };
   const release = () => { setTimeout(() => (pressed.current = undefined), 300); };
   return (
-    <div ref={box} className="changed" role="group" aria-label="What changed">
+    <div ref={box} className="changed" role="group" aria-labelledby={`${id} ${about}`}>
+      <span id={id} hidden>What changed, for:</span>
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
       {/* After a lost connection the news comes in parts. Only all of it can be read. */}
       <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
@@ -231,6 +235,20 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** The words of a command that is being typed, as Orchard will run them. */
+export function CommandWords({ command }: { command: string[] }) {
+  return (
+    <>
+      {command.length > 0 && (
+        <p className="text-sm text-muted-foreground">Runs {command.map((word, i) => <span key={i}><code><Inert text={word || "(empty)"} /></code> </span>)}</p>
+      )}
+      {command.length === 1 && /\s/.test(command[0]!) && (
+        <p>This looks for one program whose name has spaces in it. For a program with arguments, take the quotes away.</p>
+      )}
+    </>
   );
 }
 

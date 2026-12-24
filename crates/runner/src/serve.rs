@@ -138,10 +138,9 @@ mod tests {
     use super::*;
     use crate::group::{Recorded, State, Table};
 
-    #[test]
-    fn dropping_it_ends_it_and_the_last_words_stay_until_then() {
+    /// The folder has to stay while it runs.
+    fn serve(script: &str) -> (tempfile::TempDir, Served) {
         let folder = tempfile::tempdir().unwrap();
-        let script = "seq 5000; echo Ready. >&2; exec sleep 600";
         let held = Launch {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), script.into()],
@@ -149,19 +148,36 @@ mod tests {
             folder: folder.path().into(),
             stdin: None,
         };
-        let mut served = Served::start(&held).unwrap();
-        let group = served.leash.id();
-        let started = Table::read().unwrap().started(group).unwrap().to_owned();
-        let recorded = Recorded { group, started };
+        let served = Served::start(&held).unwrap();
+        (folder, served)
+    }
+
+    fn until_printed(served: &Served, words: &[&str]) {
         let end = Instant::now() + Duration::from_secs(10);
-        while !(served.printed().contains("Ready.") && served.printed().contains("\n5000\n")) {
+        while !words.iter().all(|word| served.printed().contains(word)) {
             assert!(Instant::now() < end, "{}", served.printed());
             thread::sleep(TICK);
         }
+    }
+
+    #[test]
+    fn dropping_it_ends_it_and_the_last_words_stay_until_then() {
+        // All in one stream. Of two, either can be read last and push the other one out.
+        let (_folder, mut served) = serve("seq 5000; echo Ready.; exec sleep 600");
+        let group = served.leash.id();
+        let started = Table::read().unwrap().started(group).unwrap().to_owned();
+        let recorded = Recorded { group, started };
+        until_printed(&served, &["\n5000\nReady.\n"]);
         assert!(served.printed().len() <= LONGEST + 3 && !served.printed().contains("\n1\n"));
         assert_eq!(served.ended().unwrap(), None);
         assert_eq!(recorded.state().unwrap(), State::Running);
         drop(served);
         assert_ne!(recorded.state().unwrap(), State::Running);
+    }
+
+    #[test]
+    fn it_keeps_what_comes_through_either_stream() {
+        let (_folder, served) = serve("echo Ready.; echo Careful. >&2; exec sleep 600");
+        until_printed(&served, &["Ready.\n", "Careful.\n"]);
     }
 }

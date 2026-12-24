@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Nothing of it is built. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
+Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Steps 1 to 5 are built. The way in on Linux is not. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
 
 A result can change a page, and today the owner needs a terminal to see it. With "Try it", Orchard starts the project's own program from exactly that commit and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
