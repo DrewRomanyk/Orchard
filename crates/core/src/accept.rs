@@ -97,6 +97,8 @@ pub enum Checks {
 /// What Orchard knows about a result, all from one moment and for exactly its commit and approval.
 #[derive(Clone, Debug)]
 pub struct Seen<'a> {
+    /// The task reviews a pull request.
+    pub of_pull_request: bool,
     pub checks: Checks,
     /// The word of the newest review.
     pub review: Option<Word>,
@@ -120,6 +122,7 @@ pub struct Seen<'a> {
 /// Why the owner decides, although the Lead may accept results of this phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doubt {
+    OfPullRequest,
     NoChecks,
     ChecksNotPassed,
     NoReview,
@@ -142,6 +145,11 @@ impl Doubt {
     /// Shown to the owner beside the result.
     pub fn words(&self) -> String {
         match self {
+            Self::OfPullRequest => {
+                "It reviews a pull request. Whoever wrote that can steer what the reviewer says, \
+                 so only you accept it."
+                    .into()
+            }
             Self::NoChecks => "The project has no checks.".into(),
             Self::ChecksNotPassed => "Not every check passed.".into(),
             Self::NoReview => "No independent review of this commit said that it is clear.".into(),
@@ -205,6 +213,7 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     let nothing = Touched::default();
     let touched = seen.touched.unwrap_or(&nothing);
     let all = [
+        (seen.of_pull_request, Doubt::OfPullRequest),
         (no_checks, Doubt::NoChecks),
         (seen.checks == Checks::NotPassed, Doubt::ChecksNotPassed),
         (needs_review && not_clear, Doubt::NoReview),
@@ -321,6 +330,7 @@ mod tests {
             },
         );
         let good = Seen {
+            of_pull_request: false,
             checks: Checks::Passed,
             review: Some(Word::Clear),
             found_something: false,
@@ -339,7 +349,8 @@ mod tests {
         );
         type Change<'a> = fn(&mut Seen<'a>);
         // The last is whether it counts also if the owner named no condition.
-        let cases: [(Change<'_>, Doubt, bool); 10] = [
+        let cases: [(Change<'_>, Doubt, bool); 11] = [
+            (|s| s.of_pull_request = true, Doubt::OfPullRequest, true),
             (|s| s.checks = Checks::None, Doubt::NoChecks, false),
             (
                 |s| s.checks = Checks::NotPassed,

@@ -288,6 +288,7 @@ impl ReaderDesk for Orchard {
         let (known, inbox) = self.needs().await?;
         let tasks = &known.tasks;
         let titles = self.titles().await?;
+        let strange = self.store.reviews_for_strangers(SPACE).await?;
         let projects = self.store.projects(SPACE).await?;
         let mut standing: BTreeMap<&str, StandingProject> = BTreeMap::new();
         for project in &projects {
@@ -335,6 +336,8 @@ impl ReaderDesk for Orchard {
             let Some((what, said)) = asked(&item, by_lead) else {
                 continue;
             };
+            // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
+            let said = said.filter(|_| !strange.contains(&task.id));
             project.needs_you += 1;
             let phase = item.phase_id.as_ref();
             let phase = phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));

@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
-import { blocks, inline, plain } from "../../src/text/inert.ts";
+import { blocks, inline, inName, plain } from "../../src/text/inert.ts";
 import { pageLoader } from "./page.ts";
 
 let vite: ViteDevServer;
@@ -57,6 +57,15 @@ test("characters that hide or reorder text become visible", () => {
   assert.equal(plain("\u001b[31mred\u001b[0m\u0000\u0007"), "␛[31mred␛[0m␀␇");
   assert.equal(plain("tag\u{E0041}"), "tag[U+E0041]");
   assert.doesNotMatch(show("x\u202Ey\u001b"), /[\u202E\u001b]/);
+});
+
+test("the name of a file is one line, and shows whatever could make it look like another", () => {
+  const name = (value: string) => inName(value).map((piece) => piece.value).join("");
+  assert.equal(name("safe.sh\nREADME.md\r\n\tx"), "safe.sh␊README.md␍␊␉x");
+  assert.equal(name("a\u200Db\u2800c\uFE0Fd\u2028e\u202Ef"), "a[U+200D]b[U+2800]c[U+FE0F]d[U+2028]e[U+202E]f");
+  assert.equal(name("Größe 音.txt"), "Größe 音.txt");
+  // In a sentence emoji and several scripts need their joiners.
+  assert.equal(plain("👩\u200D💻"), "👩\u200D💻");
 });
 
 test("normal text in any script is left alone", () => {

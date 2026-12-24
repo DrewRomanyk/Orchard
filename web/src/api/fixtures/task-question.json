@@ -157,6 +157,7 @@
   "pace": 0,
   "waits": [],
   "waitedForBy": [],
+  "onlyReads": false,
   "plan": {
     "version": 0,
     "flagByOwner": false,
