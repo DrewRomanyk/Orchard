@@ -2061,14 +2061,12 @@ fn the_side_of_the_task_can_be_all_that_solves_a_conflict() {
     let to = format!("{}:main", back.trim());
     git(mine, &["push", "--quiet", "--force", "origin", &to]);
     place.git(&["reset", "--quiet", "--hard", back.trim()]);
-    // A tap reads the branch again. The page alone hears of it only with the look once a minute.
+    // The page reads the branch again for that, and nobody has to tap or to wait a minute.
     let says = "does not have the commit that this work began at";
-    let (to, body) = task.bring(back.trim());
-    until("the old one is refused", || {
-        orchard.refused(&to, &body).1.contains(says)
+    let asks = task.would_bring("Implement", back.trim());
+    until("the page hears of the old one", || {
+        why_not(&orchard, &asks).contains(says)
     });
-    let why = why_not(&orchard, &task.would_bring("Implement", back.trim()));
-    assert!(why.contains(says), "{why}");
 }
 
 /// It is merged and not done, because its flag is off. So there is nothing to send any more. Then
