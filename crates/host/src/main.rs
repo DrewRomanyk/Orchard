@@ -8,7 +8,7 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Files, Host, Limits, RunFile, Settings, bridge,
+    Door, Files, Host, Limits, RunFile, Settings, bridge, by_use,
     data::DataFolder,
     link,
     orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
@@ -48,6 +48,11 @@ Usage:
   orchard --help
   orchard --version";
 
+fn usage() -> String {
+    let own = "  orchard mcp --run";
+    USAGE.replacen(own, &format!("{}\n{own}", by_use::USAGE), 1)
+}
+
 fn asks_for_help(word: &str) -> bool {
     matches!(word, "help" | "--help" | "-h")
 }
@@ -58,15 +63,16 @@ fn main() -> ExitCode {
     // Only for the commands that people type. The others pass on what follows as it is.
     let help = matches!(
         command.as_deref(),
-        Some("serve" | "link" | "check-bundle" | "mcp")
+        Some("serve" | "link" | "account" | "check-bundle" | "mcp")
     ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(())
         }
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("link") => another_link(args),
+        Some("account") => account(args),
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
         // Orchard starts these itself.
@@ -77,7 +83,7 @@ fn main() -> ExitCode {
         }
         Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
         Some(word) if asks_for_help(word) => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(())
         }
         Some("--version" | "-V") => {
@@ -100,6 +106,8 @@ enum Stop {
     Failed(String),
     /// About a link alone. Orchard itself may run.
     NoLink(String),
+    /// About an account alone.
+    Account(String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
 }
@@ -107,9 +115,10 @@ enum Stop {
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage(why) => write!(f, "{why}\n\n{USAGE}"),
+            Self::Usage(why) => write!(f, "{why}\n\n{}", usage()),
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
             Self::NoLink(why) => write!(f, "There is no link. {why}"),
+            Self::Account(why) => f.write_str(why),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
@@ -404,6 +413,27 @@ fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     print_link(port, &code);
     println!("It works once, for 10 minutes.");
     Ok(())
+}
+
+/// Orchard runs the command of such an account as the owner, so a person says yes to it.
+fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        let why = "`orchard account` asks you before it saves, so run it in a terminal.";
+        return Err(Stop::Account(why.into()));
+    }
+    let (mut answers, mut out) = (io::stdin().lock(), io::stdout().lock());
+    let standard = DataFolder::standard();
+    let told = by_use::run(
+        args,
+        standard.as_deref(),
+        by_use::Setup::of,
+        &mut answers,
+        &mut out,
+    );
+    told.map_err(|told| match told {
+        by_use::Told::Usage(why) => Stop::Usage(why),
+        by_use::Told::Failed(why) => Stop::Account(why),
+    })
 }
 
 /// The same rules as at the start, for the tests of a private repository.

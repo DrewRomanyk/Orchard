@@ -1,6 +1,6 @@
 use std::{
     env,
-    io::Read,
+    io::{self, Read},
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
@@ -42,11 +42,16 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
 }
 
 /// Runs a command to its end and gives back what it said. `None` if it did not end in time.
-pub fn answer(mut command: Command, limit: Duration) -> Option<Answer> {
+pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
+    run_to_end(command, limit).ok().flatten()
+}
+
+/// The same, with an error if it did not start.
+pub fn run_to_end(mut command: Command, limit: Duration) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = spawning(command.process_group(0)).ok()?;
-    let out = collect(child.stdout.take()?);
-    let err = collect(child.stderr.take()?);
+    let mut child = spawning(command.process_group(0))?;
+    let out = collect(child.stdout.take().expect("it was asked for"));
+    let err = collect(child.stderr.take().expect("it was asked for"));
     let end = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
@@ -58,17 +63,17 @@ pub fn answer(mut command: Command, limit: Duration) -> Option<Answer> {
                 let _ = group.map(|group| kill_process_group(group, Signal::KILL));
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Ok(None);
             }
         }
     };
     let rest = Duration::from_secs(1);
-    Some(Answer {
+    Ok(Some(Answer {
         success: status.success(),
         code: status.code(),
         out: out.recv_timeout(rest).unwrap_or_default(),
         err: err.recv_timeout(rest).unwrap_or_default(),
-    })
+    }))
 }
 
 fn collect(from: impl Read + Send + 'static) -> mpsc::Receiver<String> {
