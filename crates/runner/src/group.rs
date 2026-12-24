@@ -1,8 +1,8 @@
 use std::{
     collections::HashMap,
-    io,
-    process::{Child, Command},
-    sync::{Mutex, PoisonError},
+    io::{self, Read},
+    process::{Child, Command, Output, Stdio},
+    sync::{Mutex, PoisonError, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +20,40 @@ pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     command.spawn()
+}
+
+/// What a program of the system lists. An error if it does not end in time. It stays in the group
+/// of whoever asks, so the leash does not take it for a part of the check that moved away.
+pub(crate) fn listed(command: &mut Command, limit: Duration) -> io::Result<Output> {
+    let end = Instant::now() + limit;
+    let quiet = command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = spawning(quiet.stdout(Stdio::piped()))?;
+    let mut from = child.stdout.take().expect("it was asked for");
+    let (done, all) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = done.send(from.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    let said = all.recv_timeout(limit);
+    loop {
+        match (&said, child.try_wait()) {
+            (Ok(_), Ok(Some(status))) => {
+                return Ok(Output {
+                    status,
+                    stdout: said.expect("it was looked at")?,
+                    stderr: Vec::new(),
+                });
+            }
+            (Ok(_), Ok(None)) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let name = command.get_program().to_string_lossy();
+                let why = format!("{name} did not end within {} seconds", limit.as_secs());
+                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+            }
+        }
+    }
 }
 
 /// Whether this process ID is in use, by anyone.
@@ -254,17 +288,14 @@ impl Table {
 
     #[cfg(not(target_os = "linux"))]
     pub fn read() -> io::Result<Self> {
-        let output = spawning(
+        let output = listed(
             Command::new("/bin/ps")
                 .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,ruid=,lstart="])
                 .env_clear()
                 .env("LC_ALL", "C")
-                .env("TZ", "UTC")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null()),
-        )?
-        .wait_with_output()?;
+                .env("TZ", "UTC"),
+            Duration::from_secs(10),
+        )?;
         if !output.status.success() {
             return Err(io::Error::other("ps could not list processes"));
         }
@@ -485,6 +516,14 @@ impl Tree {
         Self {
             group: Some(group),
             outside: HashMap::new(),
+        }
+    }
+
+    /// Goes on from what somebody else saw.
+    pub fn with(group: u32, seen: &[Seen]) -> Self {
+        Self {
+            group: Some(group),
+            outside: seen.iter().map(|p| (p.id, p.started.clone())).collect(),
         }
     }
 

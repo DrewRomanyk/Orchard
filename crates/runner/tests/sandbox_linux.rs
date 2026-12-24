@@ -22,7 +22,7 @@ use std::{
 };
 
 use common::room::Room;
-use orchard_runner::remove;
+use orchard_runner::{Network, remove};
 
 /// What the program printed. Fails if it did not run to its end.
 fn python(room: &Room, code: &str) -> String {
@@ -140,14 +140,14 @@ fn of_the_kernels_own_sockets_only_the_list_of_networks_is_open() {
     assert_eq!(said.matches("refused 97\n").count(), 31, "{said}");
 }
 
-/// Tests of a server need this, and `loopback` must not open more.
+/// Tests of a server need this, and no choice opens more.
 #[test]
 fn a_check_can_use_its_own_server_and_no_other() {
     let mut room = Room::new();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = server.local_addr().unwrap().port();
-    for loopback in [false, true] {
-        room.room.loopback = loopback;
+    for network in [Network::Closed, Network::Loopback, Network::Port(port)] {
+        room.room.network = network;
         let said = python(
             &room,
             &format!(
