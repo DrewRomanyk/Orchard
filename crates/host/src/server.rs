@@ -27,12 +27,13 @@ use hyper_util::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
+    runtime::Handle,
     sync::{Semaphore, oneshot, watch},
     time::timeout,
 };
 
 use crate::{
-    Door, Feed, Files, HostKey, Limits,
+    Door, Feed, Files, HostKey, Limits, RoomTools,
     crowd::{Caller, Crowd},
     desk::{OwnerDesk, ReaderDesk, WorkerDesk},
     guard, owner, reader,
@@ -132,8 +133,18 @@ pub fn routes<D: OwnerDesk + WorkerDesk + ReaderDesk>() -> Vec<(Method, &'static
 }
 
 fn router<D: OwnerDesk + WorkerDesk + ReaderDesk>(app: App<D>) -> Router {
+    guarded(&app, table())
+        .fallback(other::<D>)
+        .layer(from_fn_with_state(app.clone(), guard::everything))
+        .with_state(app)
+}
+
+fn guarded<D: OwnerDesk + WorkerDesk + ReaderDesk>(
+    app: &App<D>,
+    routes: Vec<Route<D>>,
+) -> Router<App<D>> {
     let mut router = Router::new();
-    for route in table() {
+    for route in routes {
         let app = app.clone();
         let guarded = match route.access {
             Access::Anyone => route
@@ -152,16 +163,17 @@ fn router<D: OwnerDesk + WorkerDesk + ReaderDesk>(app: App<D>) -> Router {
         router = router.route(route.path, guarded);
     }
     router
-        .fallback(other::<D>)
-        .layer(from_fn_with_state(app.clone(), guard::everything))
-        .with_state(app)
+}
+
+fn no_such_address() -> Refusal {
+    Refusal::new(Problem::NotFound, "Orchard has no such address.")
 }
 
 async fn other<D>(State(app): State<App<D>>, request: Request) -> Response {
     let path = request.uri().path();
     let operation = guard::is_operation(path);
     if operation || !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return Refusal::new(Problem::NotFound, "Orchard has no such address.").into_response();
+        return no_such_address().into_response();
     }
     app.files.answer(path)
 }
@@ -186,6 +198,8 @@ pub struct Settings {
 pub struct Host<D> {
     doors: Doors,
     stop: watch::Sender<bool>,
+    /// Each connection holds a receiver of this.
+    connections: watch::Sender<()>,
     app: App<D>,
 }
 
@@ -209,7 +223,12 @@ impl<D: OwnerDesk + WorkerDesk + ReaderDesk> Host<D> {
             stopping,
             port: doors.v4.local_addr()?.port(),
         };
-        Ok(Self { doors, stop, app })
+        Ok(Self {
+            doors,
+            stop,
+            connections: watch::Sender::new(()),
+            app,
+        })
     }
 
     pub fn port(&self) -> u16 {
@@ -219,6 +238,22 @@ impl<D: OwnerDesk + WorkerDesk + ReaderDesk> Host<D> {
     /// Where the one-time codes come from.
     pub fn door(&self) -> Arc<Door> {
         self.app.door.clone()
+    }
+
+    /// For runs in a closed room. It answers as long as this Host runs.
+    pub fn room_tools(&self) -> RoomTools {
+        let app = self.app.clone();
+        let router = guarded(&app, worker::tools())
+            .fallback(async || no_such_address())
+            .layer(from_fn_with_state(app.clone(), guard::everything))
+            .with_state(app);
+        RoomTools {
+            router,
+            limits: self.app.limits.clone(),
+            stopping: self.app.stopping.clone(),
+            connections: self.connections.clone(),
+            runtime: Handle::current(),
+        }
     }
 
     /// Tell this about every stored change, so open pages follow.
@@ -231,8 +266,7 @@ impl<D: OwnerDesk + WorkerDesk + ReaderDesk> Host<D> {
     pub async fn run(self, stop: impl Future<Output = ()>) -> bool {
         let limits = self.app.limits.clone();
         let crowd = Crowd::new(limits.connections, limits.strangers);
-        // Each connection holds a receiver of this.
-        let connections = watch::Sender::new(());
+        let connections = self.connections;
         let changes = self.app.changes.clone();
         let stopping = self.app.stopping.clone();
         let router = router(self.app);
@@ -252,7 +286,7 @@ impl<D: OwnerDesk + WorkerDesk + ReaderDesk> Host<D> {
                 stream,
                 router.clone(),
                 limits.clone(),
-                caller,
+                Some(caller),
                 stopping.clone(),
             );
             let open = connections.subscribe();
@@ -341,16 +375,18 @@ async fn sent_away(go: oneshot::Receiver<()>) {
     }
 }
 
-async fn talk(
+pub(crate) async fn talk(
     stream: TcpStream,
     router: Router,
     limits: Arc<Limits>,
-    caller: Arc<Caller>,
+    caller: Option<Arc<Caller>>,
     mut stopping: watch::Receiver<bool>,
 ) {
     let router = TowerToHyperService::new(router);
     let service = service_fn(move |mut request: hyper::Request<Incoming>| {
-        request.extensions_mut().insert(caller.clone());
+        if let Some(caller) = &caller {
+            request.extensions_mut().insert(caller.clone());
+        }
         router.call(request)
     });
     let mut connection = pin!(
