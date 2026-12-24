@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use orchard_core::{
-    AccountKind, Budget, Disposition, RoutePolicy,
+    AccountKind, Budget, Disposition, RoutePolicy, RunFor,
     document::{Edit, compare},
     handoff::{Blocked, Fenced, may_replace},
     lead::{LastRun, QUESTIONS, Skip},
@@ -27,7 +27,7 @@ use crate::{
     results::CheckShown,
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
-    values::{FACTS, PhaseFacts, from_json},
+    values::{FACTS, PhaseFacts, from_json, is_for},
     workers::{Asks, Worker},
 };
 
@@ -514,13 +514,6 @@ pub struct LogLine {
     pub text: String,
 }
 
-/// Where a phase belongs. A Lead's has no task.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub project: String,
-    pub task: Option<String>,
-}
-
 /// What a Host that restarted has to look into before anything else.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Repair {
@@ -852,14 +845,15 @@ impl Store {
         Ok(found.remove(request).unwrap_or_default())
     }
 
-    pub async fn place(&self, space: &str, phase: &str) -> Result<Option<Place>> {
-        let found: Option<(String, Option<String>)> =
+    /// Where a phase belongs.
+    pub async fn place(&self, space: &str, phase: &str) -> Result<Option<RunFor>> {
+        let found: Option<(Option<String>, Option<String>)> =
             sqlx::query_as("SELECT project,task FROM phases WHERE space=? AND id=?")
                 .bind(space)
                 .bind(phase)
                 .fetch_optional(&self.0)
                 .await?;
-        Ok(found.map(|(project, task)| Place { project, task }))
+        Ok(found.map(|(project, task)| is_for(project, task)))
     }
 
     /// Lines after number `after`, oldest first and at most `limit`.

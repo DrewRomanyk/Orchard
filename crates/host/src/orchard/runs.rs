@@ -14,6 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
@@ -386,7 +387,13 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
-                let detail = format!("It could not start. {}", refusal.message);
+                let mut detail = format!("It could not start. {}", refusal.message);
+                // Its other phases still start by themselves.
+                let standing = self.standing(worker).await;
+                if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
+                    detail += " You approved one start by itself, and this was it. The next one needs \
+                               your tap.";
+                }
                 (End::new(Ending::Failed, detail), None)
             }
         }
@@ -417,8 +424,8 @@ impl Orchard {
         }
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
-        if standing.task.is_some() {
-            let project = self.project_view(&standing.project).await?;
+        if let RunFor::Task { project, .. } = &standing.is_for {
+            let project = self.project_view(project).await?;
             self.try_programs(worker, account, &project, adapter.clone(), &assignment)
                 .await?;
         }
@@ -516,19 +523,20 @@ impl Orchard {
         standing: &Standing,
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
-        let lead = standing.task.is_none();
         let commit = Commit::parse(&standing.files)?;
-        let project = if lead {
-            let project = self.project_view(&standing.project).await?;
-            let head = Commit::parse(&self.read_head(&project).await?)?;
-            Some((self.copy_of(&project.id).await?, head))
-        } else {
-            None
+        let (role, task, project) = match &standing.is_for {
+            RunFor::Task { .. } => (Role::Worker, WORKER, None),
+            RunFor::Lead { project } => {
+                let project = self.project_view(project).await?;
+                let head = Commit::parse(&self.read_head(&project).await?)?;
+                let project = (self.copy_of(&project.id).await?, head);
+                (Role::Lead, LEAD, Some(project))
+            }
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
         let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
-        let role = if lead { Role::Lead } else { Role::Worker };
         let tools = Tool::ALL.into_iter().filter(|tool| tool.is_for(role));
         let mcp = McpCommand {
             program: self.options.program.clone(),
@@ -558,7 +566,7 @@ impl Orchard {
                 generation,
                 readable: read,
                 files: tools.files,
-                task: if lead { LEAD } else { WORKER }.into(),
+                task: task.into(),
                 mcp,
                 token: None,
                 model,
@@ -676,9 +684,9 @@ impl Orchard {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
-        if let (Some(task), Some(outside)) = (standing.task, self.outside.get()) {
+        if let (Some(task), Some(outside)) = (standing.is_for.task(), self.outside.get()) {
             outside.feed.changed(Changed {
-                tasks: vec![task],
+                tasks: vec![task.to_owned()],
                 projects: vec![],
             });
         }
@@ -873,9 +881,10 @@ impl Orchard {
 
     /// The repository a worker's folder comes from: the project, or a Lead's own notes.
     pub(super) async fn copy_for(&self, standing: &Standing) -> Reply<Project> {
-        match standing.task {
-            Some(_) => self.copy_of(&standing.project).await,
-            None => self.notes_of(&standing.project).await,
+        match &standing.is_for {
+            RunFor::Task { project, .. } => self.copy_of(project).await,
+            RunFor::Lead { project } => self.notes_of(project).await,
+            RunFor::Thread => Err(super::no_threads_yet()),
         }
     }
 
@@ -1024,8 +1033,10 @@ impl Orchard {
         standing: &Standing,
         worker: &Worker,
     ) -> Reply<(String, String, Option<String>)> {
-        let Some(task) = &standing.task else {
-            return Ok((String::new(), "lead".into(), None));
+        let task = match &standing.is_for {
+            RunFor::Task { task, .. } => task,
+            RunFor::Lead { .. } => return Ok((String::new(), "lead".into(), None)),
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);

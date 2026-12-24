@@ -239,7 +239,7 @@ impl Store {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Refusal::Missing.into());
         };
         let kept: bool = sqlx::query_scalar(
@@ -266,12 +266,12 @@ impl Store {
             (SELECT name FROM check_states WHERE space=?1 AND phase=?4)",
         )
         .bind(tap.space)
-        .bind(&facts.project)
+        .bind(facts.is_for.project())
         .bind(commit)
         .bind(phase)
         .execute(&mut *tx)
         .await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

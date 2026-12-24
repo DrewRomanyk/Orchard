@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    Disposition, RoutePolicy, Trigger,
+    Disposition, RoutePolicy, RunFor, Trigger,
     delivery::{QUESTION, RESULT},
     handoff::Blocked,
     lead::{
@@ -426,7 +426,7 @@ impl Store {
     pub async fn finish_lead(&self, lead: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
         let facts = PhaseFacts::read(&mut tx, &lead.space, &lead.phase).await?;
-        if facts.is_some_and(|facts| facts.task.is_some()) {
+        if facts.is_some_and(|facts| !matches!(facts.is_for, RunFor::Lead { .. })) {
             return Ok(Progress::WrongRole);
         }
         if !may_act(&mut tx, lead).await? {
@@ -501,7 +501,7 @@ pub(crate) async fn end_overdue(
     let fenced: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
         AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
-            AND id=coalesce(?2,id))
+            AND project IS NOT NULL AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
             AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
@@ -908,7 +908,7 @@ pub(crate) async fn hand_up_held(
 /// the Host can have changed what its account may do. A question that the owner gave it needs only
 /// what the owner's own request needs.
 ///
-/// Does nothing for a task's worker.
+/// Does nothing for any other worker.
 pub(crate) async fn withdraw_refused(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -916,13 +916,13 @@ pub(crate) async fn withdraw_refused(
 ) -> Result<()> {
     let space = &worker.space;
     let facts = PhaseFacts::read(tx, space, &worker.phase).await?;
-    let Some(facts) = facts.filter(|facts| facts.task.is_none()) else {
+    let Some(RunFor::Lead { project }) = facts.map(|facts| facts.is_for) else {
         return Ok(());
     };
-    let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
+    let Some(lead) = Lead::read(tx, space, &project).await? else {
         return Ok(());
     };
-    hand_up_held(tx, space, &facts.project).await?;
+    hand_up_held(tx, space, &project).await?;
     // They were counted when they arrived. It runs, so nothing starts for them, and what it took
     // before a pause it may finish.
     let by_itself = lead.may_take(tx, policy, 0, For::Nothing).await?.err();

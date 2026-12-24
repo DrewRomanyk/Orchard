@@ -564,6 +564,11 @@ impl Orchard {
     }
 }
 
+/// Nothing makes a run for one, so nobody sees this before the first step that does.
+fn no_threads_yet() -> Refusal {
+    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
+}
+
 fn nothing_here(what: &str) -> Refusal {
     Refusal::new(Problem::NotFound, format!("Orchard has no such {what}."))
 }
