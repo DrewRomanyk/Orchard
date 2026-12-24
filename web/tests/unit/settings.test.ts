@@ -5,8 +5,8 @@ import { known } from "../../src/ui/settings.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("only a choice that is known is taken from what the browser kept", () => {
-  assert.deepEqual(known('{"scheme":"dark","theme":"lake","hours":12,"more":1}'), { scheme: "dark", theme: "lake", hours: 12 });
-  for (const odd of [null, "", "null", "[]", '"dark"', '{"scheme":"system","theme":"sea","hours":"24"}', "{"]) assert.deepEqual(known(odd), {}, String(odd));
+  assert.deepEqual(known('{"scheme":"dark","theme":"lake","hours":12,"notify":"bare","more":1}'), { scheme: "dark", theme: "lake", hours: 12, notify: "bare" });
+  for (const odd of [null, "", "null", "[]", '"dark"', '{"scheme":"system","theme":"sea","hours":"24","notify":true}', "{"]) assert.deepEqual(known(odd), {}, String(odd));
 });
 
 test("a time is written in 12 or 24 hours, also around midnight and noon", () => {

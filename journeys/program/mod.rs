@@ -323,6 +323,45 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     move |says: &str| fs::write(&line, says).unwrap()
 }
 
+/// The contract's fake as the owner would attach it, with a sign-in of its own.
+pub fn attach_the_fake(place: &Place) {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
+    let folder = place.path("runners/fake");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(place.path("product")).unwrap();
+    for script in ["runner.py", "product.py"] {
+        fs::copy(fake.join(script), folder.join(script)).unwrap();
+    }
+    let product = place.path("product");
+    let starts = format!(
+        "import runpy, sys\nsys.argv.append({product:?})\n\
+         runpy.run_path('runner.py', run_name='__main__')\n"
+    );
+    fs::write(folder.join("fake.py"), starts).unwrap();
+    let sign_in = "import os, pathlib\n\
+        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
+    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
+    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
+    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
+    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+}
+
+/// The one plugin, once it is like this.
+pub fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+    let began = Instant::now();
+    loop {
+        let plugins = host.get("/api/plugins");
+        let plugin = &plugins["attached"][0];
+        if is(plugin) {
+            return plugin.clone();
+        }
+        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
 pub fn new_id() -> String {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let own = std::process::id();
@@ -410,11 +449,28 @@ impl Orchard {
         command.envs(variable);
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
+        let mut before = Vec::new();
         let link = lines.find_map(|line| {
             let line = line.unwrap();
-            line.strip_prefix("Sign in: http://").map(str::to_owned)
+            let link = line.strip_prefix("Sign in: http://").map(str::to_owned);
+            before.push(line);
+            link
         });
-        let link = link.expect("Orchard shows a link");
+        // What it said on standard error is among the output of the tests.
+        let link = link.unwrap_or_else(|| {
+            let end = Instant::now() + Duration::from_secs(5);
+            let ended = loop {
+                match program.try_wait().unwrap() {
+                    Some(ended) => break ended.to_string(),
+                    None if Instant::now() < end => sleep(Duration::from_millis(50)),
+                    None => {
+                        program.kill().unwrap();
+                        break "not by itself, it only said nothing more".into();
+                    }
+                }
+            };
+            panic!("Orchard ended without a link: {ended}. It had said: {before:?}")
+        });
         let (name, code) = link.split_once("/#code=").unwrap();
         std::thread::spawn(move || lines.for_each(drop));
         let mut orchard = Self {

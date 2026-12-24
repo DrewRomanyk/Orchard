@@ -20,6 +20,7 @@ use crate::{
     error::{Result, refused},
     private::RunFolder,
     run::Launch,
+    sandbox::{real, still_there},
     text::{folded, one_line},
 };
 
@@ -113,8 +114,11 @@ pub struct Assignment {
     pub run: RunFolder,
     /// Goes up with every worker of the phase. Only the stand-in looks at it.
     pub generation: u64,
-    /// Also readable: the folders of a [`crate::Toolbox`], or the project for a Lead.
+    /// Also readable: the folders of a [`crate::Toolbox`], or the project for a Lead. All of them
+    /// must be there.
     pub readable: Vec<PathBuf>,
+    /// The `files` of a [`crate::Toolbox`]. One that is gone by now is left out.
+    pub files: Vec<PathBuf>,
     /// The whole task, never a single model prompt.
     pub task: String,
     pub mcp: McpCommand,
@@ -376,19 +380,26 @@ fn for_commands(assignment: &Assignment) -> impl Iterator<Item = (String, String
     git.into_iter().chain(assignment.env.iter().cloned())
 }
 
-/// Paths go into settings and arguments as text, so an unusual one is refused up front.
-fn check(assignment: &Assignment) -> Result<()> {
-    let own = [&assignment.folder, &assignment.scratch];
-    let paths = own.into_iter().chain(&assignment.readable);
-    for path in paths.chain([&assignment.private, &assignment.mcp.program]) {
+/// The same assignment with only what is there now, and all of it in `readable`. Paths go into
+/// settings and arguments as text, so an unusual one is refused up front.
+fn check(assignment: &Assignment) -> Result<Assignment> {
+    let mut assignment = assignment.clone();
+    let files = std::mem::take(&mut assignment.files);
+    let paths = [&assignment.folder, &assignment.scratch].into_iter();
+    let paths = paths.chain(&assignment.readable);
+    let paths = paths.chain([&assignment.private, &assignment.mcp.program]);
+    for path in paths.clone().chain(&files) {
         let plain = path.to_str().is_some_and(|p| !p.chars().any(unusual));
         if !plain || !path.is_absolute() {
             return refused("A path for a worker must be absolute and hold no special characters");
         }
-        if fs::canonicalize(path).ok().as_ref() != Some(path) {
-            return refused(format!("{} is missing or leads elsewhere", path.display()));
-        }
     }
+    for path in paths {
+        real(path)?;
+    }
+    // Looked at only once, because one can go at any moment.
+    assignment.readable.extend(still_there(&files)?);
+    let own = [&assignment.folder, &assignment.scratch];
     let private = &assignment.private;
     let overlaps = |p: &&PathBuf| p.starts_with(private) || private.starts_with(p);
     if own
@@ -407,7 +418,7 @@ fn check(assignment: &Assignment) -> Result<()> {
     if model.is_empty() || model.starts_with('-') || !model.chars().all(allowed) {
         return refused("That is not a model name");
     }
-    Ok(())
+    Ok(assignment)
 }
 
 /// A tool reads its instructions itself, outside its sandbox, and hands them to the model. This
