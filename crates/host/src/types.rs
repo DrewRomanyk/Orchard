@@ -221,6 +221,24 @@ sent! {
         output: String,
     }
 
+    /// What the owner runs so that checks find their downloads. Orchard never does.
+    struct Downloads {
+        /// One for each lock file that Orchard knows, those at the top of the repository first.
+        preparing: Vec<Preparing>,
+        /// How many more there are.
+        more: i64,
+    }
+
+    struct Preparing {
+        /// The path of the lock file. A name from the repository, so inert text.
+        file: String,
+        tool: String,
+        /// For a terminal of the owner, in their own copy.
+        command: String,
+        /// An example of a check that uses those downloads: a program and its arguments.
+        check: Vec<String>,
+    }
+
     /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
     /// it stops.
     struct Preview {

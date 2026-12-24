@@ -4,7 +4,7 @@ import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, OfferedModel, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
-  StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
+  StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead, Downloads,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
@@ -103,6 +103,13 @@ export class Mock {
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   readonly #trials = new Map<string, Trial[]>();
+  downloads: Downloads = {
+    preparing: [
+      { file: "Cargo.lock", tool: "Cargo", command: "(cd /Users/you/code/orchard && mkdir -p '/Users/you/Library/Application Support/Orchard/prepared/prj-orchard' && cargo fetch --locked)", check: ["sh", "-c", "cargo test --locked"] },
+      { file: "web/bun.lock", tool: "Bun", command: "(cd /Users/you/code/orchard/web && mkdir -p '/Users/you/Library/Application Support/Orchard/prepared/prj-orchard' && BUN_INSTALL_CACHE_DIR='/Users/you/Library/Application Support/Orchard/prepared/prj-orchard'/bun bun install --frozen-lockfile)", check: ["sh", "-c", "cd web && bun install --frozen-lockfile && bun test"] },
+    ],
+    more: 0,
+  };
   readonly #openedAgain = new Map<string, string>();
   /** The number of the newest word about a point. */
   #words = 1;
@@ -462,6 +469,7 @@ export class Mock {
       this.project(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
+      if (part === "downloads") return this.downloads;
       if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);

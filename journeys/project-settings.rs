@@ -268,6 +268,45 @@ fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     assert!(began.elapsed().as_secs() < 15, "{:?}", began.elapsed());
 }
 
+/// Orchard only reads which lock files the base branch has. The owner runs the command.
+#[test]
+fn the_owner_gets_the_command_that_prepares_the_downloads() {
+    let place = Place::new();
+    // Only there, and not on the branch that the owner's folder stands on.
+    place.add_to_main("bun.lock", "{}");
+    let settings = Settings::on(place, &json!([]));
+    let before = settings.place.untouched_part();
+    let downloads = settings
+        .orchard
+        .get(&format!("{}/downloads", settings.path));
+    let one = &downloads["preparing"][0];
+    let told = (&one["file"], &one["tool"], &downloads["more"]);
+    let bun = (&json!("bun.lock"), &json!("Bun"), &json!(0));
+    assert_eq!(told, bun, "{downloads:#}");
+
+    let prepared = settings.project()["prepared"].clone();
+    settings.place.program_in_scripts(
+        "bun",
+        "pwd; printf '%s\\n' \"$BUN_INSTALL_CACHE_DIR\" \"$*\"",
+    );
+    let ran = std::process::Command::new("sh")
+        .args(["-c", text(&one["command"])])
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", settings.place.scripts().display()),
+        )
+        .output()
+        .unwrap();
+    let folder = settings.place.repo();
+    let wanted = format!(
+        "{}\n{}/bun\ninstall --frozen-lockfile\n",
+        folder.display(),
+        text(&prepared)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{ran:?}");
+    settings.place.assert_untouched(&before);
+}
+
 /// mise asks whether it may trust a folder, and nobody can answer a check or a worker.
 #[test]
 fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {

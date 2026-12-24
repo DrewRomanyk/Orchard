@@ -12,6 +12,7 @@ mod brief;
 mod bundles;
 mod checks;
 mod demo;
+mod downloads;
 mod fault;
 mod first;
 mod fits;

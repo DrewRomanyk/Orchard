@@ -76,6 +76,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..upstream()
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
+    add("Downloads", vec![json(&downloads())]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -363,6 +364,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "Answered",
+    "Preparing",
     "CompletionWarning",
     "Corrected",
     "Decided",

@@ -242,6 +242,24 @@ impl Project {
         })
     }
 
+    /// The files of a commit whose name, without its folders, is wanted. No links, and none whose
+    /// path a terminal would not show as it is.
+    pub fn files_named(
+        &self,
+        commit: &Commit,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Named>> {
+        let entries = self.entries(commit)?.into_iter();
+        let files = entries.filter(|(_, entry)| entry.mode.starts_with("100"));
+        let named = files.filter_map(|(path, entry)| {
+            let path = String::from_utf8(path).ok()?;
+            let name = path.rsplit('/').next().unwrap_or_default();
+            let plain = !path.chars().any(char::is_control);
+            (plain && wanted(name)).then_some(Named { path, id: entry.id })
+        });
+        Ok(named.collect())
+    }
+
     fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {
         let listed = self
             .git()
@@ -273,6 +291,14 @@ impl LeftOut {
     fn add(&mut self, path: &[u8], reason: Reason) {
         self.other.push((shown(path), reason));
     }
+}
+
+/// A file of a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub path: String,
+    /// What git calls its content.
+    pub id: String,
 }
 
 fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {

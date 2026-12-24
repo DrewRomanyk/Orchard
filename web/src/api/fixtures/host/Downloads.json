@@ -1,0 +1,17 @@
+[
+  {
+    "more": 1,
+    "preparing": [
+      {
+        "check": [
+          "sh",
+          "-c",
+          "cd web && bun run test"
+        ],
+        "command": "(cd /code/orchard/web && bun install)",
+        "file": "web/bun.lock",
+        "tool": "Bun"
+      }
+    ]
+  }
+]
