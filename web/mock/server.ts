@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, HowToTry, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
-  StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
+import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
@@ -78,6 +79,9 @@ export class Mock {
   readonly posts: { path: string; body: Record<string, unknown> }[] = [];
   readonly cursors: (string | undefined)[] = [];
 
+  /** The result that the owner tries. */
+  readonly previews = new Previews();
+
   readonly #live: boolean;
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
@@ -129,9 +133,16 @@ export class Mock {
   /** Tells every open page to load again. */
   changed(tasks: string[] = [], projects: string[] = []): void {
     this.#settle();
+    if (this.previews.settle((id) => this.world.tasks.find((t) => t.id === id))) this.#later(1, () => this.previewIs("ended", { why: DECIDED }));
     this.#cursor++;
     const data: Changed = { tasks, projects };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  /** What becomes of the result that the owner tries. */
+  previewIs(...how: Parameters<Previews["is"]>): void {
+    this.previews.is(...how);
+    this.changed([], this.previews.list().map((one) => one.projectId));
   }
 
   endSessions(): void {
@@ -405,6 +416,7 @@ export class Mock {
     if (kind === "plugins") return w.plugins;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
+    if (kind === "previews") return this.previews.list();
     if (kind === "projects") {
       if (!id) return w.projects;
       this.project(id);
@@ -476,6 +488,7 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
     if (kind === "accounts" && part === "ask") {
       const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
       this.changed();
@@ -1295,6 +1308,21 @@ export class Mock {
     this.changed([task.id], [project.id]);
   }
 
+  /** Starts it from the result of this phase, or stops it. The Host keeps no list of these taps, so each one is looked at again. */
+  #preview(phaseId: string | undefined, body: StartPreview & StopPreview): Preview[] {
+    const id = phaseId === undefined ? body.previewId : body.requestId;
+    const known = this.previews.one?.id === id;
+    const [phase, task] = phaseId === undefined ? [] : this.phase(phaseId);
+    const no = phase && task ? this.previews.start(phase, task, this.project(task.projectId), body) : this.previews.stop(id);
+    if (no) throw new Refused(...no);
+    const [one] = this.previews.list();
+    const still = (state: Preview["state"]) => this.previews.one?.id === id && this.previews.one.state === state;
+    if (!phase) this.#later(1, () => still("stopping") && this.previewIs("ended", { why: BY_OWNER, output: "Ready." }));
+    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open"));
+    this.changed([], [one!.projectId]);
+    return this.previews.list();
+  }
+
   /** What was tried in a project, newest first. */
   trials(id: string): Trial[] {
     this.project(id);
@@ -1560,8 +1588,6 @@ export const noProgram = (name: string) => `Could not run. There is no program w
 export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
 
 const plain = (text: string) => text.trim() !== "" && !/\p{Cc}/u.test(text);
-/** As the Host keeps it, in the order in which it writes it. */
-const storedHow = ({ command, opens, note = "" }: HowToTry): HowToTry => ({ command, opens: opens.trim(), ...(note.trim() && { note: note.trim() }) });
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
 
 /** A set-aside ref names a commit, and the Host says which one. */

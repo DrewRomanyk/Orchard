@@ -1,0 +1,201 @@
+import type { Page } from "@playwright/test";
+import type { Preview } from "../../src/api/types.ts";
+import { DECIDED } from "../../mock/previews.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+const card = (page: Page) => page.getByRole("article", { name: "Result of Build" });
+const part = (page: Page) => card(page).getByRole("region", { name: "Try it yourself" });
+const go = (page: Page) => part(page).getByRole("button", { name: /^Try it/ });
+const link = (page: Page) => part(page).getByRole("link", { name: "Open the page in a new tab" });
+const heading = (page: Page) => part(page).getByRole("heading");
+const stop = (page: Page) => part(page).getByRole("button", { name: "Stop trying it" });
+const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
+
+/** One that runs already, by default a result of another project. */
+function runs({ mock }: Orchard, more: Partial<Preview> = {}) {
+  mock.previews.one = {
+    id: "other", projectId: "prj-tide", project: "Tide", taskId: "t-tide", title: "Show the tide", phaseId: "t-tide-build", resultId: "res-tide", commit: "c".repeat(40),
+    howToTry: { command: ["npm", "start"], opens: "/" }, state: "open", address: "http://try-other.localhost:21801/", ...more,
+  };
+}
+
+test("the owner opens the page of a result, and stops it", async ({ page, orchard, context }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  const how = structuredClone(project(orchard).howToTry!);
+  const { result } = mock.phase("t-late-build")[0];
+  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It proves nothing and is no check.");
+  await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
+  await audit(page);
+  await go(page).click();
+  await expect(part(page)).toContainText("It is not open yet.");
+  await expect(heading(page)).toBeFocused();
+  await expect(go(page)).toHaveCount(0);
+  await expect(link(page)).toHaveCount(0);
+  const path = "/api/phases/t-late-build/preview";
+  expect(orchard.sent()).toMatchObject([{ path, body: { resultId: result!.id, commit: result!.commit, howToTry: how } }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("newest");
+  const id = orchard.sent()[0]!.body.requestId;
+
+  mock.previewIs("open");
+  await expect(link(page)).toHaveAttribute("href", "http://try-1.localhost:21800/needs#code=orchard-demo");
+  await expect(part(page)).toContainText(how.note!);
+  await audit(page);
+  await context.route("http://try-1.localhost:21800/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>None</title><script>if (opener) document.title = 'opener'</script>" }));
+  const opened = context.waitForEvent("page");
+  await link(page).click();
+  const its = await opened;
+  await expect(its).toHaveTitle("None");
+  expect(await its.evaluate(() => document.referrer)).toBe("");
+  await its.close();
+
+  // The Host is not sure any more. The link goes, with whatever focus it had, and comes back.
+  await link(page).focus();
+  mock.previewIs("starting");
+  await expect(link(page)).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+  await expect(stop(page)).toBeVisible();
+  mock.previewIs("open");
+  await expect(link(page)).toBeVisible();
+
+  mock.slow = 1500;
+  await stop(page).click();
+  // Before anybody answers, the owner is done with it.
+  await expect(link(page)).toHaveCount(0, { timeout: 1000 });
+  mock.slow = 0;
+  await expect(part(page)).toContainText("It is being stopped.");
+  await expect(stop(page)).toHaveCount(0);
+  await expect(go(page)).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/previews/stop", body: { previewId: id } });
+  await audit(page);
+  mock.previewIs("ended", { why: "You stopped it.", output: "Ready." });
+  await expect(part(page)).toContainText("It ended. You stopped it.");
+  await expect(part(page).getByText("Ready.")).toBeVisible();
+  await go(page).click();
+  await expect(part(page)).toContainText("It is not open yet.");
+  expect(orchard.sent().at(-1)).toMatchObject({ path, body: { newest: id } });
+});
+
+test("why a try ended, and why none begins, stand there word for word", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  mock.previews.cannot = "Trying a result works only on a Mac so far.";
+  await go(page).click();
+  await expect(part(page).getByRole("alert")).toContainText("Trying a result works only on a Mac so far.");
+  mock.previews.cannot = undefined;
+  await go(page).click();
+  await expect(stop(page)).toBeVisible();
+  const why = "Orchard could not be sure that the page is from this result: something else listens on its port. That is another program, or a server that its command put into the background. The command has to stay in the foreground.";
+  mock.previewIs("ended", { why, output: "Local: http://localhost:5173/\n<b>not markup</b>" });
+  await expect(part(page)).toContainText(`It ended. ${why}`);
+  await expect(part(page)).toContainText("<b>not markup</b>");
+  await expect(go(page)).toHaveText("Try it again");
+  await audit(page);
+
+  // The command changes while the owner reads.
+  project(orchard).howToTry = { command: ["npm", "start"], opens: "/" };
+  mock.changed([], ["prj-orchard"]);
+  await expect(part(page).getByText("Changed while you were here: the command that serves the page")).toBeVisible();
+  await expect(go(page)).toHaveAttribute("aria-disabled", "true");
+  await part(page).getByRole("button", { name: "I read what changed" }).click();
+  await go(page).click();
+  await expect.poll(() => orchard.sent().at(-1)!.body.howToTry).toEqual({ command: ["npm", "start"], opens: "/" });
+});
+
+test("a decided or replaced result has no link any more, and only one that waits can be tried", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await go(page).click();
+  await expect(stop(page)).toBeVisible();
+  mock.previewIs("open");
+  await expect(link(page)).toBeVisible();
+  const [phase, task] = mock.phase("t-late-build");
+  phase.result = { ...phase.result!, id: "res-newer", summary: "A newer one." };
+  mock.changed([task.id], []);
+  await expect(part(page)).toContainText("This is about an earlier result of this phase. It is being stopped.");
+  await expect(link(page)).toHaveCount(0);
+  await expect(go(page)).toHaveCount(0);
+  mock.previewIs("ended", { why: DECIDED });
+  await expect(part(page)).toContainText(`This is about an earlier result of this phase. It ended. ${DECIDED}`);
+  await expect(go(page)).toHaveText("Try it");
+  await go(page).click();
+  mock.previewIs("open");
+  await expect(link(page)).toBeVisible();
+
+  phase.checks = phase.checks.map((c) => ({ ...c, state: "pass" }));
+  mock.changed([task.id], []);
+  const accept = card(page).getByRole("button", { name: /^Accept commit/ });
+  await card(page).getByRole("button", { name: "I read what changed" }).click();
+  await accept.click();
+  await expect(card(page)).toContainText("Accepted by");
+  await expect(link(page)).toHaveCount(0);
+  await expect(part(page)).toContainText("It is being stopped.");
+  mock.previewIs("ended", { why: DECIDED });
+  await expect(part(page)).toHaveCount(0);
+});
+
+test("one that runs already is named and can be stopped here, also of another project", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  runs(orchard);
+  await orchard.open("tasks/t-late");
+  await expect(part(page)).toContainText("Only one result can be open at a time, and now it is one of Show the tide in Tide.");
+  await expect(part(page).getByRole("link", { name: "Show the tide" })).toHaveAttribute("href", "#/tasks/t-tide?phase=t-tide-build");
+  await expect(link(page)).toHaveCount(0);
+  await expect(go(page)).toHaveCount(0);
+  await audit(page);
+  await part(page).getByRole("button", { name: "Stop the other one" }).click();
+  await expect(part(page)).toContainText("Orchard is stopping a result of Show the tide in Tide.");
+  await expect(heading(page)).toBeFocused();
+  expect(orchard.sent()).toMatchObject([{ path: "/api/previews/stop", body: { previewId: "other" } }]);
+  mock.previewIs("ended");
+  await expect(go(page)).toHaveAttribute("aria-disabled", "false");
+  // How the other one ended is no matter of this result.
+  await expect(part(page)).not.toContainText("It ended.");
+
+  // Another window was faster, and this one hears of it by the refusal.
+  runs(orchard, { id: "faster", state: "starting" });
+  await go(page).click();
+  await expect(card(page).locator("..").getByRole("alert")).toContainText('A result of "Show the tide" in Tide is open already. Stop that one first.');
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ newest: "other" });
+  await expect(part(page).getByRole("button", { name: "Stop the other one" })).toBeVisible();
+});
+
+test("a page that loads again finds the one that runs, and without Orchard there is no link", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  mock.loseAnswers = true;
+  await go(page).click();
+  await expect.poll(() => mock.previews.one?.state).toBe("starting");
+  mock.loseAnswers = false;
+  await expect(stop(page)).toBeVisible({ timeout: 15_000 });
+  mock.previewIs("open");
+  await expect(link(page)).toBeVisible();
+  await page.reload();
+  await expect(link(page)).toBeVisible();
+  const ids = new Set(orchard.sent().map(({ body }) => body.requestId));
+  expect(ids.size, "one tap").toBe(1);
+  mock.stop();
+  await expect(link(page)).toHaveCount(0);
+  await expect(stop(page)).toHaveAttribute("aria-disabled", "true");
+  mock.up = true;
+  await expect(link(page)).toBeVisible({ timeout: 15_000 });
+});
+
+test("a project that does not say how leads to its settings, and an open question is no reason against it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const had = structuredClone(project(orchard).howToTry!);
+  delete project(orchard).howToTry;
+  await orchard.open("tasks/t-late");
+  await expect(card(page)).toContainText("To open the page of this project as a result changes it, name the program that serves it in the settings of the project.");
+  await expect(part(page)).toHaveCount(0);
+  await audit(page);
+  await card(page).getByRole("link", { name: "the settings of the project" }).click();
+  await expect(page.getByRole("heading", { name: "Trying a result" })).toBeVisible();
+  await page.goBack();
+  project(orchard).howToTry = had;
+  mock.phase("t-late-build")[0].status = "asks";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await go(page).click();
+  await expect(stop(page)).toBeVisible();
+});

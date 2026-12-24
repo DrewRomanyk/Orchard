@@ -13,6 +13,7 @@ import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { TryIt } from "./TryIt.tsx";
 
 /**
  * Every check that counts for this task, on one exact commit. One without a result there counts as not run.
@@ -87,6 +88,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           Check output and {count(claims, "claim")}{old ? `, ${old} outdated` : ""}
         </Button>
       </p>
+      <TryIt result={result} phase={phase} view={view} waits={open && current && !overtaken && task.stage !== "dropped"} />
       {result.decision ? <Decided result={result} phase={phase} dropped={task.stage === "dropped"} />
         : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
