@@ -51,14 +51,20 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(decide(page)).toContainText("The design of “Export button” stays a draft.");
     const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
     await expect(starts).toContainText("This starts 2 agents on Codex without another tap, for Build and Review of “Write a month as CSV”.");
-    await expect(starts).toContainText("That can be right after your tap.");
+    await expect(starts.getByRole("listitem")).toHaveText(["“Write a month as CSV”: Build starts right after your tap. Review starts once the phase before is accepted."]);
     await expect(starts).toContainText("Your ChatGPT plan.");
+    await expect(starts).toContainText("Runs asOrchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
+    await expect(starts).toContainText("Changes files" + "Build of “Write a month as CSV”");
+    await expect(format).toContainText("Build and review. Pack: engineering");
+    await expect(format).not.toContainText("not Orchard’s own");
+    await expect(format).toContainText("Build may change filesReview reads only, changes no files");
 
     const before = mock.world.tasks.length;
     await accept(page).click();
     await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
     await expect(title(page)).toBeFocused();
     expect(lists(orchard)).toMatchObject([{ path: `${PATH}/accept`, body: { proposal: 4, base: "next", flags: [], starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] } }]);
+    await expect(page.getByText("You let Build and Review start by themselves with Codex.")).toBeVisible();
     expect(mock.world.tasks).toHaveLength(before + 3);
     await expect(page.getByRole("radio")).toHaveCount(0);
     await expect(decide(page)).toHaveCount(0);
@@ -104,6 +110,38 @@ test("a budget that goes away is read first, and then only this task has to ask"
   await expect(line(page, "Write a month as CSV")).toContainText("First decide what Codex may spend.");
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+});
+
+test("each line says when it starts, and the tap holds if somebody else signed in", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [format, kept, button] = mock.proposes().tasks;
+  const starts = { accountId: "acc-codex", phases: ["Build", "Review"] };
+  const over = { ...button!.waits[1]!, says: `${button!.waits[1]!.says} That is so already.`, reached: true };
+  mock.proposes({ tasks: [
+    { ...format!, starts, waits: [over] },
+    { ...kept!, starts, waits: [over, button!.waits[1]!] },
+    { ...button!, approves: true, starts: { ...starts, phases: ["Review"] }, waits: [], workflow: { ...button!.workflow, packFrom: "bundle" } },
+  ] });
+  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  codex.signedIn = "somebody-1";
+  delete codex.runsAs;
+  await orchard.open(AT);
+  const with_ = decide(page).getByRole("group", { name: "Starts with Codex" });
+  await expect(with_.getByRole("listitem")).toHaveText([
+    "“Write a month as CSV”: Build starts right after your tap. Review starts once the phase before is accepted.",
+    "“Name the kept edits in the export”: Build starts as soon as no wait holds it back. That can be right after your tap. Review starts once the phase before is accepted and no wait holds it back.",
+    "“Export button”: Review starts once the phase before is accepted.",
+  ]);
+  await expect(with_).toContainText("Runs asThe person who is signed in to Codex now. If that is somebody else later, it asks you before each start.");
+  await expect(line(page, "Export button")).toContainText("Pack: engineering, not Orchard’s own");
+  await audit(page);
+  codex.signedIn = "somebody-2";
+  mock.changed();
+  await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard).at(-1)!.body["starts"]).toMatchObject([{ signedIn: "somebody-2" }, { signedIn: "somebody-2" }, { signedIn: "somebody-2" }]);
 });
 
 test("a newer list is never accepted by a tap that was meant for the older one", async ({ page, orchard }) => {
@@ -176,7 +214,7 @@ test("a long design is shown as a whole before it can be approved, and names sta
   const [one] = mock.proposes().tasks;
   mock.proposes({
     tasks: [{
-      ...one!, title: "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz".repeat(2), outcome: "予定の変更をチーム全員に知らせる", workflow: "x".repeat(200),
+      ...one!, title: "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz".repeat(2), outcome: "予定の変更をチーム全員に知らせる", workflow: { ...one!.workflow, name: "x".repeat(200), pack: "y".repeat(200) },
       design: `## Outcome\n\n${"A line.\n".repeat(2100)}The very end.`,
     }],
   });

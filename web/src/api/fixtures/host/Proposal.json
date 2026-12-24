@@ -31,11 +31,27 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
         ],
-        "workflow": "Build a change"
+        "workflow": {
+          "id": "engineering/build-a-change",
+          "name": "Build a change",
+          "pack": "engineering",
+          "phases": [
+            {
+              "name": "Build",
+              "proof": "The cases",
+              "purpose": "Make it work",
+              "readOnly": false,
+              "skills": [
+                "review"
+              ]
+            }
+          ]
+        }
       }
     ],
     "why": "Times can leave Tide."
@@ -53,8 +69,12 @@
         "name": "test"
       }
     ],
-    "decidedAt": "2026-12-21T22:20:00Z",
-    "decidedBy": "Drew",
+    "decision": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "permission": "own_tap",
+      "role": "owner"
+    },
     "flags": [
       {
         "flag": "new-export",
@@ -83,11 +103,28 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
         ],
-        "workflow": "Build a change"
+        "workflow": {
+          "id": "engineering/build-a-change",
+          "name": "Build a change",
+          "pack": "engineering",
+          "packFrom": "orchard",
+          "phases": [
+            {
+              "name": "Build",
+              "proof": "The cases",
+              "purpose": "Make it work",
+              "readOnly": false,
+              "skills": [
+                "review"
+              ]
+            }
+          ]
+        }
       }
     ],
     "why": "Times can leave Tide."
@@ -105,8 +142,12 @@
         "name": "test"
       }
     ],
-    "decidedAt": "2026-12-21T22:20:00Z",
-    "decidedBy": "Drew",
+    "decision": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "permission": "own_tap",
+      "role": "owner"
+    },
     "flags": [
       {
         "flag": "new-export",
@@ -126,11 +167,27 @@
         "waits": [
           {
             "onNew": "format",
+            "reached": false,
             "says": "Implement waits until “Write a month as CSV” is merged.",
             "why": "It calls that code."
           }
         ],
-        "workflow": "Build a change"
+        "workflow": {
+          "id": "engineering/build-a-change",
+          "name": "Build a change",
+          "pack": "engineering",
+          "phases": [
+            {
+              "name": "Build",
+              "proof": "The cases",
+              "purpose": "Make it work",
+              "readOnly": false,
+              "skills": [
+                "review"
+              ]
+            }
+          ]
+        }
       }
     ],
     "why": "Times can leave Tide."

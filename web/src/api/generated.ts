@@ -67,6 +67,11 @@ export type Account = {
    */
   needsRestart?: boolean,
   /**
+   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
+   * sends it back when something shall start by itself, and never shows it.
+   */
+  signedIn?: string,
+  /**
    * Present if the tool never says who is signed in. The owner has to read it before they
    * approve that something starts by itself on it.
    */
@@ -211,6 +216,8 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
 };
@@ -658,8 +665,9 @@ export type LeadStatus = "idle" | "working" | "stopped";
 export type LineStart = {
   key: string,
   accountId: string,
-  /** `Account.kind` on screen. */
+  /** `Account.kind` and `Account.signedIn` on screen. */
   kind: AccountKind,
+  signedIn?: string,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -1032,8 +1040,18 @@ export type Proposal = {
   /** The project's base branch and the flags that lines wait for, both as they are now. */
   base: string,
   flags: Array<AwaitedFlag>,
-  decidedBy?: string,
-  decidedAt?: string,
+  decision?: ProposalDecision,
+};
+
+/** Who decided about a list, and what allowed them to. */
+export type ProposalDecision = {
+  /** The person. */
+  by: string,
+  /** Their role, `owner`. */
+  role: string,
+  /** `own_tap`. */
+  permission: string,
+  at: string,
 };
 
 export type ProposalLine = {
@@ -1041,8 +1059,7 @@ export type ProposalLine = {
   key: string,
   title: string,
   outcome: string,
-  /** The name that a person reads. */
-  workflow: string,
+  workflow: ProposalWorkflow,
   /** Markdown. */
   design: string,
   /** Accepting the list approves this design too. Otherwise it becomes a draft. */
@@ -1050,12 +1067,16 @@ export type ProposalLine = {
   waits: Array<ProposalWait>,
   initiativeId?: string,
   flag?: string,
+  /**
+   * While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
+   * and absent for a line that asks them first.
+   */
   starts?: ProposalStarts,
   /** The task that it became. */
   taskId?: string,
 };
 
-/** What the Lead suggests to start by itself. The owner chooses the account, or that it asks first. */
+/** Phases by name. The owner chooses the account, or that the line asks them first. */
 export type ProposalStarts = {
   accountId: string,
   phases: Array<string>,
@@ -1065,13 +1086,30 @@ export type ProposalStarts = {
 export type ProposalState = "open" | "accepted" | "declined";
 
 export type ProposalWait = {
-  /** The whole sentence is Orchard's. */
+  /** The whole sentence is Orchard's. It also says so if this is reached. */
   says: string,
   why: string,
+  /**
+   * It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
+   * for nothing else can start right after the tap.
+   */
+  reached: boolean,
   /** The other task if it exists already. */
   on?: string,
   /** The other line of the list. */
   onNew?: string,
+};
+
+/** Two packs can each have a workflow with the same name, so the name alone says too little. */
+export type ProposalWorkflow = {
+  id: string,
+  /** The name that a person reads. */
+  name: string,
+  pack: string,
+  /** As they were when the Lead sent the list. The tap is refused if they are others now. */
+  phases: Array<WorkflowPhase>,
+  /** Absent if the pack is not there any more. */
+  packFrom?: PackFrom,
 };
 
 export type Publication = {
@@ -1400,6 +1438,8 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   publication: number,

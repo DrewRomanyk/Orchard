@@ -651,6 +651,13 @@ impl Orchard {
         project["id"].as_str().unwrap().into()
     }
 
+    /// The mark of who is signed in there, as the page reads it. Null if the tool does not say.
+    pub fn signed_in(&self, account: &str) -> Value {
+        let known = self.get("/api/accounts");
+        let mut known = known.as_array().unwrap().iter();
+        known.find(|one| one["id"] == account).unwrap()["signedIn"].clone()
+    }
+
     /// A Lead on the stand-in that may start by itself.
     pub fn add_lead(&self, project: &str) {
         self.tap(

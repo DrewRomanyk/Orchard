@@ -8,11 +8,27 @@
     "waits": [
       {
         "onNew": "format",
+        "reached": false,
         "says": "Implement waits until “Write a month as CSV” is merged.",
         "why": "It calls that code."
       }
     ],
-    "workflow": "Build a change"
+    "workflow": {
+      "id": "engineering/build-a-change",
+      "name": "Build a change",
+      "pack": "engineering",
+      "phases": [
+        {
+          "name": "Build",
+          "proof": "The cases",
+          "purpose": "Make it work",
+          "readOnly": false,
+          "skills": [
+            "review"
+          ]
+        }
+      ]
+    }
   },
   {
     "approves": true,
@@ -32,10 +48,27 @@
     "waits": [
       {
         "onNew": "format",
+        "reached": false,
         "says": "Implement waits until “Write a month as CSV” is merged.",
         "why": "It calls that code."
       }
     ],
-    "workflow": "Build a change"
+    "workflow": {
+      "id": "engineering/build-a-change",
+      "name": "Build a change",
+      "pack": "engineering",
+      "packFrom": "orchard",
+      "phases": [
+        {
+          "name": "Build",
+          "proof": "The cases",
+          "purpose": "Make it work",
+          "readOnly": false,
+          "skills": [
+            "review"
+          ]
+        }
+      ]
+    }
   }
 ]

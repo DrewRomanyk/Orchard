@@ -85,7 +85,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
           <span className="flex h-5 items-center"><Glyph state={open ? "approve_design" : list.state === "accepted" ? "done" : "dropped"} /></span>{STATE[list.state]}
         </p>
         <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">{count(n, "new task")} from the Lead</Title>
-        {list.decidedBy !== undefined && <p className="text-muted-foreground">Decided by <Inert text={list.decidedBy} />{list.decidedAt !== undefined && <>, <When at={list.decidedAt} /></>}</p>}
+        {list.decision && <p className="text-muted-foreground">Decided by <Inert text={list.decision.by} />, <When at={list.decision.at} /></p>}
       </div>
       {!open && <Decided list={list} />}
       <Said by={`The Lead, with ${accountName(accounts, list.accountId)}`}>
@@ -96,6 +96,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
+            {list.state === "accepted" && line.starts && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
             {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
           </Task>
         ))}
@@ -123,7 +124,12 @@ function Task({ line, list, initiative, children }: { line: ProposalLine; list: 
           <p><Inert text={outcome} /></p>
         </div>
         <Facts rows={[
-          ["Workflow", <Inert text={workflow} />],
+          ["Workflow", <><Inert text={workflow.name} />. Pack: <Inert text={workflow.pack} />{workflow.packFrom !== "orchard" && ", not Orchard’s own"}</>],
+          ["Phases", (
+            <ul className="grid list-none gap-0.5">
+              {workflow.phases.map((phase) => <li key={phase.name}><Inert text={phase.name} />{phase.readOnly ? " reads only, changes no files" : " may change files"}</li>)}
+            </ul>
+          )],
           ...(initiativeId === undefined ? [] : [["Goes into", <a className="text-primary" href={href(["initiatives", initiativeId])}>{initiative ? <Inert text={initiative.name} /> : "An initiative"}</a>] as [string, ReactNode]]),
           ...(flag === undefined ? [] : [["Ships behind", <>the flag <code><Inert text={flag} /></code></>] as [string, ReactNode]]),
           ["Waits", waits.length === 0 ? "For no other task" : (
@@ -196,6 +202,29 @@ function Starting({ line, group, accounts, starter, disabled, choose }: {
   );
 }
 
+/** Which of the phases that start by themselves may change files, as their workflow says. */
+function writers(mine: { line: ProposalLine; phases: string[] }[]): string {
+  const all = mine.flatMap(({ line, phases }) => {
+    const may = line.workflow.phases.filter(({ name, readOnly }) => !readOnly && phases.includes(name)).map(({ name }) => name);
+    return may.length ? [`${both(may)} of “${line.title}”`] : [];
+  });
+  return all.length ? both(all) : "Nothing. These phases only read.";
+}
+
+/** When each phase of a line starts that does so by itself. A wait that is not over yet can also be for a later phase only. */
+function WhenItStarts({ line: { title, waits, workflow }, phases }: { line: ProposalLine; phases: string[] }) {
+  const free = waits.every(({ reached }) => reached);
+  const now = phases.filter((name) => name === workflow.phases[0]?.name);
+  const later = phases.filter((name) => !now.includes(name));
+  return (
+    <li>
+      “<Inert text={title} />”:{" "}
+      {now.length > 0 && <><Inert text={both(now)} /> {free ? "starts right after your tap." : "starts as soon as no wait holds it back. That can be right after your tap."} </>}
+      {later.length > 0 && <><Inert text={both(later)} /> {later.length === 1 ? "starts" : "each start"} once the phase before is accepted{!free && " and no wait holds it back"}.</>}
+    </li>
+  );
+}
+
 /** Everything that one tap does, in one place, and the tap. */
 function Decide({ list, project, accounts, starter, unread, change }: {
   list: Proposal; project: Project; accounts: Account[] | undefined; starter: (line: ProposalLine) => Starter; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
@@ -237,11 +266,16 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             <p>
               <b>This starts {agents === 1 ? "an agent" : `${agents} agents`} on <Inert text={account.name} /> without another tap,</b> for{" "}
-              <Inert text={both(mine.map(({ line, phases }) => `${both(phases)} of “${line.title}”`))} />.{" "}
-              {agents === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. That can be right after your tap.
+              <Inert text={both(mine.map(({ line, phases }) => `${both(phases)} of “${line.title}”`))} />.
             </p>
-            <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
-            {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
+            <ul className="grid gap-1 pl-4.5">{mine.map(({ line, phases }) => <WhenItStarts key={line.key} line={line} phases={phases} />)}</ul>
+            <Facts rows={[
+              ["Who pays", <Inert text={account.pays} />],
+              // A tool either names a person, whom Orchard can tell from another one, or the Host says that it cannot.
+              ...(account.runsAs !== undefined ? [["Runs as", <Inert text={account.runsAs} />] as [string, ReactNode]] : account.signedIn === undefined ? [] : [["Runs as", <>The person who is signed in to <Inert text={account.name} /> now. If that is somebody else later, it asks you before each start.</>] as [string, ReactNode]]),
+              ["Can reach", <Inert text={account.reach} />],
+              ["Changes files", <Inert text={writers(mine)} />],
+            ]} />
             <Limit account={account} />
             <Kept account={account} />
           </div>
@@ -252,8 +286,8 @@ function Decide({ list, project, accounts, starter, unread, change }: {
         void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
           proposal: was.list.number, base: was.base, flags: was.flags,
           starts: lines.flatMap(({ line, accountId }) => {
-            const kind = was.accounts.find((a) => a.id === accountId)?.kind;
-            return kind ? [{ key: line.key, accountId, kind }] : [];
+            const on = was.accounts.find((a) => a.id === accountId);
+            return on ? [{ key: line.key, accountId, kind: on.kind, ...(on.signedIn !== undefined && { signedIn: on.signedIn }) }] : [];
           }),
         }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), focus: "title" })}>{all}</Act>
       <Decline list={list} />

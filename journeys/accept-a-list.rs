@@ -640,7 +640,7 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     };
     flag("one").await?;
     let mut list = example();
-    list.tasks[1].waits = vec![wait(On::Task(there.clone()), Point::FlagEveryone)];
+    list.tasks[0].waits = vec![wait(On::Task(there.clone()), Point::FlagEveryone)];
     let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
     let tapped = async |screen: Screen| screen.accept(store, tap(), number).await;
     let outdated = Ok(Tapped::Refused(Refusal::Outdated));
@@ -670,7 +670,13 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     assert_eq!(tapped(Screen::of(store, number).await?).await?, outdated);
     kind(AccountKind::Codex).await?;
     assert_eq!(desk.count().await?, 1);
-    done(tapped(Screen::of(store, number).await?).await?.unwrap());
+    let tasks = done(tapped(Screen::of(store, number).await?).await?.unwrap());
+
+    // What only the owner can change later is their newest word, and takes nothing back.
+    flag("three").await?;
+    done(store.change_project(tap(), &desk.project, was, now).await?);
+    let format = store.task("home", &tasks["format"]).await?.unwrap();
+    assert!(format.summary.plan.starts_shown.holds);
     Ok(())
 }
 

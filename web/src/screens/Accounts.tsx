@@ -33,8 +33,8 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   const shown = useShown(rests, {
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
-    // Says nothing about what it may spend.
-    risk: () => undefined,
+    // Neither says anything about what it may spend.
+    risk: () => undefined, signedIn: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {

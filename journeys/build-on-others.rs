@@ -751,7 +751,10 @@ fn what_the_owner_approved_starts_one_after_the_other() {
             .iter()
             .map(|name| &phase(&shown, name)["id"])
             .collect();
-        json!({ "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown) })
+        json!({
+            "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown),
+            "signedIn": STAND_IN,
+        })
     };
     let approve = |task: &str, names: &[&str]| {
         let approval = approval(&orchard.task(task));
@@ -835,7 +838,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.task(&doors);
     let body = json!({
         "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
-        "newest": 1, "plan": 0, "before": before(&shown),
+        "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
     let number = &shown["startsItself"]["number"];
@@ -872,11 +875,12 @@ fn before(task: &Value) -> Value {
 }
 
 /// What a tap sends that lets phases start by themselves on `account`.
-fn by_itself(task: &Value, account: &str, names: &[&str]) -> (String, Value) {
+fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
     let approval = approval(task);
     let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
     let mut body = json!({
         "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+        "signedIn": orchard.signed_in(account),
     });
     for part in ["publication", "newest", "plan"] {
         body[part] = approval[part].clone();
@@ -919,7 +923,7 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     // The tool said a moment ago that it is ready, and that is all that Orchard knows.
     for task in [&alarms, &bells] {
         assert_eq!(ask(&orchard)["available"], true);
-        let (path, body) = by_itself(&orchard.task(task), "codex", &["Verify"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(task), "codex", &["Verify"]);
         let shown = orchard.tap(&path, &body);
         let says = text(&shown["startsItself"]["says"]);
         assert!(
@@ -973,7 +977,12 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
     budget("no_limit", "not_set");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Verify", "Review"]);
+    let (path, body) = by_itself(
+        &orchard,
+        &orchard.task(&task),
+        STAND_IN,
+        &["Verify", "Review"],
+    );
     let says = "Verify starts by itself with Stand-in once Implement is accepted. Then Review does \
                 too, as soon as it can.";
     assert_eq!(orchard.tap(&path, &body)["startsItself"]["says"], says);
@@ -1021,7 +1030,25 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     let task = orchard.add_task(&project, "Alarms");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Verify"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Verify"]);
+    assert!(!body["signedIn"].to_string().contains("anna"), "{body}");
+    // Somebody else signs in while the page still shows the first one.
+    let asks = || orchard.tap("/api/accounts/claude/ask", &json!({}));
+    is("ben");
+    asks();
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 409);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    let mut with_the_design = approval(&orchard.task(&task));
+    with_the_design["startsItself"] = json!({
+        "accountId": "claude", "phaseIds": body["phaseIds"], "before": body["before"],
+        "signedIn": body["signedIn"],
+    });
+    let approve = format!("/api/tasks/{task}/approve");
+    let (_, why) = orchard.refused(&approve, &with_the_design);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    is("anna");
+    asks();
     let shown = orchard.tap(&path, &body);
     let once = "Verify starts by itself with Claude Code once Implement is accepted.";
     assert_eq!(shown["startsItself"]["says"], once);
@@ -1093,7 +1120,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
     let task = orchard.add_task(&project, "Alarms");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Implement"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Implement"]);
     hold.on();
     orchard.tap(&path, &body);
     hold.until_there();
@@ -1156,7 +1183,7 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {
         let task = orchard.add_task(&project, title);
         waits_for(&orchard, &task, &first);
-        let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Implement"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Implement"]);
         orchard.tap(&path, &body);
         task
     });

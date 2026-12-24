@@ -28,7 +28,7 @@ The [plan](plan.schema.json) with an [example](example.json). It is the whole li
 |---|---|
 | Stricter: everything that waited still waits as long or longer | It counts at once, and the owner sees it |
 | Looser in any part, or the flag is renamed or taken away | The old list stays in force. The owner is asked with the reason. |
-| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag. It may not loosen a wait or rename or take away a flag that the owner set. A stricter wait that it puts in place of one of the owner's counts as the owner's too. |
+| Before the owner approved the plan for the first time | The Lead may rewrite its own waits and its own flag, but no flag that another task waits for. It may not loosen a wait or rename or take away a flag that the owner set. A stricter wait that it puts in place of one of the owner's counts as the owner's too. |
 
 The Host refuses the whole list if a task waits for itself, a task or phase does not exist, a wait repeats what another one covers, a flag point is asked of a task without a flag, or it closes a circle. It says which, and for a circle it names every wait in it. A flag cannot be taken away while another task waits for its points.
 

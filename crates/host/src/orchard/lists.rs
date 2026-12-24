@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::Pack;
+use orchard_packs::{Pack, visible};
 use orchard_store::{
     Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
     Workflow, WorkflowPhase,
@@ -16,8 +16,8 @@ use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
-        AwaitedFlag, Problem, Proposal, ProposalLine, ProposalStarts, ProposalState, ProposalWait,
-        Refusal, StepKind,
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
+        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
     },
 };
 
@@ -60,7 +60,9 @@ pub fn list(list: ProposeTasks, workflows: &Workflows) -> Reply<List> {
 }
 
 fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
-    let title = task.title.trim().to_owned();
+    // Orchard's own sentences name the task by it, so it cannot add a line or hide something there.
+    let title = task.title.split_whitespace().collect::<Vec<_>>();
+    let title = visible(&title.join(" "));
     let Some(workflow) = workflows.get(&task.workflow) else {
         let why = format!(
             "“{title}” names the workflow {}, which Orchard does not have. read_plan has them all.",
@@ -119,6 +121,16 @@ fn no_such_phase(title: &str, name: &str) -> String {
     format!("The workflow of “{title}” has no phase with the name {name}.")
 }
 
+/// What a Lead may know of these tasks. It can wait for one of another project, but does not learn how
+/// that is called.
+pub fn known_to_lead(project: &str, mut tasks: Vec<TaskLine>) -> Vec<TaskLine> {
+    for task in tasks.iter_mut().filter(|task| task.project != project) {
+        task.title = task.id.clone();
+        task.phases.clear();
+    }
+    tasks
+}
+
 /// Why the store did not take the list, for the Lead.
 pub fn not_proposed(why: &Misfit, list: &List, all: &Workflows, tasks: &[TaskLine]) -> Refusal {
     let names = Names {
@@ -143,19 +155,23 @@ pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) 
     Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
 }
 
-pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
+pub fn state(view: &ProposalView) -> ProposalState {
+    match &view.decision {
+        None => ProposalState::Open,
+        Some(decision) if decision.accepted => ProposalState::Accepted,
+        Some(_) => ProposalState::Declined,
+    }
+}
+
+/// `packs` are those of now.
+pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> Proposal {
     let names = Names::of(&view, tasks);
-    let lines = view.list.tasks.iter().map(|line| names.line(line, &view));
-    let tasks = lines.collect();
-    let decision = view.decision;
+    let lines = view.list.tasks.iter();
+    let tasks = lines.map(|line| names.line(line, &view, packs)).collect();
     Proposal {
         number: view.number,
         tasks,
-        state: match &decision {
-            None => ProposalState::Open,
-            Some(decision) if decision.accepted => ProposalState::Accepted,
-            Some(_) => ProposalState::Declined,
-        },
+        state: state(&view),
         project_id: view.project,
         account_id: view.account,
         at: view.at,
@@ -165,8 +181,34 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
         flags: (view.flags.into_iter())
             .map(|(task_id, flag)| AwaitedFlag { task_id, flag })
             .collect(),
-        decided_by: decision.as_ref().map(|decision| decision.who.clone()),
-        decided_at: decision.map(|decision| decision.at),
+        decision: view.decision.map(|decision| ProposalDecision {
+            by: decision.who,
+            role: decision.decided_by,
+            permission: decision.permission,
+            at: decision.at,
+        }),
+    }
+}
+
+fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWorkflow {
+    let kept = view.workflows.get(id);
+    let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
+    let pack = packs.iter().find(has);
+    let phases = kept.map_or(&[][..], |one| &one.phases).iter();
+    let phases = phases.map(|phase| types::WorkflowPhase {
+        name: phase.name.clone(),
+        purpose: phase.purpose.clone(),
+        proof: phase.proof.clone(),
+        read_only: phase.read_only,
+        skills: phase.skills.clone(),
+    });
+    ProposalWorkflow {
+        id: id.into(),
+        name: kept.map_or(id, |one| &one.name).into(),
+        // The ID begins with it.
+        pack: id.split('/').next().unwrap_or(id).into(),
+        phases: phases.collect(),
+        pack_from: pack.map(|pack| pack.from),
     }
 }
 
@@ -210,9 +252,10 @@ impl<'a> Names<'a> {
         phase.map_or("A phase", |phase| &phase.name)
     }
 
-    fn line(&self, line: &Line, view: &ProposalView) -> ProposalLine {
+    fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
         let own = On::New(line.key.clone());
-        let waits = line.waits.iter().map(|wait| {
+        let reached = view.reached.get(&line.key).into_iter().flatten();
+        let waits = line.waits.iter().zip(reached).map(|(wait, reached)| {
             let step = plans::step_name(wait.step, |place| self.phase(&own, place));
             let kept = Wait {
                 step: wait.step,
@@ -223,29 +266,42 @@ impl<'a> Names<'a> {
                 On::Task(id) => (Some(id.clone()), None),
                 On::New(key) => (None, Some(key.clone())),
             };
+            let mut says = plans::says(step, &kept, |on| self.title(on));
+            says += match (reached, &wait.on, &view.decision) {
+                (false, ..) => "",
+                (true, On::New(_), None) => " The same tap approves it.",
+                (true, ..) => " That is so already.",
+            };
             ProposalWait {
-                says: plans::says(step, &kept, |on| self.title(on)),
+                says,
                 why: wait.why.clone(),
+                reached: *reached,
                 on,
                 on_new,
             }
         });
-        let became = view.decision.as_ref();
+        let became = view.decision.as_ref().filter(|decision| decision.accepted);
+        let starts = line.starts.as_ref().and_then(|starts| {
+            let account = match became {
+                None => &starts.account,
+                Some(decision) => decision.starts.get(&line.key)?,
+            };
+            Some(ProposalStarts {
+                account_id: account.clone(),
+                phases: starts.phases.clone(),
+            })
+        });
         ProposalLine {
             waits: waits.collect(),
             key: line.key.clone(),
             title: line.title.clone(),
             outcome: line.outcome.clone(),
-            workflow: (self.workflows.get(&line.workflow))
-                .map_or_else(|| line.workflow.clone(), |one| one.name.clone()),
+            workflow: workflow(&line.workflow, view, packs),
             design: line.design.clone(),
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
-            starts: line.starts.as_ref().map(|starts| ProposalStarts {
-                account_id: starts.account.clone(),
-                phases: starts.phases.clone(),
-            }),
+            starts,
             task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
         }
     }

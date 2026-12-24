@@ -173,7 +173,7 @@ export class Mock {
 
   /** The Lead sends a list of new tasks, which takes the place of the one before. */
   proposes(more: Partial<Proposal> = {}): Proposal {
-    const list = { ...newTasks(this.project("prj-orchard")), ...more };
+    const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
     const { proposals } = this.world;
     list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
     proposals.unshift(list);
@@ -344,8 +344,7 @@ export class Mock {
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
-      // A list has no ID, and a repeat only has to be known as one.
-      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? "a list");
+      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? "done");
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -712,49 +711,96 @@ export class Mock {
   }
 
   #openList(projectId: string, number: number): Proposal {
-    const list = found(this.proposals(projectId)[0]);
-    if (list.number !== number || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    const lists = this.proposals(projectId);
+    const list = lists.find((one) => one.number === number);
+    if (!list) throw new Refused("not_found", "Orchard has no such list.");
+    if (list !== lists[0] || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    return list;
+  }
+
+  /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
+  #fittingList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): Proposal {
+    const list = this.#openList(projectId, proposal);
+    const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
+    for (const { key, accountId, signedIn } of starts) {
+      const line = list.tasks.find((one) => one.key === key);
+      if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
+      const account = this.world.accounts.find(({ id }) => id === accountId);
+      if (!account) throw new Refused("not_found", "Orchard has no such account.");
+      if (account.plugin) throw no(`“${line.title}” cannot start by itself on this account of a plugin, because each run there needs a tap of its own.`);
+      const cannot = (why: string) => no(`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
+      const unpaid = this.#maySpend(account);
+      if (unpaid) throw cannot(unpaid);
+      this.#samePerson(accountId, signedIn);
+      if (!account.available && !account.limit) throw cannot("This account cannot be used now.");
+      if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
+    }
+    if (new Set(starts.map(({ key }) => key)).size !== starts.length) throw new Refused("invalid", "A task of the list is named twice.");
+    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
+      throw outdated("This has changed since the page showed it. Look at it again.");
+    }
+    const again = "since the Lead made this list. Ask it for a new one.";
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    for (const { workflow } of list.tasks) {
+      if (JSON.stringify(flows.find(({ id }) => id === workflow.id)?.phases) !== JSON.stringify(workflow.phases)) throw no(`The workflow ${workflow.name} has changed ${again}`);
+    }
+    if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) throw no(`The checks of this project have changed ${again}`);
+    for (const { title, initiativeId, waits } of list.tasks) {
+      const into = this.initiatives.find(({ id }) => id === initiativeId);
+      if (into?.confirmedAt) throw no(`“${title}” cannot go into “${into.name}”, because that initiative is complete.`);
+      const dropped = waits.flatMap(({ on }) => this.world.tasks.filter(({ id, stage }) => id === on && stage === "dropped"))[0];
+      if (dropped) throw no(`“${title}” waits for “${dropped.title}”, which was dropped.`);
+    }
+    const draft = list.tasks.find((line) => starts.some(({ key }) => key === line.key) && !(line.approves && line.starts));
+    if (draft) throw no(`“${draft.title}” cannot start by itself, because the list does not have its design approved or names no phase.`);
     return list;
   }
 
   /** All of its tasks or none. What waits here says so only, because the story's tasks reach nothing. */
-  #acceptList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): void {
-    const list = this.#openList(projectId, proposal);
-    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
-      throw outdated("This has changed since the page showed it. Look at it again.");
-    }
-    for (const { key, accountId } of starts) {
-      const why = this.#maySpend(this.#account(accountId));
-      if (why) throw new Refused("blocked", `Nothing was created. “${found(list.tasks.find((line) => line.key === key)).title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
-    }
-    if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) {
-      throw new Refused("blocked", "Nothing was created. The checks of this project have changed since the Lead made this list. Ask it for a new one.");
-    }
+  #acceptList(projectId: string, tap: AcceptProposal): void {
+    const list = this.#fittingList(projectId, tap);
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
     for (const line of list.tasks) {
-      const { id: workflow, fingerprint } = found(flows.find(({ name }) => name === line.workflow));
+      const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
       const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint }).id);
       line.taskId = task.id;
+      task.plan.version = 1;
+      if (line.flag !== undefined) Object.assign(task.plan, { flag: line.flag, flagByOwner: true });
       if (line.initiativeId) {
         task.initiativeId = line.initiativeId;
         this.initiative(line.initiativeId).tasks.push(task.id);
       }
-      task.waits = line.waits.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
-      const start = starts.find(({ key }) => key === line.key);
+    }
+    // A line can wait for a later one, so every task is there first.
+    for (const line of list.tasks) {
+      const task = this.task(found(line.taskId));
+      const holding = line.waits.filter(({ reached }) => !reached);
+      task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
+      const start = tap.starts.find(({ key }) => key === line.key);
       const phaseIds = task.phaseDetails.filter(({ name }) => line.starts?.phases.includes(name)).map(({ id }) => id);
+      if (start && line.starts) line.starts.accountId = start.accountId;
+      else delete line.starts;
       if (line.approves) {
         this.#approve(task, {
-          requestId: "", revision: 1, newest: 1, publication: 0, plan: 0, closes: [], stops: [], outdates: [],
-          ...(start && { startsItself: { accountId: start.accountId, phaseIds, before: { number: 0, holds: false } } }),
+          requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
+          ...(start && { startsItself: { accountId: start.accountId, phaseIds, ...(start.signedIn !== undefined && { signedIn: start.signedIn }), before: { number: 0, holds: false } } }),
         });
       }
     }
-    Object.assign(list, { state: "accepted", decidedBy: this.world.owner, decidedAt: iso() } satisfies Partial<Proposal>);
+    Object.assign(list, { state: "accepted", decision: this.#decision() } satisfies Partial<Proposal>);
     this.changed([], [projectId]);
   }
 
+  #decision(): NonNullable<Proposal["decision"]> {
+    return { by: this.world.owner, role: "owner", permission: "own_tap", at: iso() };
+  }
+
+  #samePerson(accountId: string, shown: string | undefined): void {
+    if (this.#account(accountId).signedIn !== shown) throw outdated("Another person is signed in to this account now. Look at it again.");
+  }
+
   #declineList(projectId: string, { proposal }: DeclineProposal): void {
-    Object.assign(this.#openList(projectId, proposal), { state: "declined", decidedBy: this.world.owner, decidedAt: iso() } satisfies Partial<Proposal>);
+    Object.assign(this.#openList(projectId, proposal), { state: "declined", decision: this.#decision() } satisfies Partial<Proposal>);
     this.changed([], [projectId]);
   }
 
@@ -853,12 +899,13 @@ export class Mock {
     else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
   }
 
-  #startsItself(task: Task, { accountId, phaseIds, before }: ByItself): void {
+  #startsItself(task: Task, { accountId, phaseIds, signedIn, before }: ByItself): void {
     const known = task.startsBefore ?? { number: 0, holds: false };
     if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
     const account = this.#account(accountId);
     const unpaid = this.#maySpend(account);
     if (unpaid) throw new Refused("blocked", unpaid);
+    this.#samePerson(accountId, signedIn);
     if (this.nobodyNamed && account.kind === "claude") throw new Refused("blocked", "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
     if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.run)) throw outdated("One of these phases has started since.");
     const number = known.number + 1;

@@ -56,14 +56,19 @@ export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | 
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
   /** What nobody can prove about the end of a run, and whether the owner accepts that now. */
   risk?: { says: string; accepted: boolean };
+  /** A mark of who is signed in, which the page never shows. */
+  signedIn?: string;
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking, limit, risk }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
+export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking, limit, risk, signedIn }: Account): Terms =>
+  ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }), ...(signedIn !== undefined && { signedIn }) });
 
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
-  !same(was && now && !was.ready ? { ...was, ready: now.ready } : was, now);
+  (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
+
+/** What does not come from the tool itself. */
+const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
 
 /** With `chosen`, only that one counts: what the others cost is read when one of them is chosen. */
 export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): string | undefined {

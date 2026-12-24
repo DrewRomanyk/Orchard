@@ -169,6 +169,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     ];
     add("ProposalWait", waits.iter().map(json).collect());
     add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
+    add("ProposalWorkflow", workflows.into());
+    let decision = proposal(ProposalState::Accepted).decision;
+    add("ProposalDecision", vec![json(&decision)]);
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });

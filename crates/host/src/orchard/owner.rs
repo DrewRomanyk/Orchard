@@ -786,7 +786,8 @@ impl OwnerDesk for Orchard {
             return Ok(vec![]);
         };
         let tasks = self.store.task_lines(SPACE, None).await?;
-        Ok(vec![lists::shown(newest, &tasks)])
+        let packs = self.packs().await?;
+        Ok(vec![lists::shown(newest, &tasks, &packs)])
     }
 
     async fn accept_proposal(
@@ -799,30 +800,50 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let view = self.proposal_of(project, accept.proposal).await?;
         let tap = tap(owner, &accept.request_id);
+        // The same tap again only shows what it did.
         let made = self.store.was_made(tap).await?;
+        if !made {
+            // Or the owner would first repair an account for a list that is over.
+            let open = self.store.open_proposals(SPACE).await?;
+            if !open.iter().any(|(_, number)| *number == view.number) {
+                return Err(refused(store::Refusal::Outdated));
+            }
+        }
         let mut chosen = Vec::new();
         for one in &accept.starts {
+            let mut lines = view.list.tasks.iter();
+            let Some(line) = lines.find(|line| line.key == one.key) else {
+                let why = "This list has no such task, so nothing of it can start.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            };
             let account = self.account(&one.account_id).await?;
-            // The same tap again only shows what it did.
-            if !made && let Err(why) = may_spend(&account) {
-                let line = view.list.tasks.iter().find(|line| line.key == one.key);
-                let title = line.map_or(&one.key, |line| &line.title);
-                let why = lists::cannot_start(title, &why);
-                let why = format!("Nothing was created. {why}");
-                return Err(Refusal::new(Problem::Blocked, why));
+            if self.of_plugin(&account.id).is_some() {
+                let why = store::NotAccepted::Misfit(store::Misfit {
+                    line: line.key.clone(),
+                    why: store::Unfit::AccountOfPlugin,
+                });
+                return Err(lists::not_accepted(&why, &view, &[]));
+            }
+            if !made {
+                if let Err(why) = may_spend(&account) {
+                    let why = lists::cannot_start(&line.title, &why);
+                    let why = format!("Nothing was created. {why}");
+                    return Err(Refusal::new(Problem::Blocked, why));
+                }
+                self.same_person(&account.id, &one.signed_in)?;
             }
             let policy = self.tools.policy(&account);
-            chosen.push((one, policy, self.tools.who(&one.account_id)));
+            chosen.push((one, policy));
         }
         let mut accounts = BTreeMap::new();
-        for (one, policy, who) in &chosen {
+        for (one, policy) in &chosen {
             let on = StartsOn {
                 kind: show::kind(one.kind),
                 policy: *policy,
-                signed_in: who.as_deref(),
+                signed_in: one.signed_in.as_deref(),
             };
             let same = accounts.entry(&*one.account_id).or_insert(on);
-            if same.kind != on.kind {
+            if (same.kind, same.signed_in) != (on.kind, on.signed_in) {
                 return Err(refused(store::Refusal::Outdated));
             }
         }
@@ -931,13 +952,11 @@ impl OwnerDesk for Orchard {
         let closes = seen(approval.closes);
         let stops = approval.stops.into_iter();
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
-        let who;
         let starts = match &approval.starts_itself {
             Some(starts) => {
                 let (account, phases) = (&starts.account_id, &starts.phase_ids);
-                who = self.tools.who(account);
-                let starts = self.by_itself(tap, account, phases, &starts.before, who.as_deref());
-                Some(starts.await?)
+                let (before, who) = (&starts.before, &starts.signed_in);
+                Some(self.by_itself(tap, account, phases, before, who).await?)
             }
             None => None,
         };
@@ -965,8 +984,7 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, &new.phase_ids);
-        let who = self.tools.who(account);
-        let starts = self.by_itself(tap, account, phases, &new.before, who.as_deref());
+        let starts = self.by_itself(tap, account, phases, &new.before, &new.signed_in);
         let shown = StartsByItself {
             starts: starts.await?,
             publication: new.publication,
