@@ -1346,8 +1346,9 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   const { mock } = orchard;
   const task = mock.task("t-logs");
   await orchard.open("tasks/t-logs");
-  await page.getByText("Let phases start by themselves").click();
-  await page.getByRole("radio", { name: /Codex/ }).last().check();
+  const offer = page.locator("details").filter({ hasText: /themselves/ });
+  await offer.getByText("Let phases start by themselves").click();
+  await offer.getByRole("radio", { name: /Codex/ }).check();
   await audit(page);
   await page.getByRole("button", { name: "Let them start by themselves" }).click();
   const itself = page.getByRole("region", { name: "Starts by itself" });
@@ -1369,7 +1370,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await expect(start).not.toContainText("You need not tap.");
 
   await asks.getByText("Let them start by themselves again").click();
-  await page.getByRole("radio", { name: /Codex/ }).last().check();
+  await offer.getByRole("radio", { name: /Codex/ }).check();
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);
