@@ -769,3 +769,23 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     assert!([200, 409].contains(&status), "{path} {body}: {answer}");
     status == 200
 }
+
+/// Silence can mean a long command or a provider that hangs. The page can say how long it lasts.
+#[test]
+fn the_page_knows_when_a_working_agent_last_wrote() {
+    let place = Place::new();
+    place.script("implement", "say Reading\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, "Implement");
+    let is_there = |phase: &Value| phase["run"]["lastSign"].is_string();
+    let working = orchard.until(&task, "Implement", is_there);
+    let run = &phase(&working, "Implement")["run"];
+    assert!(text(&run["lastSign"]) >= text(&run["startedAt"]), "{run}");
+    let id = text(&phase(&working, "Implement")["id"]);
+    let stop = json!({ "generation": run["generation"] });
+    orchard.tap(&format!("/api/phases/{id}/stop"), &stop);
+    let ended = orchard.until_status(&task, "Implement", "stopped");
+    assert!(!is_there(phase(&ended, "Implement")), "it has ended");
+}
