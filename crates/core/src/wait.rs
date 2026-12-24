@@ -345,6 +345,9 @@ pub struct Without<'a> {
     /// Nobody can tell. That is so if somebody said that it is merged and no branch shows it, as
     /// after a squash, or if the history is cut off.
     pub unknown: Vec<&'a str>,
+    /// Nobody can tell about these either, but the owner started an earlier step that this one
+    /// builds on with that on screen. So nobody asks them again.
+    pub answered: Vec<&'a str>,
 }
 
 impl Without<'_> {
@@ -364,8 +367,9 @@ impl Without<'_> {
                 "{names} {are} {merged}, but {starts}, which does not have {them} yet."
             ));
         }
-        if !self.unknown.is_empty() {
-            let (names, are, _) = in_words(Point::Merged, &self.unknown);
+        let unknown = [&*self.unknown, &self.answered].concat();
+        if !unknown.is_empty() {
+            let (names, are, _) = in_words(Point::Merged, &unknown);
             parts.push(match parts.is_empty() {
                 true => format!("{starts}, and Orchard cannot see whether {names} {are} in it."),
                 false => format!("Orchard cannot see whether {names} {are} in it."),
@@ -375,11 +379,9 @@ impl Without<'_> {
     }
 
     /// Whether the owner has to decide about the first worker. Waiting for a merge means that its
-    /// code is needed. At the base branch the word of whoever said that it is merged is enough,
-    /// because that is where a merge goes.
-    pub fn needs_owner(&self, from: StartsFrom<'_>) -> bool {
-        !self.missing.is_empty()
-            || !self.unknown.is_empty() && !matches!(from, StartsFrom::Branch(_))
+    /// code is needed, wherever the step starts.
+    pub fn needs_owner(&self) -> bool {
+        !self.missing.is_empty() || !self.unknown.is_empty()
     }
 }
 
@@ -587,26 +589,25 @@ mod tests {
         }
     }
 
-    /// Lists change one after the other, as in real use. A change is refused exactly if somebody
-    /// could then never finish.
     #[test]
     fn a_start_without_a_merge_says_so_and_what_nobody_can_tell() {
         let all = Without::default();
         assert_eq!(all.says("Verify", StartsFrom::Save), None);
-        assert!(!all.needs_owner(StartsFrom::Save));
+        assert!(!all.needs_owner());
         let one = Without {
             missing: vec!["Alarms"],
-            unknown: vec![],
+            ..Without::default()
         };
         assert_eq!(
             one.says("Verify", StartsFrom::Phase("Implement")).unwrap(),
             "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
              have it yet."
         );
-        assert!(one.needs_owner(StartsFrom::Branch("main")));
+        assert!(one.needs_owner());
         let both = Without {
             missing: vec!["Alarms", "Bells"],
             unknown: vec!["Chimes"],
+            ..Without::default()
         };
         assert_eq!(
             both.says("Verify", StartsFrom::Save).unwrap(),
@@ -614,19 +615,20 @@ mod tests {
              not have them yet. Orchard cannot see whether “Chimes” is in it."
         );
         let unknown = Without {
-            missing: vec![],
             unknown: vec!["Alarms", "Bells"],
+            ..Without::default()
         };
-        assert_eq!(
-            unknown
-                .says("Implement", StartsFrom::Branch("main"))
-                .unwrap(),
-            "Implement starts from main, and Orchard cannot see whether “Alarms” and “Bells” are \
-             in it."
-        );
-        assert!(!unknown.needs_owner(StartsFrom::Branch("main")));
-        assert!(unknown.needs_owner(StartsFrom::Phase("Implement")));
-        assert!(unknown.needs_owner(StartsFrom::Beginning));
+        let says = "Implement starts from main, and Orchard cannot see whether “Alarms” and \
+                    “Bells” are in it.";
+        let main = StartsFrom::Branch("main");
+        assert_eq!(unknown.says("Implement", main).unwrap(), says);
+        assert!(unknown.needs_owner(), "also at the base branch");
+        let answered = Without {
+            answered: vec!["Alarms", "Bells"],
+            ..Without::default()
+        };
+        assert_eq!(answered.says("Implement", main).unwrap(), says);
+        assert!(!answered.needs_owner(), "one answer is enough");
     }
 
     #[test]
@@ -665,6 +667,8 @@ mod tests {
         }
     }
 
+    /// Lists change one after the other, as in real use. A change is refused exactly if somebody
+    /// could then never finish.
     #[test]
     fn a_list_is_refused_as_a_circle_exactly_if_somebody_would_wait_for_ever() {
         const TASKS: usize = 5;

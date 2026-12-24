@@ -115,6 +115,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let runs = all(Ending::ALL, |ending| json(&ended(ending)));
     add("Run", [vec![json(&run())], runs].concat());
     add("Save", vec![json(&full_phase().save)]);
+    add("WithoutMerge", vec![json(&full_phase().starts_without)]);
     add("Check", checks().iter().map(json).collect());
     add("Evidence", vec![json(&full_phase().evidence[0])]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
