@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import { together } from "../api/host.ts";
 import type { Account, Lead, LeadMessage } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
-import { Inert, Said } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Missing, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useDraft, useRead, VoiceContext } from "../ui/use.ts";
@@ -64,12 +64,12 @@ function Messages({ talk, accounts, working }: { talk: LeadMessage[]; accounts: 
     <div role="log" aria-label="What you and the Lead wrote" className="grid grid-cols-[minmax(0,1fr)] gap-4">
       {talk.map((one) => one.from === "lead" ? (
         <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}>
-          <p><Inert text={one.text} /></p>
+          <Doc text={one.text} top={2} />
           <p className="text-sm text-muted-foreground"><When at={one.at} /></p>
         </Said>
       ) : (
         <div key={one.n} role="group" aria-label="You" className="grid max-w-[85%] gap-1.5 justify-self-end rounded-lg border border-border bg-hover px-3.5 py-2.5">
-          <p><Inert text={one.text} /></p>
+          <Doc text={one.text} top={2} />
           <p className="text-sm text-muted-foreground"><When at={one.at} />{stateOf(one, working)}</p>
         </div>
       ))}
