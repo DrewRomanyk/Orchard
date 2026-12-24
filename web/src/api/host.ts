@@ -48,6 +48,8 @@ interface Entry {
   users: number;
   /** The load on its way. Says whether the Host answered. */
   loading?: Promise<boolean>;
+  /** The last load ended without an answer, so what is here is from before it. */
+  unanswered?: boolean;
   /** Something changed while loading, so the answer may already be old. */
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
@@ -381,6 +383,12 @@ export class Host {
     return this.#unsure.has(path);
   }
 
+  /** What became of the newest look at this path. Undefined once it has an answer. */
+  look(path: Read<unknown> | undefined): "asking" | "unanswered" | undefined {
+    const entry = path === undefined ? undefined : this.#entries.get(path);
+    return entry?.loading ? "asking" : entry?.unanswered ? "unanswered" : undefined;
+  }
+
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
   async again(path: Read<unknown>): Promise<void> {
     const entry = this.#entries.get(path);
@@ -435,16 +443,22 @@ export class Host {
     return entry;
   }
 
-  /** Loads a path, or joins the load on its way and has it look once more. */
+  /** Loads a path, or joins the load on its way and has it look once more. One look at GitHub is enough. */
   #load(path: string, entry: Entry): Promise<boolean> {
+    const look = isLook(path);
     if (entry.loading) {
-      entry.again = true;
+      if (!look) entry.again = true;
       return entry.loading;
     }
-    const loading = this.#fill(path, entry).finally(() => {
+    const loading = this.#fill(path, entry).then((answered) => {
       if (entry.loading === loading) delete entry.loading;
+      entry.unanswered = !answered;
+      if (look) this.#tell();
+      return answered;
     });
-    return (entry.loading = loading);
+    entry.loading = loading;
+    if (look) this.#tell();
+    return loading;
   }
 
   async #fill(path: string, entry: Entry): Promise<boolean> {

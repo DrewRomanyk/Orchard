@@ -38,6 +38,13 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** Whether GitHub is being asked for this now, or was asked last without an answer. */
+export function useLook(path: Read<unknown> | undefined) {
+  const host = useHost();
+  const snapshot = () => host.look(path);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 /** Whether the end of this run's log was on screen. */
 export function useSeenEnd(run: string | undefined): boolean {
   const host = useHost();

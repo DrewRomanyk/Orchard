@@ -10,7 +10,7 @@ import { Fields } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useStatus, useUnsure, type Change } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useLook, useRead, useStatus, useUnsure, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
@@ -60,24 +60,18 @@ function Asked({ project, link }: { project: Project; link: string | undefined }
   const host = useHost();
   const path = link === undefined ? undefined : paths.read.incoming(project.id, link);
   const looked = useRead(path);
-  const [asking, setAsking] = useState(false);
-  const again = async () => {
-    if (!path) return;
-    setAsking(true);
-    await host.again(path);
-    setAsking(false);
-  };
-  const first = path !== undefined && !looked.value && !looked.refusal;
+  const look = useLook(path);
+  const again = () => { if (path) void host.again(path); };
   return (
     <>
-      <Which project={project} link={link} again={again} busy={asking || first} />
-      {link !== undefined && <Look project={project} link={link} looked={looked} asking={asking} again={again} />}
+      <Which project={project} link={link} again={again} busy={look === "asking"} />
+      {link !== undefined && <Look project={project} link={link} looked={looked} look={look} again={again} />}
     </>
   );
 }
 
 /** `busy` is about the pull request that is on screen. Another one can be asked for meanwhile. */
-function Which({ project, link, again, busy }: { project: Project; link: string | undefined; again: () => Promise<void>; busy: boolean }) {
+function Which({ project, link, again, busy }: { project: Project; link: string | undefined; again: () => void; busy: boolean }) {
   const { online } = useStatus();
   const [written, write] = useDraft<string>(fieldOf(project));
   const text = written ?? link ?? "";
@@ -86,7 +80,7 @@ function Which({ project, link, again, busy }: { project: Project; link: string 
   const look = () => {
     if (off) return;
     write(undefined);
-    if (wanted === link) void again();
+    if (wanted === link) again();
     else go(href(["projects", project.id, "review"], { link: wanted }));
     focusOn(FOUND);
   };
@@ -126,7 +120,7 @@ interface Tapped { look: string; read: Read; pause: InThePause | undefined; acco
 /** A start as it was sent, and what the owner read on its button. */
 interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: string }
 
-function Look({ project, link, looked: { value, refusal }, asking, again }: { project: Project; link: string; looked: Loaded<Incoming>; asking: boolean; again: () => Promise<void> }) {
+function Look({ project, link, looked: { value, refusal }, look, again }: { project: Project; link: string; looked: Loaded<Incoming>; look: ReturnType<typeof useLook>; again: () => void }) {
   const accounts = useAccounts().value;
   const [chosen, choose] = useState<string>();
   const path = paths.project(project.id) + "/reviews";
@@ -140,7 +134,7 @@ function Look({ project, link, looked: { value, refusal }, asking, again }: { pr
     void change.send<Task, StartReview>(path, one.start, {
       say: `${one.name} is reviewing #${one.start.id.name}`, sent: one.draft, next: (task) => go(href(["tasks", task.id])),
       // It can be that the Host has another look by now, or that the pull request is another one.
-      refused: () => void again(),
+      refused: again,
     });
   };
   // Nobody knows whether it arrived, whatever GitHub says since. Only the very same can be sent again: another one would be a second review.
@@ -152,8 +146,9 @@ function Look({ project, link, looked: { value, refusal }, asking, again }: { pr
   return (
     <section aria-labelledby={FOUND} className={cardVariants()}>
       <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <>Pull request #<Inert text={value.id.name} /></> : "Pull request"}</h2>
-      {asking && <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub again. This can take a minute.</p>}
-      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={chosen} choose={choose} asking={asking} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
+      {(value || refusal) && look === "asking" && <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub again. This can take a minute.</p>}
+      {(value || refusal) && look === "unanswered" && <p className="note" role="status">No new answer came from GitHub.{value ? <> This is from <When at={value.readAt} />.</> : " This is from before."}</p>}
+      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={chosen} choose={choose} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
         : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub for it. This can take a minute.</p>}
       {lost && <Lost path={path} sent={lost} change={change} send={() => send(lost, true)} />}

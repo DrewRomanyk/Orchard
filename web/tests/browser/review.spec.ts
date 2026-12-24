@@ -118,17 +118,62 @@ test("the button names what it starts, and is off while the field holds another 
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
   await field.fill(LINK);
 
-  let answer = () => {};
-  const held = new Promise<void>((done) => (answer = done));
-  await page.route("**/pull-request?link=*", async (route) => { await held; await route.continue(); });
+  const looks = await hold(page);
   const again = page.getByRole("button", { name: "Look again" });
   await again.click();
-  await expect(part.getByRole("status").filter({ hasText: "Asking GitHub again." })).toBeVisible();
+  await expect(asking(page)).toBeVisible();
   await expect(again).toHaveAttribute("aria-disabled", "true");
   await expect(start(page)).toHaveAttribute("aria-disabled", "true");
-  answer();
+  looks.answer();
   await expect(again).toHaveAttribute("aria-disabled", "false");
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+});
+
+/** Holds back every look from now on, and counts them. */
+async function hold(page: Page) {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  const looks = { count: 0, answer: () => answer() };
+  await page.route("**/pull-request?link=*", async (route) => { looks.count++; await held; await route.continue().catch(() => {}); });
+  return looks;
+}
+const asking = (page: Page) => card(page).getByRole("status").filter({ hasText: "Asking GitHub again." });
+
+test("a look that was cut off says that no answer came, and from when the old one is", async ({ page, orchard }) => {
+  place(orchard);
+  await orchard.open(address());
+  const part = card(page);
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  const looks = await hold(page);
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(asking(page)).toBeVisible();
+  orchard.mock.dropStreams();
+  await expect(part.getByRole("status").filter({ hasText: "No new answer came from GitHub. This is from" })).toBeVisible();
+  await expect(asking(page)).toHaveCount(0);
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  expect(looks.count).toBe(1);
+  looks.answer();
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(part.getByText("No new answer came")).toHaveCount(0);
+});
+
+test("coming back to a pull request says that GitHub is asked again, once", async ({ page, orchard }) => {
+  place(orchard);
+  await orchard.open(address());
+  await expect(card(page)).toContainText("Somebody else’s copy, sam/timer");
+  const looks = await hold(page);
+  for (let times = 0; times < 2; times++) {
+    await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
+    await expect(page).toHaveURL(/projects\/prj-orchard$/);
+    await page.goBack();
+    await expect(asking(page)).toBeVisible();
+  }
+  await expect(card(page)).toContainText("Somebody else’s copy, sam/timer");
+  await expect(card(page)).toContainText("Off until GitHub has answered.");
+  looks.answer();
+  await expect(asking(page)).toHaveCount(0);
+  expect(looks.count).toBe(1);
 });
 
 test("what waits for a review waits until it is accepted, because nobody merges it", async ({ page, orchard }) => {
