@@ -68,7 +68,10 @@ export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(
 
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
-  !same(was && now && !was.ready ? { ...was, ready: now.ready, signedIn: now.signedIn } : was, now);
+  (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
+
+/** What does not come from the tool itself. */
+const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
 
 const withoutWho = ({ signedIn: _, ...rests }: Terms) => rests;
 

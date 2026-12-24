@@ -24,6 +24,8 @@ test("the first answer of a tool is no change, but everything the owner could re
   const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
   assert.equal(changed([asked], [ready]), undefined);
   assert.equal(changed([asked], [missing]), undefined);
+  const risk = { says: "It may go on.", number: 0 };
+  assert.equal(changed([{ ...asked, risk }], [{ ...ready, risk, signedIn: "m1" }]), undefined);
   const says = "what Codex costs or may do";
   assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
   assert.equal(changed([ready], [missing]), says);
