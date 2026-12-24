@@ -13,7 +13,8 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened,
-    Project, Reason, Repository, Request, Sent, SignIn, Stood, Upstream, author, park, remove,
+    Project, Reason, Repository, Request, Sent, SignIn, Stood, Toolbox, Upstream, author, park,
+    remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -2213,7 +2214,16 @@ fn an_author_is_only_who_the_owner_says() {
     let own = desk.owner.join(".git");
     let home = desk.root().join("home");
     fs::create_dir(&home).unwrap();
-    let env = [("HOME".to_owned(), home.display().to_string())];
+    // Apple's shim for git would note this home in the cache of whoever runs this test. A toolbox
+    // has the real git before it.
+    let path = std::env::var("PATH").unwrap();
+    let env = [
+        ("HOME".to_owned(), home.display().to_string()),
+        (
+            "PATH".to_owned(),
+            Toolbox::new(&path, &std::env::home_dir().unwrap()).path,
+        ),
+    ];
     assert!(refused(author(&own, &env)).contains("Set user.name"));
     fs::write(home.join(".gitconfig"), "[user\n").unwrap();
     let broken = refused(author(&own, &env));

@@ -746,6 +746,7 @@ fn files_that_conflict_with_the_base_branch_are_named_before_the_send() {
         .args(["merge-tree", "--write-tree", &theirs, &accepted])
         .env("GIT_DIR", &copy)
         .env("HOME", &home)
+        .env("PATH", path_for_another_home())
         .output()
         .unwrap();
     assert!(ran.exists(), "the trap does not work: {ordinary:?}");
