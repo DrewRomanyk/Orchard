@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Nothing of it is built. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
+Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Nothing of it is built. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
 
 A result can change a page, and today the owner needs a terminal to see it. With "Try it", Orchard starts the project's own program from exactly that commit and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
@@ -102,12 +102,15 @@ Each is one small or medium pull request.
 
 **Done** when a change to Orchard's own page can be seen from its result without a terminal.
 
-## Open questions
+## Decided by the project lead
 
-1. **Before step 1, may anything of this be offered?** Pick: no. Steps 2 and 3 can be built meanwhile, because they start nothing.
-2. **Only one port, or the whole local network as decision 011 allows a check?** Pick: only one. A program that needs a database or a second server then cannot be tried yet. The whole local network could become a choice of the owner later, with the same words as there.
-3. **Linux later?** Pick: yes, after somebody used it on a Mac. If it is needed first, step 6 comes before step 5.
-4. **What about the present sessions?** They end with the restart that brings step 1, as with every restart. Nothing has to be moved.
+On 2026-12-23:
+
+1. **Nothing of this is offered before step 1 is in.** Steps 2 and 3 can be built meanwhile, because they start nothing.
+2. **The program gets only its own port,** not the whole local network that decision 011 allows a check. A program that needs a database or a second server then cannot be tried yet. The whole local network could become a choice of the owner later, with the same words as there.
+3. **Linux comes later,** after somebody used it on a Mac. If it is needed first, step 6 comes before step 5.
+
+The present sessions end with the restart that brings step 1, as with every restart. Nothing has to be moved.
 
 ## Not chosen
 
