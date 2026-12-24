@@ -20,6 +20,11 @@ impl Token {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    #[cfg(test)]
+    pub(super) fn made_up(text: &str) -> Self {
+        Self(text.into())
+    }
 }
 
 impl fmt::Debug for Token {

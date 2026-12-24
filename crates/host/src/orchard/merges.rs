@@ -22,7 +22,7 @@ use super::{
     first::StartedBy,
     lock, runner,
     show::{self, Around},
-    upstream::name,
+    upstream::{Wants, name},
 };
 use crate::types::{Problem, Refusal, WithoutMerge};
 
@@ -251,7 +251,7 @@ impl Orchard {
             self.spawn(|orchard| async move {
                 // First, so that the branch that is read next has the commit that this names.
                 orchard.ask_pull_requests(&project.id, None).await;
-                orchard.ask_upstream(&project, false).await;
+                orchard.ask_upstream(&project, Wants::InTurn).await;
                 orchard.look_for_merges(&project).await;
             })
         });

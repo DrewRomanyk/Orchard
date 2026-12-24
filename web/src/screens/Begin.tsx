@@ -4,7 +4,7 @@ import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
@@ -50,8 +50,8 @@ export function Waiting({ phase, title }: { phase: Phase; title: string }) {
   return phase.waiting.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h4 className="font-semibold">{title}</h4>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-1">
-        {phase.waiting.map((m) => <li key={m.id}><b>{messageWord[m.kind]}:</b> <Quote text={m.text} /></li>)}
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+        {phase.waiting.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
       </ul>
     </section>
   );

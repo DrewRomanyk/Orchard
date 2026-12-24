@@ -541,6 +541,10 @@ impl WorkerDesk for Orchard {
             // The tool only says that it was refused.
             self.say_once(&worker, &refusal.message).await;
         }
+        // The command can take a minute, and the run can be over by now.
+        if !self.store.is_active(&worker).await? {
+            return Err(over());
+        }
         token
     }
 

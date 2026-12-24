@@ -17,6 +17,8 @@ pub enum Goes {
     ToItsMaker,
     /// The host of a gateway or a proxy or the name of a provider, as far as the tool says it.
     Elsewhere(Option<String>),
+    /// To the right address, but with a token or a key of somebody else, who would pay then.
+    WithAnother(&'static str),
     /// It gave no answer in time.
     Silent,
     /// It gave one that Orchard does not understand. The owner can `look` at it with this.
@@ -30,7 +32,8 @@ impl Goes {
     /// have a key, and then only the gateway explains it.
     pub fn why_not(self, name: &str, other: Option<WhyNot>) -> Option<WhyNot> {
         match self {
-            Self::ToItsMaker => other,
+            // For a plan, `other` says that it is not signed in with that.
+            Self::ToItsMaker | Self::WithAnother(_) => other,
             Self::Elsewhere(place) => {
                 let place = place.unwrap_or_else(|| "another address".into());
                 Some(WhyNot::definite(format!(
@@ -62,6 +65,10 @@ impl Goes {
                      instead of {own}"
                 )))
             }
+            Self::WithAnother(what) => Some(WhyNot::definite(format!(
+                "Settings on this computer that no run can change give {name} {what}, so this \
+                 account would not be the one that pays"
+            ))),
             goes => goes.why_not(name, None),
         }
     }
@@ -118,6 +125,17 @@ pub fn claude_to(program: &Path, address: &str) -> Goes {
 }
 
 fn claude_goes_to(address: &str, text: &str) -> Goes {
+    // This question gives it none. Each of these replaces the token of the account in one of the
+    // two headers or in both. What stands behind the colon is the name of a setting, but it is not
+    // repeated, because a later version could show more there.
+    for (start, what) in [
+        ("Auth token:", "a token of their own"),
+        ("API key:", "an API key of their own"),
+    ] {
+        if text.lines().any(|line| line.trim().starts_with(start)) {
+            return Goes::WithAnother(what);
+        }
+    }
     let start = "Anthropic base URL:";
     let place = |line: &str| {
         line.trim()
@@ -325,6 +343,23 @@ mod tests {
             (own, "something new".into(), LOOK_AT_CLAUDE),
         ] {
             assert_eq!(claude_goes_to(address, &text), goes, "{text}");
+        }
+        // With the settings of an organization that sets the variable or has a command.
+        for (said, what) in [
+            ("Auth token: ANTHROPIC_AUTH_TOKEN\n", "a token of their own"),
+            ("Auth token: apiKeyHelper\n", "a token of their own"),
+            ("API key: ANTHROPIC_API_KEY\n", "an API key of their own"),
+        ] {
+            let text = format!("{said}Anthropic base URL: {own}\n");
+            assert_eq!(claude_goes_to(own, &text), Goes::WithAnother(what));
+            let why = Goes::WithAnother(what).why_not_there("Claude Code", own);
+            assert_eq!(
+                why.unwrap().text,
+                format!(
+                    "Settings on this computer that no run can change give Claude Code {what}, so \
+                     this account would not be the one that pays"
+                )
+            );
         }
         let why = at("other.example").why_not_there("Claude Code", own);
         assert_eq!(

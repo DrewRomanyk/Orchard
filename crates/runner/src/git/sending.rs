@@ -227,6 +227,39 @@ impl Project {
         Ok(conflicts.is_empty() && tree == self.tree(there)?)
     }
 
+    /// The newest commit after `start`, up to `sent`, that `there` has, or else `start`. What they
+    /// have in common can also be older than that, and then everything since would go along.
+    pub fn newest_there(&self, start: &Commit, sent: &Commit, there: &Commit) -> Result<Commit> {
+        let said = self
+            .git()
+            .args(["merge-base", sent.as_str(), there.as_str()])
+            .output(b"")?;
+        match said.status.code() {
+            Some(0) => {
+                let newest = Commit::parse(String::from_utf8_lossy(&said.stdout).trim())?;
+                let is_later = self.is_ancestor(start, &newest)?;
+                Ok(if is_later { newest } else { start.clone() })
+            }
+            Some(1) => Ok(start.clone()),
+            _ => failed(format!("git: {}", self::said(&said.stderr, 300))),
+        }
+    }
+
+    /// Whether `there`, which has the commit `sent` in its history, lacks some of its work since
+    /// `parent`, because somebody took that out again. `None` if others went on with the same lines:
+    /// then git cannot tell. Git ends after `limit`, and that is an error.
+    pub fn was_taken_back(
+        &self,
+        limit: Duration,
+        parent: &Commit,
+        there: &Commit,
+        sent: &Commit,
+    ) -> Result<Option<bool>> {
+        let (tree, conflicts) = self.together(limit, Some(parent), there, sent)?;
+        let there = self.tree(there)?;
+        Ok(conflicts.is_empty().then(|| tree != there))
+    }
+
     /// The files in which one commit with `work`, made on top of `parent`, does not fit together
     /// with `there`, which has `parent`. Git ends after `limit`, and that is an error.
     ///

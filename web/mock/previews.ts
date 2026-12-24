@@ -49,13 +49,14 @@ export class Previews {
     return undefined;
   }
 
-  /** What only the Host finds out. The address is there while it is open, and the reason once it ended. */
+  /** What only the Host finds out. The address is there while it is open, the reason once it ended, and what it printed from then on. */
   is(state: PreviewState, more: Pick<Preview, "why" | "output"> = {}): void {
     if (!this.one) return;
-    const { address: _, why: __, output: ___, ...one } = this.one;
+    const { address: _, why: __, ...one } = this.one;
     // Each start has a name that no page had before.
     const address = `http://try-${this.#tries += state === "open" ? 1 : 0}.localhost:21800${one.howToTry.opens}`;
-    this.one = { ...one, state, ...(state === "open" && { address }), ...(state === "ended" && { why: BY_OWNER, ...more }) };
+    const { output = one.output, why = BY_OWNER } = more;
+    this.one = { ...one, state, ...(state === "open" && { address }), ...(state === "ended" && { why }), ...(output !== undefined && { output }) };
   }
 
   /** The Host looks every two seconds. Returns whether it ends because nobody waits for the owner's word any more. */
