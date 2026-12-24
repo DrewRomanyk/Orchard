@@ -78,6 +78,49 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   expect(orchard.sent().at(-1)).toMatchObject({ path, body: { newest: id } });
 });
 
+test("what the program prints stands there while it is open, and follows its end until the owner reads further up", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  await go(page).click();
+  await expect(stop(page)).toBeVisible();
+  const printed = part(page).locator("pre").last();
+  mock.previewIs("starting", { output: "Building\u202E\n<b>not markup</b>" });
+  await expect(printed).toHaveText("Building[U+202E]\n<b>not markup</b>");
+  await expect(printed).toBeVisible();
+  // Nothing of it is a link, only what the Host itself says is.
+  mock.previewIs("open", { output: "Local: http://localhost:5173/" });
+  await expect(printed).toHaveText("Local: http://localhost:5173/");
+  await expect(printed.getByRole("link")).toHaveCount(0);
+  await expect(link(page)).toHaveCount(1);
+  await audit(page);
+
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `GET /${i}`).join("\n");
+  const left = () => printed.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop));
+  mock.previewIs("open", { output: lines(80) });
+  await expect(printed).toContainText("GET /79");
+  await expect.poll(left).toBeLessThanOrEqual(1);
+  mock.previewIs("open", { output: lines(120) });
+  await expect(printed).toContainText("GET /119");
+  await expect.poll(left).toBeLessThanOrEqual(1);
+  await printed.evaluate((el) => new Promise((done) => { el.addEventListener("scroll", done, { once: true }); el.scrollTop = 40; }));
+  mock.previewIs("open", { output: lines(160) });
+  await expect(printed).toContainText("GET /159");
+  expect(await printed.evaluate((el) => el.scrollTop)).toBe(40);
+
+  // What the owner closed stays closed.
+  await part(page).getByText("Output", { exact: true }).click();
+  await expect(printed).toBeHidden();
+  mock.previewIs("open", { output: lines(161) });
+  await expect(printed).toContainText("GET /160");
+  await expect(printed).toBeHidden();
+
+  // The next one begins with nothing.
+  mock.previewIs("ended");
+  await go(page).click();
+  await expect(part(page)).toContainText("It is not open yet.");
+  await expect(part(page).getByText("Output", { exact: true })).toHaveCount(0);
+});
+
 test("why a try ended, and why none begins, stand there word for word", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-late");
@@ -117,8 +160,10 @@ test("a decided or replaced result has no link any more, and only one that waits
   await expect(part(page)).toContainText("This is about an earlier result of this phase. It is being stopped.");
   await expect(link(page)).toHaveCount(0);
   await expect(go(page)).toHaveCount(0);
-  mock.previewIs("ended", { why: DECIDED });
+  mock.previewIs("ended", { why: DECIDED, output: "Printed by the earlier one" });
   await expect(part(page)).toContainText(`This is about an earlier result of this phase. It ended. ${DECIDED}`);
+  await expect(part(page).getByText("Output", { exact: true }), "what the earlier one printed says nothing about this one").toHaveCount(0);
+  await expect(part(page)).not.toContainText("Printed by the earlier one");
   await expect(go(page)).toHaveText("Try it");
   await part(page).getByRole("button", { name: "I read what changed" }).click();
   await go(page).click();

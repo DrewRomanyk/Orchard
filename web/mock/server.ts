@@ -1386,7 +1386,7 @@ export class Mock {
     const [one] = this.previews.list();
     const still = (state: Preview["state"]) => this.previews.one?.id === id && this.previews.one.state === state;
     if (!phase) this.#later(1, () => still("stopping") && this.previewIs("ended", { why: BY_OWNER, output: "Ready." }));
-    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open"));
+    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open", { output: "Ready." }));
     this.changed([], [one!.projectId]);
     return this.previews.list();
   }

@@ -23,7 +23,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
   await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Acceptance/);
+  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
   await page.getByRole("button", { name: "Create task" }).click();
   await page.getByRole("button", { name: "Approve r1" }).click();
   // The page leads on from each decision, so nobody has to know where the next step is.

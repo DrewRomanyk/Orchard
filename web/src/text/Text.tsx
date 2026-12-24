@@ -31,7 +31,8 @@ export function Said({ by, children }: { by: string; children: ReactNode }) {
   );
 }
 
-function Prose({ text }: { text: string }): ReactNode {
+/** One line or paragraph with its code and emphasis. */
+export function Prose({ text }: { text: string }): ReactNode {
   return (
     <span className="inert" dir="auto">
       {inline(text).map((part, i) => {
@@ -45,8 +46,8 @@ function Prose({ text }: { text: string }): ReactNode {
   );
 }
 
-/** A design. Headings start below the page's own, so the outline stays in order. */
-export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 | 4 }) {
+/** A design, a note or what a worker wrote. Headings start below the page's own, so the outline stays in order. */
+export const Doc = memo(function Doc({ text, top }: { text: string; top: 2 | 3 | 4 | 5 }) {
   const all = blocks(text);
   const highest = all.reduce((least, b) => (b.kind === "heading" ? Math.min(least, b.level) : least), 9);
   let previous = top - 1;
