@@ -48,6 +48,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
  * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * POST   /api/tasks/:id/leave-out LeaveOut → Task  Goes on without its last phases, if those only read
+ * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is

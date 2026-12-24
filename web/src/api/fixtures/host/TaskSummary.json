@@ -41,6 +41,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "projectId": "pr-1",
@@ -53,7 +58,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -101,6 +107,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "projectId": "pr-1",
@@ -113,7 +124,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -161,6 +173,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "projectId": "pr-1",
@@ -173,7 +190,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -221,6 +239,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "projectId": "pr-1",
@@ -233,7 +256,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -281,6 +305,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "projectId": "pr-1",
@@ -293,7 +322,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"

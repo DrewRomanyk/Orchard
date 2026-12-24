@@ -10,7 +10,7 @@ use orchard_core::{
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
     question::{Kind, State},
-    wait::Step,
+    wait::{Step, accepted},
 };
 use orchard_packs as packs;
 use orchard_store as store;
@@ -85,6 +85,7 @@ pub fn status(status: Status) -> PhaseStatus {
         Status::Continue => PhaseStatus::Continue,
         Status::Result => PhaseStatus::Result,
         Status::Done => PhaseStatus::Done,
+        Status::LeftOut => PhaseStatus::LeftOut,
     }
 }
 
@@ -108,8 +109,9 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             Stage::Dropped => TaskStage::Dropped,
         },
         waits: (task.waits.iter())
-            .map(|(on, says)| WaitLine {
+            .map(|(on, until, says)| WaitLine {
                 on: on.clone(),
+                until: point(*until),
                 says: says.clone(),
             })
             .collect(),
@@ -354,7 +356,27 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             .sending
             .as_ref()
             .map(|one| sent(one, around.unasked.get(&one.id))),
+        left_out: view.left_out.as_ref().map(|one| LeftOut {
+            id: one.id.clone(),
+            phase_ids: one.rest.phases.clone(),
+            by: one.by.clone(),
+            at: moment(one.at),
+            sent: one.sent,
+        }),
+        rest: view.rest.as_ref().map(|rest| Rest {
+            publication: rest.publication,
+            result_id: rest.result.clone(),
+            phase_ids: rest.phases.clone(),
+            last: rest.last.clone(),
+        }),
     }
+}
+
+/// The names of the phases that the owner went on without.
+pub fn without(task: &store::TaskSummary) -> Vec<&str> {
+    let left = task.phases.iter();
+    let left = left.filter(|phase| phase.status == Status::LeftOut);
+    left.map(|phase| &*phase.name).collect()
 }
 
 pub fn sending(one: &store::SendingView) -> SendingShown {
@@ -1157,7 +1179,9 @@ pub fn inbox(
 
 /// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
 fn may_go_on(task: &store::TaskSummary) -> bool {
-    let last = task.phases.last().and_then(|phase| phase.result.as_ref());
+    let done = task.phases.iter().rev();
+    let last = done.skip_while(|phase| phase.status == Status::LeftOut);
+    let last = last.map(|phase| phase.result.as_ref()).next().flatten();
     let merged = last.is_some_and(|last| is_merged(&task.plan.words, &last.id));
     task.plan.stage == Stage::OnItsWay && !merged
 }
@@ -1229,9 +1253,14 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
             ..item(task)
         })
     }));
-    if task.phases.iter().all(|p| p.status == Status::Done) {
+    if matches!(task.plan.stage, Stage::OnItsWay | Stage::Done) {
+        let without = without(task);
         items.push(InboxItem {
-            detail: "Every phase is accepted.".into(),
+            detail: if without.is_empty() {
+                "Every phase is accepted.".into()
+            } else {
+                format!("It is {}.", accepted(&without))
+            },
             ..item(task)
         });
     }
@@ -1254,7 +1283,7 @@ fn phase_item(
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let left = ended.unwrap_or_else(|| "It ended without a result.".into());
     Some(match phase.status {
-        Status::Blocked(_) | Status::Done => return None,
+        Status::Blocked(_) | Status::Done | Status::LeftOut => return None,
         Status::Asks => {
             let mut asked = task.requests.iter();
             let request = asked.find(|r| r.phase == phase.id && r.state == State::Open)?;

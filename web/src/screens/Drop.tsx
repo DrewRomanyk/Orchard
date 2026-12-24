@@ -8,11 +8,11 @@ import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead, useWords } from "../ui/use.ts";
-import { isRunning, list } from "../ui/words.ts";
+import { isFinished, isRunning, list } from "../ui/words.ts";
 import { approved, designChanged, undecided } from "./facts.ts";
 
-/** The accepted result of the whole task, if every phase has one. */
-export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every((p) => p.status === "done") ? phaseDetails.at(-1)?.result?.id : undefined);
+/** The accepted result of the whole task, if every phase has one or was left out. */
+export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every(isFinished) ? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
 
 /** The titles of other tasks, once they are here. */
 function useTitles(ids: string[]): { id: string; title: string }[] | undefined {

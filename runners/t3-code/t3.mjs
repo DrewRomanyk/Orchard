@@ -15,6 +15,7 @@ const DATA = "statev2.sqlite";
 const VERSION = "2025-06-18";
 // A call that hangs may not hold a run's notes for long.
 const PATIENCE = 5000, PATIENCE_IN_ALL = 20_000;
+const TOO_LONG = "T3 Code takes too long for all that has to be asked.";
 const MOST_BYTES = 64 * 1024 * 1024, MOST_PAGES = 100;
 
 /** T3 Code does not answer, or not to us. This says nothing about an agent. */
@@ -145,12 +146,14 @@ class Line extends Agent {
 }
 const line = new Line({ keepAlive: true, maxSockets: 1 });
 
-/** Nothing goes to T3 Code but through here, so nothing leaves before its connection is checked. */
-export async function post(path, headers, body, patience = PATIENCE) {
+/** Nothing goes to T3 Code but through here, so nothing leaves before its connection is checked.
+ * `left` is how long all that is asked may still take together. */
+export async function post(path, headers, body, left = Infinity) {
   const { origin } = json(read("userdata", "server-runtime.json")) ?? {};
   if (!URL.canParse(origin)) throw new Away("T3 Code does not run on this computer now.");
+  if (left <= 0) throw new Slow(TOO_LONG);
+  const signal = AbortSignal.timeout(Math.min(PATIENCE, left));
   try {
-    const signal = AbortSignal.timeout(patience);
     const answer = await new Promise((done, fail) => {
       const asked = { method: "POST", agent: line, headers, signal };
       request(origin + path, asked, done).on("error", fail).end(body);
@@ -158,6 +161,8 @@ export async function post(path, headers, body, patience = PATIENCE) {
     return { status: answer.statusCode, headers: answer.headers, text: await whole(answer) };
   } catch (error) {
     if (error instanceof Away) throw error;
+    // Cut off by the end of all, not because this one hangs.
+    if (signal.aborted && left < PATIENCE) throw new Slow(TOO_LONG);
     throw new Away("T3 Code does not answer. It may be closed.");
   }
 }
@@ -381,11 +386,9 @@ export class T3 {
       "mcp-protocol-version": VERSION,
       ...(this.#session && { "mcp-session-id": this.#session }),
     };
-    const left = this.#until - Date.now();
-    if (left <= 0) throw new Slow("T3 Code takes too long for all that has to be asked.");
     const body = JSON.stringify({ jsonrpc: "2.0", ...message });
     const { status, headers: told, text } = await post(
-      "/mcp", headers, body, Math.min(PATIENCE, left),
+      "/mcp", headers, body, this.#until - Date.now(),
     );
     if (status === 401) {
       throw new SignedOut("T3 Code no longer accepts Orchard's sign-in.");

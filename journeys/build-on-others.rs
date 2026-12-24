@@ -213,8 +213,13 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
         });
     };
 
-    // Implement of Bells begins before the others are merged.
-    orchard.accept_all(&alarms);
+    // Implement of Bells begins before the others are merged. One of those goes on without its last
+    // phases, so its merge is the one of an earlier phase.
+    orchard.start_phase(&alarms, "Implement");
+    orchard.until_status(&alarms, "Implement", "result");
+    let rest = orchard.accept(&alarms, "Implement", true)["rest"].clone();
+    let leave = format!("/api/tasks/{alarms}/leave-out");
+    orchard.tap(&leave, &json!({ "rest": rest }));
     // Each with an edit of its own, or git can give two of them the same commit.
     let edits = |file: &str| {
         let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
@@ -654,6 +659,156 @@ fn finished_task(orchard: &Orchard, place: &Place) -> (String, String) {
     let task = orchard.add_task(&project, "Alarms");
     orchard.accept_all(&task);
     (project, task)
+}
+
+/// Only what the owner said lets it count as accepted, and everybody who reads of it learns what
+/// is not done.
+#[test]
+fn the_owner_goes_on_without_the_phases_that_only_read() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    place.script("verify", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let upstream = format!("/api/projects/{project}/upstream");
+    orchard.tap(&upstream, &json!({ "upstream": at }));
+    let alarms = orchard.add_task(&project, "Alarms");
+    let bells = orchard.add_task(&project, "Bells");
+    let wait = json!({ "on": alarms, "step": "phase", "phase": "Implement", "until": "accepted" });
+    let plan = json!({ "version": 0, "waits": [wait] });
+    orchard.tap(&format!("/api/tasks/{bells}/waits"), &plan);
+    let bells_is = |status: &str| {
+        assert_eq!(phase(&orchard.task(&bells), "Implement")["status"], status);
+    };
+    let at = |tap: &str| format!("/api/tasks/{alarms}/{tap}");
+    let rest = |task: &Value| task.get("rest").cloned();
+
+    // The change itself cannot be left out, and neither can what waits for the owner.
+    assert_eq!(rest(&orchard.task(&alarms)), None);
+    orchard.start_phase(&alarms, "Implement");
+    let undecided = orchard.until_status(&alarms, "Implement", "result");
+    assert_eq!(rest(&undecided), None);
+    let accepted_one = orchard.accept(&alarms, "Implement", true);
+    let ids = |names: &[&str]| -> Vec<Value> {
+        let ids = names
+            .iter()
+            .map(|name| phase(&accepted_one, name)["id"].clone());
+        ids.collect()
+    };
+    let shown = rest(&accepted_one).unwrap();
+    let result = phase(&accepted_one, "Implement")["result"]["id"].clone();
+    let both = ids(&["Verify", "Review"]);
+    assert_eq!(
+        shown,
+        json!({ "publication": 1, "resultId": result, "phaseIds": both })
+    );
+    let refused = orchard.try_get(&at("pull-request")).unwrap().1;
+    assert!(text(&refused["message"]).starts_with("Verify is not accepted yet."));
+
+    // From a page that did not see the worker start yet.
+    let leave = json!({ "rest": shown });
+    orchard.start_phase(&alarms, "Verify");
+    assert_eq!(rest(&orchard.task(&alarms)), None);
+    assert_eq!(orchard.refused(&at("leave-out"), &leave).0, 409);
+    let working = orchard.until_status(&alarms, "Verify", "working");
+    let verify = phase(&working, "Verify");
+    let stop = json!({ "generation": verify["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&verify["id"])), &stop);
+    bells_is("blocked");
+
+    let left = orchard.tap(&at("leave-out"), &leave);
+    assert_eq!(left["stage"], "on_its_way");
+    assert_eq!(rest(&left), None);
+    assert_eq!(left["leftOut"]["phaseIds"], json!(both));
+    for name in ["Verify", "Review"] {
+        assert_eq!(phase(&left, name)["status"], "left_out");
+    }
+    let (path, mut body) = start(&left, "Review");
+    body["baseCommit"] = phase(&left, "Implement")["result"]["commit"].clone();
+    let (code, why) = orchard.refused(&path, &body);
+    assert!(code == 422 && why.contains("without this phase"), "{why}");
+    bells_is("ready");
+    let news = orchard.get("/api/news");
+    let last = texts(&news).last().copied().unwrap().to_owned();
+    assert_eq!(
+        last,
+        "“Alarms” is accepted, without Verify and Review. That frees Implement of “Bells”."
+    );
+    let inbox = orchard.get("/api/inbox").to_string();
+    assert!(inbox.contains("It is accepted, without Verify and Review."));
+
+    let id = json!({ "leftOut": left["leftOut"]["id"] });
+    let back = orchard.tap(&at("bring-back"), &id);
+    let mut again = shown.clone();
+    again["last"] = left["leftOut"]["id"].clone();
+    assert_eq!((&back["stage"], rest(&back)), (&json!("open"), Some(again)));
+    assert_eq!(phase(&back, "Verify")["status"], "stopped");
+    bells_is("blocked");
+
+    // Another page still shows it as it was before both taps.
+    assert_eq!(orchard.refused(&at("leave-out"), &leave).0, 409);
+
+    // It was for this design. Another one asks again.
+    let leave = json!({ "rest": back["rest"] });
+    let left = orchard.tap(&at("leave-out"), &leave);
+    let edit = json!({ "text": "## Scope\n\nStay silent.\n", "after": 1 });
+    let edited = orchard.tap(&at("design"), &edit);
+    assert_eq!(edited["leftOut"], left["leftOut"]);
+    let mut unseen = approval(&edited);
+    unseen.as_object_mut().unwrap().remove("leftOut");
+    assert_eq!(orchard.refused(&at("approve"), &unseen).0, 409);
+    let approved = orchard.tap(&at("approve"), &approval(&edited));
+    assert_eq!(approved.get("leftOut"), None);
+    assert_eq!(approved["stage"], "open");
+    let leave = json!({ "rest": approved["rest"] });
+    let left = orchard.tap(&at("leave-out"), &leave);
+
+    let would = orchard.get(&at("pull-request"));
+    let words = text(&would["text"]);
+    let says = "**Not done:** Verify, Review. The owner went on without them.";
+    assert!(words.contains(says), "{words}");
+    let send = json!({ "sends": would["sends"], "title": "Alarms", "text": words });
+    orchard.tap(&at("pull-request"), &send);
+    assert_eq!(ended(&orchard, &alarms, 1)["state"], "opened");
+    let posted = std::fs::read_to_string(github.join("posted")).unwrap();
+    assert!(posted.contains(says), "{posted}");
+    assert_eq!(orchard.task(&alarms)["leftOut"]["sent"], true);
+    let id = json!({ "leftOut": left["leftOut"]["id"] });
+    let (code, why) = orchard.refused(&at("bring-back"), &id);
+    assert!(code == 422 && why.contains("sent without"), "{why}");
+
+    // Their merge is seen as for any other task.
+    let mine = place.path("mine");
+    let (from, to) = (there.to_str().unwrap(), mine.to_str().unwrap());
+    place.git(&["clone", "--quiet", from, to]);
+    let theirs = format!("origin/{}", text(&would["sends"]["branch"]));
+    git(&mine, &["merge", "--quiet", "--no-ff", "-m", "It", &theirs]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    let later = orchard.add_task(&project, "Later");
+    waits_for(&orchard, &later, &alarms);
+    until("the merge is seen", || {
+        let (path, body) = start(&orchard.task(&later), "Implement");
+        orchard.try_tap(&path, &body).unwrap().0 == 200
+    });
+    assert_eq!(orchard.task(&alarms)["stage"], "done");
+
+    // Taking the change itself back ends it too, and has to say so.
+    let reopen = format!("/api/phases/{}/reopen", text(&ids(&["Implement"])[0]));
+    let task = orchard.task(&alarms);
+    let saves: Vec<_> = (task["phaseDetails"].as_array().unwrap()[1..].iter())
+        .filter(|phase| !phase["save"].is_null())
+        .map(|phase| json!({ "phaseId": phase["id"], "number": phase["save"]["number"] }))
+        .collect();
+    let mut body = json!({
+        "resultId": result, "publication": 2, "undoes": [], "closes": [], "saves": saves,
+        "note": "Quieter.",
+    });
+    assert_eq!(orchard.refused(&reopen, &body).0, 409);
+    body["leftOut"] = left["leftOut"]["id"].clone();
+    let open = orchard.tap(&reopen, &body);
+    assert_eq!((open.get("leftOut"), rest(&open)), (None, None));
+    assert_eq!(phase(&open, "Verify")["status"], "blocked");
 }
 
 /// How it stands once try number `tries` has ended.

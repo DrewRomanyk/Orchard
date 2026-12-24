@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count } from "../ui/words.ts";
+import { count, withoutOf } from "../ui/words.ts";
 
 /** All tasks, once they are here, if anything has to be known about others. */
 export const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
@@ -36,6 +36,7 @@ export function WaitList({ task }: { task: Task }) {
   const named = (wait: Wait) => (title(wait) === undefined ? <ToTask id={wait.on} title="another task" /> : <>“<ToTask id={wait.on} title={title(wait)!} />”</>);
   const holds = waits.filter(({ says }) => says !== undefined);
   const there = waits.filter(({ says, reads }) => says === undefined && reads === "reached");
+  const without = ({ on, until }: Wait) => (until === "accepted" ? withoutOf(all?.find(({ id }) => id === on)?.phases ?? []) : "");
   const over = waits.filter(({ says, reads }) => says === undefined && reads !== "reached");
   const row = (wait: Wait, i: number, line: ReactNode) => (
     <li key={i}>
@@ -51,7 +52,7 @@ export function WaitList({ task }: { task: Task }) {
         <More title={`${count(there.length, "thing")} that it waited for ${there.length === 1 ? "is" : "are"} there`}>{() => (
           <ul className={rows}>{there.map((wait, i) => {
             const [before, after] = POINT[wait.until];
-            return row(wait, i, <>{before}{named(wait)}{after}. <Inert text={stepOf(wait)} /> waited for it.</>);
+            return row(wait, i, <>{before}{named(wait)}{after}<Inert text={without(wait)} />. <Inert text={stepOf(wait)} /> waited for it.</>);
           })}</ul>
         )}</More>
       )}

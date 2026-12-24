@@ -15,6 +15,8 @@ pub enum Outcome {
     /// It waits for the owner.
     Proposed,
     Accepted,
+    /// The owner went on without it, so it has no result.
+    LeftOut,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +57,7 @@ pub enum Status {
     Continue,
     Result,
     Done,
+    LeftOut,
 }
 
 /// A phase starts when everything before it is reached: the approved design, the phase before it
@@ -68,6 +71,8 @@ pub enum Status {
 pub fn status(facts: Facts) -> Status {
     if facts.outcome == Outcome::Accepted {
         Status::Done
+    } else if facts.outcome == Outcome::LeftOut {
+        Status::LeftOut
     } else if !facts.approved {
         Status::Blocked(Blocker::NotApproved)
     } else if !facts.previous_done {
@@ -94,7 +99,8 @@ pub fn status(facts: Facts) -> Status {
 /// undone or added since. Nothing stops for it, so the owner has to see it. A phase whose own task
 /// went back to an earlier step starts over, so it is not ahead of anything.
 pub fn went_ahead(facts: Facts) -> bool {
-    let its_turn = facts.approved && facts.previous_done && facts.outcome != Outcome::Accepted;
+    let over = matches!(facts.outcome, Outcome::Accepted | Outcome::LeftOut);
+    let its_turn = facts.approved && facts.previous_done && !over;
     its_turn && facts.held && facts.worker != Worker::Never
 }
 
@@ -107,7 +113,12 @@ mod tests {
         for flags in 0..64 {
             let yes = |bit: u8| flags >> bit & 1 == 1;
             for worker in [Worker::Never, Worker::Active, Worker::Ended] {
-                for outcome in [Outcome::Nothing, Outcome::Proposed, Outcome::Accepted] {
+                for outcome in [
+                    Outcome::Nothing,
+                    Outcome::Proposed,
+                    Outcome::Accepted,
+                    Outcome::LeftOut,
+                ] {
                     all.push(Facts {
                         approved: yes(0),
                         previous_done: yes(1),
@@ -127,10 +138,12 @@ mod tests {
     /// Checked against what each status promises, written without the order `status` uses.
     #[test]
     fn every_combination_of_facts_has_the_status_it_promises() {
-        assert_eq!(all().len(), 576);
+        assert_eq!(all().len(), 768);
         for facts in all() {
             let accepted = facts.outcome == Outcome::Accepted;
-            let can_run = facts.approved && facts.previous_done && !accepted;
+            let left_out = facts.outcome == Outcome::LeftOut;
+            let over = accepted || left_out;
+            let can_run = facts.approved && facts.previous_done && !over;
             let proposed = facts.outcome == Outcome::Proposed;
             let quiet = can_run && !facts.open_question && !proposed;
             let free = !facts.held && !facts.read_again;
@@ -138,10 +151,11 @@ mod tests {
             let never = quiet && facts.worker == Worker::Never && free;
             let idle = quiet && facts.worker != Worker::Active;
             let read_again = idle && !facts.held && facts.read_again;
-            let not_approved = !accepted && !facts.approved;
-            let waits = !accepted && facts.approved && !facts.previous_done;
+            let not_approved = !over && !facts.approved;
+            let waits = !over && facts.approved && !facts.previous_done;
             let promises = [
                 (Status::Done, accepted),
+                (Status::LeftOut, left_out),
                 (Status::Blocked(Blocker::NotApproved), not_approved),
                 (Status::Blocked(Blocker::PreviousPhase), waits),
                 (Status::Blocked(Blocker::OtherTask), idle && facts.held),

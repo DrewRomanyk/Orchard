@@ -58,6 +58,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "plan": {
@@ -77,7 +82,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -117,6 +123,15 @@
     },
     "id": "t-1",
     "initiativeId": "i-1",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
     "outcome": "People sleep.",
     "phaseDetails": [
       {
@@ -346,6 +361,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "plan": {
@@ -591,6 +611,14 @@
         "wordings": 1
       }
     ],
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
     "stage": "open",
     "startsBefore": {
       "holds": true,
@@ -616,7 +644,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"

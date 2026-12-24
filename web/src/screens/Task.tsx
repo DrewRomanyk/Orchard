@@ -11,16 +11,17 @@ import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
-import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
+import { accountName, count, isFinished, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
 import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
-import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
+import { approved, designChanged, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
 import { Merged } from "./Merged.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
+import { LeftOutPart } from "./LeftOut.tsx";
 import { PullRequestPart } from "./PullRequest.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
@@ -55,8 +56,8 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
 /** The phase to open when the address names none: the first one that has not finished. */
 function likely(task: Task): Phase | undefined {
   return task.phaseDetails.find((p) => phaseTone[p.status] === "act")
-    ?? task.phaseDetails.find((p) => p.status !== "done")
-    ?? task.phaseDetails.at(-1);
+    ?? task.phaseDetails.find((p) => !isFinished(p))
+    ?? task.phaseDetails.findLast((p) => p.status === "done");
 }
 
 /** What helps most beside this phase. */
@@ -160,6 +161,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             )}
             {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            <LeftOutPart task={task} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <Merged task={task} />
@@ -235,7 +237,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
       {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
       {!dropped && !begins(phase) && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
-        : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this" : "Waiting for the next worker"} />}
+        : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
+        : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
 
       {!dropped && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <Stop phase={phase} view={view} />}
@@ -302,11 +305,12 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
   const closes = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId)).map((r) => ({ id: r.id, version: r.version, ask: r.ask }));
   const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
   const { known, opens } = useOpens(task);
+  const left = leftOut(task);
   const shown = useShown(
-    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens } : undefined,
+    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens, leftOut: left } : undefined,
     {
       design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
-      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS,
+      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS, leftOut: LEFT_OUT,
     },
   );
   return (
@@ -320,6 +324,7 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
       {undoes.length > 0 && (
         <p className="note"><b>This undoes what you accepted:</b> <Inert text={list(undoes.map((r) => `${r.name} at ${short(r.commit)}`))} />.</p>
       )}
+      {left && <p className="note">You went on without <Inert text={list(left.phases)} />. That was for the work you accepted, so reopening brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
       {closes.length > 0 && (
         <>
           <p>It closes {count(closes.length, "open question")} without an answer:</p>
@@ -333,7 +338,7 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), note: words.text.trim() }, {
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), note: words.text.trim() }, {
           say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: `phase-${phase.id}`,
         })}>Reopen <Inert text={phase.name} /></Act>
     </>

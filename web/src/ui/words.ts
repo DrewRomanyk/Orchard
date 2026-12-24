@@ -12,7 +12,17 @@ export const phaseWord: Record<PhaseStatus, string> = {
   continue: "Ready to continue",
   result: "Result ready",
   done: "Done",
+  left_out: "Left out by you",
 };
+
+/** Nothing more happens in it, unless the owner goes back. */
+export const isFinished = ({ status }: { status: PhaseStatus }): boolean => status === "done" || status === "left_out";
+
+/** What follows a word such as "accepted" for a task that the owner went on with. Nothing if they left out no phase. */
+export function withoutOf(phases: { name: string; status: PhaseStatus }[]): string {
+  const left = phases.filter(({ status }) => status === "left_out");
+  return left.length ? `, without ${list(left.map(({ name }) => name))}` : "";
+}
 
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
@@ -54,6 +64,7 @@ export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = 
   continue: "act",
   result: "act",
   done: "done",
+  left_out: "wait",
 };
 
 export const checkWord: Record<Check["state"], string> = {

@@ -343,7 +343,7 @@ impl Said<'_> {
             return Ok(Answered::Refused(refused));
         }
         let facts = PhaseFacts::read(tx, space, &found.phase).await?;
-        if facts.is_some_and(|facts| facts.status == Status::Done) {
+        if facts.is_some_and(|facts| matches!(facts.status, Status::Done | Status::LeftOut)) {
             return Ok(Answered::PhaseDone);
         }
         let asked = wording(tx, space, choice.request, choice.wording).await?;

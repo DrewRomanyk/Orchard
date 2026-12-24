@@ -680,6 +680,7 @@ async fn startable(
         _ if (facts.publication, plan) != (order.publication, order.plan) => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
         Status::Done => Err(Refusal::PhaseDone),
+        Status::LeftOut => Err(Refusal::PhaseLeftOut),
         _ if other_runs => Err(Refusal::Handoff(Blocked::OtherPhaseRuns)),
         _ => Ok(facts),
     })

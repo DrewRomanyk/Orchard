@@ -896,9 +896,10 @@ pub fn dropping(task: &Value) -> Value {
     body
 }
 
-/// The accepted result of the last phase.
+/// The accepted result of the last phase that was not left out.
 pub fn accepted(task: &Value) -> Option<&str> {
-    let last = task["phaseDetails"].as_array()?.last()?;
+    let mut phases = task["phaseDetails"].as_array()?.iter().rev();
+    let last = phases.find(|phase| phase["status"] != "left_out")?;
     let done = last["status"] == "done";
     last["result"]["id"].as_str().filter(|_| done)
 }
@@ -931,7 +932,7 @@ pub fn approval(task: &Value) -> Value {
     let results = phases.iter().filter(|phase| phase["status"] == "result");
     let open = task["requests"].as_array().unwrap().iter();
     let open = open.filter(|request| request["state"] == "open");
-    json!({
+    let mut body = json!({
         "revision": task["design"]["latest"]["number"],
         "newest": task["design"]["latest"]["number"],
         "publication": task["design"]["publication"]["number"].as_i64().unwrap_or(0),
@@ -942,7 +943,11 @@ pub fn approval(task: &Value) -> Value {
             .map(|p| json!({ "phaseId": p["id"], "generation": p["run"]["generation"] }))
             .collect::<Vec<_>>(),
         "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
-    })
+    });
+    if task.get("leftOut").is_some() {
+        body["leftOut"] = task["leftOut"]["id"].clone();
+    }
+    body
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {

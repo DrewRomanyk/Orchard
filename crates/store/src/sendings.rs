@@ -233,17 +233,13 @@ async fn still_so(
     (project, task): (&str, &str),
     what: &NewSending,
 ) -> Result<bool> {
-    let accepted: Option<String> = sqlx::query_scalar(
-        "SELECT r.files FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
-            AND r.decision='accepted' AND r.superseded=0
-        WHERE p.space=?1 AND p.task=?2 AND r.id=?3 AND p.position=
-            (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
-    )
-    .bind(space)
-    .bind(task)
-    .bind(&what.result)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let accepted: Option<String> =
+        sqlx::query_scalar("SELECT files FROM task_results WHERE space=? AND task=? AND result=?")
+            .bind(space)
+            .bind(task)
+            .bind(&what.result)
+            .fetch_optional(&mut *tx)
+            .await?;
     let place = upstream(tx, space, project).await?;
     let same_place = place.is_some_and(|place| {
         (&place.host, &place.repository, &place.branch)

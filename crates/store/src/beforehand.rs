@@ -312,7 +312,7 @@ pub(crate) async fn add(
         return Ok(Err(Refusal::NobodyNamed));
     }
     let new: Vec<String> = sqlx::query_scalar(
-        "SELECT phase FROM phase_facts WHERE space=? AND task=? AND generation IS NULL",
+        "SELECT phase FROM phase_facts WHERE space=? AND task=? AND generation IS NULL AND left_out=0",
     )
     .bind(space)
     .bind(task)
@@ -366,7 +366,9 @@ pub(crate) async fn read(
             WHERE r.space=b.space AND r.task=b.task) AS design,
         b.plan<>p.version AS waits,
         EXISTS (SELECT 1 FROM drops d WHERE d.space=b.space AND d.task=b.task AND d.at>b.at)
-            AS dropped
+            AS dropped,
+        EXISTS (SELECT 1 FROM left_out o WHERE o.space=b.space AND o.task=b.task AND o.at>b.at)
+            AS left_out
         FROM beforehand b JOIN accounts a ON a.space=b.space AND a.id=b.account
         JOIN plans p ON p.space=b.space AND p.task=b.task
         WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND b.number=
@@ -394,6 +396,7 @@ pub(crate) async fn read(
             account: end == Some("account"),
             signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,
+            left_out: row.try_get("left_out")?,
             design: row.try_get("design")?,
             waits: row.try_get("waits")?,
         };

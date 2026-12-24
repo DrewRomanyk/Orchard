@@ -23,7 +23,7 @@ pub const FIRST: Step = Step::Phase(1);
 impl Step {
     /// The step that a task is at, which is the first one that is not finished. A task that is
     /// merged or dropped is at none. `accepted` is how many phases in a row have a result that
-    /// was accepted.
+    /// was accepted. One that was left out never counts, because then the task has a result.
     pub fn of(task: &point::Task<'_>, accepted: u32) -> Option<Self> {
         if task.dropped || task.stands(Point::Merged) {
             None
@@ -445,12 +445,21 @@ pub struct Affected<'a> {
     pub begun: bool,
 }
 
-/// What is said with [`point::Task::news`] about the task `title`, and with the steps that turned.
+/// News about one task, for [`news`].
+#[derive(Clone, Copy, Debug)]
+pub struct About<'a> {
+    pub title: &'a str,
+    pub news: News,
+    /// The phases that the owner left out.
+    pub without: &'a [&'a str],
+}
+
+/// What is said with [`point::Task::news`] about a task, and with the steps that turned.
 /// Steps can also turn without such news, when a source can be read again or a flag is new.
 ///
-/// `never` is only for the change that drops the task `title`: each step that [`in_vain`] names, by
+/// `never` is only for the change that drops the task `about`: each step that [`in_vain`] names, by
 /// its name and the title of its task. That is news also if nothing else is.
-pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>], never: &[(&str, &str)]) -> String {
+pub fn news(about: Option<About<'_>>, steps: &[Affected<'_>], never: &[(&str, &str)]) -> String {
     let named = |which: fn(&Affected<'_>) -> bool| {
         let which = steps.iter().filter(|step| which(step));
         let names: Vec<_> = which
@@ -458,12 +467,20 @@ pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>], never: &[(&str,
             .collect();
         (and(&names), names.len())
     };
-    let reached = about.is_some_and(|(_, news)| news.reads == Reading::Reached);
+    let reached = about.is_some_and(|about| about.news.reads == Reading::Reached);
     let mut parts = Vec::new();
-    if let Some((title, news)) = about {
+    if let Some(About {
+        title,
+        news,
+        without,
+    }) = about
+    {
         let (who, are, state) = in_words(news.point, &[title]);
         let who = who.replacen("the ", "The ", usize::from(who.starts_with("the ")));
         parts.push(match news.reads {
+            Reading::Reached if news.point == Point::Accepted => {
+                format!("{who} {are} {}.", accepted(without))
+            }
             Reading::Reached => format!("{who} {are} {state}."),
             Reading::Dropped => format!("“{title}” was dropped."),
             _ => format!("{who} {are} not {state} any more."),
@@ -493,6 +510,15 @@ pub fn news(about: Option<(&str, News)>, steps: &[Affected<'_>], never: &[(&str,
         parts.push(format!("Choose what {names} {wait} for instead."));
     }
     parts.join(" ")
+}
+
+/// Such as: accepted, without Verify and Review.
+pub fn accepted(without: &[&str]) -> String {
+    if without.is_empty() {
+        return "accepted".into();
+    }
+    let names: Vec<_> = without.iter().map(|&name| name.to_owned()).collect();
+    format!("accepted, without {}", and(&names))
 }
 
 fn and(parts: &[String]) -> String {
@@ -956,6 +982,21 @@ mod tests {
         );
     }
 
+    fn about<'a>(title: &'a str, news: News) -> Option<About<'a>> {
+        Some(About {
+            title,
+            news,
+            without: &[],
+        })
+    }
+
+    fn accepted_now() -> News {
+        News {
+            point: Point::Accepted,
+            reads: Reading::Reached,
+        }
+    }
+
     #[test]
     fn two_tasks_in_the_news_read_well() {
         let step = |title, begun| Affected {
@@ -975,17 +1016,22 @@ mod tests {
             reads: Reading::NotYet,
         };
         assert_eq!(
-            news(Some(("X", undone)), &all, &[]),
+            news(about("X", undone), &all, &[]),
             "The design of “X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
             Verify of “B” and Verify of “D” have begun and go on."
         );
-        // A title is never changed, also if it begins like the sentence.
-        let accepted = News {
-            point: Point::Accepted,
-            reads: Reading::Reached,
+        let without = About {
+            without: &["Verify", "Review"],
+            ..about("X", accepted_now()).unwrap()
         };
         assert_eq!(
-            news(Some(("the end", accepted)), &[], &[]),
+            news(Some(without), &[], &[]),
+            "“X” is accepted, without Verify and Review."
+        );
+        // A title is never changed, also if it begins like the sentence.
+        let accepted = accepted_now();
+        assert_eq!(
+            news(about("the end", accepted), &[], &[]),
             "“the end” is accepted."
         );
         // Each step says itself what happened to it, whatever is said about the other task.
@@ -997,11 +1043,11 @@ mod tests {
             },
         ];
         assert_eq!(
-            news(Some(("X", accepted)), &mixed, &[]),
+            news(about("X", accepted), &mixed, &[]),
             "“X” is accepted. That frees Verify of “B”. Verify of “A” waits again."
         );
         assert_eq!(
-            news(Some(("X", undone)), &mixed, &[]),
+            news(about("X", undone), &mixed, &[]),
             "The design of “X” is not approved any more. Nothing holds Verify of “B” back any more. \
             Verify of “A” waits again."
         );

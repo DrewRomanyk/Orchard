@@ -1,5 +1,5 @@
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
-import { list, phaseWord, stateWord } from "../ui/words.ts";
+import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. The first eight need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
@@ -51,6 +51,8 @@ export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeS
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
 export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
   if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
+  const without = withoutOf(task.phases);
+  if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
   const inside = state === "working" ? task.phases.filter((phase) => phase.status === "working")
     : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id));
   const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];

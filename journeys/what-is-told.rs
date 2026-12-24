@@ -1366,6 +1366,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waiting" => json!("m99"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
+        "leftOut" => json!("l99"),
+        "phaseIds" => json!("p99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
@@ -1422,6 +1424,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "id": "s99", "tries": tries }),
             ]
         }
+        Value::Object(shown) if shown.contains_key("phaseIds") => {
+            let mut wrong = vec![Value::Null];
+            for (name, value) in shown {
+                for another in self::wrong(name, Some(value)) {
+                    let mut other = right.clone();
+                    other[name] = another;
+                    // Each part of it is needed.
+                    if !other[name].is_null() {
+                        wrong.push(other);
+                    }
+                }
+            }
+            wrong
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1464,12 +1480,19 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
         &json!({ "upstream": upstream }),
     );
     let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Send it");
-    for name in ["Implement", "Verify", "Review"] {
-        orchard.start_phase(&task, name);
-        orchard.until_status(&task, name, "result");
-        orchard.until_checked(&task, name);
-        orchard.accept(&task, name, true);
-    }
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    orchard.until_checked(&task, "Implement");
+    let rest = orchard.accept(&task, "Implement", true)["rest"].clone();
+    let path = format!("/api/tasks/{task}");
+    let leave = json!({ "rest": rest });
+    let route = "POST /api/tasks/:id/leave-out";
+    let left = taps.tap(route, &format!("{path}/leave-out"), &leave);
+    let id = json!({ "leftOut": left["leftOut"]["id"] });
+    let route = "POST /api/tasks/:id/bring-back";
+    let back = taps.tap(route, &format!("{path}/bring-back"), &id);
+    let leave = json!({ "rest": back["rest"] });
+    orchard.tap(&format!("{path}/leave-out"), &leave);
     let path = format!("/api/tasks/{task}/pull-request");
     let shown = orchard.get(&path);
     let send = json!({ "sends": shown["sends"], "title": "Send it", "text": "" });
@@ -2830,7 +2853,10 @@ fn a_waiting_task_says_what_for_in_every_place() {
         tasks.find(|task| task["id"] == *id).unwrap().clone()
     };
     let waiting = line(&update);
-    assert_eq!(waiting["waits"], json!([{ "on": older, "says": says }]));
+    assert_eq!(
+        waiting["waits"],
+        json!([{ "on": older, "until": "accepted", "says": says }])
+    );
     assert_eq!(waiting["stage"], "open");
     assert_eq!(waiting["initiativeId"], json!(initiative));
     assert_eq!(line(&older)["waitedForBy"], json!([update]));
