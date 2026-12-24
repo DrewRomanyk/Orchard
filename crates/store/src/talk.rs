@@ -12,9 +12,10 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Lead, allow_time, end_overdue, may_act},
+    pauses::{For, is_same},
     projects::dispatch,
     values::json,
-    workers::{Handed, Order, Worker, review},
+    workers::{Handed, Order, Worker, review, with_pause},
 };
 
 /// How often one run may write to the owner.
@@ -127,6 +128,7 @@ impl Store {
                 shown.newest,
             ),
         ));
+        let what = with_pause(what, order.pause);
         let space = tap.space;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -162,11 +164,22 @@ impl Store {
         if now != (shown.generation, shown.working, shown.newest) || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
         }
+        if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
+            return Ok(Refusal::Outdated.into());
+        }
         if says.is_none() && (working || !unanswered) {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
-        let answer = dispatch(&mut tx, space, &lead.account, order.policy, owner).await?;
+        let answer = dispatch(
+            &mut tx,
+            space,
+            &lead.account,
+            order.policy,
+            owner,
+            For::Lead(project),
+        )
+        .await?;
         let answer = answer.unwrap_or(Disposition::Block);
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());

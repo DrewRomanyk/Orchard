@@ -1,10 +1,10 @@
-import type { InitiativeSummary, Project } from "../api/types.ts";
+import type { Id, InitiativeSummary, Project } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
 import { Line } from "./Needs.tsx";
 
-/** The initiatives in which nothing is open any more, so that the owner says whether they are complete. */
-export const asking = (all: InitiativeSummary[] | undefined): InitiativeSummary[] => all?.filter((one) => one.state === "asks") ?? [];
+/** The initiatives in which nothing is open any more, so that the owner says whether they are complete. Those of a paused project do not ask, so the inbox says which. */
+export const asking = (all: InitiativeSummary[] | undefined, asks: Id[] | undefined): InitiativeSummary[] => all?.filter(({ id }) => asks?.includes(id)) ?? [];
 
 /** Their rows under "Needs you". They come last, because they hold up nothing. The Host does not say since when they ask. */
 export function AsksComplete({ initiatives, projects }: { initiatives: InitiativeSummary[]; projects: Project[] | undefined }) {

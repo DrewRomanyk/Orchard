@@ -17,6 +17,7 @@
     },
     "id": "t-1",
     "outcome": "People sleep.",
+    "pace": 2,
     "phaseDetails": [],
     "phases": [
       {
@@ -134,6 +135,7 @@
       "sent": true
     },
     "outcome": "People sleep.",
+    "pace": 2,
     "phaseDetails": [
       {
         "baseMoved": false,

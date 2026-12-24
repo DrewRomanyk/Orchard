@@ -17,9 +17,10 @@ import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
-import { approved, designChanged, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
+import { approved, designChanged, isHeld, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
 import { Merged } from "./Merged.tsx";
 import { begins, stepOf } from "./Next.tsx";
+import { PausedTask } from "./Pause.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
@@ -162,8 +163,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !beside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {dropped && <Dropped task={task} />}
+            <PausedTask task={task} project={project} />
             {needsApproval && (
-              <section className={cardVariants({ tone: "needs" })} aria-labelledby="design-waits">
+              <section className={cardVariants({ tone: isHeld(task, project) ? "calm" : "needs" })} aria-labelledby="design-waits">
                 <h3 id="design-waits" className="text-lg font-semibold">{publication ? `r${latest.number} of the design needs your approval` : "The design is not approved yet"}</h3>
                 <p>{publication ? `Work continues on r${publication.revision} until you approve it.` : "No work can start until you approve a revision."}</p>
                 <Button className="justify-self-start" onClick={() => { reading.current = undefined; open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
@@ -176,7 +178,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <Merged task={task} />
-            <StartsItself task={task} accounts={accounts} />
+            <StartsItself task={task} project={project} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
                 <h3 id="design-is" className="font-semibold">Design</h3>
