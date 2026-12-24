@@ -154,7 +154,7 @@ if args[:2] == ["auth", "status"]:
     sys.exit()
 here = os.path.dirname(os.path.abspath(__file__))
 settings = json.load(open(args[args.index("--settings") + 1]))
-json.dump({"args": args, "env": dict(env), "left": os.listdir(env["CLAUDE_CONFIG_DIR"])},
+json.dump({"args": args, "env": dict(env), "helper": settings["apiKeyHelper"], "left": os.listdir(env["CLAUDE_CONFIG_DIR"])},
           open(here + "/seen", "w"))
 def fresh():
     asked = subprocess.run(["/bin/sh", "-c", settings["apiKeyHelper"]], capture_output=True, text=True)
@@ -332,7 +332,7 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
     install(&place);
     let runs = place.path("token-runs");
     let script = format!(
-        "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo made-up",
+        "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo $(echo made-up)",
         runs.display()
     );
     keep(&place, &gateway.address, &script);
@@ -349,6 +349,91 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
     let said: Vec<_> = helper.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
     host.stop();
+}
+
+#[test]
+fn a_run_that_ended_while_its_command_works_gets_no_token() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let (runs, go) = (place.path("token-runs"), place.path("go"));
+    let script = format!(
+        "echo >> '{0}'; while [ $(wc -l < '{0}') -gt 1 ] && [ ! -e '{1}' ]; do sleep 0.1; done; \
+         echo $(echo made-up-token)",
+        runs.display(),
+        go.display()
+    );
+    keep(&place, &gateway.address, &script);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    host.tap(&path, &body);
+    let asked = || fs::read_to_string(&runs).unwrap_or_default().len();
+    wait_for(|| asked() == 2);
+
+    // The helper of the run, from outside of it, so that a stop does not end it.
+    let seen = fs::read_to_string(place.path("tools/seen")).unwrap();
+    let helper = text(&serde_json::from_str::<Value>(&seen).unwrap()["helper"]).to_owned();
+    let run = helper.split('\'').rfind(|word| word.contains('/')).unwrap();
+    let copy = place.data().join("private/copy-of-the-run");
+    fs::copy(run, &copy).unwrap();
+    let helper = helper.replace(run, copy.to_str().unwrap());
+    let helper = || {
+        let mut sh = std::process::Command::new("/bin/sh");
+        sh.args(["-c", &helper]).output().unwrap()
+    };
+    let late = thread::scope(|scope| {
+        let late = scope.spawn(helper);
+        thread::sleep(std::time::Duration::from_secs(1));
+        let working = host.task(&task);
+        let working = phase(&working, "Implement");
+        let stop = json!({ "generation": working["run"]["generation"] });
+        host.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+        assert!(!late.is_finished(), "its command still works");
+        fs::write(&go, "").unwrap();
+        late.join().unwrap()
+    });
+    let said = String::from_utf8_lossy(&late.stderr).into_owned();
+    assert!(!late.status.success() && late.stdout.is_empty(), "{late:?}");
+    assert!(
+        said.contains("Orchard has no token for this run."),
+        "{said}"
+    );
+    host.stop();
+}
+
+fn wait_for(is_there: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if is_there() {
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("it never came")
+}
+
+#[test]
+fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let began = place.path("began");
+    let script = format!("echo > '{}'; sleep 40; echo $(true)", began.display());
+    keep(&place, &gateway.address, &script);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    host.tap(&path, &body);
+    wait_for(|| began.exists());
+    let closes = std::time::Instant::now();
+    host.stop();
+    assert!(closes.elapsed().as_secs() < 8);
+    let left = place.processes(&[]);
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
