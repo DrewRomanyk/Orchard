@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -10,7 +9,7 @@ use serde_json::Value;
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
     Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
-    instructions_stay_inside, probe, ran, text,
+    instructions_stay_inside, probe, ran, started_by, text,
 };
 use crate::{
     error::{Result, refused},
@@ -145,15 +144,6 @@ fn itself(program: &Path) -> Vec<PathBuf> {
     packages.sort();
     all.extend(packages);
     all
-}
-
-/// pnpm makes no link but a small script, and its last line names what it starts.
-fn started_by(program: &Path) -> Option<PathBuf> {
-    let mut text = String::new();
-    let file = fs::File::open(program).ok()?;
-    file.take(64 * 1024).read_to_string(&mut text).ok()?;
-    let target = text.lines().last()?.strip_prefix("# cmd-shim-target=")?;
-    fs::canonicalize(target).ok()
 }
 
 /// A JSON string is also a TOML string, apart from one character that `check` refuses in paths.
