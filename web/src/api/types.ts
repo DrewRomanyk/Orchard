@@ -78,7 +78,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead
  * GET    /api/projects/:id/lead/notes      Changes
- * GET    /api/projects/:id/lead/messages   LeadMessage[]   The newest 100, oldest first. See below.
+ * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's newest list of new tasks, or none
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none

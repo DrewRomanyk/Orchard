@@ -9,7 +9,8 @@
     { "$ref": "#/$defs/stop" },
     { "$ref": "#/$defs/hint" },
     { "$ref": "#/$defs/decide" },
-    { "$ref": "#/$defs/answer" }
+    { "$ref": "#/$defs/answer" },
+    { "$ref": "#/$defs/room" }
   ],
   "$defs": {
     "describe": { "type": "object", "additionalProperties": false, "required": ["call"], "properties": { "call": { "const": "describe" } } },
@@ -126,6 +127,13 @@
         "text": { "description": "Exactly the question that was answered.", "$ref": "#/$defs/ask" },
         "answer": { "description": "One of its options, or own words if it takes them.", "$ref": "#/$defs/ask" }
       }
+    },
+    "room": {
+      "description": "What the runner needs around an agent of this account, so that Orchard can build a room for it and hold it. It is about no run, so the owner can see it before the first one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "account"],
+      "properties": { "call": { "const": "room" }, "account": { "$ref": "#/$defs/id" } }
     },
     "files": { "description": "A folder on Orchard's own disk for the runner's notes about this run. Orchard keeps it until the run is settled. The agent may not read it.", "$ref": "#/$defs/path" },
     "id": {

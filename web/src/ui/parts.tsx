@@ -264,19 +264,43 @@ export function CommandWords({ command }: { command: string[] }) {
   );
 }
 
-/**
- * What a check printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
- * where a failure stands. Without a result it begins with why, so then it opens at its start.
- */
-export function Output({ text, state }: { text: string; state: Check["state"] }) {
-  const box = useRef<HTMLPreElement>(null);
-  const ended = state === "pass" || state === "fail";
-  const toEnd = () => { if (ended && box.current) box.current.scrollTop = box.current.scrollHeight; };
-  useEffect(toEnd, [text, ended]);
+/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
+export function ToCopy({ text, what }: { text: string; what: string }) {
+  const box = useRef<HTMLElement>(null);
+  const [said, say] = useState<string>();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      say("Copied.");
+    } catch {
+      if (box.current) getSelection()?.selectAllChildren(box.current);
+      say("It is selected now, so you can copy it yourself.");
+    }
+  };
   return (
-    <details className="w-full" open={["fail", "cancelled", "unknown"].includes(state)} onToggle={toEnd}>
-      <Summary>{ended && text.length > 7000 ? "The end of its output" : "Output"}</Summary>
-      <pre ref={box}><Inert text={text} /></pre>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <code ref={box}><Inert text={text} /></code>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy {what}</Button>
+      <span className="text-sm text-muted-foreground" role="status">{said}</span>
+    </div>
+  );
+}
+
+/**
+ * What a check or a program printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
+ * where a failure stands. Without a result it begins with why, so then it opens at its start.
+ * `live` is what a program printed that still runs. It is open and follows its end, unless the owner reads further up.
+ */
+export function Output({ text, state, live = false }: { text: string; state: Check["state"]; live?: boolean }) {
+  const box = useRef<HTMLPreElement>(null);
+  const follows = useRef(true);
+  const ended = state === "pass" || state === "fail";
+  const toEnd = () => { if ((ended || (live && follows.current)) && box.current) box.current.scrollTop = box.current.scrollHeight; };
+  useEffect(toEnd, [text, ended, live]);
+  return (
+    <details className="w-full" open={live || ["fail", "cancelled", "unknown"].includes(state)} onToggle={toEnd}>
+      <Summary>{(ended || live) && text.length > 7000 ? "The end of its output" : "Output"}</Summary>
+      <pre ref={box} onScroll={({ currentTarget: at }) => { follows.current = at.scrollTop + at.clientHeight >= at.scrollHeight - 8; }}><Inert text={text} /></pre>
     </details>
   );
 }

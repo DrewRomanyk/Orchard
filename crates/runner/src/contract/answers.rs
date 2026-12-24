@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     requests::{Pays, Reach},
-    words::{Count, Few, Format1, Id, Name, Set, Why, Words},
+    words::{Argument, Count, Few, Format1, FullPath, Id, Name, Server, Set, Why, Words},
 };
 use crate::adapter::LineKind;
 
@@ -20,6 +20,7 @@ pub enum Answer {
     Hint(Settled),
     Decide(Settled),
     Answer(Settled),
+    Room(Planned),
 }
 
 impl End {
@@ -282,4 +283,23 @@ pub enum Settled {
     Unknown {
         why: Why,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Planned {
+    Room(Box<RoomPlan>),
+    Refused { why: Why },
+}
+
+/// What an empty room gets besides the system's programs, the run's own folders and Orchard's
+/// tools. The owner confirms exactly this. See [`RoomPlan::check`] for what is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomPlan {
+    /// All of the room ends with it.
+    pub program: FullPath,
+    pub args: Few<Argument, 0, 20>,
+    pub readable: Set<FullPath, 0, 20>,
+    /// Nothing else can be reached.
+    pub servers: Set<Server, 0, 20>,
 }

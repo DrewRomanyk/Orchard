@@ -367,7 +367,7 @@ fn shell<'a>(parts: impl Iterator<Item = &'a OsStr>) -> String {
 }
 
 /// As one word of a shell.
-fn quoted(word: &OsStr) -> String {
+pub(super) fn quoted(word: &OsStr) -> String {
     let word = word.to_string_lossy();
     let plain = |c: char| c.is_ascii_alphanumeric() || "/._-=+:,@".contains(c);
     match !word.is_empty() && word.chars().all(plain) {
@@ -788,6 +788,9 @@ fn account_name(plugin: &str, account: &contract::Account) -> String {
     format!("{} through {plugin}", name.trim_end())
 }
 
+/// The call of an account whose agent works in a room that Orchard holds.
+const ROOM: &str = "room";
+
 /// All that a plugin says about an account and that the owner relies on. The versions of its
 /// product and tool are left out, because they change with each update and mean nothing here.
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -826,6 +829,8 @@ impl Facts {
         let what = before.map(|before| {
             // One more call takes nothing from what they confirmed.
             let fewer = !before.calls.is_subset(&self.calls);
+            // A room is what they agreed to have around the agent, so also a new one counts.
+            let needs_room = |facts: &Self| facts.calls.contains(ROOM);
             let all = [
                 ("its name", before.name != self.name),
                 ("its product", before.product != self.product),
@@ -833,6 +838,10 @@ impl Facts {
                 ("what it reaches", before.reach != self.reach),
                 ("what it says about itself", before.about != self.about),
                 ("what it can do", before.can != self.can || fewer),
+                (
+                    "whether it needs a room",
+                    needs_room(&before) != needs_room(self),
+                ),
             ];
             let all = all.into_iter().filter(|(_, is_other)| *is_other);
             all.map(|(what, _)| what).collect::<Vec<_>>().join(", ")
@@ -882,6 +891,9 @@ fn reach(reach: Reached) -> String {
 
 /// What about it cannot change by a sign-in.
 fn unfit(account: &contract::Account) -> Option<String> {
+    if account.calls.iter().any(|call| **call == *ROOM) {
+        return Some("Its agent needs a closed room, and Orchard cannot give one yet.".into());
+    }
     let why = match (account.pays, account.can.own_tools) {
         (Pays::ApiKey, _) => "Orchard starts nothing yet that an API key pays for.",
         (Pays::Unknown, _) => "Orchard starts nothing if nobody knows who pays.",
@@ -947,5 +959,36 @@ pub(super) fn tell(
             println!("  It does not run before you agree to it on the page. It gets {gets}.");
         }
         println!("  It starts no agent before you confirm an account of it there.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_counts_when_it_comes_and_when_it_goes_and_another_call_does_not() {
+        let with = |calls: &[&str]| Facts {
+            name: "Codex".into(),
+            product: "Example".into(),
+            pays: "nobody".into(),
+            reach: "unknown".into(),
+            about: "It is an example.".into(),
+            can: serde_json::Value::Null,
+            calls: calls.iter().map(|call| (*call).into()).collect(),
+        };
+        let (plain, more, room) = (
+            with(&["hint"]),
+            with(&["hint", "new"]),
+            with(&["hint", ROOM]),
+        );
+        assert_eq!(more.changed(&plain.text()), None);
+        let entered = room.changed(&plain.text()).unwrap();
+        assert!(
+            entered.ends_with("changed: whether it needs a room."),
+            "{entered}"
+        );
+        let left = plain.changed(&room.text()).unwrap();
+        assert!(left.contains("whether it needs a room"), "{left}");
     }
 }

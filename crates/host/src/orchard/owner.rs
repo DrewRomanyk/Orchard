@@ -29,7 +29,7 @@ use super::{
     projects::{check_how_to_try, check_new, real_folder, repository_of},
     runner,
     runs::Why,
-    show::{self, Around},
+    show::{self, Around, Copied},
 };
 use crate::{
     desk::{LogPart, OwnerDesk},
@@ -257,6 +257,10 @@ impl Orchard {
             stuck: lock(&self.stuck).clone(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
+            copied: project.map(|project| Copied {
+                repo: project.repo.clone().into(),
+                copy: self.places.project(&project.id),
+            }),
         })
     }
 
@@ -275,10 +279,15 @@ impl Orchard {
         Ok(show::task(&view, &around))
     }
 
+    fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
+        let prepared = self.places.prepared(&view.id);
+        show::project(view, needs_review, &self.asked(view), &prepared)
+    }
+
     async fn full_project(&self, project: &str) -> Reply<Project> {
         let view = self.project_view(project).await?;
         let needs_review = self.store.lead_needs_review(SPACE, project).await?;
-        Ok(show::project(&view, needs_review, &self.asked(&view)))
+        Ok(self.show_project(&view, needs_review))
     }
 
     /// The task of a phase. A Lead's phase has none, and nothing here is about one.
@@ -442,7 +451,7 @@ impl OwnerDesk for Orchard {
         let mut projects = Vec::new();
         for view in self.store.projects(SPACE).await? {
             let needs_review = self.store.lead_needs_review(SPACE, &view.id).await?;
-            projects.push(show::project(&view, needs_review, &self.asked(&view)));
+            projects.push(self.show_project(&view, needs_review));
         }
         Ok(projects)
     }
@@ -599,6 +608,7 @@ impl OwnerDesk for Orchard {
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
+            branch: found.branch,
         })
     }
 

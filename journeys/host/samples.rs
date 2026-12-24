@@ -165,6 +165,11 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             at: s(AT),
             note: Some(s("Again, please.")),
         }),
+        test_it: decision.is_none().then(|| TestIt {
+            folder: s("/tide-try-c1"),
+            take: s("git …"),
+            remove: s("git …"),
+        }),
     }
 }
 
@@ -489,6 +494,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
+        prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         lead,
     }
 }
@@ -560,10 +566,11 @@ pub fn preview(state: PreviewState) -> Preview {
     }
 }
 
-pub fn repository() -> Repository {
+pub fn repository(branch: Option<&str>) -> Repository {
     Repository {
         git: s("/code/orchard/.git"),
         inside: true,
+        branch: branch.map(s),
     }
 }
 

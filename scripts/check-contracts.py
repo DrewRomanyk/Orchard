@@ -10,16 +10,18 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 from jsonschema import Draft202012Validator, ValidationError
 
 sys.dont_write_bytecode = True
 import bundle_rules  # noqa: E402
 import runner_cases  # noqa: E402
+import runner_rules  # noqa: E402
 from runner_cases import FAKE, RunnerCases  # noqa: E402
 from runner_rules import (  # noqa: E402
     ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
-    read,
+    check_room, read,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +40,7 @@ SIZED = {
 
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
 SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
+ROOM = "a_room_holds_only_what_it_may_and_stays_the_one_that_was_confirmed"
 GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
@@ -82,6 +85,19 @@ CAUGHT = {
     "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
     "Says_more_than_its_answer": "each_end_says_how",
     "Fails_after_its_answer": "each_end_says_how",
+    "Goes_without_its_room": "an_orchard_that_has_no_rooms_starts_nothing",
+    "Does_not_wait_for_its_room": "a_go_waits_until_its_room_is_ready",
+}
+# Each of these is wrong in one thing only, and has to be caught for just that.
+ROOMS = {
+    "Room_with_the_home_folder": "It is the home folder, or that is in it",
+    "Room_around_the_home_folder": "It is the home folder, or that is in it",
+    "Room_with_its_own_sign_in": "It reaches into a folder of Orchard or of another plugin",
+    "Room_with_another_plugin": "It reaches into a folder of Orchard or of another plugin",
+    "Room_with_a_service": "It reaches into the running system",
+    "Room_through_a_link": "It goes through a link",
+    "Room_with_a_file_to_write": "This is no room",
+    "Room_with_one_more_server": "The owner confirmed another room",
 }
 # One mistake, and each order in which it does harm.
 IN_EACH_ORDER = {
@@ -555,6 +571,51 @@ class ContractTests(unittest.TestCase):
                     with self.assertRaises(Contradiction):
                         Talk().exchange(request, answer)
 
+    def without(self, rule):
+        """The rules as they would be without this one."""
+        ensure = runner_rules.ensure
+        return mock.patch.object(
+            runner_rules, "ensure", lambda fits, why: ensure(fits or why == rule, why),
+        )
+
+    def test_runner_rooms(self):
+        """Each change alone is refused, for its own reason and for no other."""
+        rooms = load("runner", "refused-rooms.json")
+        room, where = rooms["room"], (rooms["home"], rooms["closed"])
+        ANSWER.validate(room)
+        check_room(room, *where, confirmed=room)
+        check_room(room | rooms["same"], *where, confirmed=room)
+        shape = ANSWER.evolve(schema=ANSWER.schema["$defs"]["room"])
+        for case in rooms["refused"]:
+            with self.subTest(why=case["why"]):
+                changed, because = room | case["change"], case.get("because")
+                self.assertEqual(ANSWER.is_valid(changed), bool(because))
+                if not because:
+                    self.assertEqual(len(list(shape.iter_errors(changed))), 1)
+                    continue
+                with self.assertRaisesRegex(Contradiction, because):
+                    check_room(changed, *where)
+                with self.without(because):
+                    check_room(changed, *where)
+        self.assertEqual(rooms["changed"].keys(), room.keys() - {"call", "is"})
+        for key, value in rooms["changed"].items():
+            with self.subTest(changed=key):
+                check_room(room | {key: value}, *where)
+                with self.assertRaises(Contradiction):
+                    check_room(room | {key: value}, *where, confirmed=room)
+
+    def test_a_broken_room_is_caught_for_its_own_reason(self):
+        for name, because in ROOMS.items():
+            with self.subTest(broken=name):
+                ((*_, result),) = self.play([(["broken.py", name], ROOM)])
+                ((_, why),) = result.failures
+                self.assertIn(because, why.strip().splitlines()[-1])
+                if because == "This is no room":
+                    continue  # The schema has only one error for it, as above.
+                with self.without(because):
+                    ((*_, result),) = self.play([(["broken.py", name], ROOM)])
+                self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
+
     def test_runner_stories(self):
         """Each line fits by itself, and the last one does not fit what was said before."""
         for story in load("runner", "refused-stories.json"):
@@ -642,16 +703,18 @@ class ContractTests(unittest.TestCase):
         runner_cases.load(FAKE)
         broken = set(importlib.import_module("broken").BROKEN)
         pairs = [*CAUGHT.items(), *((name, case) for name, cases in IN_EACH_ORDER.items() for case in cases)]
-        self.assertEqual({name for name, _ in pairs}, broken, "each needs a case")
+        self.assertEqual({name for name, _ in pairs} | ROOMS.keys(), broken, "each needs a case")
         for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
             with self.subTest(broken=name, case=case):
                 self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
                 slow = any("does not answer" in why for _, why in result.failures)
                 self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
 
-    def test_an_honest_runner_with_a_limit_passes(self):
-        cases = unittest.TestLoader().getTestCaseNames(RunnerCases)
-        for _, case, result in self.play([(["limited.py"], c.removeprefix("test_")) for c in cases]):
+    def test_an_honest_runner_with_a_limit_or_a_room_passes(self):
+        cases = [c.removeprefix("test_") for c in unittest.TestLoader().getTestCaseNames(RunnerCases)]
+        pairs = [(["limited.py"], case) for case in cases if "room" not in case]
+        pairs += [(["roomy.py"], case) for case in cases]
+        for _, case, result in self.play(pairs):
             with self.subTest(case=case):
                 self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
 

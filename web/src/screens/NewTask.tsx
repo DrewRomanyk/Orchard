@@ -7,6 +7,7 @@ import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useRead, useUnsure } from "../ui/use.ts";
+import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Draft {
   title: string;
@@ -14,6 +15,11 @@ interface Draft {
   workflow?: string;
   /** Absent until the owner changes the template. */
   design?: string;
+  /**
+   * What stands in the design's section "Outcome" while the field is empty, from the template that the design came from.
+   * As long as this is here, that section follows the field. It goes for good once the owner writes there.
+   */
+  hint?: string;
 }
 
 export function NewTaskPage({ projectId }: { projectId: string }) {
@@ -55,7 +61,15 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
   const unsure = useUnsure(path);
   const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
-  const design = draft.design ?? chosen?.designTemplate ?? "";
+  const template = chosen?.designTemplate ?? "";
+  const untouched = withOutcome(template, "", draft.outcome, hintOf(template));
+  const design = draft.design ?? untouched;
+  const write = (text: string) => {
+    const { design: was, hint: _, ...rest } = draft;
+    const hint = was === undefined ? hintOf(template) : draft.hint;
+    const follows = hint !== undefined && holdsOutcome(text, draft.outcome, hint);
+    set({ ...rest, design: text, ...(follows && { hint }) });
+  };
   const missing =
     !chosen ? "Choose a workflow."
     : !draft.title.trim() ? "Give the task a title."
@@ -101,7 +115,10 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
         {(ids) => <input {...ids} value={draft.title} onChange={(e) => set({ ...draft, title: e.target.value })} />}
       </Field>
       <Field label="Outcome" hint="What a person can do or see when this is done.">
-        {(ids) => <textarea {...ids} rows={3} value={draft.outcome} onChange={(e) => set({ ...draft, outcome: e.target.value })} />}
+        {(ids) => <textarea {...ids} rows={3} value={draft.outcome} onChange={(e) => {
+          const outcome = e.target.value;
+          set({ ...draft, outcome, ...(draft.design !== undefined && { design: withOutcome(draft.design, draft.outcome, outcome, draft.hint) }) });
+        }} />}
       </Field>
       <fieldset>
         <legend>Workflow</legend>
@@ -123,12 +140,12 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
       </fieldset>
       {chosen && (
         <>
-          <Field label="Design" hint="Starts from the workflow’s template. Changes to sections such as Acceptance and Scope are pointed out later.">
-            {(ids) => <textarea {...ids} className="design-text" rows={18} value={design} onChange={(e) => set({ ...draft, design: e.target.value })} />}
+          <Field label="Design" hint="Starts from the workflow’s template, with your outcome in it. Changes to sections such as Acceptance and Scope are pointed out later.">
+            {(ids) => <textarea {...ids} className="design-text" rows={18} value={design} onChange={(e) => write(e.target.value)} />}
           </Field>
-          {draft.design !== undefined && draft.design !== chosen.designTemplate && (
+          {draft.design !== undefined && draft.design !== untouched && (
             <button type="button" className="link" onClick={() => {
-              const { design: _, ...rest } = draft;
+              const { design: _, hint: __, ...rest } = draft;
               set(rest);
             }}>Replace my text with this workflow’s template</button>
           )}

@@ -24,6 +24,17 @@ pub struct Answer {
 /// Asks a tool about itself, such as its version or whether it is signed in. Gives up in time.
 /// The answer may hold personal details, so callers look for known words and pass nothing on.
 pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Option<Answer> {
+    ask_with(program, args, own, &[], limit)
+}
+
+/// The same with some variables of Orchard's choice.
+pub fn ask_with(
+    program: &Path,
+    args: &[&str],
+    own: &[&str],
+    set: &[(&str, &str)],
+    limit: Duration,
+) -> Option<Answer> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -38,6 +49,7 @@ pub fn ask(program: &Path, args: &[&str], own: &[&str], limit: Duration) -> Opti
             command.env(key, value);
         }
     }
+    command.envs(set.iter().copied());
     answer(command, limit)
 }
 

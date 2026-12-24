@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
+    Reset, Stream, Trouble, WhyNot, at, check, environment, failure, gateway, installed,
     instructions_stay_inside, probe, spellings, takes_any_case, text,
 };
 use crate::{claude_names::STEERS, error::Result, run::Launch, toolbox::tool_folders};
@@ -268,6 +268,7 @@ impl Adapter for Claude {
             )),
             Some(_) => None,
         };
+        let why_not = gateway::of_claude(&self.program).why_not("Claude Code", why_not);
         Availability {
             version: Some(version),
             why_not,

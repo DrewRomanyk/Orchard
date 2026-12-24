@@ -762,6 +762,18 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     let offered = &strange["accounts"][0];
     assert_eq!(offered["name"], "Co\\u{202e}dex through fake");
     assert_eq!(offered["about"], "Fine. Sure.");
+
+    // Its agent would need a room, and this Orchard has none. So nobody can confirm that, and
+    // nothing starts with the yes from before.
+    let room = r#"{"calls": ["hint", "decide", "answer", "room"]}"#;
+    fs::write(&says, room).unwrap();
+    let changed = plugin_when(&host, "changed", |plugin| {
+        let changed = plugin["accounts"][0]["changed"].as_str();
+        changed.is_some_and(|changed| changed.contains("whether it needs a room"))
+    });
+    let offered = &changed["accounts"][0];
+    assert!(text(&offered["why"]).contains("cannot give one yet"));
+    assert!(text(&account_of(&host, &id)["why"]).contains("confirm it again"));
     host.stop();
 
     // Who pays is also part of it, and a Host that has just started knows no better.

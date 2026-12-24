@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -11,7 +11,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -62,6 +62,8 @@ export class Mock {
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
   readonly elsewhere = new Map<string, string>();
+  /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
+  readonly standsOn = new Map<string, string | undefined>();
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -428,7 +430,7 @@ export class Mock {
       if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
-      if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
+      if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
@@ -959,13 +961,15 @@ export class Mock {
   #repository(folder: string): Repository {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
-    return { git: git ?? `${folder}/.git`, inside: !git };
+    const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch }) };
   }
 
   #newProject(body: NewProject): Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
-    const project: Project = { id: `prj-${randomUUID()}`, name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    const id = `prj-${randomUUID()}`;
+    const project: Project = { id, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -1400,7 +1404,7 @@ export class Mock {
     const [one] = this.previews.list();
     const still = (state: Preview["state"]) => this.previews.one?.id === id && this.previews.one.state === state;
     if (!phase) this.#later(1, () => still("stopping") && this.previewIs("ended", { why: BY_OWNER, output: "Ready." }));
-    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open"));
+    else if (!known) this.#later(2, () => still("starting") && this.previewIs("open", { output: "Ready." }));
     this.changed([], [one!.projectId]);
     return this.previews.list();
   }
@@ -1593,8 +1597,20 @@ export class Mock {
 
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
-    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+  }
+
+  #toTest(task: Task, phase: Phase, result: PhaseResult): PhaseResult {
+    if (result.decision || phase.readOnly || result.commit === phase.baseCommit) return result;
+    const { id, repo } = this.project(task.projectId);
+    const [git, folder] = [`git -C ${repo}`, `${repo}-try-${result.commit.slice(0, 7)}`];
+    const quiet = "-c core.hooksPath=/dev/null -c core.fsmonitor=false";
+    const copy = `/Users/drew/.orchard/private/projects/${id}.git`;
+    return { ...result, testIt: {
+      folder, remove: `${git} ${quiet} worktree remove ${folder}`,
+      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} ${quiet} worktree add --detach ${folder} ${result.commit}`,
+    } };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {

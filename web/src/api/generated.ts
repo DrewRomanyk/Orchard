@@ -988,6 +988,8 @@ export type PhaseResult = {
   gaps: Array<string>,
   at: string,
   decision?: Decided,
+  /** Absent once it is decided, and if its phase changed no files. */
+  testIt?: TestIt,
 };
 
 /**
@@ -1114,7 +1116,7 @@ export type Preview = {
   address?: string,
   /** Why it ended, in plain words. */
   why?: string,
-  /** The end of what it printed, once it ended. */
+  /** The end of what it printed so far, at most a few seconds old while it runs. */
   output?: string,
 };
 
@@ -1150,6 +1152,8 @@ export type Project = {
   upstream?: Upstream,
   /** Absent if the owner did not say how. */
   howToTry?: HowToTry,
+  /** Absolute path of the folder whose downloads every check gets. It may not be there yet. */
+  prepared?: string,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1354,6 +1358,8 @@ export type Repository = {
   git: string,
   /** If not, the owner has to confirm `git` before the folder is connected. */
   inside: boolean,
+  /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
+  branch?: string,
 };
 
 /**
@@ -1900,6 +1906,17 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/**
+ * How the owner gets exactly this commit into a folder of its own, to test it before they
+ * decide. Orchard only shows these commands and runs neither.
+ */
+export type TestIt = {
+  folder: string,
+  take: string,
+  /** For afterwards. Orchard never removes the folder. */
+  remove: string,
 };
 
 /** What came of asking a tool now. */

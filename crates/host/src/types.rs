@@ -193,6 +193,8 @@ sent! {
         upstream: Upstream,
         /// Absent if the owner did not say how.
         how_to_try: HowToTry,
+        /// Absolute path of the folder whose downloads every check gets. It may not be there yet.
+        prepared: String,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -239,7 +241,7 @@ sent! {
         address: String,
         /// Why it ended, in plain words.
         why: String,
-        /// The end of what it printed, once it ended.
+        /// The end of what it printed so far, at most a few seconds old while it runs.
         output: String,
     }
 
@@ -268,6 +270,9 @@ sent! {
         git: String,
         /// If not, the owner has to confirm `git` before the folder is connected.
         inside: bool,
+        ;
+        /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
+        branch: String,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.
@@ -724,6 +729,17 @@ sent! {
         at: String,
         ;
         decision: Decided,
+        /// Absent once it is decided, and if its phase changed no files.
+        test_it: TestIt,
+    }
+
+    /// How the owner gets exactly this commit into a folder of its own, to test it before they
+    /// decide. Orchard only shows these commands and runs neither.
+    struct TestIt {
+        folder: String,
+        take: String,
+        /// For afterwards. Orchard never removes the folder.
+        remove: String,
     }
 
     struct Decided { kind: ResultVerdict, by: String, at: String, ; note: String, }

@@ -4,8 +4,8 @@ import type { Check, Phase, PhaseResult, ResultDecision, SeenCheck, Task } from 
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Inert, Said } from "../text/Text.tsx";
-import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
+import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
+import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
@@ -14,6 +14,7 @@ import { approved, designChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
 
 /**
@@ -57,6 +58,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const claims = phase.evidence.length;
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
+  const waits = open && current && !overtaken && task.stage !== "dropped";
   return (
     <article className={cardVariants({ tone: open && current && !overtaken ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
@@ -67,9 +69,9 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           <When at={result.at} />
         </p>
       </div>
-      <Said by="The worker’s summary"><p><Inert text={result.summary} /></p></Said>
+      <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>
       {result.gaps.length
-        ? <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Inert text={gap} /></li>)}</ul></Said>
+        ? <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
         : <p className="text-muted-foreground">The worker names no gaps.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
@@ -96,7 +98,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
       {/* It changes its height by itself. Below them it moves no button that decides. */}
-      <TryIt result={result} phase={phase} view={view} waits={open && current && !overtaken && task.stage !== "dropped"} />
+      <TryIt result={result} phase={phase} view={view} waits={waits} />
+      {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} />}
     </article>
   );
 }
@@ -107,7 +110,8 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
-      {d.note && <p>With the note <Quote text={d.note} /></p>}
+      {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
+      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by="With the note"><Doc text={d.note} top={5} /></Said>)}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
       {/* What a worker of this phase does now stands right below. */}
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
