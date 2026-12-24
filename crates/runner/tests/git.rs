@@ -11,8 +11,8 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Becomes, Chosen, Commit, Error, Got, Known, Name, OneCommit, Project, Reason, Repository,
-    Request, SignIn, Upstream, author, park, remove,
+    Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Opened, Project, Reason,
+    Repository, Request, SignIn, Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1889,7 +1889,10 @@ impl There {
 
     /// Lists what is in `all`, and opens number 7. `then` is what it does after that.
     fn gh(&self, then: &str) {
-        let opened = format!(r#"{{"number":7,"head":{{"sha":"{}"}}}}"#, self.one.commit);
+        let opened = format!(
+            r#"{{"number":7,"head":{{"sha":"{}"}},"base":{{"ref":"main"}}}}"#,
+            self.one.commit
+        );
         let script = format!(
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
              *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
@@ -1901,11 +1904,11 @@ impl There {
         fs::set_permissions(self.path("gh"), fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    fn send(&self) -> Result<u64, orchard_runner::Half> {
+    fn send(&self) -> Result<Opened, orchard_runner::Half> {
         self.send_after(Got::NOTHING)
     }
 
-    fn send_after(&self, got: Got) -> Result<u64, orchard_runner::Half> {
+    fn send_after(&self, got: Got) -> Result<Opened, orchard_runner::Half> {
         self.desk.project.send(&self.one, got)
     }
 
@@ -1938,7 +1941,7 @@ fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
     let again = there.desk.project.commit_to_send(&one_commit(&there.desk));
     assert_eq!(again.unwrap(), there.one.commit);
     for _ in 0..2 {
-        assert_eq!(there.send(), Ok(7));
+        assert_eq!(there.send(), Ok(ours(7)));
     }
     assert_eq!(there.posts(), 1);
     let added = format!("{main}orchard/t1-alarms {}\n", there.one.commit);
@@ -1971,7 +1974,7 @@ fn a_lost_answer_is_looked_for() {
     let there = There::new();
     // It was opened, and nobody heard of it.
     there.gh("exit 1");
-    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.send(), Ok(ours(7)));
     assert_eq!(there.posts(), 1);
 
     // It was not opened. The commit is there, and the next try goes on from it.
@@ -1982,7 +1985,7 @@ fn a_lost_answer_is_looked_for() {
     assert!(half.why.contains("HTTP 502"), "{half:?}");
     let before = there.branches();
     there.gh("");
-    assert_eq!(there.send_after(half.got), Ok(7));
+    assert_eq!(there.send_after(half.got), Ok(ours(7)));
     assert_eq!(there.branches(), before);
 
     // Nobody can be asked any more, so nobody knows.
@@ -2016,21 +2019,33 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
         let repo = serde_json::json!({ "full_name": whose });
         serde_json::json!({ "sha": "1".repeat(40), "ref": branch, "repo": repo })
     };
+    let base = serde_json::json!({ "ref": "main" });
     let mut gone = head("orchard/t1-alarms", "");
     gone["repo"] = serde_json::Value::Null;
     // They added a commit, merged and removed the branch before Orchard knew the number.
     let all = serde_json::json!([
-        { "number": 5, "head": head("theirs", "tide/timer") },
-        { "number": 6, "head": head("orchard/t1-alarms", "kim/timer") },
-        { "number": 8, "head": gone },
-        { "number": 9, "head": head("orchard/t1-alarms", "Tide/timer") },
+        { "number": 5, "head": head("theirs", "tide/timer"), "base": base },
+        { "number": 6, "head": head("orchard/t1-alarms", "kim/timer"), "base": base },
+        { "number": 8, "head": gone, "base": base },
+        { "number": 9, "head": head("orchard/t1-alarms", "Tide/timer"), "base": base },
     ]);
     fs::write(there.path("by-commit"), all.to_string()).unwrap();
-    assert_eq!(there.send_after(Got::UNKNOWN), Ok(9));
+    let found = Opened {
+        number: 9,
+        as_sent: false,
+    };
+    assert_eq!(there.send_after(Got::UNKNOWN), Ok(found));
     assert_eq!((there.branches(), there.posts()), (main, 0));
 
     // Before the first try there is nothing to find.
-    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.send(), Ok(ours(7)));
+}
+
+fn ours(number: u64) -> Opened {
+    Opened {
+        number,
+        as_sent: true,
+    }
 }
 
 fn got(branch: Known, request: Known) -> Got {
@@ -2067,20 +2082,82 @@ fn what_somebody_else_has_there_stays_as_it_is() {
 fn a_branch_that_was_merged_and_removed_does_not_come_back() {
     let there = There::new();
     let main = there.branches();
-    let ours = there.one.commit.as_str();
+    let commit = there.one.commit.as_str();
     // The older one is from another commit of a branch with the same name.
     let all = serde_json::json!([
-        { "number": 3, "head": { "sha": "1".repeat(40) } },
-        { "number": 5, "head": { "sha": ours } },
+        { "number": 3, "head": { "sha": "1".repeat(40) }, "base": { "ref": "main" } },
+        { "number": 4, "head": { "sha": commit }, "base": { "ref": "other" } },
+        { "number": 5, "head": { "sha": commit }, "base": { "ref": "main" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
-    assert_eq!(there.send(), Ok(5));
+    assert_eq!(there.send(), Ok(ours(5)));
     assert_eq!((there.branches(), there.posts()), (main, 0));
 
     fs::write(
         there.path("all"),
-        all.to_string().replace(ours, &"2".repeat(40)),
+        all.to_string().replace(commit, &"2".repeat(40)),
     )
     .unwrap();
-    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.send(), Ok(ours(7)));
+}
+
+#[test]
+fn what_somebody_changed_in_between_is_said() {
+    // They change the branch between the push and the pull request.
+    let there = There::new();
+    let ours_there = there.one.commit.as_str();
+    let script = fs::read_to_string(there.path("gh")).unwrap();
+    fs::write(
+        there.path("gh"),
+        script.replace(ours_there, &"3".repeat(40)),
+    )
+    .unwrap();
+    let opened = Opened {
+        number: 7,
+        as_sent: false,
+    };
+    assert_eq!(there.send(), Ok(opened));
+
+    // The only one with our commit is for another branch.
+    let there = There::new();
+    let commit = there.one.commit.as_str();
+    let all = serde_json::json!([
+        { "number": 4, "head": { "sha": commit }, "base": { "ref": "other" } },
+    ]);
+    fs::write(there.path("all"), all.to_string()).unwrap();
+    let main = there.branches();
+    let half = there.send_after(Got::UNKNOWN).unwrap_err();
+    assert!(
+        half.why.contains("#4") && half.why.contains("for other"),
+        "{half:?}"
+    );
+    assert_eq!((there.branches(), there.posts()), (main, 0));
+}
+
+#[test]
+fn a_look_says_what_is_there_and_sends_nothing() {
+    let there = There::new();
+    let look = || there.desk.project.look(&there.one).unwrap();
+    assert_eq!(look(), (Found::Nothing, Got::NOTHING));
+    assert_eq!(there.posts(), 0);
+    there.gh("echo '[]' > all; exit 1");
+    there.send().unwrap_err();
+    assert_eq!(look(), (Found::Nothing, got(Known::Yes, Known::No)));
+    there.gh("");
+    there.send().unwrap();
+    let all = got(Known::Yes, Known::Yes);
+    assert_eq!(look(), (Found::Ours(ours(7)), all));
+}
+
+#[test]
+fn a_sign_in_is_not_printed() {
+    let sign_in = SignIn {
+        program: "/bin/gh".into(),
+        env: vec![("GH_TOKEN".into(), "secret".into())],
+    };
+    let said = format!("{sign_in:?}");
+    assert!(
+        said.contains("GH_TOKEN") && !said.contains("secret"),
+        "{said}"
+    );
 }

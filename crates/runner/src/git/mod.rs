@@ -21,7 +21,7 @@ pub use files::{LeftOut, Reason};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
 pub use owner::{Chosen, Repository};
-pub use publish::{Got, Half, Known, OneCommit, Request};
+pub use publish::{Found, Got, Half, Known, OneCommit, Opened, Request};
 pub use sending::{Place, author};
 pub use upstream::{Newer, SignIn, Upstream};
 

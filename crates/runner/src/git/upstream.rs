@@ -1,6 +1,10 @@
 //! The branch outside of this computer that a project's work goes to. Orchard only reads it here.
 
-use std::{path::Path, path::PathBuf, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::{Commit, FETCH, Project, command::Git};
 use crate::{
@@ -23,12 +27,23 @@ pub struct Upstream {
 }
 
 /// The program that gives git the owner's sign-in for one call. Orchard never sees it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SignIn {
     /// Such as `gh`, which has to understand `auth git-credential`.
     pub program: PathBuf,
     /// What it needs to find the sign-in.
     pub env: Vec<(String, String)>,
+}
+
+/// Without what the variables hold, because one of them can be the sign-in itself.
+impl fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = self.env.iter().map(|(name, _)| name);
+        f.debug_struct("SignIn")
+            .field("program", &self.program)
+            .field("env", &names.collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 /// Which of two commits contains the other.
