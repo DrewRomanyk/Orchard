@@ -51,7 +51,7 @@ Orchard keeps no list of models, because such a list gets old. It asks the tool,
 - **Codex** has `codex debug models`. It is meant for finding faults, so it may go one day. Signed in, it first asks OpenAI for a newer list.
 - **Antigravity** lists its models only when signed in. Nobody has looked at that answer yet, so Orchard does not ask.
 - **An account that is paid by use** has the models that the owner named. How hard they can think is not known.
-- **A plugin** says them if it has the optional call [`models`](../../contracts/runner/README.md#the-models-of-an-account). It is asked only when the owner opens a list or the choice, never before a start. Its answer counts for an hour, or until its files or the version of the account's tool change, or the owner asks it again. T3 Code shows only some of its models. Then the page says so, and the owner can write another name.
+- **A plugin** says them if it has the optional call [`models`](../../contracts/runner/README.md#the-models-of-an-account). It is asked only when the owner opens a list or the choice, never before a start. Its answer counts for an hour, or until the plugin's files or the version of the account's tool change. The button that asks an account again also makes the list old, but the page has it only while something is wrong with the account. The T3 Code plugin never says that its list is complete, because T3 Code shows only some models. The page says so, and the owner can write another name.
 
 **The owner chooses with the tap that starts or continues a worker.** They can take one of the list or write a name, and choose the effort. The page always says beside the button what is chosen.
 

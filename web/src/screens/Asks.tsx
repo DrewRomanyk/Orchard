@@ -114,8 +114,9 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: 
   const listed = models.find((one) => one.name === asks.model);
   const canWrite = !alone || models.length === 0 || cutBy !== undefined;
   const writes = canWrite && (other || (asks.model !== undefined && !listed));
-  // Without a model it can be any of them, so any effort that one of them has can be asked for.
-  const all = [...new Set(models.flatMap((one) => one.efforts ?? []))];
+  // Without a model it can be any of them, so any effort that one of them has can be asked for. Where some
+  // are left out, it can also be one that nobody knows.
+  const all = cutBy !== undefined ? [] : [...new Set(models.flatMap((one) => one.efforts ?? []))];
   const effortsOf = (model: OfferedModel | undefined) => model?.efforts ?? (all.length ? all : USUAL);
   const efforts = effortsOf(listed);
   const sure = listed ? listed.efforts !== undefined : asks.model === undefined && all.length > 0;

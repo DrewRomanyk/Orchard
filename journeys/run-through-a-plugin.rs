@@ -67,7 +67,10 @@ def describe():
 
 def models():
     with (PLACE / "listed").open("a") as listed:
-        listed.write(ask["account"] + "\n")
+        listed.write(f"{os.getpid()}\n")
+    if product["models"] == "dies":
+        sys.exit(3)
+    time.sleep(product.get("takes", 0))
     if not product["models"]:
         return {"is": "unknown", "why": "The Workshop is dark"}
     return {"is": "models", "models": product["models"], "all": product.get("all", False)}
@@ -585,6 +588,65 @@ fn a_plugin_is_asked_for_its_models_when_the_owner_looks_and_its_list_forbids_no
     let why = "Its plugin does not tell Orchard which models it has.";
     assert_eq!(told, json!({ "models": [], "why": why }));
     older.host.stop();
+}
+
+/// Only the owner who looks at the choice waits for it. Work starts and stops as ever.
+#[test]
+fn a_plugin_that_hangs_or_dies_over_its_models_holds_up_no_run() {
+    let some = |name: &str| json!([{ "name": name, "title": null, "efforts": null }]);
+    let product =
+        |models: Value, takes: u32| json!({ "proves": "yes", "models": models, "takes": takes });
+    let shop = Workshop::like(&product(json!("dies"), 0), "call get_brief {}\nhang\n");
+    let path = format!("/api/accounts/{}/models", shop.account);
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    let listed = || fs::read_to_string(shop.place.path("listed")).unwrap_or_default();
+    let until_asked = |times: usize| {
+        let began = Instant::now();
+        while listed().lines().count() < times {
+            assert!(began.elapsed().as_secs() < 20, "nobody asked it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let why = |told: &Value| {
+        assert_eq!(told["models"], json!([]));
+        text(&told["why"]).to_owned()
+    };
+    let died = why(&shop.host.get(&path));
+    assert!(
+        died.contains("did not say which models it has. It ended with exit status: 3"),
+        "{died}"
+    );
+
+    // The owner asks the plugin about itself while it still thinks. What it says then is old.
+    behaves(&shop.place, &product(some("old"), 3));
+    shop.host.tap(&ask, &json!({}));
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| shop.host.get(&path));
+        until_asked(2);
+        behaves(&shop.place, &product(some("new"), 0));
+        shop.host.tap(&ask, &json!({}));
+        assert!(!old.is_finished(), "it came too soon to show anything");
+        assert_eq!(old.join().unwrap()["models"][0]["name"], "old");
+    });
+    assert_eq!(shop.host.get(&path)["models"][0]["name"], "new");
+
+    behaves(&shop.place, &product(some("never"), 600));
+    shop.host.tap(&ask, &json!({}));
+    std::thread::scope(|scope| {
+        let hangs = scope.spawn(|| shop.host.get(&path));
+        until_asked(4);
+        let task = shop.begin();
+        shop.until_said(&task, "get_brief");
+        let (stop, body) = shop.stop_tap(&task);
+        shop.host.tap(&stop, &body);
+        shop.host.until_status(&task, "Implement", "stopped");
+        shop.until_clean();
+        assert!(!hangs.is_finished(), "the run waited for the list");
+        let hung = why(&hangs.join().unwrap());
+        assert!(hung.contains("It took too long."), "{hung}");
+    });
+    assert!(!lives(listed().lines().last().unwrap()), "it still runs");
+    shop.host.stop();
 }
 
 /// The shell of a product knows nothing of what the project pins.

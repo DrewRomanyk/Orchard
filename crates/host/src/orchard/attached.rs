@@ -33,9 +33,11 @@ use crate::{
     types::{self, Account, FolderKind, Models, OfferedModel, Refused, Starts},
 };
 
-/// How long a plugin may take to describe itself or to list its models. It can have to ask its
-/// product first.
+/// How long a plugin may take to describe itself. It can have to ask its product first.
 const DESCRIBE: Duration = Duration::from_secs(30);
+/// And to list its models, while the owner waits for that. The one for T3 Code gives up after 20 s and
+/// says why.
+const LIST: Duration = Duration::from_secs(25);
 /// An answer this young is not asked for again. The owner signs in elsewhere and then looks here.
 const FRESH: Duration = Duration::from_secs(5);
 /// How long a plugin is not asked for its models again after it did not say them.
@@ -71,8 +73,16 @@ pub(super) struct Attached {
     told: Mutex<Told>,
     /// Held while it is asked for models, so that never happens twice at a time.
     listing: tokio::sync::Mutex<()>,
+    listed: Mutex<Lists>,
+}
+
+/// What it said about its models.
+#[derive(Default)]
+struct Lists {
     /// By the plugin's own ID of the account.
-    listed: Mutex<HashMap<String, Listed>>,
+    kept: HashMap<String, Listed>,
+    /// How often the owner asked the plugin about itself. An answer from before counts no longer.
+    asked_again: u64,
 }
 
 /// What it said about the models of an account.
@@ -493,7 +503,9 @@ impl Orchard {
     /// The owner asked this plugin about itself, so its lists are asked for anew as well.
     pub(super) fn forget_models(&self, id: &str) {
         if let Ok(one) = self.plugin_called(id) {
-            lock(&one.listed).clear();
+            let mut listed = lock(&one.listed);
+            listed.kept.clear();
+            listed.asked_again += 1;
         }
     }
 
@@ -516,21 +528,26 @@ impl Orchard {
         let _alone = one.listing.lock().await;
         let version = account.version.clone().map(String::from);
         let by = (one.found().0.needs.files, version);
-        let kept = lock(&one.listed)
-            .get(&known.theirs)
-            .filter(|listed| listed.counts(&by))
-            .map(|listed| listed.told.clone());
+        let (kept, before) = {
+            let listed = lock(&one.listed);
+            let kept = listed.kept.get(&known.theirs);
+            let kept = kept.filter(|listed| listed.counts(&by));
+            (kept.map(|listed| listed.told.clone()), listed.asked_again)
+        };
         let told = match kept {
             Some(told) => told,
             None => {
                 let asked = Instant::now();
                 let told = self.list(&known.plugin, account.id.clone()).await?;
-                let listed = Listed {
+                let new = Listed {
                     by,
                     asked,
                     told: told.clone(),
                 };
-                lock(&one.listed).insert(known.theirs.clone(), listed);
+                let mut listed = lock(&one.listed);
+                if listed.asked_again == before {
+                    listed.kept.insert(known.theirs.clone(), new);
+                }
                 told
             }
         };
@@ -549,7 +566,7 @@ impl Orchard {
             return Ok(Err(format!("The plugin {id} is not attached.")));
         };
         let ask = ModelsOf { account };
-        let answer = self.call(DESCRIBE, move |limit| plugin.models(&ask, limit));
+        let answer = self.call(LIST, move |limit| plugin.models(&ask, limit));
         let why = match answer.await? {
             Ok(contract::Listed::Models(list)) => return Ok(Ok(list)),
             Ok(contract::Listed::Unknown { why }) => plugins::its_words(&why),

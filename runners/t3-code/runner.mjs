@@ -168,7 +168,7 @@ class Runner {
   /** Only a help for the owner. They can ask for any other model that T3 Code knows. */
   async models(ask) {
     const account = this.account(ask.account), { driver } = account.provider;
-    const { models: found, omittedModels } = await this.offer(this.t3(), account);
+    const { models: found } = await this.offer(this.t3(), account);
     const isFirst = (one, at) => found.findIndex(({ id }) => id === one.id) === at;
     const fit = found.filter((one, at) => A_MODEL.test(one.id) && isFirst(one, at));
     const models = fit.slice(0, MOST_MODELS).map((one) => ({
@@ -176,7 +176,8 @@ class Runner {
       efforts: EFFORTS.filter((effort) => effortsOf(one, driver).includes(effort)),
     }));
     if (!models.length) throw new Unfit("T3 Code names no model for this account.");
-    return { is: "models", models, all: !omittedModels && models.length === found.length };
+    // T3 Code leaves some out, and nothing promises that it always says so.
+    return { is: "models", models, all: false };
   }
 
   /** What T3 Code has to be told to get what was asked for. Refuses what it cannot promise. */
