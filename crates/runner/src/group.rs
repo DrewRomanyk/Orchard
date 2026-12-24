@@ -270,13 +270,13 @@ impl Table {
     #[cfg(target_os = "linux")]
     fn of(all: impl Iterator<Item = io::Result<u32>>) -> io::Result<Self> {
         let own = rustix::process::getuid().as_raw();
-        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let boot = this_start()?;
         let mut table = HashMap::new();
         let mut ended = 0;
         let mut hidden = false;
         for pid in all {
             let pid = pid?;
-            match read_stat(pid, boot.trim()) {
+            match read_stat(pid, &boot) {
                 Ok((Some(mut process), user)) => {
                     if user != own {
                         process.tasks = 0;
@@ -294,7 +294,7 @@ impl Table {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self(table, boot.trim().into(), ended, hidden))
+        Ok(Self(table, boot, ended, hidden))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -464,6 +464,23 @@ impl Table {
 fn ticks(started: &str) -> Option<(u64, &str)> {
     let (ticks, boot) = started.split_once(' ')?;
     Some((ticks.parse().ok()?, boot))
+}
+
+/// The name that Linux gives to this start of the computer, and to no other.
+#[cfg(target_os = "linux")]
+pub(crate) fn this_start() -> io::Result<String> {
+    name_in("/proc/sys/kernel/random/boot_id".as_ref())
+}
+
+/// Without a name nobody can say that something is from before.
+#[cfg(target_os = "linux")]
+fn name_in(file: &std::path::Path) -> io::Result<String> {
+    let name = std::fs::read_to_string(file)?;
+    let name = name.trim();
+    match name.is_empty() {
+        true => Err(io::Error::other("this start of the computer has no name")),
+        false => Ok(name.into()),
+    }
 }
 
 /// The start of the computer in a recorded start.
@@ -833,6 +850,17 @@ mod tests {
         }
         for (state, threads) in [("Z", 1), ("X", 1), ("X", 2)] {
             assert!(parse_stat(&stat(state, threads), "boot").is_none());
+        }
+    }
+
+    #[test]
+    fn a_start_of_the_computer_without_a_name_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("boot_id");
+        assert!(name_in(&file).is_err(), "it is not there");
+        for (text, name) in [("", None), (" \n", None), ("one\n", Some("one"))] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(name_in(&file).ok().as_deref(), name);
         }
     }
 

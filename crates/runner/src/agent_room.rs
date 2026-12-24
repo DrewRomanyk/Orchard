@@ -28,6 +28,20 @@ use crate::{
 /// one room at most, and none once it was ended.
 const NOTE: &str = "room.json";
 
+/// An empty file whose name says in which start of the computer a room was about to begin. Each room
+/// has one from before its note. So where there is none of now, nothing can run, whatever a power
+/// failure or a full disk made of the rest.
+#[cfg(target_os = "linux")]
+fn mark() -> io::Result<String> {
+    Ok(format!("since-{}", crate::group::this_start()?))
+}
+
+/// No room begins here.
+#[cfg(not(target_os = "linux"))]
+fn mark() -> io::Result<String> {
+    Ok("since".into())
+}
+
 #[derive(Serialize, Deserialize)]
 struct Note {
     /// The folder of the run, so that no other run's note counts here.
@@ -77,7 +91,8 @@ pub struct Needs<'a> {
     pub scratch: &'a Path,
     /// What the plugin prepared as the home folder of the program.
     pub home: &'a Path,
-    /// What this run may read besides: its tools, and the file with its token.
+    /// What this run may read besides: its tools, and the folder with its token. The folders around a
+    /// single file are not the owner's own in there.
     pub readable: &'a [PathBuf],
     /// For each server of the plan, where the owner confirmed that it is.
     pub reach: &'a BTreeMap<String, Reach>,
@@ -181,6 +196,7 @@ impl AgentRoom {
 
         // Before the note, because this can be refused only for now.
         let files = WayOut::files(&servers, Some(&needs.tools))?;
+        run.create(&mark()?, b"")?;
         let mut guard = guard.clone();
         guard.args.push(HOLDS.into());
         let waiting = Waiting::start(&guard, &run.guard_record())?;
@@ -220,17 +236,22 @@ fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
 /// none can start any more. An error means that nobody knows, and then nobody may take its place.
+/// A restart of the computer settles that, also if the notes about the room are broken.
 /// It asks nothing in the room to end: a guard without its Host has done that, and only the Host that
 /// started it can say so earlier. After `grace` it ends what is left.
 /// `known` is what an earlier try returned.
 pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stopped> {
-    let mut note = Note::read(run)?;
-    if note.is_none() && !Note::create(run, None)? {
+    let mut note = Note::read(run);
+    if matches!(note, Ok(None)) && !Note::create(run, None)? {
         // A start was faster.
-        note = Note::read(run)?;
+        note = Note::read(run);
+    }
+    // From here on none can start, because there is a note, whatever is in it.
+    if !run.path().join(mark()?).try_exists()? {
+        return Ok(Stopped::left(vec![]));
     }
     let guard_record = run.guard_record();
-    if let Some(guard) = note.and_then(|note| note.guard) {
+    if let Some(guard) = note?.and_then(|note| note.guard) {
         return Ok(stop_guarded(&guard, &guard_record, known, grace)?);
     }
     // A guard's record without a note is from something that nobody can find.
