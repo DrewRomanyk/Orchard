@@ -341,6 +341,15 @@ test("a later result goes onto the open pull request, and opens another one afte
   await expect(part).toContainText("is sending it");
   mock.sent(task);
   await expect(part).toContainText("Opened: #8 at tide/timer");
+
+  // The same result again. Orchard adds a line to the owner's words, and says so. Others changed what was merged.
+  task.pullRequest!.stands = "closed";
+  mock.wouldSend = { mergedUnsure: true };
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Open another pull request…" }).click();
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #8, which was closed\./);
+  await expect(part).toContainText("It is what you sent before, and the first line names the pull request that it comes after.");
+  await expect(part).toContainText("Orchard cannot tell whether everything that was merged before is still in next.");
 });
 
 test("other words about a failure do not ask GitHub again", async ({ page, orchard }) => {

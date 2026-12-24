@@ -43,7 +43,7 @@ pub struct NewSending {
     pub joined: Option<String>,
 }
 
-/// The last one of a task that was opened before the one that counts now.
+/// One of a task that was opened before the one that counts now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Before {
     pub id: String,
@@ -198,6 +198,15 @@ fn stood(row: &SqliteRow) -> Result<Stood> {
     Ok(known.map_or(Stood::Open, |(stood, _)| *stood))
 }
 
+fn opened_before(row: &SqliteRow) -> Result<Before> {
+    Ok(Before {
+        id: row.try_get("id")?,
+        stood: stood(row)?,
+        number: row.try_get("number")?,
+        what: what(row)?,
+    })
+}
+
 const STOPPED: &str = "Orchard was stopped while it sent this.";
 
 /// The one that counts for the task.
@@ -222,14 +231,7 @@ pub(crate) async fn sending(
     .bind(task)
     .fetch_optional(&mut *tx)
     .await?;
-    let before = before.map(|row| {
-        Ok::<_, sqlx::Error>(Before {
-            id: row.try_get("id")?,
-            stood: stood(&row)?,
-            number: row.try_get("number")?,
-            what: what(&row)?,
-        })
-    });
+    let before = before.as_ref().map(opened_before);
     let left = sqlx::query(
         "SELECT DISTINCT o.host, o.repository, o.branch FROM sendings o
         JOIN sendings n ON n.space=o.space AND n.task=o.task AND n.state<>'set_aside'
@@ -724,6 +726,24 @@ impl Store {
         .fetch_all(&self.0)
         .await?;
         all.iter().map(what).collect()
+    }
+
+    /// The other pull requests of the task of `id`, each as it was sent last, besides those that were
+    /// merged. Somebody can open every one of them again.
+    pub async fn others_opened(&self, space: &str, id: &str) -> Result<Vec<Before>> {
+        let all = sqlx::query(
+            "SELECT o.* FROM sendings o JOIN sendings n ON n.space=o.space AND n.task=o.task
+            WHERE o.space=? AND n.id=? AND o.id<>n.id AND o.state='opened' AND o.stood<>'merged'
+                AND NOT EXISTS (SELECT 1 FROM sendings m WHERE m.space=o.space AND m.task=o.task
+                    AND (m.host,m.repository,m.number)=(o.host,o.repository,o.number)
+                    AND m.rowid>o.rowid)
+            ORDER BY o.rowid DESC",
+        )
+        .bind(space)
+        .bind(id)
+        .fetch_all(&self.0)
+        .await?;
+        all.iter().map(opened_before).collect()
     }
 
     /// The tasks with one that is half there, and of which something is not known.

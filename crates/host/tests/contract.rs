@@ -271,6 +271,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,
+        merged_unsure: None,
         conflicts: None,
         instead: None,
         ..pull_request()

@@ -224,6 +224,16 @@ pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
     }
 }
 
+fn is_open(state: &SendingState) -> bool {
+    matches!(
+        state,
+        SendingState::Opened {
+            stood: Stood::Open,
+            ..
+        }
+    )
+}
+
 fn half(why: String) -> SendingState {
     let seen = String::new();
     SendingState::Half { why, seen }
@@ -273,12 +283,15 @@ struct There<'a> {
     /// The start of the task, if the base branch came into the work after `parent`. GitHub has to
     /// know that.
     joined: Option<Commit>,
+    /// Nobody can tell whether `base` still has all that was merged of this task.
+    merged_unsure: bool,
     conflicts: Option<Vec<String>>,
     programs: Programs,
 }
 
 /// The one that was opened for this task before, as it stands now.
 struct Earlier<'a> {
+    id: &'a str,
     number: i64,
     what: &'a NewSending,
     as_sent: bool,
@@ -361,7 +374,7 @@ impl Orchard {
         let base = self.newest(project, upstream).await?;
         let read_at = self.asked(project).read_at.unwrap_or_else(now);
         let from = self.goes_on_from(project, upstream, finished, &base, opened);
-        let from = from.await?;
+        let (from, merged_unsure) = from.await?;
         let parent = onto.unwrap_or(&from).clone();
         let way = (&from, &parent);
         let conflicts = self.may_go_there(project, upstream, finished, &base, way);
@@ -394,6 +407,7 @@ impl Orchard {
             read_at,
             parent,
             joined,
+            merged_unsure,
             conflicts,
             programs,
         })
@@ -442,6 +456,12 @@ impl Orchard {
         let against = against.and_then(|one| one.speaks_against(&finished.last.id, to));
         if let Some(why) = against {
             return Err(blocked(why));
+        }
+        if let Some(one) = earlier.as_ref().filter(|one| one.stood != Stood::Open) {
+            let here = (&*to.host, &*to.repository);
+            if let Some(why) = self.older_is_open(one.id, None, here).await? {
+                return Err(blocked(why));
+            }
         }
         let (onto, over) = match earlier {
             Some(one) if one.stood == Stood::Open => (Some(one), None),
@@ -572,6 +592,7 @@ impl Orchard {
             conflicts: there.conflicts,
             changes,
             programs_unsure: unsure.then_some(true),
+            merged_unsure: there.merged_unsure.then_some(true),
             text,
             title_problem: title_problem(&title),
             title,
@@ -803,6 +824,7 @@ impl Orchard {
             return Ok(None);
         };
         Ok(Some(Earlier {
+            id,
             number,
             what,
             as_sent,
@@ -819,20 +841,41 @@ impl Orchard {
         let state = self.how_it_stands(&before.what, before.number).await?;
         let state = state.map_err(blocked)?;
         self.store.stands(SPACE, &before.id, &state).await?;
-        let open = matches!(
-            state,
-            SendingState::Opened {
-                stood: Stood::Open,
-                ..
-            }
-        );
-        Ok(open.then(|| {
-            format!(
+        if is_open(&state) {
+            return Ok(Some(format!(
                 "Pull request #{} at {} is open again, and this would be a second one for the same \
                  task. Close it at GitHub, or send this anew. Then it goes onto that one.",
                 before.number, before.what.repository
-            )
-        }))
+            )));
+        }
+        let here = (&*one.what.host, &*one.what.repository);
+        self.older_is_open(&one.id, Some(&before.id), here).await
+    }
+
+    /// The same for all that were closed before the last one, at the place where the new one goes.
+    async fn older_is_open(
+        &self,
+        id: &str,
+        last: Option<&str>,
+        (host, repository): (&str, &str),
+    ) -> Reply<Option<String>> {
+        let others = self.store.others_opened(SPACE, id).await?.into_iter();
+        let others = others.filter(|one| {
+            last != Some(&*one.id) && (&*one.what.host, &*one.what.repository) == (host, repository)
+        });
+        for one in others {
+            let state = self.how_it_stands(&one.what, one.number).await?;
+            let state = state.map_err(blocked)?;
+            self.store.stands(SPACE, &one.id, &state).await?;
+            if is_open(&state) {
+                return Ok(Some(format!(
+                    "Pull request #{} at {repository} is open again, and a new one would be a \
+                     second one for the same task. Close it at GitHub first.",
+                    one.number
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// Asks what is there of one that is half there, and writes it down. It sends nothing. Two of
@@ -1033,7 +1076,8 @@ impl Orchard {
 
     /// The newest commit of all that were sent that the base branch has, or else where the task
     /// starts. That start can have it too, because it moves when a newer base branch comes in.
-    /// Everything that comes later is not there yet.
+    /// Everything that comes later is not there yet. And whether nobody can
+    /// tell if all of it is still there.
     async fn goes_on_from(
         &self,
         project: &ProjectView,
@@ -1041,7 +1085,7 @@ impl Orchard {
         finished: &Finished<'_>,
         base: &Commit,
         opened: &[NewSending],
-    ) -> Reply<Commit> {
+    ) -> Reply<(Commit, bool)> {
         let sent = opened.iter().map(|one| {
             let start = began(opened, one);
             Ok((Commit::parse(&one.commit)?, Commit::parse(start)?))
@@ -1049,7 +1093,7 @@ impl Orchard {
         let sent = sent.collect::<Reply<Vec<_>>>()?;
         let start = finished.parent.clone();
         if sent.is_empty() {
-            return Ok(start);
+            return Ok((start, false));
         }
         let copy = self.copy_of(&project.id).await?;
         let limit = fault::patience().unwrap_or(COMPARING);
@@ -1059,13 +1103,16 @@ impl Orchard {
             let has = copy.contained(&commits, &there)?;
             let mut has = sent.into_iter().zip(has);
             let Some(((newest, since), _)) = has.find(|(_, has)| *has == Some(true)) else {
-                return Ok((start, false));
+                return Ok((start, Some(false)));
             };
             let gone = |from| copy.was_taken_back(limit, &since, from, &newest);
             Ok(match copy.is_ancestor(&newest, &start)? {
                 // Without it at the start, the work since does not count on it.
                 true => {
-                    let gone = gone(&there)? && !gone(&start)?;
+                    let gone = match gone(&there)? {
+                        Some(true) => Some(gone(&start)? != Some(true)),
+                        other => other,
+                    };
                     (start, gone)
                 }
                 false => {
@@ -1075,7 +1122,7 @@ impl Orchard {
             })
         })
         .await?;
-        if gone {
+        if gone == Some(true) {
             return Err(blocked(format!(
                 "What you sent before was merged into {} at {}, and some of it is not there any \
                  more, because somebody took it back. This would only bring what came later. Make a \
@@ -1083,7 +1130,7 @@ impl Orchard {
                 upstream.branch, upstream.repository
             )));
         }
-        Ok(from)
+        Ok((from, gone.is_none()))
     }
 
     /// Whether nothing but this task's work would go along, and whether it is still needed. Then the

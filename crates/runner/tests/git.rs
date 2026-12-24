@@ -2527,7 +2527,7 @@ fn a_later_one() -> (There, Request) {
          one=$(sed \"s/SHA/$(cat head 2>/dev/null || echo $now)/; s/STATE/$(cat state)/\" form)\n\
          case \"$*\" in\n\
          *POST*) exit 1;;\n\
-         */commits*) echo \"[{{\\\"sha\\\":\\\"$now\\\"}}]\";;\n\
+         */commits*) echo \"[{{\\\"sha\\\":\\\"$(cat head 2>/dev/null || echo $now)\\\"}}]\";;\n\
          *pulls/7) echo \"$one\";;\n\
          *) echo \"[$one]\";;\nesac\n",
         there.desk.root().display(),
@@ -2567,9 +2567,20 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
         (Found::Nothing, got(Known::Yes, Known::Maybe))
     );
     assert_eq!(look(true).unwrap().got, got(Known::Yes, Known::No));
-    // One that is closed gets nothing any more.
-    fs::write(there.path("state"), "closed").unwrap();
-    let found = look(false).unwrap();
+    // The answer can even be older than what it had before, or say that it is closed.
+    let main = git(&there.git, &["rev-parse", "main"]);
+    fs::write(there.path("head"), main.trim()).unwrap();
+    for state in ["open", "closed"] {
+        fs::write(there.path("state"), state).unwrap();
+        let half = there.desk.project.ask_for(&there.one, Got::NOTHING);
+        let half = half.unwrap_err();
+        assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
+        assert!(half.why.contains("does not show"), "{half:?}");
+        assert_eq!(look(false).unwrap().got, half.got);
+    }
+    let half = there.send_after(Got::UNKNOWN).unwrap_err();
+    assert_eq!(half.got.request, Known::Maybe, "{half:?}");
+    let found = look(true).unwrap();
     assert_eq!(found.got, got(Known::Yes, Known::No));
     assert!(found.says.unwrap().contains("does not have it"));
     fs::write(there.path("state"), "open").unwrap();
@@ -2651,7 +2662,7 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
     assert_eq!(has().trim(), first.as_str());
     fs::write(there.path("form"), form).unwrap();
 
-    // It is merged between the look and the push, so it never gets the commit.
+    // It is closed between the look and the push. Nobody knows at once whether it has the commit.
     fs::write(there.path("head"), first.as_str()).unwrap();
     let state = there.path("state");
     there.hook(
@@ -2659,8 +2670,8 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
         &format!("printf closed > '{}'", state.display()),
     );
     let half = there.send().unwrap_err();
-    assert_eq!(half.got, got(Known::Yes, Known::No));
-    assert!(half.why.contains("does not have it"), "{half:?}");
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe));
+    assert!(half.why.contains("does not show"), "{half:?}");
 }
 
 #[test]
