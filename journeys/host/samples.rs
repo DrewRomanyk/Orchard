@@ -451,15 +451,19 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
-        upstream: lead.as_ref().map(|_| Upstream {
-            host: s("github.com"),
-            repository: s("tide/timer"),
-            branch: s("main"),
-            read_at: Some(s(AT)),
-            problem: Some(s("The branch could not be read.")),
-            problem_since: Some(s(AT)),
-        }),
+        upstream: lead.as_ref().map(|_| upstream()),
         lead,
+    }
+}
+
+pub fn upstream() -> Upstream {
+    Upstream {
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        branch: s("main"),
+        read_at: Some(s(AT)),
+        problem: Some(s("The branch could not be read.")),
+        problem_since: Some(s(AT)),
     }
 }
 

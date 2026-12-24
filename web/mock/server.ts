@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SetUpstream, SkillText, Start, StartByItself, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -327,6 +327,11 @@ export class Mock {
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);
+      return project;
+    }
+    if (kind === "projects" && part === "upstream") {
+      const project = this.project(id);
+      if (!repeat) this.#setUpstream(project, body);
       return project;
     }
     if (kind === "projects" && part === "trials") {
@@ -659,6 +664,15 @@ export class Mock {
       if (all.length) project.olderChecks = all;
     }
     Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  #setUpstream(project: Project, { upstream, was }: SetUpstream): void {
+    const now = project.upstream && { host: project.upstream.host, repository: project.upstream.repository, branch: project.upstream.branch };
+    if (JSON.stringify(now) !== JSON.stringify(was)) throw outdated("This has changed since the page showed it.");
+    if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
+    if (upstream) project.upstream = { ...upstream, readAt: iso() };
+    else delete project.upstream;
     this.changed([], [project.id]);
   }
 

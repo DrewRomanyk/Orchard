@@ -900,6 +900,8 @@ export type Project = {
   base: string,
   checks: Array<CheckCommand>,
   openTasks: number,
+  /** Where its work goes outside of this computer. Absent means nowhere. */
+  upstream?: Upstream,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1128,6 +1130,15 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+/** Reads the branch before anything is changed, so a wrong name is refused. */
+export type SetUpstream = {
+  requestId: string,
+  /** Absent takes it away. */
+  upstream?: UpstreamAt,
+  /** What was on screen. Absent if there was none. */
+  was?: UpstreamAt,
+};
+
 export type SettingsShown = {
   name: string,
   base: string,
@@ -1337,6 +1348,33 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/**
+ * A branch on GitHub, or on a GitHub of a company. Orchard reads it with the owner's own
+ * sign-in. If it is newer than `base`, new work starts from it.
+ */
+export type Upstream = {
+  /** Such as `github.com`. */
+  host: string,
+  /** Such as `tide/timer`. */
+  repository: string,
+  branch: string,
+  /** When it was last read. Absent if it was not since Orchard started. */
+  readAt?: string,
+  /**
+   * Why it cannot be used now, in plain words. While it cannot be read, what was read last
+   * counts.
+   */
+  problem?: string,
+  /** Since when it cannot be read. Absent if it can. */
+  problemSince?: string,
+};
+
+export type UpstreamAt = {
+  host: string,
+  repository: string,
+  branch: string,
 };
 
 export type UsageLimit = {

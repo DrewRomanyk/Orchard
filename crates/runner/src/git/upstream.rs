@@ -104,7 +104,10 @@ impl Project {
             .output_within(READING, b"")?;
         if !fetched.status.success() {
             let said = plain(fetched.stderr.trim_ascii(), 300);
-            return refused(format!("The branch {} could not be read: {said}", from.name));
+            return refused(format!(
+                "The branch {} could not be read: {said}",
+                from.name
+            ));
         }
         let read = self.at(&to)?;
         read.map_or_else(|| refused("The branch was not read"), Ok)
@@ -131,9 +134,10 @@ impl SignIn {
         let program = self.program.to_string_lossy().replace('\'', r"'\''");
         let helper = format!("!'{program}' auth git-credential");
         let env = self.env.iter();
-        env.fold(git.set("credential.helper", &helper), |git, (name, value)| {
-            git.env(name, value)
-        })
+        env.fold(
+            git.set("credential.helper", &helper),
+            |git, (name, value)| git.env(name, value),
+        )
     }
 }
 
@@ -157,7 +161,10 @@ mod tests {
             ("github.com", "tide/timer?x"),
             ("github.com", ""),
         ] {
-            assert!(Upstream::at(host, repository, "next").is_err(), "{host} {repository}");
+            assert!(
+                Upstream::at(host, repository, "next").is_err(),
+                "{host} {repository}"
+            );
         }
     }
 
@@ -166,10 +173,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let copy = Project::open(&dir.path().join("copy")).unwrap();
         let program = dir.path().join("it's gh");
-        let sign_in = SignIn { program, env: vec![("HOME".into(), "/home/kim".into())] };
+        let sign_in = SignIn {
+            program,
+            env: vec![("HOME".into(), "/home/kim".into())],
+        };
         let command = sign_in.give(copy.git()).command();
         let env: Vec<_> = command.get_envs().filter_map(|(_, value)| value).collect();
-        let helper = format!(r"!'{}/it'\''s gh' auth git-credential", dir.path().display());
+        let helper = format!(
+            r"!'{}/it'\''s gh' auth git-credential",
+            dir.path().display()
+        );
         assert!(env.iter().any(|value| *value == helper.as_str()), "{env:?}");
         assert!(env.iter().any(|value| *value == "/home/kim"));
         let settings = std::fs::read_to_string(dir.path().join("copy/config")).unwrap();

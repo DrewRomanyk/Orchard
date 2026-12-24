@@ -23,13 +23,10 @@ const JUST_NOW: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(600);
 
 /// What `gh` needs to find the sign-in, and git to find the way out.
-const PASSED_ON: [&str; 14] = [
+const PASSED_ON: [&str; 11] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "GH_CONFIG_DIR",
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
     "DBUS_SESSION_BUS_ADDRESS",
     "HTTPS_PROXY",
     "https_proxy",
@@ -39,6 +36,12 @@ const PASSED_ON: [&str; 14] = [
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
 ];
+
+/// A sign-in in one of these belongs to one host, and `gh` cannot tell another one. There is one
+/// more for a company's host, which `gh` gives to every host but this one. So it is never passed on,
+/// and such a host needs a sign-in that `gh` keeps for it by name.
+const TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
+const HOST_OF_TOKENS: &str = "github.com";
 
 /// How reading it went since the Host started.
 #[derive(Clone, Default)]
@@ -136,12 +139,12 @@ impl Orchard {
             .map(|folder| folder.join("gh"))
             .find(|program| program.is_file())
             .filter(|program| program.is_absolute() && stand_in.is_none())
-            .map(sign_in);
+            .map(|program| sign_in(program, &of.host, |name| env::var(name).ok()));
         let no_gh = sign_in.is_none() && stand_in.is_none();
         let read = runner(move || copy.read_upstream(&from, sign_in.as_ref())).await;
         read.map_err(|refusal| match no_gh {
             true => Refusal::new(
-                refusal.problem,
+                refusal.error,
                 format!(
                     "{} GitHub's program gh is not installed, so Orchard has no sign-in for it.",
                     refusal.message
@@ -180,9 +183,10 @@ impl Orchard {
     }
 }
 
-fn sign_in(program: PathBuf) -> SignIn {
-    let env = PASSED_ON.iter();
-    let env = env.filter_map(|name| Some(((*name).to_owned(), env::var(name).ok()?)));
+fn sign_in(program: PathBuf, host: &str, var: impl Fn(&str) -> Option<String>) -> SignIn {
+    let tokens = TOKENS.iter().filter(|_| host == HOST_OF_TOKENS);
+    let env = PASSED_ON.iter().chain(tokens);
+    let env = env.filter_map(|name| Some(((*name).to_owned(), var(name)?)));
     SignIn {
         program,
         env: env.collect(),
@@ -202,4 +206,25 @@ fn apart(project: &ProjectView, upstream: &UpstreamView, own: &str, theirs: &str
         &theirs[..12],
     );
     Refusal::new(Problem::Blocked, why)
+}
+
+#[test]
+fn a_token_for_one_host_goes_to_no_other() {
+    let given = |host| {
+        let all = sign_in("/bin/gh".into(), host, |name| Some(name.into()));
+        all.env
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    let own = given("github.com");
+    assert!(own.contains(&"GH_TOKEN".into()) && own.contains(&"HOME".into()));
+    assert!(!own.iter().any(|name| name.contains("ENTERPRISE")));
+    for other in ["github.co", "github.example.com", "tide.ghe.com"] {
+        let given = given(other);
+        assert!(
+            !given.iter().any(|name| name.contains("TOKEN")),
+            "{given:?}"
+        );
+    }
 }

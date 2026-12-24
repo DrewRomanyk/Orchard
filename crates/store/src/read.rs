@@ -468,13 +468,12 @@ pub(crate) async fn upstream(
     space: &str,
     project: &str,
 ) -> Result<Option<UpstreamView>> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT host,repository,branch FROM upstreams WHERE space=? AND project=?",
-    )
-    .bind(space)
-    .bind(project)
-    .fetch_optional(tx)
-    .await?;
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT host,repository,branch FROM upstreams WHERE space=? AND project=?")
+            .bind(space)
+            .bind(project)
+            .fetch_optional(tx)
+            .await?;
     Ok(row.map(|(host, repository, branch)| UpstreamView {
         host,
         repository,

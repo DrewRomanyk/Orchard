@@ -629,11 +629,14 @@ impl OwnerDesk for Orchard {
             read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;
         }
         let _turn = self.owner_turn.lock().await;
-        let set = self.store.set_upstream(tap, project, new.as_ref(), was.as_ref());
+        let set = self
+            .store
+            .set_upstream(tap, project, new.as_ref(), was.as_ref());
         did(set.await?)?;
         self.forget_head(project);
         self.changed();
-        self.ask_upstream_now(&self.project_view(project).await?).await;
+        self.ask_upstream_now(&self.project_view(project).await?)
+            .await;
         self.full_project(project).await
     }
 

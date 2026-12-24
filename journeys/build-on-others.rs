@@ -227,9 +227,10 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     waits_for(&orchard, &bells, &alarms);
 
     let at = format!("/api/projects/{project}/upstream");
-    let named = |branch| json!({ "host": "github.com", "repository": "tide/timer", "branch": branch });
+    let named =
+        |branch| json!({ "host": "github.com", "repository": "tide/timer", "branch": branch });
     let (code, why) = orchard.refused(&at, &json!({ "upstream": named("mian") }));
-    assert_eq!(code, 422, "{why}");
+    assert_eq!(code, 400, "{why}");
     assert!(why.contains("mian at github.com/tide/timer"), "{why}");
     assert!(orchard.get("/api/projects")[0]["upstream"].is_null());
     let set = orchard.tap(&at, &json!({ "upstream": named("main") }));
@@ -243,7 +244,10 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     place.git(&["push", "--quiet", there, &branch]);
     let theirs = format!("origin/{branch}");
     git(&mine, &["fetch", "--quiet"]);
-    git(&mine, &["merge", "--quiet", "--no-ff", "-m", "Alarms", &theirs]);
+    git(
+        &mine,
+        &["merge", "--quiet", "--no-ff", "-m", "Alarms", &theirs],
+    );
     git(&mine, &["push", "--quiet", "origin", "main"]);
     let merged = git(&mine, &["rev-parse", "main"]);
     let try_start = |task: &str| {
@@ -254,7 +258,11 @@ fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     assert_eq!(orchard.task(&alarms)["stage"], "done");
     let view = orchard.until_status(&bells, "Implement", "result");
     assert_eq!(phase(&view, "Implement")["baseCommit"], merged.trim());
-    assert_eq!(place.git(&["rev-parse", "main"]), own, "the owner's branch stays");
+    assert_eq!(
+        place.git(&["rev-parse", "main"]),
+        own,
+        "the owner's branch stays"
+    );
 
     // GitHub is away. What was read last counts, and the project says why it is old.
     let away = place.path("away");

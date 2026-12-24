@@ -1004,11 +1004,10 @@ received! {
     /// Reads the branch before anything is changed, so a wrong name is refused.
     struct SetUpstream {
         request_id: RequestId,
-        ;
         /// Absent takes it away.
-        upstream: UpstreamAt,
+        upstream: Option<UpstreamAt>,
         /// What was on screen. Absent if there was none.
-        was: UpstreamAt,
+        was: Option<UpstreamAt>,
     }
 
     struct UpstreamAt { host: String, repository: String, branch: String, }

@@ -9,6 +9,7 @@ import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
+import { UpstreamPart } from "./Upstream.tsx";
 import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
@@ -137,6 +138,7 @@ function Form({ project }: { project: Project }) {
           <Button variant="link" className="justify-self-start px-0" onClick={() => { set(undefined); focusOn("save"); }}>Drop my changes</Button>
         )}
       </section>
+      <UpstreamPart project={project} className={PART} />
     </div>
   );
 }
