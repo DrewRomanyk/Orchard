@@ -28,11 +28,13 @@ use tokio::{
     time::{Instant, sleep, sleep_until},
 };
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
+use super::{
+    Orchard, Reply, SPACE, blocking, fault, lock, places, reading::Reading, runner, sentence,
+};
 use crate::{
     RunFile, Tool,
     by_use::Token,
-    desk::Role,
+    desk::{ResultPiece, Role},
     hash, secret,
     types::{Changed, Problem, Refusal},
 };
@@ -57,9 +59,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
     After the brief, call take_messages, which holds the workers' questions, the project's news and what the \
-    owner wrote to you. Settle each question with answer_question or pass_up, and answer the owner \
-    with reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
-    turn.";
+    owner wrote to you. Settle each question with answer_question or pass_up, read each of the results, \
+    if there are any, with read_result and settle it with answer_result, and answer the owner with reply_to_owner. This folder \
+    holds only your own notes. End with finish, and then end your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +123,8 @@ struct Watched {
     last_sign: Option<i64>,
     /// When the pages last heard of it.
     told: Option<Instant>,
+    /// Only for a Lead: the results that it can read, by their IDs.
+    reading: HashMap<String, Reading>,
 }
 
 /// What its agent asks Orchard to do.
@@ -158,6 +162,7 @@ impl Live {
             called: false,
             last_sign: None,
             told: None,
+            reading: HashMap::new(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -219,6 +224,38 @@ impl Live {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.called = true;
         }
+    }
+
+    /// How many parts this result has, if the run can read it already.
+    pub fn parts(&self, worker: &Worker, result: &str) -> Option<usize> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.parts())
+    }
+
+    pub fn reads(&self, worker: &Worker, result: &str, reading: Reading) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.reading.insert(result.into(), reading);
+        }
+    }
+
+    /// This part, counted from 1, and how many there are. The run has read it then.
+    pub fn read(
+        &self,
+        worker: &Worker,
+        result: &str,
+        part: usize,
+    ) -> Option<(Option<Vec<ResultPiece>>, usize)> {
+        let mut live = lock(&self.0);
+        let reading = live.get_mut(&key(worker))?.reading.get_mut(result)?;
+        Some((reading.give(part), reading.parts()))
+    }
+
+    /// The parts of this result that the run did not read yet. `None` if it cannot read it.
+    pub fn unread(&self, worker: &Worker, result: &str) -> Option<Vec<usize>> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.missing())
     }
 
     pub fn has_called(&self, worker: &Worker) -> bool {

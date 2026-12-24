@@ -936,6 +936,7 @@ impl Desk {
 /// What can still happen while a task is dropped, and why.
 const STILL: &[(&str, &str)] = &[
     ("offer_result", "refused, see lead-accepts.rs"),
+    ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
     ("hand_up_result", "refused, see lead-accepts.rs"),
     ("take_result", "refused, see lead-accepts.rs"),

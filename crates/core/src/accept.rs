@@ -135,6 +135,7 @@ pub enum Doubt {
     UnknownChange,
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
+    Unread(Vec<String>),
 }
 
 impl Doubt {
@@ -184,6 +185,11 @@ impl Doubt {
                     files.join(", ")
                 )
             }
+            // It can be a very long list.
+            Self::Unread(files) => match &files[..] {
+                [one] => format!("The Lead cannot read what changed in {one}."),
+                all => format!("The Lead cannot read what changed in {} files.", all.len()),
+            },
         }
     }
 }
@@ -218,6 +224,10 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (
             !touched.checks.is_empty(),
             Doubt::CheckChanged(touched.checks.clone()),
+        ),
+        (
+            !touched.unread.is_empty(),
+            Doubt::Unread(touched.unread.clone()),
         ),
     ];
     let all = all.into_iter().filter(|(holds, _)| *holds);
@@ -292,6 +302,10 @@ mod tests {
 
     #[test]
     fn each_doubt_alone_gives_the_result_to_the_owner() {
+        let unread = Touched {
+            unread: vec!["bell.png".into()],
+            ..Touched::default()
+        };
         let (nothing, checks, steering) = (
             Touched {
                 others: vec!["tests/a.rs".into()],
@@ -380,6 +394,7 @@ mod tests {
         for (touched, doubt) in [
             (&checks, Doubt::CheckChanged(vec!["check.sh".into()])),
             (&steering, Doubt::Steering(vec!["AGENTS.md".into()])),
+            (&unread, Doubt::Unread(vec!["bell.png".into()])),
         ] {
             let seen = Seen {
                 touched: Some(touched),

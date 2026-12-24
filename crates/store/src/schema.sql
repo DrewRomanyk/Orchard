@@ -521,8 +521,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
 
 -- A result that Orchard gave to the project's Lead, or did not, although the owner lets it accept such
 -- ones. It happens once for each result. `setting` is the number that counted then, and `touched` is
--- what the Host saw in the change: three JSON lists of files, those that agents follow, those that a
--- check runs, and other tests and scripts. `checks` is a JSON list of each check with its attempt, as
+-- what the Host saw in the change: four JSON lists of files, those that agents follow, those that a
+-- check runs, other tests and scripts, and those that the Lead cannot read. `checks` is a JSON list of each check with its attempt, as
 -- they were then. `owner_because` says in plain words why the owner has it,
 -- and `lead_note` is what the Lead wrote when it handed it up.
 CREATE TABLE IF NOT EXISTS result_offers (

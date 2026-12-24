@@ -30,6 +30,7 @@ mod previews;
 mod programs;
 mod projects;
 mod readers;
+mod reading;
 mod repair;
 mod runs;
 mod sending;
@@ -127,6 +128,8 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
+    /// The projects whose new results Orchard looks at for the Lead.
+    offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
     /// When each connected tool read last, in Unix milliseconds, by its ID.
@@ -282,6 +285,7 @@ impl Orchard {
             tokens: Tokens::default(),
             said: Mutex::default(),
             checks: checks::Checks::default(),
+            offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
             readers_used: Mutex::default(),

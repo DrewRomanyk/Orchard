@@ -257,13 +257,17 @@ impl Trial {
 
     /// The only result that nobody was offered yet.
     async fn found(&self) -> Result<ToOffer> {
-        let mut new = self.desk.store.results_to_offer("home").await?;
+        let mut new = self
+            .desk
+            .store
+            .results_to_offer("home", &self.project)
+            .await?;
         assert_eq!(new.len(), 1);
         Ok(new.remove(0))
     }
 
     async fn offer_this(&self, new: &ToOffer, touched: &Touched) -> Result<bool> {
-        let given = (self.desk.store).offer_result("home", new, touched, order().policy);
+        let given = (self.desk.store).offer_result("home", new, Some(touched), order().policy);
         given.await
     }
 
@@ -272,7 +276,11 @@ impl Trial {
         let new = self.found().await?;
         assert_eq!(new.result, result);
         let given = self.offer_this(&new, touched).await?;
-        assert_eq!(store.results_to_offer("home").await?, [], "once");
+        assert_eq!(
+            store.results_to_offer("home", &self.project).await?,
+            [],
+            "once"
+        );
         assert_eq!(self.view(result).await?.with_lead, given);
         Ok(given)
     }
@@ -451,10 +459,19 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
     let task = trial.task(DESIGN).await?;
     let worker = trial.start(&task, 0).await?;
     let result = trial.end(&worker, &task, &[], Word::Clear).await?;
-    let new = trial.desk.store.results_to_offer("home").await?;
+    let new = trial
+        .desk
+        .store
+        .results_to_offer("home", &trial.project)
+        .await?;
     assert_eq!(new, [], "its check still has to run");
     trial.check(CheckState::Pass).await?;
-    let new = trial.desk.store.results_to_offer("home").await?.remove(0);
+    let new = trial
+        .desk
+        .store
+        .results_to_offer("home", &trial.project)
+        .await?
+        .remove(0);
     assert_eq!((new.base.as_deref(), &*new.commit), (Some("start"), &*task));
     let check = ("tests".into(), vec!["sh".into(), "check.sh".into()]);
     assert_eq!((new.setting, new.checks), (1, vec![(check.into(), 1)]));
@@ -475,6 +492,10 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
         assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
     }
     assert_eq!(trial.phase(&task, 0).await?.1, Status::Done);
+    // It thinks again. The yes stands, and it hears that.
+    let doubt = (trial.desk.store).hand_up_result(&lead, &result, "I doubt it", order().policy);
+    assert_eq!(doubt.await?, LeadAnswer::AcceptedAlready);
+    assert_eq!(trial.view(&result).await?.note, "");
     // The next phase is ready, and nobody started it.
     assert_eq!(trial.phase(&task, 1).await?.1, Status::Ready);
     assert_eq!(trial.desk.store.to_start("home").await?, []);
@@ -539,10 +560,11 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
         steering: vec!["AGENTS.md".into()],
         checks: vec!["check.sh".into()],
         others: vec!["tests/loud.rs".into()],
+        unread: vec!["bell.png".into()],
     };
     let (_, result) = trial.built().await?;
     let why = "The change touches files that agents follow: AGENTS.md. The change touches what a \
-               check runs: check.sh.";
+               check runs: check.sh. The Lead cannot read what changed in bell.png.";
     to_owner(&result, &steering, why).await?;
 
     for (design, gaps, state, why) in [
@@ -659,7 +681,7 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     for task in [&task, &other] {
         trial.desk.drop(task).await?;
     }
-    assert_eq!(store.results_to_offer("home").await?, []);
+    assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
     assert!(!trial.offer_this(&late, &nothing()).await?);
     let up = store.hand_up_result(&lead, &result, "No", order().policy);
     let dropped = owner_has("You dropped the task meanwhile.");
@@ -690,7 +712,7 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     assert_eq!(trial.allow(Some(1)).await?, 2);
     trial.refused(&lead, &result, owner_has("")).await?;
     assert_eq!(
-        store.results_to_offer("home").await?,
+        store.results_to_offer("home", &trial.project).await?,
         [],
         "it is from before"
     );
@@ -782,7 +804,20 @@ async fn a_yes_rests_on_what_was_looked_at() -> Result<()> {
     assert_eq!(trial.allow(Some(1)).await?, 2);
     assert!(!trial.offer_this(&new, &nothing()).await?);
     assert_eq!(store.result_offer("home", &result).await?, None);
-    assert_eq!(store.results_to_offer("home").await?, []);
+    assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
+
+    // Orchard cannot read what it changed, at once or only when the Lead asks for it.
+    let unreadable = "Orchard could not read the change.";
+    let (_, result) = trial.built().await?;
+    let new = trial.found().await?;
+    assert_eq!(store.results_to_offer("home", "another").await?, []);
+    let given = store.offer_result("home", &new, None, order().policy);
+    assert!(!given.await?);
+    assert_eq!(trial.view(&result).await?.because, unreadable);
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    store.give_unreadable("home", &result).await?;
+    trial.refused(&lead, &result, owner_has(unreadable)).await?;
 
     // Nobody knows what it changed.
     let (_, result) = trial.built().await?;
@@ -807,14 +842,14 @@ async fn a_newer_setting_for_the_same_text_takes_the_place_of_the_older() -> Res
         trial.allow_twin(who).await?;
         assert_eq!(trial.yes(&lead, &result).await?, owner_has(""));
         let store = &trial.desk.store;
-        let new = store.results_to_offer("home").await?;
+        let new = store.results_to_offer("home", &trial.project).await?;
         assert_eq!(new, [], "both are from before");
 
         // Taking the newer one back does not bring the older one back to life.
         done((store.take_back_who_accepts(tap(), &trial.project, &[2])).await?);
         trial.refused(&lead, &result, owner_has("")).await?;
         trial.built().await?;
-        assert_eq!(store.results_to_offer("home").await?, []);
+        assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
     }
     Ok(())
 }

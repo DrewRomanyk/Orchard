@@ -11,6 +11,8 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [answer_question](answer_question.schema.json) | Lead | no |
 | [pass_up](pass_up.schema.json) | Lead | no |
 | [propose_tasks](../proposal/README.md) | Lead | no |
+| [read_result](read_result.schema.json) | Lead | no |
+| [answer_result](answer_result.schema.json) | Lead | no |
 | [reply_to_owner](reply_to_owner.schema.json) | Lead | no |
 | [finish](finish.schema.json) | Lead | yes |
 | [submit_feedback](../submit-feedback/README.md) | both | no |
@@ -22,6 +24,18 @@ The listed schema is simpler than the contract, because model providers refuse r
 ## The word of a review
 
 A phase that its workflow marks as the [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review) needs `review` in `finish_phase`, and its brief says so. `clear` means that nothing has to be repaired before going on, and goes only with empty `gaps`. Something small can stand in `summary`. `findings` needs at least one gap. For every other phase `review` is refused. A schema cannot see which phase it is, so these are [rules of the Host](../../crates/core/src/review.rs). Whatever does not fit proposes nothing, and the run goes on.
+
+## The Lead and a result
+
+If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`: its ID, the task, the phase and in how many `parts` it comes. The Lead reads every part with `read_result` and then answers with `answer_result`, once for each.
+
+**Why in parts:** agent tools cut a long answer or put it into a file, and Orchard does not hear of it. Codex does so at about 10,000 tokens, Claude Code at more than 50,000 characters. So no answer with a part has more than 20,000 bytes, and **a yes is refused until this run was given every part.** Orchard keeps that in memory. After a restart the Lead calls `take_messages` and reads again.
+
+The pieces come in this order: `phase`, `design`, `commit`, one `change` for each file, `changedTests`, `checks`, `reviews`, `workerSays` and `workerEvidence`. What the worker says of its own work stands last and under names that say so. Evidence of an earlier save or an earlier try is left out. A text that does not fit goes on in the next part, with its name again and `continued`.
+
+A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner, so a Lead never judges what it cannot see.
+
+A yes counts only if everything that would send it to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, the answer says `with: owner` and why, and the run goes on. A yes stands: if the same run leaves the result to the owner afterwards, the answer says `accepted` and what it can do now. The tool has no word for accepting despite a check, and none for "no" yet.
 
 ## The plan
 
