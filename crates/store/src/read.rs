@@ -933,8 +933,8 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let overdue = sqlx::query_scalar(
-            "SELECT request FROM lead_queue WHERE space=? AND deadline<=unixepoch()
-            ORDER BY request",
+            "SELECT coalesce(request,result) AS id FROM lead_queue
+            WHERE space=? AND deadline<=unixepoch() ORDER BY id",
         )
         .bind(space)
         .fetch_all(&mut *tx)

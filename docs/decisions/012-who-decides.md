@@ -146,13 +146,13 @@ The page then says "Accepted by the Lead", with this below it. Such decisions ar
 
 ### Ways around the owner
 
-What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built and nothing uses them yet. Each way gets its own test before a Lead may accept anything.
+What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. No tool of a Lead reaches it yet.
 
 | Way | What stops it |
 |---|---|
-| Accept without a setting, after it was taken back, or with its old number after it was given again | The number is compared in the step that stores the answer |
+| Accept without a setting, after it was taken back, or with its old number after it was given again | The number is compared from the moment Orchard finds the result until the step that stores the answer |
 | Accept a phase, a workflow or a project that the setting does not cover | It counts for one phase, one text and one project. The Host reads the workflow and its marks from the pack and never from the page. |
-| Accept something else than it read | Commit, approval, checks and the reviews by their IDs are compared |
+| Accept something else than it read | Its answer names one result, which has one commit and one approval. Checks and reviews are read again in the step that stores it, and a check that ran again is another one. If an earlier review is replaced, that outdates every later result. |
 | Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
 | Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
 | Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |
@@ -196,7 +196,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 1. **The word of a review.** Built.
 2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs). Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page. The store has the yes and the handing up. "No" comes as its own step.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |

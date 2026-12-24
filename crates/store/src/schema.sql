@@ -487,12 +487,21 @@ CREATE TABLE IF NOT EXISTS who_accepts (
 CREATE UNIQUE INDEX IF NOT EXISTS one_who_accepts ON who_accepts (space, project, workflow)
 WHERE ended_at IS NULL;
 
+-- The setting that each task falls under, if it has one. Two workflows can have the same text. Then only
+-- the newest can count, so an older one never comes back when the owner takes that back.
+CREATE VIEW IF NOT EXISTS counting_settings AS
+SELECT t.space, t.id AS task, w.number
+FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
+    AND w.number = (SELECT max(n.number) FROM who_accepts n
+        WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
+WHERE w.ended_at IS NULL;
+
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
 -- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
--- result and word, for each review of the same commit and approval. Today only the owner decides. The
--- other two are for the next steps of decision 012.
+-- result and word, for each review of the same commit and approval. `checks` as a
+-- role is for a later step of decision 012.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -508,6 +517,26 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     CHECK ((role = 'owner') = (permission = 'own_tap')),
     CHECK (role = 'owner' OR setting IS NOT NULL),
     CHECK ((role = 'lead') = (generation IS NOT NULL))
+) STRICT;
+
+-- A result that Orchard gave to the project's Lead, or did not, although the owner lets it accept such
+-- ones. It happens once for each result. `setting` is the number that counted then, and `touched` is
+-- what the Host saw in the change: three JSON lists of files, those that agents follow, those that a
+-- check runs, and other tests and scripts. `checks` is a JSON list of each check with its attempt, as
+-- they were then. `owner_because` says in plain words why the owner has it,
+-- and `lead_note` is what the Lead wrote when it handed it up.
+CREATE TABLE IF NOT EXISTS result_offers (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    setting INTEGER NOT NULL,
+    touched TEXT NOT NULL CHECK (json_valid(touched)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    deadline INTEGER NOT NULL,
+    owner_because TEXT,
+    lead_note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK (lead_note = '' OR owner_because IS NOT NULL)
 ) STRICT;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
@@ -602,26 +631,44 @@ CREATE TABLE IF NOT EXISTS answers (
     CHECK ((kind = 'interpretation') = (basis <> ''))
 ) STRICT;
 
--- Open questions that are with a project's Lead, without those of dropped tasks. `seq` is the newest time each was given to it,
--- and `taken` means that a Lead has read it since.
+-- Open questions and results that are with a project's Lead, without those of dropped tasks. `seq` is
+-- the newest time each was given to it, and `taken` means that a Lead has read it since. A result is
+-- there only as long as the setting that gave it counts.
 CREATE VIEW IF NOT EXISTS lead_queue AS
-SELECT r.space, p.project, p.id AS lead, r.id AS request, r.lead_deadline AS deadline,
-    max(d.seq) AS seq, d.state <> 'pending' AS taken
+SELECT r.space, p.project, p.id AS lead, r.phase AS asks, r.id AS request, NULL AS result,
+    r.lead_deadline AS deadline, max(d.seq) AS seq, d.state <> 'pending' AS taken
 FROM requests r
 JOIN tasks t ON t.space = r.space AND t.id = r.task
 JOIN phases p ON p.space = r.space AND p.project = t.project AND p.task IS NULL
 JOIN deliveries d ON d.space = r.space AND d.phase = p.id
 JOIN events e ON e.space = d.space AND e.seq = d.seq AND e.kind = 'question' AND e.artifact = r.id
+    AND e.connection IS NULL
 WHERE r.state = 'open' AND r.with_lead = 1
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = r.space AND x.task = r.task
     AND x.taken_up IS NULL)
-GROUP BY r.space, r.id;
+GROUP BY r.space, r.id
+UNION ALL
+SELECT o.space, q.project, l.id, q.id, NULL, o.result, o.deadline, d.seq, d.state <> 'pending'
+FROM result_offers o
+JOIN results r ON r.space = o.space AND r.id = o.result
+JOIN phases q ON q.space = r.space AND q.id = r.phase
+JOIN phases l ON l.space = q.space AND l.project = q.project AND l.task IS NULL
+JOIN counting_settings c ON c.space = q.space AND c.task = q.task AND c.number = o.setting
+JOIN events e ON e.space = o.space AND e.artifact = o.result AND e.kind = 'result'
+    AND e.connection IS NULL
+JOIN deliveries d ON d.space = e.space AND d.phase = l.id AND d.seq = e.seq
+    AND d.state <> 'withdrawn'
+WHERE o.owner_because IS NULL AND r.decision IS NULL AND r.superseded = 0
+AND r.publication = (SELECT max(b.number) FROM publications b
+    WHERE b.space = q.space AND b.task = q.task)
+AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
+    AND x.taken_up IS NULL);
 
 -- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
-WHERE e.kind = 'question';
+WHERE e.kind = 'question' AND e.connection IS NULL;
 
 -- A worker's token, kept as a hash. A 64-digit hexadecimal hash is required, so a raw token cannot be saved by mistake.
 CREATE TABLE IF NOT EXISTS worker_sessions (
@@ -911,6 +958,18 @@ END;
 CREATE TRIGGER IF NOT EXISTS results_insert AFTER INSERT ON results BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS result_offers_insert AFTER INSERT ON result_offers BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
+END;
+
+CREATE TRIGGER IF NOT EXISTS result_offers_update AFTER UPDATE ON result_offers BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
 END;
 
 CREATE TRIGGER IF NOT EXISTS log_lines_insert AFTER INSERT ON log_lines BEGIN

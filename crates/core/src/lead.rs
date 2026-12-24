@@ -39,7 +39,7 @@ pub enum Skip {
     NotAllowed,
     /// Policy forbids any run on this account.
     Denied,
-    /// Only a question from a run that the owner started may start another one.
+    /// Only a question or a result from a run that the owner started may start another one.
     NotTheirRun,
     TooMany,
     Limited,
@@ -63,7 +63,7 @@ impl Skip {
             Self::Paused => "The project is paused.",
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
-            Self::NotTheirRun => "You did not start the run that asked.",
+            Self::NotTheirRun => "It comes from a run that you did not start.",
             Self::TooMany => "The Lead had 10 questions since you last did something here.",
             Self::Limited => {
                 "The Lead reached its usage limit. It runs again only when you ask it."
