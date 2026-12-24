@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS commands (
     PRIMARY KEY (space, request)
 ) STRICT;
 
+-- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
+-- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -82,6 +85,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     kind TEXT NOT NULL CHECK (kind IN ('stand_in', 'codex', 'antigravity', 'claude')),
     budget TEXT NOT NULL DEFAULT 'not_set' CHECK (budget IN ('not_set', 'no_limit', 'left', 'spent')),
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
+    by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
+    choice INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id)
 ) STRICT;
 
@@ -145,7 +150,9 @@ CREATE TABLE IF NOT EXISTS tasks (
 ) STRICT;
 
 -- A phase without a task is the project's Lead. When earlier work is reopened, `redo_after` is
--- the last worker whose saves and results were built on the old work and no longer count.
+-- the last worker whose saves and results were built on the old work and no longer count. `review`
+-- is 1 if the workflow marks the phase as the independent review. It is 0 for every task from before
+-- a review had to end with a word, so those go on as they were.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -158,6 +165,7 @@ CREATE TABLE IF NOT EXISTS phases (
     read_only INTEGER NOT NULL CHECK (read_only IN (0, 1)),
     skills TEXT NOT NULL CHECK (json_valid(skills)),
     redo_after INTEGER NOT NULL DEFAULT 0,
+    review INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1)),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -420,7 +428,8 @@ CREATE TABLE IF NOT EXISTS result_checks (
 ) STRICT;
 
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
--- told the phase something before deciding it. The next worker proposes again.
+-- told the phase something before deciding it. The next worker proposes again. `review` is the word
+-- with which a review ends, see `orchard_core::review`.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -438,6 +447,7 @@ CREATE TABLE IF NOT EXISTS results (
     note TEXT NOT NULL DEFAULT '',
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
+    review TEXT CHECK (review IN ('clear', 'findings')),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),

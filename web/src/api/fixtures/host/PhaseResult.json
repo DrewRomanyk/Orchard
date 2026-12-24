@@ -29,6 +29,10 @@
     ],
     "id": "r-1",
     "publication": 3,
+    "review": {
+      "generation": 1,
+      "word": "clear"
+    },
     "revision": 1,
     "summary": "Done."
   },
@@ -46,6 +50,10 @@
     ],
     "id": "r-1",
     "publication": 3,
+    "review": {
+      "generation": 1,
+      "word": "findings"
+    },
     "revision": 1,
     "summary": "Done."
   }

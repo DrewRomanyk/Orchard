@@ -94,6 +94,9 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// Reads the pull request behind a link, now. It keeps its commit in Orchard's copy, and
+        /// nothing else.
+        incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
 
@@ -138,6 +141,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Whether an account that is paid by use may start by itself.
+        set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// From then on Orchard may run this plugin's program, with what was on screen.
@@ -287,6 +292,9 @@ told! {
         /// What must be shown before the phase can finish.
         proof: String,
         read_only: bool,
+        /// Only for the independent review: how its result has to end.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -683,6 +691,7 @@ taken! {
     struct FinishPhase {
         summary: String,
         gaps: Vec<String>,
+        review: Option<ReviewWord>,
         #[serde(default)]
         handled: Vec<Id>,
     }

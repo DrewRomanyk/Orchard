@@ -48,6 +48,7 @@ Give Orchard's own project these checks.
 | `project-settings` | The same |
 | `try-a-result` | The same, and `nettop`. On Linux it is empty. |
 | `right-repository` | The same |
+| `review-a-pull-request` | The same |
 | `build-on-others` | The same |
 | `private-tools` | The same |
 | `real` | A real agent tool. Only started by hand. |

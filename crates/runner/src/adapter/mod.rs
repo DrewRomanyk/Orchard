@@ -5,6 +5,7 @@ mod gateway;
 mod models;
 mod probe;
 mod stand_in;
+mod steers;
 
 use std::{
     env, fs,
@@ -20,6 +21,7 @@ pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask as asked};
 use serde::{Deserialize, Serialize};
 pub use stand_in::StandIn;
+pub use steers::steers;
 
 use crate::{
     error::{Result, refused},

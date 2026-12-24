@@ -2,6 +2,7 @@ mod changes;
 mod command;
 mod files;
 mod folder;
+pub mod incoming;
 mod newer;
 mod owner;
 mod plain;
@@ -360,7 +361,7 @@ impl Project {
 }
 
 /// What `Project::scratch` is asked for.
-const SCRATCH: [&str; 4] = ["index", "stage", "window", "merge"];
+const SCRATCH: [&str; 5] = ["index", "stage", "window", "merge", "incoming"];
 
 const SAVES_PER_HOUR: usize = 200;
 

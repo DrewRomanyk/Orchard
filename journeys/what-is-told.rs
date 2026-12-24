@@ -432,6 +432,54 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// It is what the reviewer says, so the page gets it with the run that said it.
+#[test]
+fn a_review_ends_with_a_word_that_fits_what_it_found() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    place.script("default", "hang\n");
+    place.script("review", "hang\n");
+    let begin = |name: &str| phase(&orchard.start_phase(&task, name), name).clone();
+    let finish = |phase: &Value, word: Option<&str>, gaps: &[&str]| {
+        let mut given = json!({ "summary": "Done", "gaps": gaps });
+        if let Some(word) = word {
+            given["review"] = word.into();
+        }
+        call(&place, phase, "finish_phase", &given)
+    };
+    for name in [BUILD, "Verify"] {
+        let now = begin(name);
+        let brief = call(&place, &now, "get_brief", &json!({})).unwrap();
+        assert_eq!(brief["review"], Value::Null);
+        let why = finish(&now, Some("clear"), &[]).unwrap_err();
+        assert!(why.contains("Leave `review` out"), "{why}");
+        finish(&now, None, &["No phone"]).unwrap();
+        let done = orchard.until_status(&task, name, "result");
+        assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
+        orchard.accept(&task, name, true);
+    }
+    let review = begin("Review");
+    let brief = call(&place, &review, "get_brief", &json!({})).unwrap();
+    assert!(text(&brief["review"]).contains("`clear`"), "{brief:#}");
+    for (word, gaps, says) in [
+        (None, &[][..], "`review` is missing"),
+        (None, &["No phone"], "`review` is missing"),
+        (Some("clear"), &["No phone"], "keep the gaps"),
+        (Some("findings"), &[], "`gaps` is empty"),
+        (Some("fine"), &[], "must be one of"),
+    ] {
+        let why = finish(&review, word, gaps).unwrap_err();
+        assert!(why.contains(says), "{word:?}: {why}");
+        assert!(why.contains("Nothing was"), "{word:?}: {why}");
+    }
+    let now = orchard.task(&task);
+    assert_eq!(phase(&now, "Review")["status"], "working");
+    finish(&review, Some("findings"), &["It rings at night"]).unwrap();
+    let done = orchard.until_status(&task, "Review", "result");
+    let expected = json!({ "word": "findings", "generation": 1 });
+    assert_eq!(phase(&done, "Review")["result"]["review"], expected);
+    orchard.stop();
+}
+
 /// Whoever waits hears it while Orchard still answers. How the run ended is recorded once the
 /// database is free, and nothing is left for the next start.
 #[test]
@@ -1553,6 +1601,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "number": number, "holds": holds == false }),
             ]
         }
+        Value::Object(shown) if shown.contains_key("mark") => {
+            let (mark, number) = (&shown["mark"], shown["number"].as_i64().unwrap());
+            vec![
+                Value::Null,
+                json!({ "mark": mark, "number": number + 1 }),
+                json!({ "mark": "another", "number": number }),
+            ]
+        }
         Value::Object(shown) if shown.contains_key("tries") => {
             let (id, tries) = (&shown["id"], shown["tries"].as_i64().unwrap());
             vec![
@@ -1694,6 +1750,13 @@ impl Taps<'_> {
 
 const QUICK: &str = "call take_messages {}\n\
      call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+/// The account of [`keep_account`], as the page has it.
+fn paid_by_use(orchard: &Orchard) -> Value {
+    let known = orchard.get("/api/accounts");
+    let mut known = known.as_array().unwrap().iter();
+    known.find(|one| one["name"] == "Work").unwrap().clone()
+}
 
 /// The owner agrees to a plugin and then to an account that it offers.
 fn tap_a_plugin(taps: &mut Taps, place: &Place) {
@@ -1893,11 +1956,28 @@ finish
     );
     place.script("lead", "call get_brief {}\nhang\n");
     attach_the_fake(&place);
+    // A page still shows the account that is paid by use as it was before its command changed.
+    let keep = |command| keep_account(&place, "claude", "https://gateway.example", command);
+    keep("true");
+    let orchard = Orchard::start(&place);
+    let older = paid_by_use(&orchard);
+    orchard.stop();
+    keep("true; true");
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
     };
+    let work = paid_by_use(&orchard);
+    assert_eq!(older["id"], work["id"]);
+    let path = format!("/api/accounts/{}/starts", text(&work["id"]));
+    let old = json!({ "starts": "balanced", "byUse": older["byUse"] });
+    let (status, why) = orchard.refused(&path, &old);
+    assert_eq!(status, 409, "{why}");
+    assert_eq!(paid_by_use(&orchard)["starts"], "ask");
+    let now = json!({ "starts": "balanced", "byUse": work["byUse"] });
+    let may = taps.tap("POST /api/accounts/:id/starts", &path, &now);
+    assert_eq!(may["starts"], "balanced");
     tap_a_plugin(&mut taps, &place);
     let connect = json!({ "name": "Claude Code" });
     let readers = taps.tap("POST /api/readers", "/api/readers", &connect);
@@ -2506,6 +2586,12 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (&json!("Drew"), &json!("owner"), &json!("own_tap"))
     );
     assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    // However a task is made, its review needs its word.
+    let marked = "phases WHERE review = 1 AND name = 'Review'";
+    assert_eq!(
+        (count("tasks"), count(marked)),
+        (vec!["4".into()], vec!["4".into()])
+    );
     let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
     orchard.until_status(format, BUILD, "working");
     let button = orchard.task(button);

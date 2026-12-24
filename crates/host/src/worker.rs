@@ -324,7 +324,7 @@ mod tests {
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
-            json!({"summary": "Done.", "gaps": ["Windows"], "handled": ["m-1"]}),
+            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"]}),
         );
         fits::<AnswerQuestion>(
             Tool::AnswerQuestion,

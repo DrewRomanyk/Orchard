@@ -78,6 +78,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Downloads", vec![json(&downloads())]);
+    let unknown = Incoming {
+        author: None,
+        copy: None,
+        ..incoming()
+    };
+    add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -384,12 +390,15 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "Answered",
     "Preparing",
+    "TheirFile",
+    "VersionOf",
     "CompletionWarning",
     "Corrected",
     "Decided",
     "HelpOption",
     "LeadShown",
     "NotPassed",
+    "Reviewed",
     "Sends",
     "SendingShown",
     "StaysThere",
@@ -505,6 +514,7 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
+            "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
@@ -520,6 +530,7 @@ fn the_host_reads_what_the_client_sends() {
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
+            "PaidByUse" => reads::<PaidByUse>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
