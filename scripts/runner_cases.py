@@ -213,8 +213,9 @@ class World:
         self.case.assertEqual(answer["is"], "room")
         place, others = self.demands["place"], self.bench.other_plugins()
         ours = (place["private"], place["folder"], place["scratch"], self.bench.data, *others)
-        check_room(answer, str(self.bench.home()), [str(one) for one in ours], confirmed)
-        check_disk(answer)
+        where = str(self.bench.home()), [str(one) for one in ours]
+        check_room(answer, *where, confirmed)
+        check_disk(answer, *where)
         return answer
 
     def look(self, after=None, wait=0):

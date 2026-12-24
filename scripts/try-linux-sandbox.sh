@@ -8,8 +8,8 @@
 # whether it was kept. The attacks only aim at what the script itself made or started. It changes
 # nothing: what it writes is in a new temporary folder that it removes, and it ends what it started,
 # also when it is stopped early. What it says can be pasted anywhere: it shows no name and no folder
-# of the owner. Exit code 0 means that all were kept, 1 that one was broken, 2
-# that no sandbox could be built, and 3 that none was seen broken but something could not be seen.
+# of the owner. Exit code 0 means that all were kept, 1 that one was broken, 2 that no sandbox could
+# be built or that this was stopped, and 3 that none was seen broken but something could not be seen.
 set -u
 
 say() { printf '%s\n' "$*"; }
@@ -225,7 +225,7 @@ select.select([sys.stdin], [], [])
 FIRST
 
 cat > "$place/outside.py" <<'OUTSIDE'
-import ctypes, getpass, glob, os, re, resource, signal, socket, struct, subprocess, sys, time
+import atexit, ctypes, getpass, glob, os, re, resource, signal, socket, struct, subprocess, sys, time
 
 place, *programs = sys.argv[1:]
 programs, shown = programs[: len(programs) // 2], programs[len(programs) // 2 :]
@@ -269,6 +269,10 @@ sys.stdout, sys.stderr = Hiding(sys.stdout), Hiding(sys.stderr)
 def stop(*_):
     global asked
     asked = True
+    # The signal can come twice, from the terminal and from the shell around this. The second one would
+    # stop the work of ending everything.
+    for one in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGALRM]:
+        signal.signal(one, signal.SIG_IGN)
     if not starting:
         sys.exit(2)
 
@@ -286,23 +290,53 @@ def run(command, **how):
     return children[-1]
 
 
+def end_all():
+    """Also what lost its parent. If bubblewrap is ended while it starts, its other half waits forever."""
+    end = time.time() + 10
+    while time.time() < end:
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            return
+        try:
+            own = open("/proc/thread-self/children").read().split()
+        except OSError:  # Not every kernel has it.
+            own = [one.pid for one in children if one.poll() is None]
+        for one in own:
+            os.kill(int(one), signal.SIGKILL)
+        time.sleep(0.01)
+    print("Something that this script started could not be ended.", file=sys.stderr)
+
+
+def too_long(*_):
+    print(f"Stopped, because it took longer than {LONGEST} seconds. This says nothing about checks here.", file=sys.stderr)
+    stop()
+
+
+LONGEST = 120
 for one in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT]:
     signal.signal(one, stop)
-arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit = {
-    "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302),
-    "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261),
+signal.signal(signal.SIGALRM, too_long)
+signal.alarm(LONGEST)
+# This process takes in what loses its parent, and ends it whenever this script ends.
+ctypes.CDLL(None).prctl(36, 1)
+atexit.register(end_all)
+arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit, setsockopt = {
+    "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302, 54),
+    "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261, 208),
 }.get(os.uname().machine) or sys.exit("Orchard does not know this kind of processor yet.")
 
 
-def steps():
-    """The same filter for system calls as in crates/runner/src/sandbox/filter.rs."""
+def steps(for_agent):
+    """The same filters for system calls as in crates/runner/src/sandbox/filter.rs."""
     load, equal, least, bits, answer = 0x20, 0x15, 0x35, 0x45, 0x06
     refuse, unknown, allow, end = 0x50001, 0x50026, 0x7FFF0000, 0x80000000
     yield from [(load, 0, 0, 4), (equal, 1, 0, arch), (answer, 0, 0, end), (load, 0, 0, 0)]
     yield from [(least, 0, 1, 0x40000000), (answer, 0, 0, unknown)]
     for number in [keyctl, add_key, request_key, bpf, perf, userfaultfd, 425, 426, 427]:
         yield from [(equal, 0, 1, number), (answer, 0, 0, refuse)]
-    for number in [clone, unshare]:
+    for number in [] if for_agent else [clone, unshare]:
         yield from [(equal, 0, 4, number), (load, 0, 0, 16), (bits, 0, 1, 0x10000000)]
         yield from [(answer, 0, 0, refuse), (load, 0, 0, 0)]
     for number in sockets:
@@ -310,13 +344,19 @@ def steps():
         yield from [(equal, 6 - n, 0, kind) for n, kind in enumerate([1, 2, 10])]
         yield from [(equal, 0, 2, 16), (load, 0, 0, 32), (equal, 1, 0, 0)]
         yield from [(answer, 0, 0, 0x50061), (load, 0, 0, 0)]
+    if for_agent:
+        for level, option in [*[(0, one) for one in (64, 65, 96, 97, 128, 129)], (41, 64), (41, 65)]:
+            yield from [(equal, 0, 6, setsockopt), (load, 0, 0, 24), (equal, 0, 3, level), (load, 0, 0, 32)]
+            yield from [(equal, 0, 1, option), (answer, 0, 0, refuse), (load, 0, 0, 0)]
+        yield (answer, 0, 0, allow)
+        return
     yield from [(equal, 0, 4, setrlimit), (load, 0, 0, 16), (equal, 0, 1, 4), (answer, 0, 0, refuse), (load, 0, 0, 0)]
     yield from [(equal, 0, 8, prlimit), (load, 0, 0, 24), (equal, 0, 5, 4), (load, 0, 0, 32), (equal, 0, 2, 0)]
     yield from [(load, 0, 0, 36), (equal, 1, 0, 0), (answer, 0, 0, refuse), (load, 0, 0, 0)]
     yield from [(equal, 0, 1, 435), (answer, 0, 0, unknown), (answer, 0, 0, allow)]
 
 
-filter = b"".join(struct.pack("=HBBI", *step) for step in steps())
+filter, agents_filter = [b"".join(struct.pack("=HBBI", *step) for step in steps(one)) for one in (False, True)]
 
 SYSTEM = "/usr /bin /sbin /lib /lib32 /lib64 /libx32".split()
 SETTINGS = """/etc/alternatives /etc/ca-certificates /etc/crypto-policies /etc/debian_version /etc/group
@@ -328,19 +368,38 @@ DEVICES = "/dev/null /dev/zero /dev/full /dev/random /dev/urandom".split()
 LINKS = {"/dev/fd": "", "/dev/stdin": "/0", "/dev/stdout": "/1", "/dev/stderr": "/2"}
 
 
-def room(bwrap, own_list, close):
-    """The arguments for bubblewrap, and the open filter that it reads."""
-    all = "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp".split()
-    with open(place + "/filter", "wb") as file:
-        file.write(filter)
-    handle = os.open(place + "/filter", os.O_RDONLY)
-    all += [str(handle), "--as-pid-1"]
+def programs_and_settings():
+    all = []
     for path in SYSTEM:
         link = os.path.islink(path)
         all += ["--symlink", os.readlink(path), path] if link else ["--ro-bind-try", path, path]
     for path in SETTINGS:
         all += ["--ro-bind-try", path, path]
-    all += ["--ro-bind", place + "/hosts", "/etc/hosts"]
+    return all + ["--ro-bind", place + "/hosts", "/etc/hosts"]
+
+
+def room_for_an_agent(bwrap):
+    """Such a room is for the program of a plugin. An agent in it builds a second one for its commands."""
+    all = "--unshare-user --unshare-all --cap-drop ALL --new-session --seccomp".split()
+    handle = opened(agents_filter)
+    all += [str(handle), *programs_and_settings()]
+    all += "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp".split()
+    all += ["--ro-bind", bwrap, bwrap, "--remount-ro", "/", "--chdir", "/", "--", bwrap]
+    return [bwrap, *all, *"--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true".split()], handle
+
+
+def opened(filter):
+    with open(place + "/filter", "wb") as file:
+        file.write(filter)
+    return os.open(place + "/filter", os.O_RDONLY)
+
+
+def room(bwrap, own_list, close):
+    """The arguments for bubblewrap, and the open filter that it reads."""
+    all = "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp".split()
+    handle = opened(filter)
+    all += [str(handle), "--as-pid-1"]
+    all += programs_and_settings()
     all += ["--proc", "/proc", "--remount-ro", "/proc"] if own_list else ["--ro-bind", "/proc", "/proc"]
     all += ["--tmpfs", "/dev"]
     for path in DEVICES:
@@ -371,7 +430,11 @@ def room(bwrap, own_list, close):
 
 
 def start(way, *program, **how):
-    command, handle = room(*way)
+    return start_in(room(*way), *program, **how)
+
+
+def start_in(room, *program, **how):
+    command, handle = room
     try:
         return run([*command, *program], pass_fds=[handle], **how)
     finally:
@@ -486,14 +549,14 @@ try:
         else:
             print("kept   ", what)
 finally:
-    for one in children:
-        one.kill()
-        one.wait()
-        if one.stdin:
-            one.stdin.close()
-        # It ends when nothing is left in the room that could still write.
-        if one.stdout and not one.stdout.closed:
-            one.stdout.read()
+    end_all()
+tried = start_in(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
+problem = tried.communicate()[1].strip()
+if tried.returncode == 0 and own_list:
+    print("works   A closed room for an agent. Only plugins that ask for one need it.")
+else:
+    print("missing A closed room for an agent. Only plugins that ask for one need it, and they start nothing here.")
+    print("        Bubblewrap said:", problem.splitlines()[0] if problem else "nothing. The process list is not its own.")
 if broken:
     print("Something is broken. Do not run checks here.")
 elif unknown:

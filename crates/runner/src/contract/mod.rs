@@ -15,6 +15,7 @@ pub use answers::*;
 pub use bridge::Bridge;
 pub use limit::Limit;
 pub use lines::LONGEST_LINE;
+pub(crate) use plan::{is_not_home, stays_out};
 pub use requests::*;
 pub use rules::{EACH_ASKED, MOST_ASKED, Moment, Talk};
 pub use strict::Strict;
