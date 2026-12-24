@@ -329,11 +329,23 @@ test("send a result back with a note", async ({ page, orchard }) => {
   const result = page.getByRole("article", { name: "Result of Build" });
   await result.getByRole("button", { name: "Send back" }).click();
   await expect(result.getByText("Write the note first.")).toBeVisible();
-  await result.getByLabel("What should change?").fill("Use the word “stopped” in both cases.");
+  const note = "Use the word “stopped”:\n1. in the `refusal`\n2. in the test";
+  await result.getByLabel("What should change?").fill(note);
   await result.getByRole("button", { name: "Send back" }).click();
   await expect(page.getByRole("button", { name: /Build Ready to continue/ })).toBeVisible();
-  await expect(page.getByText("Your note: “Use the word “stopped” in both cases.”")).toBeVisible();
-  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note: "Use the word “stopped” in both cases." });
+  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note });
+  // Once, where the next worker gets it, and as it was written.
+  const stands = page.getByRole("group", { name: "Your note" });
+  await expect(stands).toBeVisible();
+  await expect(stands.getByRole("listitem")).toHaveText(["1.in the refusal", "2.in the test"]);
+  await expect(stands.locator("code")).toHaveText("refusal");
+  await expect(page.getByText("Use the word “stopped”:")).toHaveCount(1);
+  await expect(result).toContainText("The next worker gets the note first. It stands below.");
+  // After that worker took it, it stands with the decision.
+  const [phase, task] = orchard.mock.phase("t-late-build");
+  phase.waiting = [];
+  orchard.mock.changed([task.id], []);
+  await expect(result.getByRole("group", { name: "With the note" }).getByRole("listitem")).toHaveCount(2);
   // The next result may have the same commit, but these claims were for the one that went back.
   await result.getByRole("button", { name: "Check output and 2 claims, 2 outdated" }).click();
   await expect(opened(page)).toContainText("Outdated claimFor an earlier result of a41f09c");
@@ -560,6 +572,8 @@ test("write a task from a workflow, then approve its first design", async ({ pag
   await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/What do you want to know/);
   await page.getByRole("radio", { name: /Build and review/ }).check();
   await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Acceptance/);
+  // The outcome is written once. In the design it can still be put in other words.
+  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nYou see the cost of a run\.\n\n## /);
   await page.getByRole("button", { name: "Create task" }).click();
   await page.getByRole("button", { name: "Approve r1" }).click();
   await overview(page);

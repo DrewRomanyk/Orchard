@@ -117,8 +117,10 @@ test("a decided or replaced result has no link any more, and only one that waits
   await expect(part(page)).toContainText("This is about an earlier result of this phase. It is being stopped.");
   await expect(link(page)).toHaveCount(0);
   await expect(go(page)).toHaveCount(0);
-  mock.previewIs("ended", { why: DECIDED });
+  mock.previewIs("ended", { why: DECIDED, output: "Printed by the earlier one" });
   await expect(part(page)).toContainText(`This is about an earlier result of this phase. It ended. ${DECIDED}`);
+  await expect(part(page).getByText("Output", { exact: true }), "what the earlier one printed says nothing about this one").toHaveCount(0);
+  await expect(part(page)).not.toContainText("Printed by the earlier one");
   await expect(go(page)).toHaveText("Try it");
   await part(page).getByRole("button", { name: "I read what changed" }).click();
   await go(page).click();

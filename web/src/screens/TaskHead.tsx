@@ -21,7 +21,8 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
   const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiatives).value?.find((one) => one.id === task.initiativeId);
   const state = about && statesOf([task], about).get(task.id);
   const words = state && inWords(task, state, about);
-  const by = task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
+  // Nobody has chosen who does what only waits for its start.
+  const by = state === "start" ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 font-sans text-base">
       <div className="-my-1.5 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">

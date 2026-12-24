@@ -13,6 +13,28 @@ for (const [address, at, by] of [
   });
 }
 
+test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
+  orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
+  await orchard.open("tasks/t-late");
+  await expect(page.locator("#main header p").first()).toHaveText("Build: result readyCodex");
+  await page.getByRole("button", { name: /^Accept commit/ }).click();
+  await expect(page.locator("#main header p").first()).toHaveText("Review: ready to start");
+});
+
+test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {
+  const { result } = orchard.mock.phase("t-late-build")[0];
+  result!.summary = "Two things:\n- `save` refuses late saves\n- see [this](https://example.com) <b>now</b>\n\nThe rest stays.";
+  result!.gaps = ["`restart` was not tried"];
+  await orchard.open("tasks/t-late");
+  const summary = page.getByRole("group", { name: "The worker’s summary" });
+  await expect(summary.getByRole("listitem")).toHaveText(["•save refuses late saves", "•see [this](https://example.com) <b>now</b>"]);
+  await expect(summary.locator("code")).toHaveText("save");
+  await expect(summary.getByText("The rest stays.")).toBeVisible();
+  await expect(summary.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Gaps the worker names" }).locator("code")).toHaveText("restart");
+  await audit(page);
+});
+
 test("only the inbox says that a task needs the owner, also when it is late or refused", async ({ page, orchard }) => {
   let go = () => {};
   const free = new Promise<void>((done) => (go = done));

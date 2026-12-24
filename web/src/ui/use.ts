@@ -98,7 +98,8 @@ export interface Then<T> {
   refused?: () => void;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
   next?: (value: T) => void;
-  focus?: string;
+  /** Of several, the first that is there. */
+  focus?: string | readonly string[];
 }
 
 /**
@@ -157,14 +158,14 @@ export function useUnsure(path: string): boolean {
 }
 
 /** Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. */
-export function focusOn(id: string): void {
+export function focusOn(id: string | readonly string[]): void {
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
   setTimeout(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
-    if (before === undefined || now === before || now === document.body) document.getElementById(id)?.focus({ preventScroll: false });
+    if (before === undefined || now === before || now === document.body) [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility())?.focus({ preventScroll: false });
   }, 60);
 }
 
