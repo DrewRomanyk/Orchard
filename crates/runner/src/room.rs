@@ -3,7 +3,7 @@
 
 use crate::adapter::{LineKind, LogLine};
 
-/// Twice what an agent left that worked for 24 hours.
+/// Twice what a very long run left: an agent that worked in 24 of 30 hours.
 const MOST: usize = 4_000_000;
 /// What a line needs besides its text, so that very short ones have an end too.
 const LINE: usize = 100;
