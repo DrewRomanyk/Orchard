@@ -3,18 +3,18 @@ import * as paths from "../api/paths.ts";
 import type { Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
-import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
-import { accountsChanged, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { useChange, useDraft, useWords } from "../ui/use.ts";
+import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
+import { instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { askingFirst, Kept } from "./AskAgain.tsx";
+import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
-import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
 
@@ -274,14 +274,12 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
   const starts = lead.status !== "working";
-  const log = paths.read.leadLog(view.task.projectId);
-  const seen = useSeenEnd(run && logOf(log, run));
   const shown = useShown(account && {
     question: wording(r), lead: terms(account), needsReview: lead.needsReview, working: lead.status === "working", waiting: instructions(lead.waiting),
-    run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
+    run: ranAs(run),
   }, {
     question: questionChanged,
-    lead: (was, now) => (was.id === now.id ? accountsChanged([was], [now]) : `the Lead’s account, from ${was.name} to ${now.name}`),
+    lead: leadChanged,
     needsReview: "whether you have to look at the Lead’s log",
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
@@ -289,7 +287,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const [reviewed, setReviewed] = useConfirmed(shown);
   const off =
     account && notReady(account) ? notReady(account)
-    : lead.needsReview && !reviewed ? "First confirm that you looked at the Lead’s log."
+    : lead.needsReview && !reviewed ? LOOK_FIRST
     : undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
@@ -304,17 +302,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {lead.needsReview && (
-        <>
-          <p>
-            {run && <>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}. </>}
-            It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
-          </p>
-          <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
-          <Tick checked={reviewed} disabled={!seen || shown.changed.length > 0} onTick={setReviewed}>I looked at what the Lead did</Tick>
-          {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
-        </>
-      )}
+      {lead.needsReview && <LookedAt project={view.task.projectId} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>

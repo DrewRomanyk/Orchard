@@ -41,8 +41,8 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      /** An initiative that asks whether it is complete needs the owner too, and belongs to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives,
+      /** An initiative that asks whether it is complete and a Lead that only the owner starts belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.leads.length,
       initiatives,
       of: (project: string) => byProject.get(project) ?? [],
     };

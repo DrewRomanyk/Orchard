@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LogLine, NewsLine, Pack, Project, Repository, SkillText, Task, TaskSummary, Trial,
+  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Project, Repository, SkillText, Task, TaskSummary, Trial,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -12,6 +12,7 @@ export const task = (id: Id) => `/api/tasks/${segment(id)}`;
 export const phase = (id: Id) => `/api/phases/${segment(id)}`;
 export const request = (id: Id) => `/api/requests/${segment(id)}`;
 export const project = (id: Id) => `/api/projects/${segment(id)}`;
+export const leadTalk = (id: Id) => `${project(id)}/lead/messages`;
 export const initiative = (id: Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: Id) => `/api/accounts/${segment(id)}`;
 
@@ -40,5 +41,7 @@ export const read = {
   leadLog: (id: Id) => `${project(id)}/lead/log` as Read<LogLine[]>,
   /** Newest first. */
   feedback: (id: Id) => `${project(id)}/feedback` as Read<Feedback[]>,
+  /** What the owner and the Lead wrote to each other: the newest 100, oldest first. */
+  leadTalk: (id: Id) => leadTalk(id) as Read<LeadMessage[]>,
   leadNotes: (id: Id) => `${project(id)}/lead/notes` as Read<Changes>,
 };

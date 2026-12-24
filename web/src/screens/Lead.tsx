@@ -13,8 +13,8 @@ import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
 const STATUS: Record<Lead["status"], string> = {
-  idle: "Waiting for a question",
-  working: "Looking at a question",
+  idle: "Not at work",
+  working: "At work",
   stopped: "Stopped",
 };
 
@@ -57,7 +57,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
       {lead.status === "working" && run && (
         <>
           <StopLead project={project} generation={run.generation} />
-          <p className="quiet">The question it is looking at then comes to you.</p>
+          <p className="quiet">A question it is looking at then comes to you.</p>
         </>
       )}
       <More title="The Lead’s log">{() => <Log path={paths.read.leadLog(project.id)} run={run} />}</More>

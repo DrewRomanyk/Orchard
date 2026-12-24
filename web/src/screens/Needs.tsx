@@ -16,6 +16,7 @@ import { Choice, known, projectIn, type Option } from "./Choices.tsx";
 import { AsksComplete, asking } from "./AsksComplete.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
+import { LeadWaits } from "./LeadWaits.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
 
 /** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
@@ -29,9 +30,9 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start", initiative: "Initiatives" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start", lead: "Messages to a Lead", initiative: "Initiatives" };
 /** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", start: "start", initiative: "complete" };
+const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", start: "start", lead: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -56,11 +57,13 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && fitsProject(item);
   const shown = needs?.filter(fits);
   const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
-  const many = (shown?.length ?? 0) + completes.length;
+  const talks = inbox.value?.leads.filter((project) => (kind === undefined || kind === "lead") && (only === undefined || project === only)) ?? [];
+  const many = (shown?.length ?? 0) + talks.length + completes.length;
+  const about = [shown?.length && "Task", talks.length && "Lead", completes.length && "Initiative"].filter((one) => typeof one === "string");
   // Only the inbox says how many initiatives ask. Until their list is here, nobody can say that there is nothing of a kind.
   const all = inbox.value !== undefined && (inbox.value.initiatives === 0 || work.initiatives.value !== undefined);
   const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you") ?? [];
-  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.initiatives ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.initiatives ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
@@ -93,8 +96,9 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
               <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
             ) : n === 0 && <p>Everything else is under <a href={href(["work"])} className="text-primary">All work</a>.</p>}
             {many > 0 ? (
-              <Things name={{ "aria-label": "Needs you" }} of={!completes.length ? "Task" : shown!.length ? "Task or initiative" : "Initiative"} what="What you decide" at="Waiting since">
+              <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace("Init", "init") : one)).join(" or ")} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
+                {talks.map((id) => <LeadWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
                 <AsksComplete initiatives={completes} projects={work.projects} />
               </Things>
             ) : all && n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
@@ -261,4 +265,4 @@ function Take({ item }: { item: InboxItem }) {
 }
 
 /** Stands above the link that covers the row, so that its own buttons can be used. */
-const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 grid justify-items-start gap-2 text-sm">{children}</div>;
+export const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 grid justify-items-start gap-2 text-sm">{children}</div>;

@@ -536,7 +536,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
 test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
   const lead = page.getByRole("region", { name: "Project Lead" });
-  await expect(lead).toContainText("Looking at a question");
+  await expect(lead).toContainText("At work");
   await expect(lead).toContainText("It may take 7 more questions.");
   await lead.getByText("The Lead’s log").click();
   await expect(lead).toContainText("Deleting kept edits is a decision.");

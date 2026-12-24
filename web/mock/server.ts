@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
-  AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
+  AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -20,6 +20,8 @@ class Refused extends Error {
 
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
+const TALK = 100;
+const LONGEST_MESSAGE = 4_000;
 
 const outdated = (message: string) => new Refused("outdated", message);
 /** A question's words, as they were before the Lead changed them. */
@@ -152,10 +154,69 @@ export class Mock {
     this.changed([task.id], [task.projectId]);
   }
 
+  /** As the Host's store answers in `talk.rs`. */
+  #talk(projectId: string): LeadMessage[] {
+    const talk = this.world.leadTalk.get(projectId) ?? [];
+    this.world.leadTalk.set(projectId, talk);
+    return talk;
+  }
+
+  /** The owner's message without the tap that starts the Lead, as after a restart. */
+  leftForLead(projectId: string, text: string): void {
+    const talk = this.#talk(projectId);
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits" });
+    this.changed([], [projectId]);
+  }
+
+  leadReplies(projectId: string, text: string): void {
+    const talk = this.#talk(projectId);
+    for (const one of talk) if (one.state === "with_lead") one.state = "answered";
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "lead", by: found(this.project(projectId).lead).accountId, at: iso(), text });
+    this.#leadRests(projectId, "Answered your message.");
+    this.changed([], [projectId]);
+  }
+
+  /** `leads_to_start`: only a tap starts these. A Lead at work or with a question that waits looks again by itself. */
+  #leadsToStart(): string[] {
+    return this.world.projects.filter(({ id, lead }) => lead && lead.status !== "working" && !lead.waiting.length
+      && this.#talk(id).some((one) => one.state === "waits" || one.state === "with_lead")).map(({ id }) => id).sort();
+  }
+
+  #writeToLead(projectId: string, body: WriteToLead): void {
+    const text = body.text?.trim();
+    if (text === "") throw new Refused("invalid", "The message is empty.");
+    if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
+    const account = this.#account(body.accountId);
+    if (!body.working && !account.available) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
+    const { lead } = this.project(projectId);
+    if (!lead) throw new Refused("blocked", "This project has no Lead.");
+    const talk = this.#talk(projectId);
+    const working = lead.status === "working";
+    if ((lead.run?.generation ?? 0) !== body.generation || working !== body.working || (talk.at(-1)?.n ?? 0) !== body.newest || lead.accountId !== body.accountId)
+      throw outdated("This has changed since the page showed it.");
+    const waits = talk.filter((one) => one.from === "owner" && one.state !== "answered");
+    if (text === undefined && (working || !waits.length)) throw new Refused("invalid", "Write a note, so the next worker knows why.");
+    if (!working && lead.needsReview && !body.reviewed)
+      throw new Refused("blocked", "The Lead's last run did not end normally, and it had its own logins. Look at what it did and say so first.");
+    if (text !== undefined) this.leftForLead(projectId, text);
+    lead.left = 10;
+    if (!working) {
+      lead.needsReview = false;
+      lead.status = "working";
+      lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0 };
+      for (const one of talk) if (one.state === "waits") one.state = "with_lead";
+      this.#log(`lead ${projectId}`, "orchard", "Took your message.");
+      const { generation } = lead.run;
+      this.#later(6, () => lead.run?.generation === generation && lead.status === "working" && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
+    }
+    this.changed([], [projectId]);
+  }
+
   #leadRests(projectId: string, text: string): void {
     const lead = this.project(projectId).lead;
     if (!lead) return;
     lead.status = "idle";
+    for (const one of this.#talk(projectId)) if (one.state === "with_lead") one.state = "waits";
     if (lead.run) Object.assign(lead.run, { endedAt: iso(), ending: "finished", detail: text });
     this.#log(`lead ${projectId}`, "said", text);
   }
@@ -261,7 +322,7 @@ export class Mock {
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
-      this.#seen.set(body.requestId, (answer as { id: string }).id);
+      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? "done");
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -293,7 +354,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: 0, leads: [] };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: 0, leads: this.#leadsToStart() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -306,6 +367,7 @@ export class Mock {
       if (part === "trials") return this.trials(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
+      if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
     }
     if (kind === "tasks") {
@@ -343,6 +405,10 @@ export class Mock {
     if (kind === "projects" && part === "trials") {
       if (!repeat) more === "stop" ? this.#stopTrial(id, body) : this.#tryCheck(id, body);
       return this.trials(id);
+    }
+    if (kind === "projects" && part === "lead" && more === "messages") {
+      if (!repeat) this.#writeToLead(id, body);
+      return this.#talk(id).slice(-TALK);
     }
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
