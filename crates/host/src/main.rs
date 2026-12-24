@@ -253,7 +253,7 @@ async fn host(
     let program = env::current_exe()?.canonicalize()?;
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let own = own_parts::beside(&program, built.unwrap_or_else(|| Path::new("/")));
-    let own = own.map_err(Stop::Failed)?;
+    let (own, from_elsewhere) = own.map_err(Stop::Failed)?;
     let mut packs = vec![own.join("packs")];
     packs.extend_from_slice(&serve.packs);
     let options = Options {
@@ -285,6 +285,9 @@ async fn host(
             );
         }
         None => println!("It keeps its data in {}", data.path().display()),
+    }
+    if let Some(told) = from_elsewhere {
+        println!("{told}");
     }
     let by_command = data.accept_links(&host.door(), host.port());
     if let Err(error) = &by_command {

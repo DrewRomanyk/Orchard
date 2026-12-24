@@ -9,8 +9,9 @@ const PARTS: [&str; 3] = [
 
 /// The folder with the packs and the extension that belong to this program. A build can move, so
 /// the place beside the program comes first, and the folder `built` only after that. Never a part
-/// from here and one from there, because they can belong to different builds.
-pub fn beside(program: &Path, built: &Path) -> Result<PathBuf, String> {
+/// from here and one from there, because they can belong to different builds. The text beside the
+/// folder is for the owner: `built` can hold another build by now.
+pub fn beside(program: &Path, built: &Path) -> Result<(PathBuf, Option<String>), String> {
     let mut places: Vec<&Path> = program.parent().into_iter().collect();
     // Cargo leaves it in `target/release`, or in one folder more for another system.
     let target = program
@@ -18,24 +19,33 @@ pub fn beside(program: &Path, built: &Path) -> Result<PathBuf, String> {
         .find(|at| at.file_name() == Some("target".as_ref()));
     places.extend(target.and_then(Path::parent));
     places.push(built);
-    let mut looked = vec![];
-    for place in places {
+    let last = places.len() - 1;
+    let mut looked: Vec<String> = vec![];
+    for (at, place) in places.into_iter().enumerate() {
         let lacks: Vec<_> = (PARTS.into_iter())
             .filter(|part| !place.join(part).is_file())
             .collect();
         if lacks.is_empty() {
-            return Ok(place.canonicalize().unwrap_or_else(|_| place.into()));
+            let moved = looked.last().filter(|_| at == last).map(|lacks| {
+                format!(
+                    "It takes its own packs and its extension for checks from {}, where it was \
+                     built. Another build may be there by now. {lacks}.",
+                    place.display()
+                )
+            });
+            let place = place.canonicalize().unwrap_or_else(|_| place.into());
+            return Ok((place, moved));
         }
-        let line = format!("  {} lacks {}", place.display(), lacks.join(", "));
+        let line = format!("{} lacks {}", place.display(), lacks.join(", "));
         if !looked.contains(&line) {
             looked.push(line);
         }
     }
     Err(format!(
         "Orchard's own packs and its extension for checks are not beside this program. It looked \
-         here:\n{}\nMove the program together with the folders `packs` and `extensions` of the same \
+         here:\n  {}\nMove the program together with the folders `packs` and `extensions` of the same \
          build.",
-        looked.join("\n")
+        looked.join("\n  ")
     ))
 }
 
@@ -63,13 +73,19 @@ mod tests {
         build(&moved);
         build(&built);
         for program in &programs {
-            assert_eq!(beside(program, &built), Ok(moved.clone()));
+            assert_eq!(beside(program, &built), Ok((moved.clone(), None)));
         }
-        assert_eq!(beside(&moved.join("orchard"), &built), Ok(moved.clone()));
+        let beside_it = beside(&moved.join("orchard"), &built);
+        assert_eq!(beside_it, Ok((moved.clone(), None)));
 
         // One part alone is not mixed with those of another build.
         fs::remove_file(moved.join(PARTS[2])).unwrap();
-        assert_eq!(beside(&programs[0], &built), Ok(built.clone()));
+        let (place, told) = beside(&programs[0], &built).unwrap();
+        assert_eq!(place, built);
+        let told = told.unwrap();
+        assert!(told.contains(&format!("from {}, where", built.display())));
+        let lacks = format!("{} lacks {}.", moved.display(), PARTS[2]);
+        assert!(told.ends_with(&lacks), "{told}");
         fs::remove_dir_all(&built).unwrap();
         let why = beside(&programs[0], &built).unwrap_err();
         for line in [
