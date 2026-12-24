@@ -11,6 +11,7 @@ use crate::{
     leads::{Which, hand_up},
     pauses::{For, pace},
     read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
+    reviews::review,
     values::{json, new_id},
     who_accepts::end_with_lead,
     workers::Asks,
@@ -420,6 +421,10 @@ impl Store {
         let Some((project, counts, present)) = found else {
             return Ok(Refusal::Missing.into());
         };
+        // The owner chose them with the author and the copy on screen.
+        if review(&mut tx, space, task).await?.is_some() {
+            return Ok(Refusal::ReviewKeepsChecks.into());
+        }
         if (&counts, &present) != (&was, &now) {
             return Ok(Refusal::Outdated.into());
         }

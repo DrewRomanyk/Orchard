@@ -31,11 +31,13 @@ skills.include_instructions=false
 --config
 default_permissions="orchard"
 --config
+features.code_mode={direct_only_tool_namespaces=["mcp__orchard"]}
+--config
 shell_environment_policy={inherit="core",set={GIT_CONFIG_GLOBAL="/dev/null",GIT_CONFIG_NOSYSTEM="1",OPENSSL_CONF="/dev/null"}}
 --config
 permissions.orchard={extends=":workspace",filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny","/usr/bin/true"="read","/R/private"="deny","/R/tools"="read"},network={enabled=false}}
 --config
-mcp_servers.orchard={command="/R/orchard",args=["mcp","--token-file","/R/private/run-1/secret/token"],enabled_tools=["get_brief","finish_phase"],required=true,tool_timeout_sec=900,default_tools_approval_mode="approve"}
+mcp_servers.orchard={command="/R/orchard",args=["mcp","--token-file","/R/private/run-1/secret/token"],enabled_tools=["get_brief","finish_phase"],tools={"get_brief"={output_token_limit=500000},"finish_phase"={output_token_limit=500000}},required=true,tool_timeout_sec=900,default_tools_approval_mode="approve"}
 --config
 model_reasoning_effort="low"
 --disable

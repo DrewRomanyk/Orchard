@@ -79,6 +79,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, st
   };
   const start: [Hit, string][] = [
     ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
+    ...(projects.find((project) => project.id === target)?.upstream ? [[{ to: href(["projects", target!, "review"]), name: "Review a pull request", starts: true }, "github link others look"] satisfies [Hit, string]] : []),
     [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
   ];
   const words = wordsOf(query);

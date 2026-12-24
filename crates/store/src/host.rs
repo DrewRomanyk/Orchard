@@ -74,6 +74,9 @@ pub struct Standing {
     /// Orchard started it by itself, see [`crate::RunView::automatic`].
     pub automatic: bool,
     pub asks: Asks,
+    /// Set if the task reviews a pull request: where that left its branch. The folder has the files
+    /// that steer a tool from there, so it is not exactly `files`.
+    pub before: Option<String>,
 }
 
 /// Something a worker was handed.
@@ -380,11 +383,13 @@ impl Store {
             bool,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, w.automatic, r.asked_model, r.asked_effort
+            r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
@@ -410,6 +415,7 @@ impl Store {
                 automatic,
                 model,
                 effort,
+                before,
             )| Standing {
                 is_for: is_for(project, task),
                 account,
@@ -420,6 +426,7 @@ impl Store {
                 automatic,
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
+                before,
             },
         ))
     }

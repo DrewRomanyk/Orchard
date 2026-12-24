@@ -33,6 +33,8 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod reviews;
+mod rooms;
 mod runs;
 mod sending;
 mod show;
@@ -121,6 +123,7 @@ pub struct Parts {
     /// Attached before, and not now.
     missing: Vec<PluginFolder>,
     confirmed: Mutex<Vec<PluginAccount>>,
+    rooms: rooms::Rooms,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
@@ -144,6 +147,8 @@ pub struct Parts {
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
+    /// The newest look at a pull request in each project, for a while.
+    offered: Mutex<HashMap<String, Arc<reviews::Offered>>>,
     /// The last look for merges in each project that ended.
     looks: Mutex<HashMap<String, merges::Look>>,
     /// The last answer in each project.
@@ -281,6 +286,7 @@ impl Orchard {
             refused_plugins: loaded.refused,
             missing: loaded.missing,
             confirmed: Mutex::default(),
+            rooms: rooms::Rooms::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
             tokens: Tokens::default(),
@@ -296,6 +302,7 @@ impl Orchard {
             unsure: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
+            offered: Mutex::default(),
             looks: Mutex::default(),
             fits: Mutex::default(),
             too_slow: Mutex::default(),

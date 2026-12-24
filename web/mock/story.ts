@@ -42,7 +42,7 @@ export const preparedAt = (project: string) => `/Users/drew/Library/Application 
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", pace: 0, waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", pace: 0, waits: [], waitedForBy: [], onlyReads: false, plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -113,6 +113,29 @@ export const offered = (): PluginAccount => ({
   reach: "The agent can read and change everything that you can, not only its project.",
   about: "Codex, signed in with ChatGPT. Data goes to OpenAI.",
   notes: ["After a stop it cannot prove that every program of the agent has ended."],
+});
+
+/** The same through a plugin whose agent works in a closed room. */
+export const roomy = (): PluginAccount => ({
+  ...offered(), shown: "r1",
+  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not check what it puts there.",
+  notes: ["Orchard cannot start an agent in a closed room yet. You can confirm it already."],
+  room: {
+    command: "/opt/agent/bin/host --server https://agents.example.com",
+    readable: [
+      { path: "/home/drew/.codex/auth.json", signIn: "Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it." },
+      { path: "/opt/agent" },
+    ],
+    servers: [
+      { name: "agents.example.com:443", place: "This server is in your own network." },
+      { name: "chatgpt.com:443", place: "This server is on the internet." },
+    ],
+    warnings: [
+      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it. A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.",
+      "Whoever runs one of these servers can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
+      "Say yes only if you trust them with that, and if you may use this account there.",
+    ],
+  },
 });
 
 export function story(now = Date.now()): World {
