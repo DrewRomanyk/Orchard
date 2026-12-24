@@ -635,7 +635,7 @@ pub fn plugin() -> Plugin {
         accounts: vec![PluginAccount {
             theirs: s("codex-abc"),
             name: s("Codex through t3-code"),
-            product: s("T3 Code 0.0.30"),
+            product: s("T3 Code"),
             pays: s("The plugin says: your ChatGPT plan"),
             reach: s("Everything that you can"),
             about: s("Data goes to OpenAI."),

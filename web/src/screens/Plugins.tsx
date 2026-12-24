@@ -173,7 +173,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
 
 /** In full size, wherever the owner lets an agent of a plugin work. */
 export function FullAccess({ reach }: { reach: string }) {
-  return <p className="rounded-md border border-needs-mark px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
+  return <p className="max-w-none rounded-md border border-needs-mark px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
 }
 
 function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }) {

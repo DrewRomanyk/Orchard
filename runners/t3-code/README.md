@@ -61,7 +61,7 @@ Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's
    - Press **Approve Full access**.
 5. **Look for "Orchard is signed in."** The browser says it, and the first window adds for how many days. If you chose less than Full access, both say that Orchard is not signed in, and nothing is kept. Then start again at step 2.
 6. **Confirm the account in Orchard.** The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
-7. **Decide once about the end of a run,** below the account on the same page. T3 Code closes the agent's thread, but can't prove that every program it started has ended. Without your yes no other worker starts in that place, also not after a run that went well. With it the next one may start, and the record says that you accepted it. You can take it back, which holds from the next worker on.
+7. **Decide once about the end of a run.** T3 Code closes the agent's thread, but can't prove that every program it started has ended. Without your yes nothing else starts in that task, also not after a run that went well. With it the next worker may start, and the record says that you accepted it. The Accounts page has a button for this. You can take it back there, which holds for runs that start after that.
 
 **What you allow:** the sign-in reaches every project and thread in T3 Code, and can change its settings. It lasts 30 days. After that, or whenever you like, do the same steps again. A new sign-in harms no run that is under way.
 
