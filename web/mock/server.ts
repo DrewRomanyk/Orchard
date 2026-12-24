@@ -1658,13 +1658,14 @@ export class Mock {
       const now = this.#required(phase, task, b.commit);
       if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");
+      const checksThen = now.map(({ name, state, attempt }) => ({ name, state, attempt }));
       if (b.decision === "send_back") {
-        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
+        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
         withdraw(phase);
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
-      result.decision = { kind: "accepted", by: this.world.owner, at: iso(), ...(b.note && { note: b.note }) };
+      result.decision = { kind: "accepted", by: this.world.owner, at: iso(), checks: checksThen, ...(b.note && { note: b.note }) };
       phase.takenUp = [];
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;

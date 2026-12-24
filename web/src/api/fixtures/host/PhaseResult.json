@@ -21,6 +21,13 @@
     "decision": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
+      "checks": [
+        {
+          "attempt": 1,
+          "name": "test",
+          "state": "pass"
+        }
+      ],
       "kind": "accepted",
       "note": "Again, please."
     },
@@ -42,6 +49,13 @@
     "decision": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
+      "checks": [
+        {
+          "attempt": 1,
+          "name": "test",
+          "state": "pass"
+        }
+      ],
       "kind": "sent_back",
       "note": "Again, please."
     },

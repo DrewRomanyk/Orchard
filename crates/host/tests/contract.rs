@@ -371,6 +371,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "Answered",
+    "CheckThen",
     "Preparing",
     "CompletionWarning",
     "Corrected",
@@ -392,6 +393,7 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "SuggestedAccept",
     "WorkflowPhase",
     "SignIn",
     "Stop",

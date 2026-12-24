@@ -222,6 +222,18 @@ test("where the work is kept stands at the side, and below as soon as there is n
   expect(await place()).toBe("below");
 });
 
+test("a decision says how the checks stood only if they stand differently now", async ({ page, orchard }) => {
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const then = result.getByText("The checks at that moment:");
+  await orchard.open("tasks/t-pays?phase=t-pays-build");
+  await expect(then).toHaveText("The checks at that moment: Repository checks (passed) and Recovery journey (not run yet).");
+  const [phase] = orchard.mock.phase("t-pays-build");
+  phase.result!.decision!.checks = phase.checks.map(({ name, state, attempt }) => ({ name, state, attempt }));
+  await page.reload();
+  await expect(result).toContainText("Accepted by");
+  await expect(then).toHaveCount(0);
+});
+
 test("a result asks for the owner only until they decided", async ({ page, orchard }) => {
   const result = page.getByRole("article", { name: "Result of Build" });
   const edge = () => result.evaluate((el) => getComputedStyle(el).borderTopColor);

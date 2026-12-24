@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase) and [the word of a review](#the-word-of-a-review).** Nothing acts on a suggestion or on that word, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase), [the word of a review](#the-word-of-a-review), and in the store [the setting and what a decision rested on](#the-first-version).** Nothing acts on any of it, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -133,6 +133,8 @@ If something changed, nothing happens and the Lead reads again. What the Lead is
 - the commit, the approval, each check with its attempt, each review with its run and its word, and the gaps,
 - the reason of the Lead in its own words, or why it went to the owner.
 
+Today each decision of the owner keeps the number of the setting that counted, each check with its attempt, and each review of the same commit with its word. The result itself has the commit, the approval and the gaps.
+
 The page then says "Accepted by the Lead", with this below it. Such decisions are news and not under "Needs you".
 
 ## Ready, merge and deploy
@@ -156,8 +158,8 @@ They fit in as a list after the last phase, each with its own choice and conditi
 Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choice yet. Four pull requests, in this order:
 
 1. **The word of a review.** Built.
-2. **The setting of a project, and the record of each decision.** Still nobody but the owner decides. The page shows who accepts each phase, with the suggestion of the workflow beside it.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation.
+2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs). Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |
@@ -169,7 +171,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 **"The checks" means that Orchard accepts a result by itself** if every check passed and the result names no gap. Accepting before the review only says "good enough to be reviewed", and this costs no run of a model. It is off everywhere until the owner sets it for one phase of one workflow in one project, and nothing recommends it by a tick that is already there. It is never offered for a phase marked as the review or for the last phase of a task, because what is accepted there can be sent. It never holds if the project has no check, if nobody has seen one of them run, or if one was skipped.
 
-**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. What each decision keeps is [above](#the-host-enforces-it).
+**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. It keeps the whole text of the workflow with its skills, and a task falls under it only if it keeps the same text. So an edited workflow asks again without comparing versions. The text also holds Orchard's own skill for workers, so an update that changes that skill asks again too. The Lead's own skill of a pack is not in it. What each decision keeps is [above](#the-host-enforces-it).
 
 ## Open, for Drew
 
