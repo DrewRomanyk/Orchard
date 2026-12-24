@@ -74,7 +74,7 @@ Orchard never copies a sign-in to a box. A box that loses its disk also loses th
 It is needed if runs end often because of the connection, or if Orchard moves back to a laptop that sleeps.
 
 - **A longer time alone.** The guard ends the agent after a time that the owner is asked for when a machine is added. Proposed: a night if Orchard is on a laptop, an hour if it is on a server. It never lets another agent follow by itself.
-- **The tools wait.** Today the bridge gives up after 5 seconds if nothing takes the connection, and after 5 minutes if something takes it and does not answer. Only a save could be answered with "kept here, not yet at Orchard". A question or a finished phase ends the run, so it counts only when Orchard has it.
+- **The tools wait.** Today the bridge gives up after 2 minutes if nothing takes the connection or Orchard is too busy, and after 5 to 9 if something takes it and does not answer. Only a save could be answered with "kept here, not yet at Orchard". A question or a finished phase ends the run, so it counts only when Orchard has it.
 - **One ID for one call, also after the bridge gave up.** Today a new try of the agent gets a new ID. A save is then recognized only because its files are the same, and other calls have rules of their own.
 - **Far runs outlive a restart of Orchard.** The socket makes that possible without giving a token away.
 

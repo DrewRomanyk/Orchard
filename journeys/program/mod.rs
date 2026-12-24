@@ -235,6 +235,20 @@ impl Place {
         });
     }
 
+    /// Writes for that long and lets nobody else write, as on a very busy computer. `begun` hears
+    /// when it starts.
+    pub fn write_for(&self, time: Duration, begun: &std::sync::mpsc::Sender<()>) {
+        self.in_database(async |database| {
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *database)
+                .await
+                .unwrap();
+            begun.send(()).unwrap();
+            sleep(time);
+            sqlx::query("ROLLBACK").execute(database).await.unwrap();
+        });
+    }
+
     /// What the database says, one text for each row.
     pub fn rows(&self, question: &str) -> Vec<String> {
         self.in_database(async |database| {

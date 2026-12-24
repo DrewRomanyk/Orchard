@@ -888,8 +888,11 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
  */
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
-/** `outdated` means that what was on screen is no longer current. */
-export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "failed";
+/**
+ * `outdated` means that what was on screen is no longer current.
+ * `busy` means that the same can work in a moment.
+ */
+export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "busy" | "failed";
 
 export type Project = {
   id: string,
