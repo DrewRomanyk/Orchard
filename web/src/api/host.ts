@@ -505,6 +505,22 @@ export class Host {
     }
   }
 
+  /** A single page of history. Only the newest messages stay subscribed. */
+  async before<T>(path: Read<T[]>, first: number): Promise<T[] | undefined> {
+    const life = this.#life;
+    try {
+      const page = await this.#read(`${path}?before=${first}`, this.#line.signal);
+      if (life !== this.#life) return;
+      if (page === "signed_out") {
+        this.#end("itself");
+        return;
+      }
+      return page.value as T[] | undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async #read(path: string, signal: AbortSignal): Promise<Loaded<unknown> | "signed_out"> {
     const answer = await this.#ask("GET", path, undefined, signal);
     if (!answer.ok) {

@@ -1,0 +1,32 @@
+{
+  "why": "What a room may not hold. closed are the folders of Orchard and of the other plugins. Those with because fit the schema, so only the rules can refuse them, for just that reason. Each one is wrong in one thing only.",
+  "home": "/home/ann",
+  "closed": ["/srv/orchard/private", "/srv/orchard/work", "/srv/plugins/other"],
+  "room": {"call": "room", "is": "room", "program": "/opt/tool/host", "args": ["--in", "--quiet"], "readable": ["/opt/tool", "/home/ann/.codex/auth.json"], "servers": ["agents.example.com:443", "chatgpt.com:443"]},
+  "same": {"readable": ["/home/ann/.codex/auth.json", "/opt/tool"], "servers": ["chatgpt.com:443", "agents.example.com:443"]},
+  "changed": {"program": "/opt/tool/other", "args": ["--quiet", "--in"], "readable": ["/opt/tool"], "servers": ["agents.example.com:443"]},
+  "refused": [
+    {"why": "the owner's home folder", "change": {"readable": ["/home/ann"]}, "because": "It is the home folder, or that is in it"},
+    {"why": "a folder with the home folder in it", "change": {"readable": ["/home"]}, "because": "It is the home folder, or that is in it"},
+    {"why": "Orchard's private folder", "change": {"readable": ["/srv/orchard/private"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "the runner's own folder in there, with its sign-in", "change": {"readable": ["/srv/orchard/private/plugins/one"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "the folder of another run", "change": {"readable": ["/srv/orchard/work/p1-1"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "a folder with Orchard's data in it", "change": {"readable": ["/srv/orchard"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "another plugin", "change": {"readable": ["/srv/plugins/other"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "a file of another plugin", "change": {"readable": ["/srv/plugins/other/runner.json"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "a folder with another plugin in it", "change": {"readable": ["/srv/plugins"]}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "a program from a closed folder", "change": {"program": "/srv/plugins/other/host"}, "because": "It reaches into a folder of Orchard or of another plugin"},
+    {"why": "a service of the system, behind its socket", "change": {"readable": ["/run/docker.sock"]}, "because": "It reaches into the running system"},
+    {"why": "the folder with those sockets", "change": {"readable": ["/run"]}, "because": "It reaches into the running system"},
+    {"why": "the owner's devices", "change": {"readable": ["/dev/fuse"]}, "because": "It reaches into the running system"},
+    {"why": "the programs that run outside", "change": {"readable": ["/proc"]}, "because": "It reaches into the running system"},
+    {"why": "something of the owner's to write", "change": {"writable": "/home/ann/.codex/auth.json"}},
+    {"why": "the whole computer", "change": {"readable": ["/"]}},
+    {"why": "a path with a way out", "change": {"readable": ["/opt/tool/../../home/ann"]}},
+    {"why": "every server", "change": {"servers": ["*:443"]}},
+    {"why": "every port of a server", "change": {"servers": ["agents.example.com"]}},
+    {"why": "a port that does not exist", "change": {"servers": ["agents.example.com:65536"]}},
+    {"why": "a server in two ways", "change": {"servers": ["Agents.example.com:443"]}},
+    {"why": "a variable, which could hold a sign-in", "change": {"env": {"TOKEN": "3f9c"}}}
+  ]
+}

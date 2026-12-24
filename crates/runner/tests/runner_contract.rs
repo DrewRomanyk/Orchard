@@ -14,9 +14,9 @@ use std::{
 
 use orchard_runner::contract::{
     Answer, Argument, Count, Decide, Description, EACH_ASKED, Few, FullPath, Hint, Id,
-    LONGEST_LINE, Left, Limit, Look, Looked, MOST_ASKED, Message, Moment, Name, NoAnswer, Prepare,
-    Prepared, Reply, Request, Run, RunId, Runner, Set, Settled, Started, Talk, Wait, Why, Words,
-    ask,
+    LONGEST_LINE, Left, Limit, Look, Looked, MOST_ASKED, Message, Moment, Name, NoAnswer, Planned,
+    Prepare, Prepared, Reply, Request, RoomFor, RoomPlan, Run, RunId, Runner, Set, Settled,
+    Started, Talk, Wait, Why, Words, ask,
 };
 use serde_json::{Value, json};
 
@@ -138,6 +138,78 @@ fn a_changed_line_is_refused() {
             let refused = talk.exchange(sent, &asked, &told);
             assert!(is_contradiction(refused), "{}", case["why"]);
         }
+    }
+}
+
+fn plan(line: &Value) -> Option<RoomPlan> {
+    match read_answer(line) {
+        Ok(Answer::Room(Planned::Room(plan))) => Some(*plan),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_room_that_holds_too_much_is_refused() {
+    let all = load("refused-rooms.json");
+    let home = Path::new(all["home"].as_str().unwrap());
+    let closed = all["closed"].as_array().unwrap().iter();
+    let closed: Vec<_> = closed.map(|one| Path::new(one.as_str().unwrap())).collect();
+    let fits = plan(&all["room"]).unwrap();
+    let with = |change: &Value| {
+        let mut line = all["room"].clone();
+        for (key, value) in change.as_object().unwrap() {
+            line[key] = value.clone();
+        }
+        plan(&line)
+    };
+    let same = with(&all["same"]).unwrap();
+    for one in [&fits, &same] {
+        assert_eq!(one.check(home, &closed, Some(&fits)), Ok(()));
+    }
+    for case in all["refused"].as_array().unwrap() {
+        let told = with(&case["change"]).map(|changed| changed.check(home, &closed, None));
+        let because = case.get("because").map(|why| why.as_str().unwrap());
+        match (told, because) {
+            (None, None) => {}
+            (Some(Err(NoAnswer::Contradiction(why))), Some(because)) => assert_eq!(why, because),
+            (told, _) => panic!("{}: {told:?}", case["why"]),
+        }
+    }
+    for (key, value) in all["changed"].as_object().unwrap() {
+        let changed = with(&json!({ key: value })).unwrap();
+        assert_eq!(changed.check(home, &closed, None), Ok(()), "{key}");
+        let told = changed.check(home, &closed, Some(&fits));
+        let another = NoAnswer::Contradiction("The owner confirmed another room");
+        assert_eq!(told, Err(another), "{key}");
+    }
+}
+
+#[test]
+fn a_room_holds_only_what_is_really_there() {
+    let place = tempfile::tempdir().unwrap();
+    let root = place.path().canonicalize().unwrap();
+    let at = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    fs::create_dir(at("tool")).unwrap();
+    for name in ["tool/host", "sign-in"] {
+        fs::write(at(name), "").unwrap();
+    }
+    std::os::unix::fs::symlink("tool", at("link")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(at("socket")).unwrap();
+    let mut line = load("refused-rooms.json")["room"].clone();
+    line["program"] = json!(at("tool/host"));
+    line["readable"] = json!([at("tool"), at("sign-in")]);
+    assert_eq!(plan(&line).unwrap().check_disk(), Ok(()));
+    for (key, value) in [
+        ("readable", json!([at("link")])),
+        ("program", json!(at("link/host"))),
+        ("readable", json!([at("gone")])),
+        ("readable", json!([at("socket")])),
+        ("program", json!(at("tool"))),
+    ] {
+        let mut changed = line.clone();
+        changed[key] = value.clone();
+        let told = plan(&changed).unwrap().check_disk();
+        assert!(is_contradiction(told), "{key}: {value}");
     }
 }
 
@@ -454,6 +526,9 @@ fn every_list_ends_where_its_schema_says() {
             "look",
             "/state/on/0/options",
         ),
+        (1, "room/properties/args", "room", "/args"),
+        (1, "room/properties/readable", "room", "/readable"),
+        (1, "room/properties/servers", "room", "/servers"),
     ];
     for (side, place, call, way) in tried {
         let list = schemas[side].pointer(&format!("/$defs/{place}")).unwrap();
@@ -475,6 +550,7 @@ fn every_list_ends_where_its_schema_says() {
                 "readable" => json!(format!("/{number}")),
                 "calls" => json!("a".repeat(number + 1)),
                 "options" | "args" => json!(number.to_string()),
+                "servers" => json!(format!("s{number}.example.com:443")),
                 _ => one.clone().unwrap(),
             });
             *list = all.collect();
@@ -565,6 +641,7 @@ impl Runner for Script {
         hint, Hint, Hint, Settled;
         decide, Decide, Decide, Settled;
         answer, Reply, Answer, Settled;
+        room, RoomFor, Room, Planned;
     }
 }
 
@@ -626,6 +703,9 @@ fn an_optional_call_that_a_runner_does_not_have_does_nothing() {
             json!({"call": call, "is": "outdated"})
         );
     }
+    let (asked, _) = said(&json!("room"), &Value::Null);
+    let told = ask(&Plain, &request(&asked), &soon()).unwrap();
+    assert!(matches!(told, Answer::Room(Planned::Refused { .. })));
 }
 
 /// Whoever freed the run's place has to know that it was too early.

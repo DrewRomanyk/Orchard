@@ -120,6 +120,21 @@ word!(
     |text| at_most(text, 4000)
 );
 
+word!(
+    /// The name of a server and its port, such as `example.com:443`. Never several.
+    Server,
+    |text| text.len() <= 260
+        && text.rsplit_once(':').is_some_and(|(name, port)| {
+            let end = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            let number = port.parse::<u16>().is_ok_and(|number| number > 0);
+            number
+                && port.starts_with(|c: char| matches!(c, '1'..='9'))
+                && end(name.chars().next())
+                && end(name.chars().last())
+                && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
+        })
+);
+
 impl FullPath {
     /// The same folder, or something in it.
     pub fn within(&self, folder: &Self) -> bool {
