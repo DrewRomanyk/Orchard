@@ -934,7 +934,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 81] = [
+const STILL: [(&str, &str); 84] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -974,6 +974,9 @@ const STILL: [(&str, &str); 81] = [
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("accept_risk", "about an account"),
+    ("allow_reader", "about a connected tool"),
+    ("renew_reader", "about a connected tool"),
+    ("take_back_reader", "about a connected tool"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
