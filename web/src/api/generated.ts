@@ -1319,6 +1319,11 @@ export type SentPullRequest = {
    * Orchard removes none.
    */
   left: Array<LeftBranch>,
+  /**
+   * It was opened, and somebody put something else into it since. Then only a merge commit
+   * shows that the work is in.
+   */
+  changed: boolean,
   number?: number,
   /** Where to read it. */
   address?: string,
