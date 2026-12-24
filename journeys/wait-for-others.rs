@@ -585,6 +585,11 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     sqlx::query("UPDATE runs SET limited_until=NULL")
         .execute(&desk.raw)
         .await?;
+    // Another Host starts it only as for a question, so never on a Claude plan.
+    let anew = store.wake_lead_again("home", project, "base", order.policy, order.reach);
+    let anew = anew.await?;
+    assert!(matches!(anew, LeadStarted::Skipped(_)), "{anew:?}");
+    assert_eq!(talk().await?[2], is("Which?", waits));
     let LeadStarted::New(second) = start().await? else {
         panic!("the message waits")
     };
