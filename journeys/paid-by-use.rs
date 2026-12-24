@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, approval, new_id, phase, resume, start, text};
+use program::{Orchard, Place, approval, keep_account as keep, new_id, phase, resume, start, text};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -312,26 +312,6 @@ fn install(place: &Place) {
         fs::write(&tool, script).unwrap();
         fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
     }
-}
-
-/// As `orchard account add` writes it. Its own tests are beside it, because it needs a terminal.
-fn keep(place: &Place, program: &str, address: &str, script: &str) {
-    let private = place.data().join("private");
-    fs::create_dir_all(&private).unwrap();
-    for folder in [place.data(), private.clone()] {
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let accounts = json!([{
-        "name": "Work",
-        "program": program,
-        "address": address,
-        "models": ["main.models.opus", "main.models.small"],
-        "headers": { "x-mode": "coding", "x-team": "bells" },
-        "command": ["sh", "-c", script],
-    }]);
-    let file = private.join("accounts.json");
-    fs::write(&file, accounts.to_string()).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// A new token each time. It is never in one piece, so a search for it finds only what leaked.
@@ -923,6 +903,8 @@ finish
     host.start_phase(&alarms, "Implement");
     let pause = format!("/api/projects/{project}/pause");
     host.tap(&pause, &json!({ "newest": 0 }));
+    // The tap names the checks as they stand, so they have to be over.
+    host.until_checked(&task, "Implement");
     host.accept(&task, "Implement", true);
     host.until_status(&alarms, "Implement", "asks");
     let question = host.task(&alarms)["requests"][0].clone();
@@ -988,6 +970,8 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let host = Orchard::start(&place);
     assert_eq!(ready(&host)["id"], work["id"]);
     assert_eq!(host.tap(&budget, &no_limit)["budget"], "no_limit");
+    // The tap names the checks as they stand, so they have to be over.
+    host.until_checked(&task, "Implement");
     host.accept(&task, "Implement", true);
     thread::sleep(std::time::Duration::from_secs(2));
     let shown = host.task(&task);
