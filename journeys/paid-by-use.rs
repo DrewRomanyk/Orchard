@@ -21,6 +21,7 @@ struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
     /// What the commands of an answer do. The stand-in for Claude Code needs none.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -323,7 +324,7 @@ fn keep(place: &Place, program: &str, address: &str, script: &str) {
 fn counts(place: &Place) -> String {
     let runs = place.path("token-runs");
     format!(
-        "echo >> '{0}'; echo made-up-tok\"\"en-$(wc -l < '{0}')",
+        "echo >> '{0}'; echo made-up-tok\"\"en-$(($(wc -l < '{0}')))",
         runs.display()
     )
 }
