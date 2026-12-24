@@ -1353,16 +1353,125 @@ fn a_missing_tool_says_so() {
     }
 }
 
-/// A program that answers `--version`, and everything else as `rest` says.
+/// Codex's report with this address, as far as Orchard reads it.
+fn doctor(url: &str) -> String {
+    serde_json::json!({ "checks": {
+        "config.load": { "details": { "model provider": "openai" } },
+        "network.provider_reachability": { "details": { "ChatGPT inference URL": url } },
+    }})
+    .to_string()
+}
+
+/// A program that answers `--version`, that it sends its requests to its maker, and everything else
+/// as `rest` says.
 fn program(dir: &TempDir, rest: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let program = dir.path().join("tool");
-    let new = dir.path().join("new");
-    let text = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
-    fs::write(&new, text).unwrap();
-    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    let own = doctor("https://chatgpt.com/backend-api/<redacted>");
+    let rest = format!(
+        "[ \"$*\" = 'auth status --text' ] && exec echo Login method: Claude Max account\n\
+         [ \"$1\" = doctor ] && exec echo '{own}'\n{rest}"
+    );
+    bare_program(dir, &rest)
+}
+
+/// A program that answers `--version`, and everything else as `rest` says.
+fn bare_program(dir: &TempDir, rest: &str) -> PathBuf {
+    let [text, new, program] = ["text", "new", "tool"].map(|name| dir.path().join(name));
+    let script = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
+    fs::write(&text, script).unwrap();
+    // A program cannot start while it is open for writing. If this test wrote it itself, a program
+    // that another test starts at that moment could hold it open.
+    let mut install = std::process::Command::new("/usr/bin/install");
+    let done = install.args(["-m", "755"]).args([&text, &new]).status();
+    assert!(done.unwrap().success());
     fs::rename(&new, &program).unwrap();
     program
+}
+
+/// A run leaves out the owner's own setup, so it would go past the gateway without a word.
+#[test]
+fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = |json: &str, text: &str| {
+        let all = format!("case \"$*\" in *--text) {text} ;; *) echo '{json}' ;; esac");
+        let program = bare_program(&dir, &all);
+        let why = Claude { program }.available().why_not;
+        why.map(|why| (why.text, why.passing))
+    };
+    let codex = |status: &str, report: &str| {
+        let all = format!("case $1 in doctor) echo '{report}'; exit 1 ;; *) {status} ;; esac");
+        let program = bare_program(&dir, &all);
+        let why = Codex { program }.available().why_not;
+        why.map(|why| (why.text, why.passing))
+    };
+    let past = |name: &str| {
+        let why = format!(
+            "{name} is set up here to go through gateway.example. Orchard cannot do that yet and \
+             would go past it, so it starts nothing with {name}"
+        );
+        Some((why, false))
+    };
+    let unclear = |name: &str| {
+        let why = format!("{name} did not say where it sends its requests");
+        Some((why, true))
+    };
+
+    let plan = r#"{"loggedIn": true, "authMethod": "claude.ai"}"#;
+    let helper = r#"{"loggedIn": true, "authMethod": "api_key_helper"}"#;
+    let gateway = "echo Login method: Claude Max account; \
+                   echo Anthropic base URL: https://gateway.example/key";
+    for json in [plan, helper, r#"{"loggedIn": false}"#] {
+        assert_eq!(claude(json, gateway), past("Claude Code"), "{json}");
+    }
+    assert_eq!(claude(plan, "exit 3"), unclear("Claude Code"));
+
+    let gateway = doctor("https://gateway.example/v1/<redacted> connect failed (required)");
+    let signed_in = "echo Logged in using ChatGPT";
+    for status in [signed_in, "echo Not logged in; exit 1"] {
+        assert_eq!(codex(status, &gateway), past("Codex"), "{status}");
+    }
+    assert_eq!(codex(signed_in, "something new"), unclear("Codex"));
+}
+
+/// What the owner's terminal sets for a tool, a run does not get. And looking at the report of Codex
+/// sends nothing anywhere.
+#[test]
+fn a_tool_is_asked_with_what_the_owners_terminal_sets() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let notes = format!("{{ echo \"$*\"; env; }} >> '{}'", asked.display());
+    let program = bare_program(&dir, &notes);
+    let mut own = std::process::Command::new(std::env::current_exe().unwrap());
+    own.args(["--exact", "asks_both_tools", "--ignored"])
+        .env("ORCHARD_TEST_TOOL", &program)
+        .env("ANTHROPIC_BASE_URL", "https://gateway.example")
+        .env("ANTHROPIC_API_KEY", "made-up-key");
+    assert!(own.output().unwrap().status.success());
+    let asked = fs::read_to_string(asked).unwrap();
+    let question = |start: &str| {
+        let (_, after) = asked.split_once(start).expect(start);
+        let env = after.lines().skip(1).take_while(|line| line.contains('='));
+        env.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let has = |env: &[String], line: &str| env.iter().any(|one| one == line);
+    let claude = question("auth status --text");
+    assert!(has(&claude, "ANTHROPIC_BASE_URL=https://gateway.example"));
+    let codex = question("doctor --json --network-only");
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        assert!(has(&codex, &format!("{name}=http://127.0.0.1:1")), "{name}");
+    }
+    assert!(!asked.contains("made-up-key"));
+}
+
+/// Only for the test above, which starts it with other variables.
+#[test]
+#[ignore = "another test starts it"]
+fn asks_both_tools() {
+    let program: PathBuf = std::env::var_os("ORCHARD_TEST_TOOL").unwrap().into();
+    Claude {
+        program: program.clone(),
+    }
+    .available();
+    Codex { program }.available();
 }
 
 /// A slow or failed answer can pass, so the Host may go by an older one. Anything else counts now.

@@ -1,6 +1,7 @@
 mod antigravity;
 mod claude;
 mod codex;
+mod gateway;
 mod probe;
 mod stand_in;
 
