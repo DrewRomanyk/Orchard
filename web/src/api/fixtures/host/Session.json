@@ -3,9 +3,9 @@
     "signedIn": false
   },
   {
-    "csrf": "c",
     "demo": true,
     "owner": "Drew",
+    "pageKey": "c",
     "signedIn": true
   }
 ]

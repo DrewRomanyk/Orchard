@@ -1148,10 +1148,21 @@ test("signing out reaches every tab, and the next session starts empty", async (
 test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Half a name");
-  // Another program with the same cookies, so no tab can pass the news on.
-  await page.request.delete(`${orchard.url}api/session`);
-  const answer = await page.request.post(`${orchard.url}api/session`, { data: { code: orchard.mock.code } });
-  expect(answer.ok()).toBe(true);
+  const key = () => page.evaluate(() => localStorage.getItem("orchard.page-key"));
+  const old = await key();
+  // Another tab, whose news does not arrive here.
+  const other = await page.context().newPage();
+  await other.addInitScript(() => { BroadcastChannel.prototype.postMessage = () => {}; });
+  await other.goto(`${orchard.url}#/settings`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("One-time code").fill(orchard.mock.code);
+  await other.keyboard.press("Enter");
+  await expect(other.locator("#main")).toBeVisible();
+  await other.close();
+  expect(await key()).not.toBe(old);
+  await expect(page.getByText("this page is from before"), "nobody told this tab").toHaveCount(0);
+  const sent: (string | undefined)[] = [];
+  page.on("request", (request) => { if (request.method() === "POST") sent.push(request.headers()["x-orchard-page-key"]); });
   orchard.mock.dropStreams();
   await expect(page.getByText("this page is from before")).toBeVisible();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Half a name");
@@ -1160,6 +1171,7 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Next");
+  expect(sent).toEqual([await key()]);
 });
 
 test("offline starts when the stream drops and ends after everything is loaded", async ({ page, orchard }) => {

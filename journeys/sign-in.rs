@@ -18,7 +18,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use host::{Desk, LEAD, Running, WORKER, read_answer, samples, with};
+use host::{Desk, LEAD, Owner, PAGE_KEY, Running, WORKER, read_answer, samples, with};
 use lasting::lasting_folder;
 use orchard_host::{
     Access, Files, Host, HostKey, Limits, Settings, own_name, routes,
@@ -59,8 +59,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    assert_eq!(session["owner"], "Drew");
-    assert_eq!(session["csrf"], owner.csrf);
+    assert_eq!(session, json!({ "signedIn": true, "owner": "Drew" }));
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
@@ -166,9 +165,132 @@ async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
     let body = json!({ "code": code }).to_string();
     let again = host.ask("POST", "/api/session", &signed, &body).await;
     assert_eq!((again.status, again.header("set-cookie")), (200, None));
-    assert_eq!(again.json()["csrf"], owner.csrf);
+    assert_eq!(again.json(), json!({ "signedIn": true, "owner": "Drew" }));
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+/// Every local server at Orchard's name gets the cookie, and no server's program is bound to what a
+/// browser lets a page do. Reads its cases from the router's own list, so a new route is covered.
+#[tokio::test]
+async fn the_cookie_alone_opens_nothing() {
+    let host = host();
+    let (owner, other) = (host.sign_in().await, host.sign_in().await);
+    let nobody = host.ask("GET", "/api/session", &host.page(), "").await;
+    let gone = host.sign_in().await;
+    let leaves = host.signed(&gone);
+    let bye = host.ask("DELETE", "/api/session", &leaves, "").await;
+    assert_eq!(bye.status, 204);
+    let signed = host.signed(&owner);
+    let mut twice = signed.clone();
+    twice.push((PAGE_KEY, owner.page_key.clone()));
+    let with_key = |key: &str| {
+        let half = Owner {
+            cookie: owner.cookie.clone(),
+            page_key: key.into(),
+        };
+        host.signed(&half)
+    };
+    let without = with(&signed, PAGE_KEY, "");
+    let mut empty = without.clone();
+    empty.push((PAGE_KEY, String::new()));
+    let strangers = [
+        ("no key", without),
+        ("an empty one", empty),
+        ("a very long one", with_key(&"0".repeat(4000))),
+        ("a guess", with_key(&"0".repeat(64))),
+        ("the one of another browser", with_key(&other.page_key)),
+        ("the one of an ended session", with_key(&gone.page_key)),
+        (
+            "the cookie's own value",
+            with_key(owner.cookie.split_once('=').unwrap().1),
+        ),
+        ("the right one twice", twice),
+        ("the key without the cookie", with(&signed, "Cookie", "")),
+    ];
+    let owned: Vec<_> = routes::<Desk>()
+        .into_iter()
+        .filter(|route| route.2 == Access::Owner)
+        .collect();
+    assert!(owned.len() > 30);
+    for (what, headers) in &strangers {
+        for (method, path, _) in &owned {
+            let path = path.replace("{revision}", "1").replace("{id}", "x");
+            let refused = host.ask(method.as_str(), &path, headers, "{}").await;
+            let place = format!("{what}: {method} {path}");
+            assert_eq!(
+                (refused.status, refused.refusal().as_str()),
+                (401, "signed_out"),
+                "{place}"
+            );
+            assert_eq!(refused.header("set-cookie"), None, "{place}");
+        }
+        let session = host.ask("GET", "/api/session", headers, "").await;
+        assert_eq!(
+            (session.status, &session.body),
+            (200, &nobody.body),
+            "{what}"
+        );
+    }
+    assert!(host.desk.done().is_empty());
+    // Both browsers are still signed in, side by side.
+    for owner in [&owner, &other] {
+        let signed = host.signed(owner);
+        assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    }
+}
+
+/// The key comes once. Whoever lost it, or the whole answer, signs in with another code.
+#[tokio::test]
+async fn a_page_without_its_key_gets_in_with_a_new_code() {
+    let host = host();
+    let lost = host.sign_in().await;
+    let cookie_only = with(&host.page(), "Cookie", &lost.cookie);
+    let code = host.door.new_code();
+    let body = json!({ "code": code }).to_string();
+    let answer = host.ask("POST", "/api/session", &cookie_only, &body).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let cookie = answer.header("set-cookie").unwrap();
+    let again = Owner {
+        cookie: cookie.split(';').next().unwrap().into(),
+        page_key: answer.json()["pageKey"].as_str().unwrap().into(),
+    };
+    assert_ne!(
+        (&again.cookie, &again.page_key),
+        (&lost.cookie, &lost.page_key)
+    );
+    let signed = host.signed(&again);
+    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+#[tokio::test]
+async fn a_ninth_browser_takes_the_place_of_the_first() {
+    let host = host();
+    let mut owners = vec![];
+    for _ in 0..9 {
+        owners.push(host.sign_in().await);
+    }
+    for (place, status) in [(0, 401), (1, 200), (8, 200)] {
+        let signed = host.signed(&owners[place]);
+        let answer = host.ask("GET", "/api/inbox", &signed, "").await;
+        assert_eq!(answer.status, status, "{place}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_from_before_the_key_is_told_to_load_again_and_keeps_its_code() {
+    let host = host();
+    let code = host.door.new_code();
+    let body = json!({ "code": code }).to_string();
+    let old = with(&host.page(), PAGE_KEY, "");
+    let refused = host.ask("POST", "/api/session", &old, &body).await;
+    assert_eq!((refused.status, refused.header("set-cookie")), (403, None));
+    let said = refused.json()["message"].as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("This page is older than Orchard. Load it again"),
+        "{said}"
+    );
+    assert_eq!(host.try_code(&code).await.status, 200);
 }
 
 #[tokio::test]
@@ -352,8 +474,6 @@ async fn another_page_cannot_change_or_read_anything() {
         ("Sec-Fetch-Site", "cross-site"),
         ("Sec-Fetch-Site", "same-site"),
         ("Sec-Fetch-Site", "none"),
-        ("X-Orchard-CSRF", ""),
-        ("X-Orchard-CSRF", "0"),
         ("Content-Type", ""),
         ("Content-Type", "text/plain"),
         ("Content-Type", "application/x-www-form-urlencoded"),
@@ -371,13 +491,11 @@ async fn another_page_cannot_change_or_read_anything() {
             let refused = host.ask("DELETE", "/api/session", &headers, "").await;
             assert_eq!(refused.status, 403, "{name}: {value}");
         }
-        if name != "X-Orchard-CSRF" {
-            let code = host.door.new_code();
-            let body = format!("{{\"code\":\"{code}\"}}");
-            let refused = host.ask("POST", "/api/session", &headers, &body).await;
-            assert!([400, 403].contains(&refused.status), "{name}: {value}");
-            assert_eq!(refused.header("set-cookie"), None);
-        }
+        let code = host.door.new_code();
+        let body = format!("{{\"code\":\"{code}\"}}");
+        let refused = host.ask("POST", "/api/session", &headers, &body).await;
+        assert!([400, 403].contains(&refused.status), "{name}: {value}");
+        assert_eq!(refused.header("set-cookie"), None);
     }
     let reads = [
         ("Origin", "http://evil.example"),
@@ -850,6 +968,48 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
     assert!(host.desk.done().is_empty());
 }
 
+/// Another program had this port while Orchard was off. An error would keep its script in place.
+#[tokio::test]
+async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "the page").unwrap();
+    fs::write(dir.path().join("sw.js"), "Orchard's own").unwrap();
+    let host = Running::start_at(0, Limits::default(), dir.path(), Arc::default());
+    let own = vec![("Host", own_name(host.port))];
+    let script = with(&own, "Service-Worker", "script");
+    for path in [
+        "/theirs.js",
+        "/",
+        "/deep/theirs",
+        "/api/theirs.js",
+        "/worker/theirs.js",
+        "/sw.js?theirs",
+    ] {
+        let answer = host.ask("GET", path, &script, "").await;
+        assert_eq!(answer.status, 200, "{path}");
+        assert!(
+            answer
+                .header("content-type")
+                .unwrap()
+                .starts_with("text/javascript"),
+            "{path}"
+        );
+        assert!(answer.body.contains("registration.unregister()"), "{path}");
+        assert_eq!(answer.header("service-worker-allowed"), Some("/"), "{path}");
+        let change = host.ask("POST", path, &script, "{}").await;
+        assert!(!change.body.contains("unregister"), "{path}");
+        let asked_plainly = host.ask("GET", path, &own, "").await;
+        assert!(!asked_plainly.body.contains("unregister"), "{path}");
+    }
+    let ours = host.ask("GET", "/sw.js", &script, "").await;
+    assert_eq!((ours.status, ours.body.as_str()), (200, "Orchard's own"));
+    let elsewhere = with(&script, "Host", "evil.example");
+    assert_eq!(
+        host.ask("GET", "/theirs.js", &elsewhere, "").await.status,
+        403
+    );
+}
+
 #[tokio::test]
 async fn no_address_reaches_a_file_outside_the_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -1151,7 +1311,8 @@ async fn sign_in_at(port: u16, code: &str) -> u16 {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let request = format!(
         "POST /api/session HTTP/1.1\r\nHost: orchard.localhost:{port}\r\n\
-         Origin: http://orchard.localhost:{port}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\nConnection: close\
+         Origin: http://orchard.localhost:{port}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n\
+         X-Orchard-Page-Key: \r\nConnection: close\
          \r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
@@ -1319,7 +1480,7 @@ async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     let head = format!(
         "POST /api/session HTTP/1.1\r\nHost: orchard.localhost:{port}\r\n\
          Origin: http://orchard.localhost:{port}\r\nSec-Fetch-Site: same-origin\r\n\
-         Content-Type: application/json\r\nContent-Length: 12\r\n\r\n"
+         Content-Type: application/json\r\nX-Orchard-Page-Key: \r\nContent-Length: 12\r\n\r\n"
     );
     half.write_all(head.as_bytes()).await.unwrap();
     // It has the head by the time it has answered another request.
