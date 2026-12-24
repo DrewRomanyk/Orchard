@@ -179,16 +179,23 @@ enum At {
 }
 
 #[derive(Deserialize)]
-struct Listed {
+pub(super) struct Listed {
     number: u64,
     state: String,
     merged_at: Option<String>,
     /// Before a merge it is only a trial of GitHub's own.
     merge_commit_sha: Option<String>,
-    title: Option<String>,
-    body: Option<String>,
-    head: Head,
-    base: Base,
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// Missing if that account was removed.
+    pub user: Option<Who>,
+    pub head: Head,
+    pub base: Base,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Who {
+    pub login: String,
 }
 
 /// A commit of a pull request.
@@ -198,9 +205,12 @@ struct Part {
 }
 
 #[derive(Deserialize)]
-struct Base {
+pub(super) struct Base {
     #[serde(rename = "ref")]
-    name: String,
+    pub name: String,
+    /// The newest commit of that branch, or the one before the merge.
+    #[serde(default)]
+    pub sha: String,
     repo: Option<Whose>,
 }
 
@@ -212,27 +222,31 @@ impl Listed {
         let became = became.filter(|_| as_sent && self.merged_at.is_some());
         Opened {
             number: self.number,
-            stood: match (&self.merged_at, &*self.state) {
-                (Some(_), _) => Stood::Merged,
-                (None, "closed") => Stood::Closed,
-                _ => Stood::Open,
-            },
+            stood: self.stood(),
             as_sent,
             merged_as: became.and_then(|id| Commit::parse(id).ok()),
+        }
+    }
+
+    pub fn stood(&self) -> Stood {
+        match (&self.merged_at, &*self.state) {
+            (Some(_), _) => Stood::Merged,
+            (None, "closed") => Stood::Closed,
+            _ => Stood::Open,
         }
     }
 }
 
 #[derive(Deserialize)]
-struct Head {
-    sha: String,
+pub(super) struct Head {
+    pub sha: String,
     /// Where the branch is. Missing if that repository was removed.
-    repo: Option<Whose>,
+    pub repo: Option<Whose>,
 }
 
 #[derive(Deserialize)]
-struct Whose {
-    full_name: String,
+pub(super) struct Whose {
+    pub full_name: String,
 }
 
 impl Project {
@@ -709,35 +723,7 @@ impl Request {
     }
 
     fn numbered(&self, number: u64) -> Result<std::result::Result<Listed, String>> {
-        let Upstream {
-            host, repository, ..
-        } = &self.place;
-        let path = format!("repos/{repository}/pulls/{number}");
-        let answer = self
-            .sign_in
-            .ask(&self.place, &["--method", "GET", &path], b"")?;
-        if !answer.status.success() {
-            let why = no_answer(&self.place, &answer);
-            // It names every answer of the host by its number. This one is about the sign-in.
-            let said = String::from_utf8_lossy(&answer.stderr);
-            let answered = said.contains("(HTTP ") && !said.contains("(HTTP 401");
-            return if answered { Ok(Err(why)) } else { refused(why) };
-        }
-        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
-            let why = format!("{host} answered about #{number} in an unknown form.");
-            return Ok(Err(why));
-        };
-        // A repository that was renamed answers under its old name too, and so can another one that
-        // has taken that name since.
-        let there = one.base.repo.as_ref().map(|repo| &*repo.full_name);
-        if one.number != number || !there.is_some_and(|it| it.eq_ignore_ascii_case(repository)) {
-            return Ok(Err(format!(
-                "{host} was asked about #{number} at {repository} and answered about #{} at {}.",
-                one.number,
-                there.map_or("another place".into(), |it| plain(it.as_bytes(), 200)),
-            )));
-        }
-        Ok(Ok(one))
+        self.sign_in.numbered(&self.place, number)
     }
 
     /// A list about the repository.
@@ -834,5 +820,48 @@ impl Request {
         };
         let got = Got { request, ..got };
         Err(Half { got, why })
+    }
+}
+
+impl SignIn {
+    /// The pull request with this number. The inner error is an answer that says nothing about it.
+    pub(super) fn numbered(
+        &self,
+        place: &Upstream,
+        number: u64,
+    ) -> Result<std::result::Result<Listed, String>> {
+        let Upstream {
+            host, repository, ..
+        } = place;
+        let path = format!("repos/{repository}/pulls/{number}");
+        let answer = self.ask(place, &["--method", "GET", &path], b"")?;
+        if !answer.status.success() {
+            // It names every answer of the host by its number. 401 is about the sign-in.
+            let said = String::from_utf8_lossy(&answer.stderr);
+            let why = match said.contains("(HTTP 404") {
+                true => format!(
+                    "There is no pull request #{number} in {repository} at {host}, or your sign-in \
+                     in gh may not see it."
+                ),
+                false => no_answer(place, &answer),
+            };
+            let answered = said.contains("(HTTP ") && !said.contains("(HTTP 401");
+            return if answered { Ok(Err(why)) } else { refused(why) };
+        }
+        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
+            let why = format!("{host} answered about #{number} in an unknown form.");
+            return Ok(Err(why));
+        };
+        // A repository that was renamed answers under its old name too, and so can another one that
+        // has taken that name since.
+        let there = one.base.repo.as_ref().map(|repo| &*repo.full_name);
+        if one.number != number || !there.is_some_and(|it| it.eq_ignore_ascii_case(repository)) {
+            return Ok(Err(format!(
+                "{host} was asked about #{number} at {repository} and answered about #{} at {}.",
+                one.number,
+                there.map_or("another place".into(), |it| plain(it.as_bytes(), 200)),
+            )));
+        }
+        Ok(Ok(one))
     }
 }

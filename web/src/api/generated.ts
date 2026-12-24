@@ -516,8 +516,13 @@ export type FileChange = {
   becomes?: FileKind,
 };
 
+/** A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that. */
+export type FileHolds = "ordinary" | "program" | "link" | "submodule";
+
 /** `program` can be run, and `ordinary` cannot be run any more. */
 export type FileKind = "program" | "ordinary" | "link";
+
+export type FileWas = "added" | "changed" | "removed";
 
 export type FinishPullRequest = {
   requestId: string,
@@ -636,6 +641,44 @@ export type InboxItem = {
 
 /** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
 export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
+
+/**
+ * A pull request that somebody opened at the project's place. All texts and names in it are
+ * theirs, so show them as inert text. The first four fields say what was looked at, as a
+ * connector will.
+ */
+export type Incoming = {
+  /** Such as `github.com`. */
+  host: string,
+  id: VersionOf,
+  /** The commit. Everything here is about exactly this one. */
+  version: string,
+  readAt: string,
+  link: string,
+  title: string,
+  text: string,
+  /** The text goes on at GitHub. */
+  textCut: boolean,
+  stands: Stands,
+  /** The branch it is for. */
+  onto: string,
+  /** The commit where it left that branch. `files` are what changed since. */
+  base: string,
+  whose: Whose,
+  /** Those that a coding tool would follow come first. */
+  files: Array<TheirFile>,
+  /**
+   * How many more there are, none of which is one to follow unless `steering` is more than
+   * `files` has.
+   */
+  more: number,
+  /** How many of all a coding tool would follow. */
+  steering: number,
+  /** Absent if that account was removed. */
+  author?: string,
+  /** The repository with the branch, if that is not the place. Absent if it was removed too. */
+  copy?: string,
+};
 
 export type Initiative = {
   warning: CompletionWarning,
@@ -2042,6 +2085,15 @@ export type TestIt = {
   remove: string,
 };
 
+export type TheirFile = {
+  path: string,
+  was: FileWas,
+  /** What it is now, or was before it was removed. */
+  holds: FileHolds,
+  /** A coding tool would follow what it says, such as `AGENTS.md`. */
+  steers: boolean,
+};
+
 /** What came of asking a tool now. */
 export type ToolAnswer = {
   account: Account,
@@ -2108,6 +2160,14 @@ export type UsageLimit = {
 
 export type Verdict = "accept" | "send_back";
 
+/** Which thing at the host, in a part of it. */
+export type VersionOf = {
+  /** Such as `tide/timer`. */
+  scope: string,
+  /** Such as `12`. */
+  name: string,
+};
+
 export type Wait = {
   on: string,
   step: StepKind,
@@ -2146,6 +2206,13 @@ export type WarnedTask = {
   /** What stays as it is, or when it was last checked. */
   says: string,
 };
+
+/**
+ * Whose repository the branch of a pull request is in. In the project's `place` only people
+ * with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
+ * have an `others_copy`.
+ */
+export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 

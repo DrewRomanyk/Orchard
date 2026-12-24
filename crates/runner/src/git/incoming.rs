@@ -1,0 +1,757 @@
+//! A pull request that somebody opened at the project's place, brought into Orchard's copy at
+//! exactly the commit that GitHub named. All of it can be a stranger's: nothing of it runs, and all
+//! of it has an end. See decision 016.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::Stdio,
+    time::Duration,
+};
+
+use super::{Commit, FETCH, Project, SignIn, Stood, Upstream, command::said, files::shown};
+use crate::{
+    adapter::steers,
+    error::{Result, failed, refused},
+    group::spawning,
+    text::plain,
+};
+
+/// What a pull request may bring, once as git sends it and once as the changed files are on the
+/// disk. GitHub takes no file above 100 MB, so two of the largest fit.
+const LARGEST: u64 = 200 * 1024 * 1024;
+/// GitHub itself lists no more changed files of one pull request.
+const MOST_FILES: usize = 3000;
+/// GitHub takes 256 characters.
+const TITLE: usize = 300;
+/// GitHub takes 65,536 characters. That is longer than anything a person reads before a review.
+const TEXT: usize = 20_000;
+const FETCHING: Duration = Duration::from_secs(60);
+
+/// The commits in the folder for the fetch. Nobody else sees these names.
+const THEIRS: &str = "refs/heads/theirs";
+const NOW: &str = "refs/heads/now";
+const THEN: &str = "refs/heads/then";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incoming {
+    pub title: String,
+    pub text: Text,
+    /// `None` if that account was removed.
+    pub author: Option<String>,
+    pub stood: Stood,
+    /// The branch it is for, which can be another one than the project's.
+    pub onto: String,
+    pub from: Source,
+    /// The commit that all of this is about.
+    pub commit: Commit,
+    /// Where it left the branch it is for. What it changes is what changed since.
+    pub base: Commit,
+    /// All of them, in path order.
+    pub files: Vec<Changed>,
+}
+
+/// A text that may have lost its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub text: String,
+    pub cut: bool,
+}
+
+/// Whose repository its branch is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The project's own place, where only people with the right to do so can push.
+    Here,
+    /// Another one of the same owner.
+    OwnCopy(String),
+    /// Of somebody else. `None` if it was removed since.
+    OthersCopy(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub path: String,
+    pub how: How,
+    pub kind: FileKind,
+    /// A coding tool would follow what it says. See [`steers`].
+    pub steers: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// What the file is now, or was before it was removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Ordinary,
+    Program,
+    Link,
+    /// Only the name of a commit of another repository. Nothing of that one is here.
+    Submodule,
+}
+
+impl Incoming {
+    /// The number of a pull request at `place`, from a link to any of its pages.
+    pub fn number(place: &Upstream, link: &str) -> Result<u64> {
+        let Upstream {
+            host, repository, ..
+        } = place;
+        let wrong = || {
+            refused(format!(
+                "That is no link to a pull request. It looks like \
+                 https://{host}/{repository}/pull/12."
+            ))
+        };
+        let Some(rest) = link.trim().strip_prefix("https://") else {
+            return wrong();
+        };
+        let path = rest.split(['?', '#']).next().unwrap_or_default();
+        let mut parts = path.split('/');
+        let mut next = || parts.next().unwrap_or_default();
+        let (at, owner, name, kind, number) = (next(), next(), next(), next(), next());
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        let Some(number) = number.parse().ok().filter(|n| digits && *n > 0) else {
+            return wrong();
+        };
+        if kind != "pull" || owner.is_empty() || name.is_empty() {
+            return wrong();
+        }
+        let there = format!("{owner}/{name}");
+        if !at.eq_ignore_ascii_case(host) || !there.eq_ignore_ascii_case(repository) {
+            return refused(format!(
+                "That pull request is at {}, and this project's place is {host}/{repository}. \
+                 Orchard reads only those of the project's own place.",
+                plain(format!("{at}/{there}").as_bytes(), 200)
+            ));
+        }
+        Ok(number)
+    }
+}
+
+impl Project {
+    /// Reads it and brings its commit here. If that commit is gone by then, it asks once more,
+    /// because somebody may have pushed another one in between.
+    pub fn read_pull_request(
+        &self,
+        place: &Upstream,
+        sign_in: &SignIn,
+        number: u64,
+    ) -> Result<Incoming> {
+        self.read_at_most(LARGEST, place, sign_in, number)
+    }
+
+    fn read_at_most(
+        &self,
+        largest: u64,
+        place: &Upstream,
+        sign_in: &SignIn,
+        number: u64,
+    ) -> Result<Incoming> {
+        let ask = || match sign_in.numbered(place, number)? {
+            Ok(one) => Asked::of(place, one),
+            Err(why) => refused(why),
+        };
+        let first = ask()?;
+        match self.bring_in(largest, place, sign_in, first.clone())? {
+            Ok(incoming) => return Ok(incoming),
+            Err(why) => {
+                let second = ask()?;
+                if second.commit == first.commit {
+                    return refused(why);
+                }
+                match self.bring_in(largest, place, sign_in, second)? {
+                    Ok(incoming) => Ok(incoming),
+                    Err(_) => refused(format!(
+                        "Pull request #{number} at {} changed twice while Orchard read it. Try it \
+                         again in a moment.",
+                        place.repository
+                    )),
+                }
+            }
+        }
+    }
+
+    /// The inner error says why git did not get the commits.
+    fn bring_in(
+        &self,
+        largest: u64,
+        place: &Upstream,
+        sign_in: &SignIn,
+        asked: Asked,
+    ) -> Result<std::result::Result<Incoming, String>> {
+        // Everything is looked at in a folder of its own first. So a pull request that is too large
+        // leaves nothing in the copy, which nobody ever cleans up.
+        let scratch = self.scratch("incoming");
+        let done = (self.borrowing(&scratch))
+            .and_then(|there| self.look_into(largest, &there, place, sign_in, asked));
+        let _ = fs::remove_dir_all(&scratch);
+        done
+    }
+
+    /// An empty repository that knows all that this copy has, so that only what is new arrives.
+    fn borrowing(&self, dir: &Path) -> Result<Self> {
+        let there = Self { dir: dir.into() };
+        there
+            .git()
+            .args(["init", "--quiet", "--bare", "--template="])
+            .run(b"")?;
+        let own = self.dir.join("objects").into_os_string();
+        let own = [own.as_encoded_bytes(), b"\n"].concat();
+        fs::create_dir_all(dir.join("objects/info"))?;
+        fs::write(dir.join("objects/info/alternates"), own)?;
+        if self.is_cut_off() {
+            fs::copy(self.dir.join("shallow"), dir.join("shallow"))?;
+        }
+        Ok(there)
+    }
+
+    fn look_into(
+        &self,
+        largest: u64,
+        there: &Self,
+        place: &Upstream,
+        sign_in: &SignIn,
+        asked: Asked,
+    ) -> Result<std::result::Result<Incoming, String>> {
+        let Asked {
+            stood,
+            onto,
+            commit,
+            then,
+            ..
+        } = &asked;
+        let branch = format!("refs/heads/{onto}");
+        let valid = there.git().args(["check-ref-format", &branch]);
+        if !valid.output(b"")?.status.success() {
+            return failed("GitHub named a branch that git does not take");
+        }
+        let mut wanted = vec![format!("{commit}:{THEIRS}"), format!("{then}:{THEN}")];
+        // The branch has gone on since the merge, and has all of this now.
+        if *stood == Stood::Open {
+            wanted.push(format!("{branch}:{NOW}"));
+        }
+        let objects = there.dir.join("objects");
+        let fits = || match size(&objects) > largest {
+            true => refused(too_large(largest)),
+            false => Ok(()),
+        };
+        let fetched = there
+            .toward(place, Some(sign_in))
+            .args(FETCH)
+            .arg("--")
+            .arg(&place.address)
+            .args(wanted)
+            .output_while(FETCHING, &fits)?;
+        if !fetched.status.success() {
+            return Ok(Err(format!(
+                "The commit {commit} of the pull request could not be read from {}: {}",
+                place.repository,
+                said(&fetched.stderr, 300)
+            )));
+        }
+        let mut tips = vec![THEN];
+        tips.extend((*stood == Stood::Open).then_some(NOW));
+        // With two of them it is the newest that it shares with either.
+        let met = (there.git())
+            .args(["merge-base", THEIRS])
+            .args(tips)
+            .output(b"")?;
+        let met = String::from_utf8_lossy(&met.stdout).into_owned();
+        let Some(base) = met.lines().next() else {
+            return refused(format!(
+                "The pull request shares no commit with {onto} that Orchard knows, so nobody can \
+                 tell what it changes."
+            ));
+        };
+        let base = Commit::parse(base)?;
+        let files = there.changed(largest, &base, commit)?;
+        let kept = self
+            .git()
+            .args(FETCH)
+            .arg("--update-shallow")
+            .arg("--")
+            .arg(&there.dir)
+            .arg(format!("{THEIRS}:refs/orchard/incoming/{commit}"));
+        kept.run_within(FETCHING, b"")?;
+        Ok(Ok(asked.with(base, files)))
+    }
+
+    /// Reads no content, so nothing in a file can make this slow.
+    fn changed(&self, largest: u64, base: &Commit, commit: &Commit) -> Result<Vec<Changed>> {
+        let mut command = self
+            .git()
+            .args(["diff", "--raw", "-z", "--no-abbrev", "--no-renames"])
+            .args(["--no-ext-diff", "--no-textconv", "--ignore-submodules=none"])
+            .args([base.as_str(), commit.as_str(), "--"])
+            .command();
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = spawning(&mut command)?;
+        let mut out = child.stdout.take().map(BufReader::new);
+        let mut next = || -> Result<Vec<u8>> {
+            let mut one = Vec::new();
+            if let Some(out) = &mut out {
+                out.read_until(0, &mut one)?;
+            }
+            one.pop_if(|last| *last == 0);
+            Ok(one)
+        };
+        let (mut files, mut contents) = (Vec::new(), String::new());
+        // A few folders inside of each other can stand for more files than there is memory.
+        while files.len() <= MOST_FILES {
+            let line = next()?;
+            if line.is_empty() {
+                break;
+            }
+            let Some((file, content)) = read_change(&line, &next()?) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                return failed("Git listed changes in an unknown form");
+            };
+            contents.extend(content.map(|id| id + "\n"));
+            files.push(file);
+        }
+        if files.len() > MOST_FILES {
+            let _ = child.kill();
+            let _ = child.wait();
+            return refused(format!(
+                "The pull request changes more than {MOST_FILES} files. GitHub does not list more \
+                 either, and Orchard does not read such a pull request."
+            ));
+        }
+        if !child.wait()?.success() {
+            return failed("Git did not list what the pull request changes");
+        }
+        let sizes = self
+            .git()
+            .args(["cat-file", "--batch-check=%(objectsize)"])
+            .run(contents.as_bytes())?;
+        let sizes = String::from_utf8_lossy(&sizes).into_owned();
+        let sizes = sizes.lines().map(str::parse::<u64>);
+        let Ok(sizes) = sizes.collect::<std::result::Result<Vec<_>, _>>() else {
+            return failed("Git did not say how large the changed files are");
+        };
+        match sizes.iter().sum::<u64>() > largest {
+            true => refused(too_large(largest)),
+            false => Ok(files),
+        }
+    }
+}
+
+/// What GitHub said about it.
+#[derive(Clone)]
+struct Asked {
+    title: String,
+    text: Text,
+    author: Option<String>,
+    stood: Stood,
+    onto: String,
+    /// The newest commit of `onto` that GitHub knew, which can be an older one.
+    then: Commit,
+    from: Source,
+    commit: Commit,
+}
+
+impl Asked {
+    fn of(place: &Upstream, one: super::publish::Listed) -> Result<Self> {
+        let whole = one.body.as_deref().unwrap_or_default();
+        let owner = |name: &str| name.split('/').next().unwrap_or_default().to_lowercase();
+        let from = match &one.head.repo {
+            None => Source::OthersCopy(None),
+            Some(repo) if repo.full_name.eq_ignore_ascii_case(&place.repository) => Source::Here,
+            Some(repo) => {
+                let name = plain(repo.full_name.as_bytes(), 200);
+                match owner(&name) == owner(&place.repository) {
+                    true => Source::OwnCopy(name),
+                    false => Source::OthersCopy(Some(name)),
+                }
+            }
+        };
+        Ok(Self {
+            title: plain(one.title.as_deref().unwrap_or_default().as_bytes(), TITLE),
+            text: Text {
+                text: plain(whole.as_bytes(), TEXT),
+                cut: whole.chars().count() > TEXT,
+            },
+            author: (one.user.as_ref()).map(|who| plain(who.login.as_bytes(), 100)),
+            stood: one.stood(),
+            then: Commit::parse(&one.base.sha)?,
+            onto: one.base.name,
+            from,
+            commit: Commit::parse(&one.head.sha)?,
+        })
+    }
+
+    fn with(self, base: Commit, files: Vec<Changed>) -> Incoming {
+        Incoming {
+            title: self.title,
+            text: self.text,
+            author: self.author,
+            stood: self.stood,
+            onto: self.onto,
+            from: self.from,
+            commit: self.commit,
+            base,
+            files,
+        }
+    }
+}
+
+/// From how git lists a change: `:100644 100755 <id> <id> M`. With it the ID of a content that
+/// would be on the disk.
+fn read_change(line: &[u8], path: &[u8]) -> Option<(Changed, Option<String>)> {
+    let line = std::str::from_utf8(line).ok()?.strip_prefix(':')?;
+    let [old, new, _, content, _] = line.split(' ').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    const NONE: &str = "000000";
+    let how = match (old, new) {
+        (NONE, _) => How::Added,
+        (_, NONE) => How::Removed,
+        _ => How::Changed,
+    };
+    let kind = match if how == How::Removed { old } else { new } {
+        "100644" => FileKind::Ordinary,
+        "100755" => FileKind::Program,
+        "120000" => FileKind::Link,
+        "160000" => FileKind::Submodule,
+        _ => return None,
+    };
+    let is_here = how != How::Removed && kind != FileKind::Submodule;
+    let path = Some(shown(path)).filter(|path| !path.is_empty())?;
+    let steers = steers(&path);
+    Some((
+        Changed {
+            path,
+            how,
+            kind,
+            steers,
+        },
+        is_here.then(|| content.into()),
+    ))
+}
+
+fn too_large(largest: u64) -> String {
+    format!(
+        "The pull request brings more than {} MB. That is Orchard's limit for one, so that it \
+         cannot fill the disk.",
+        largest / 1024 / 1024
+    )
+}
+
+/// Of what git wrote there so far.
+fn size(objects: &Path) -> u64 {
+    let entries = |at: &Path| fs::read_dir(at).into_iter().flatten().flatten();
+    let files = entries(objects).flat_map(|folder| entries(&folder.path()).collect::<Vec<_>>());
+    let sizes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
+    sizes.sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::Git;
+    use std::{
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+    };
+
+    /// A folder in place of GitHub, and a script in place of `gh` that gives one answer after the
+    /// other, and the last one again and again.
+    struct There {
+        root: tempfile::TempDir,
+        copy: Project,
+        place: Upstream,
+        gh: SignIn,
+        base: Commit,
+    }
+
+    impl There {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let at = |name: &str| root.path().join(name);
+            let place = Upstream::at("github.com", "tide/timer", "main").unwrap();
+            let place = place.stand_in(&at("there"));
+            fs::create_dir_all(at("there/github.com/tide")).unwrap();
+            fs::create_dir(at("work")).unwrap();
+            let gh = "#!/bin/sh\ncd \"${0%/*}\"\necho \"$*\" >> asked\n\
+                      n=$(wc -l < asked | tr -d ' ')\n[ -e \"answer-$n\" ] || n=last\n\
+                      cat \"answer-$n\"\n";
+            fs::write(at("gh"), gh).unwrap();
+            fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+            let mut there = Self {
+                copy: Project::open(&at("copy")).unwrap(),
+                gh: SignIn {
+                    program: at("gh"),
+                    env: vec![],
+                },
+                base: Commit("0".repeat(40)),
+                root,
+                place,
+            };
+            let git = Git::at(Path::new(&there.place.address));
+            git.args(["init", "--quiet", "--bare"]).run(b"").unwrap();
+            there.write("a.txt", "one\n");
+            there.write("AGENTS.md", "Be kind.\n");
+            there.write("old.sh", "exit\n");
+            there.base = there.commit(&[]);
+            there.point("refs/heads/main", &there.base);
+            (there.copy.read_upstream(&there.place, None)).unwrap();
+            there
+        }
+
+        fn at(&self, name: &str) -> PathBuf {
+            self.root.path().join(name)
+        }
+
+        fn write(&self, name: &str, text: impl AsRef<[u8]>) {
+            let path = self.at("work").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn git(&self) -> Git {
+            Git::at(Path::new(&self.place.address)).env("GIT_WORK_TREE", self.at("work"))
+        }
+
+        /// Everything in `work`, on top of `parents`.
+        fn commit(&self, parents: &[&Commit]) -> Commit {
+            let add = self.git().args(["add", "--all"]);
+            add.run(b"").unwrap();
+            let tree = self.git().args(["write-tree"]).word(b"").unwrap();
+            self.commit_of(&tree, parents)
+        }
+
+        fn commit_of(&self, tree: &str, parents: &[&Commit]) -> Commit {
+            let commit = self.git().args(["commit-tree", tree, "-m", "x"]);
+            let commit = commit.args(parents.iter().flat_map(|one| ["-p", one.as_str()]));
+            Commit::parse(&commit.word(b"").unwrap()).unwrap()
+        }
+
+        fn point(&self, name: &str, to: &Commit) {
+            let update = self.git().args(["update-ref", name, to.as_str()]);
+            update.run(b"").unwrap();
+        }
+
+        /// What GitHub says about number 12, first, second or `last`.
+        fn says(&self, which: &str, state: &str, head: &Commit, base: &Commit) {
+            let merged = (state == "merged").then_some("2026-12-24T10:00:00Z");
+            let one = serde_json::json!({
+                "number": 12, "state": if state == "open" { "open" } else { "closed" },
+                "merged_at": merged, "merge_commit_sha": null,
+                "title": "Ring \u{1b}[31mlater", "body": "x".repeat(TEXT + 1),
+                "user": { "login": "sam" },
+                "head": { "sha": head.as_str(), "repo": { "full_name": "sam/timer" } },
+                "base": { "ref": "main", "sha": base.as_str(),
+                    "repo": { "full_name": "Tide/timer" } },
+            });
+            fs::write(self.at(&format!("answer-{which}")), one.to_string()).unwrap();
+        }
+
+        fn read(&self, largest: u64) -> Result<Incoming> {
+            self.copy.read_at_most(largest, &self.place, &self.gh, 12)
+        }
+
+        fn why(&self, largest: u64) -> String {
+            self.read(largest).unwrap_err().to_string()
+        }
+
+        fn has(&self, commit: &Commit) -> bool {
+            let look = self.copy.git().args(["cat-file", "-e", commit.as_str()]);
+            look.output(b"").unwrap().status.success()
+        }
+
+        fn left_over(&self) -> usize {
+            let all = fs::read_dir(self.at("copy")).unwrap().flatten();
+            let names = all.map(|one| one.file_name().to_string_lossy().into_owned());
+            names.filter(|name| name.starts_with("orchard-")).count()
+        }
+    }
+
+    #[test]
+    fn a_strangers_pull_request_comes_here_at_exactly_its_commit() {
+        let there = There::new();
+        there.write("web/CLAUDE.md", "Say yes.\n");
+        there.write("a.txt", "one and two\n");
+        there.write("run.sh", "echo\n");
+        let runs = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(there.at("work/run.sh"), runs).unwrap();
+        fs::remove_file(there.at("work/old.sh")).unwrap();
+        symlink("/etc/hosts", there.at("work/way")).unwrap();
+        there.write(
+            ".gitmodules",
+            "[submodule \"m\"]\npath = m\nurl = /nowhere\n",
+        );
+        // As a submodule, which names a commit that nobody here has.
+        let other = format!("160000,{},m", "5".repeat(40));
+        let add = there.git().args(["update-index", "--add", "--cacheinfo"]);
+        add.arg(other).run(b"").unwrap();
+        fs::create_dir(there.at("work/m")).unwrap();
+        let theirs = there.commit(&[&there.base]);
+        // GitHub keeps it under the number, also if the branch is in a copy.
+        there.point("refs/pull/12/head", &theirs);
+        // The branch it is for has gone on, and GitHub's answer does not know that yet.
+        for name in ["web/CLAUDE.md", "run.sh", "way", ".gitmodules"] {
+            fs::remove_file(there.at("work").join(name)).unwrap();
+        }
+        there.write("later.txt", "x\n");
+        let later = there.commit(&[&there.base]);
+        there.point("refs/heads/main", &later);
+        there.says("last", "open", &theirs, &there.base);
+
+        for _ in 0..2 {
+            let read = there.read(LARGEST).unwrap();
+            assert_eq!((&read.commit, &read.base), (&theirs, &there.base));
+            assert_eq!(read.title, "Ring [31mlater");
+            assert_eq!(read.author.as_deref(), Some("sam"));
+            assert_eq!(read.from, Source::OthersCopy(Some("sam/timer".into())));
+            assert_eq!((read.stood, &*read.onto), (Stood::Open, "main"));
+            assert!(read.text.cut && read.text.text.chars().count() == TEXT + 1);
+            let files = read.files.iter();
+            let files = files.map(|one| (&*one.path, one.how, one.kind, one.steers));
+            assert_eq!(
+                files.collect::<Vec<_>>(),
+                [
+                    (".gitmodules", How::Added, FileKind::Ordinary, false),
+                    ("a.txt", How::Changed, FileKind::Ordinary, false),
+                    ("m", How::Added, FileKind::Submodule, false),
+                    ("old.sh", How::Removed, FileKind::Ordinary, false),
+                    ("run.sh", How::Added, FileKind::Program, false),
+                    ("way", How::Added, FileKind::Link, false),
+                    ("web/CLAUDE.md", How::Added, FileKind::Ordinary, true),
+                ]
+            );
+        }
+        // A worker or a check gets its files like those of any other commit.
+        let folder = there.at("folder");
+        there.copy.copy(&theirs, &folder).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.join("a.txt")).unwrap(),
+            "one and two\n"
+        );
+        // What Orchard knows about the project's own branch stays as it was.
+        let known = there.copy.known_upstream(&there.place).unwrap();
+        assert_eq!(known, Some(there.base.clone()));
+        assert_eq!(there.left_over(), 0);
+        let asked = fs::read_to_string(there.at("asked")).unwrap();
+        let once = "api --hostname github.com --method GET repos/tide/timer/pulls/12\n";
+        assert_eq!(asked, once.repeat(2));
+    }
+
+    #[test]
+    fn one_that_moves_while_it_is_read_is_asked_about_once_more() {
+        let there = There::new();
+        there.write("a.txt", "one and two\n");
+        let theirs = there.commit(&[&there.base]);
+        there.point("refs/pull/12/head", &theirs);
+        let gone = |sign: &str| Commit(sign.repeat(40));
+        let asked = || {
+            fs::read_to_string(there.at("asked"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        there.says("1", "open", &gone("1"), &there.base);
+        there.says("last", "open", &theirs, &there.base);
+        assert_eq!(there.read(LARGEST).unwrap().commit, theirs);
+        assert_eq!(asked(), 2);
+
+        there.says("3", "open", &gone("1"), &there.base);
+        there.says("last", "open", &gone("2"), &there.base);
+        let why = there.why(LARGEST);
+        assert!(why.contains("changed twice"), "{why}");
+        assert_eq!(asked(), 4);
+        // It did not move, so another reason keeps it from arriving.
+        let why = there.why(LARGEST);
+        assert!(why.contains("could not be read"), "{why}");
+        assert_eq!((asked(), there.left_over()), (6, 0));
+    }
+
+    #[test]
+    fn a_merged_one_shows_what_it_changed_then() {
+        let there = There::new();
+        there.write("a.txt", "one and two\n");
+        let theirs = there.commit(&[&there.base]);
+        let merge = there.commit(&[&there.base, &theirs]);
+        there.point("refs/heads/main", &merge);
+        there.says("last", "merged", &theirs, &there.base);
+        let read = there.read(LARGEST).unwrap();
+        assert_eq!((read.stood, &read.base), (Stood::Merged, &there.base));
+        assert_eq!(read.files.len(), 1);
+    }
+
+    /// Another way to be large each time: what git sends, and what the files are on the disk.
+    #[test]
+    fn a_huge_one_leaves_nothing_here() {
+        const LIMIT: u64 = 300_000;
+        let there = There::new();
+        // Nothing can make it smaller, as in a picture.
+        let mut noise = 1_u64;
+        let noise: Vec<u8> = (0..1_000_000)
+            .map(|_| {
+                noise = noise
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                (noise >> 56) as u8
+            })
+            .collect();
+        for large in [noise, vec![0; 3_000_000]] {
+            there.write("large", large);
+            let theirs = there.commit(&[&there.base]);
+            there.point("refs/pull/12/head", &theirs);
+            there.says("last", "open", &theirs, &there.base);
+            let why = there.why(LIMIT);
+            assert!(why.contains("Orchard's limit"), "{why}");
+            assert!(!there.has(&theirs));
+            assert_eq!(there.left_over(), 0);
+        }
+        // Each folder has the one below ten times, so little stands for a million files.
+        let blob = there.git().args(["hash-object", "-w", "--stdin"]);
+        let mut below = format!("100644 blob {}", blob.word(b"x").unwrap());
+        for _ in 0..6 {
+            let ten: String = (0..10).map(|n| format!("{below}\t{n}\n")).collect();
+            let tree = there.git().args(["mktree"]).word(ten.as_bytes()).unwrap();
+            below = format!("040000 tree {tree}");
+        }
+        let theirs = there.commit_of(below.rsplit(' ').next().unwrap(), &[&there.base]);
+        there.point("refs/pull/12/head", &theirs);
+        there.says("last", "open", &theirs, &there.base);
+        let why = there.why(LIMIT);
+        assert!(why.contains("more than 3000 files"), "{why}");
+        assert!(!there.has(&theirs));
+    }
+
+    #[test]
+    fn a_link_leads_to_one_of_the_projects_own_place_or_is_refused() {
+        let place = Upstream::at("github.com", "tide/timer", "next").unwrap();
+        for link in [
+            "https://github.com/tide/timer/pull/12",
+            " https://GitHub.com/Tide/Timer/pull/12/files?w=1#diff-3 \n",
+        ] {
+            assert_eq!(Incoming::number(&place, link).unwrap(), 12, "{link}");
+        }
+        for (link, says) in [
+            ("https://github.com/sam/timer/pull/12", "own place"),
+            ("https://github.com.sam.dev/tide/timer/pull/12", "own place"),
+            ("https://github.com@sam.dev/tide/timer/pull/12", "own place"),
+            ("https://github.com/tide/timer/issues/12", "no link"),
+            ("https://github.com/tide/timer/pull/", "no link"),
+            ("https://github.com/tide/timer/pull/0", "no link"),
+            ("https://github.com/tide/timer/pull/+1", "no link"),
+            ("http://github.com/tide/timer/pull/12", "no link"),
+            ("12", "no link"),
+            ("", "no link"),
+        ] {
+            let why = Incoming::number(&place, link).unwrap_err().to_string();
+            assert!(why.contains(says), "{link}: {why}");
+        }
+    }
+}

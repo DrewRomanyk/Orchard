@@ -1,0 +1,102 @@
+//! A pull request that somebody opened at the project's place, for the owner to look at before
+//! anything is made of it. It writes nothing down and starts nothing. See decision 016.
+
+use orchard_runner::{
+    Stood,
+    incoming::{self, FileKind, How, Source},
+};
+use orchard_store::ProjectView;
+
+use super::{Orchard, Reply, runner, runs::now, sending, show::moment};
+use crate::types::{
+    FileHolds, FileWas, Incoming, Problem, Refusal, Stands, TheirFile, VersionOf, Whose,
+};
+
+/// A page shows no more. Those that steer a tool come first, so none of them hides behind these.
+const SHOWN: usize = 500;
+
+impl Orchard {
+    pub(super) async fn read_incoming(&self, project: &ProjectView, link: &str) -> Reply<Incoming> {
+        let upstream = sending::named(project)?;
+        let place = self.place_of(upstream)?;
+        let number = incoming::Incoming::number(&place, link)
+            .map_err(|why| Refusal::new(Problem::Invalid, why.to_string()))?;
+        let sign_in = self.sign_in_for(&upstream.host).ok_or_else(|| {
+            let why =
+                "GitHub's program gh is not installed, so Orchard has no sign-in to read with.";
+            Refusal::new(Problem::Blocked, why)
+        })?;
+        let copy = self.copy_of(&project.id).await?;
+        // Each can take a minute and 200 MB, so somebody who taps twice gets one after the other.
+        let reading = self.reading(&format!("{} incoming", project.id));
+        let _reading = reading.lock().await;
+        let read_at = now();
+        let read = runner(move || copy.read_pull_request(&place, &sign_in, number)).await?;
+        let (host, repository) = (&upstream.host, &upstream.repository);
+        Ok(shown(read, host, repository, number, read_at))
+    }
+}
+
+fn shown(
+    read: incoming::Incoming,
+    host: &str,
+    repository: &str,
+    number: u64,
+    read_at: i64,
+) -> Incoming {
+    let steering = read.files.iter().filter(|file| file.steers).count() as i64;
+    let mut files = read.files;
+    files.sort_by_key(|file| !file.steers);
+    let more = files.len().saturating_sub(SHOWN) as i64;
+    files.truncate(SHOWN);
+    let (whose, copy) = match read.from {
+        Source::Here => (Whose::Place, None),
+        Source::OwnCopy(name) => (Whose::OwnCopy, Some(name)),
+        Source::OthersCopy(name) => (Whose::OthersCopy, name),
+    };
+    Incoming {
+        host: host.into(),
+        id: VersionOf {
+            scope: repository.into(),
+            name: number.to_string(),
+        },
+        version: read.commit.to_string(),
+        base: read.base.to_string(),
+        read_at: moment(read_at),
+        // Made here, so it leads nowhere else than the place in the settings.
+        link: format!("https://{host}/{repository}/pull/{number}"),
+        title: read.title,
+        text: read.text.text,
+        text_cut: read.text.cut,
+        author: read.author,
+        stands: match read.stood {
+            Stood::Open => Stands::Open,
+            Stood::Closed => Stands::Closed,
+            Stood::Merged => Stands::Merged,
+        },
+        onto: read.onto,
+        whose,
+        copy,
+        files: files.into_iter().map(file).collect(),
+        more,
+        steering,
+    }
+}
+
+fn file(one: incoming::Changed) -> TheirFile {
+    TheirFile {
+        path: one.path,
+        was: match one.how {
+            How::Added => FileWas::Added,
+            How::Changed => FileWas::Changed,
+            How::Removed => FileWas::Removed,
+        },
+        holds: match one.kind {
+            FileKind::Ordinary => FileHolds::Ordinary,
+            FileKind::Program => FileHolds::Program,
+            FileKind::Link => FileHolds::Link,
+            FileKind::Submodule => FileHolds::Submodule,
+        },
+        steers: one.steers,
+    }
+}
