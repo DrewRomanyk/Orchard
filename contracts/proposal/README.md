@@ -29,6 +29,8 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner can r
 
 A project has at most one open proposal, and a newer one replaces it. Each has a number that never comes back. It keeps the workflows and the project's checks as they were when it was made. **Until the tap no task exists and nothing starts.**
 
+A title is kept on one line, and a character that would stay unseen or change the direction is spelled out, because Orchard's own sentences name the task by it. A wait can be for a task of another project. If that one does not fit, the Lead reads its ID and not its title.
+
 ## What the owner taps
 
 ```json

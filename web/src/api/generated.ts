@@ -4,6 +4,7 @@
 /** What the Host refuses is longer than this, by `length`. Say it before the tap. */
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
+export const LONGEST_MESSAGE = 4000;
 
 /** All tasks of the list on screen, or nothing. */
 export type AcceptProposal = {

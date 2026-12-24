@@ -366,3 +366,204 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
   await part.getByRole("button", { name: "Stop reading it" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toHaveValue("");
 });
+
+test("write to the Lead, which reads it at work, and start it with a message once it is not", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("region", { name: "Project Lead" }).getByRole("link", { name: "Write to the Lead" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Lead of Orchard");
+  const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
+  const field = page.getByRole("textbox", { name: "Give the Lead work, or ask it something" });
+  const button = page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: /Lead|Send/ });
+  await expect(talk.getByRole("group", { name: "The Lead, with Codex" })).toContainText("The question about kept edits.");
+  await expect(button).toHaveAccessibleDescription("Write your message first.");
+  await audit(page);
+  // At work it gets the message, and nothing starts.
+  await expect(page.getByText("The Lead is at work and reads this before it ends. Nothing else starts.")).toBeVisible();
+  await field.fill("  Look at the guide too.  ");
+  await button.click();
+  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText(/^Look at the guide too\..*The Lead has not read it yet\.$/);
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
+  // It answers while the owner writes the next one, so they read that first. What they wrote stays.
+  await field.fill("And the logs?");
+  mock.leadReplies("prj-orchard", "I did. **Nothing** is missing there.");
+  await expect(talk).toContainText("I did. **Nothing** is missing there.");
+  await expect(button).toHaveText("Send and start the Lead");
+  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(field).toHaveValue("And the logs?");
+  await expect(page.getByText("Who pays: ")).toBeVisible();
+  await audit(page);
+  await button.click();
+  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText("The Lead has not read it yet.");
+  await expect(button).toHaveText("Send");
+  mock.leadReads("prj-orchard");
+  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText("The Lead has read it.");
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ text: "And the logs?", generation: 4, working: false, newest: 4, reviewed: false });
+  // An answer changes nothing while nothing is written.
+  mock.leadReplies("prj-orchard", "They are fine.");
+  await expect(talk).toContainText("They are fine.");
+  await expect(button).toHaveAccessibleDescription("Write your message first.");
+  await field.fill("x".repeat(4001));
+  await expect(button).toHaveAccessibleDescription("The message has 4001 characters. At most 4000 are possible.");
+});
+
+test("a message to the Lead that waits can start it without more words, and never on a confirmation for another run", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-pack").lead!;
+  const ended = (generation: number) => {
+    const at = new Date().toISOString();
+    Object.assign(lead, { status: "stopped", needsReview: true, run: { generation, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
+    mock.changed([], ["prj-pack"]);
+  };
+  mock.world.logs.set("lead prj-pack", [{ n: 1, at: new Date().toISOString(), kind: "ran", text: "gh pr list" }]);
+  ended(3);
+  await orchard.open("projects/prj-pack/lead");
+  const box = page.getByRole("checkbox", { name: "I looked at what the Lead did" });
+  const look = async () => {
+    await expect(page.getByText("gh pr list")).toBeVisible();
+    await box.scrollIntoViewIfNeeded();
+    await box.check();
+  };
+  await page.getByText("The log of its last run").click();
+  await look();
+  // Nothing is written yet, but that yes was for the third run.
+  ended(4);
+  await expect(page.getByRole("group", { name: "What changed" })).toBeVisible();
+  await expect(box).not.toBeChecked();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();
+  const button = page.getByRole("button", { name: "Start the Lead" });
+  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
+  await look();
+  await button.click();
+  await expect(page.getByRole("log")).toContainText("The Lead has not read it yet.");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Write your message first.");
+  // The owner's own tap is no change that they have to read.
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1, reviewed: true });
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("text");
+  // Without a Lead what was written stays, and nobody can write.
+  delete mock.project("prj-pack").lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByRole("log")).toContainText("Is the review skill still too long?");
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+});
+
+const FIELD = "Give the Lead work, or ask it something";
+const said = (orchard: Orchard, id = "prj-orchard") => orchard.mock.world.leadTalk.get(id)!.filter((one) => one.from === "owner").map((one) => one.text);
+
+test("a message to the Lead whose answer was lost arrives once, whatever happens meanwhile", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/lead");
+  const field = page.getByRole("textbox", { name: FIELD });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  // It arrived, and only the answer was lost.
+  await field.fill("Do it once");
+  mock.loseAnswers = true;
+  await send.click();
+  await expect(page.getByRole("log")).toContainText("Do it once");
+  mock.loseAnswers = false;
+  await expect(field).toHaveValue("");
+  await expect(field).toBeEnabled();
+  await expect(send).toHaveAccessibleDescription("Write your message first.");
+  await expect(page.getByText("not known whether this")).toHaveCount(0);
+  // It did not arrive. Meanwhile the Lead says something, and the same tap is still safe.
+  await field.fill("Do this too");
+  mock.up = false;
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  await expect(field).toBeDisabled();
+  mock.up = true;
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await expect(field).toHaveValue("Do this too");
+  await expect(send).toHaveAccessibleDescription("");
+  await audit(page);
+  await send.click();
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  expect(said(orchard).slice(1)).toEqual(["Do it once", "Do this too"]);
+  // The session ends before the answer. What was written is there again after the sign-in, unless it arrived.
+  await field.fill("And that");
+  mock.slow = 1500;
+  await send.click();
+  await expect(field).toBeDisabled();
+  mock.endSessions();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  mock.slow = 0;
+  await expect.poll(() => said(orchard).length).toBe(4);
+  await page.getByLabel("One-time code").fill(mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("log")).toContainText("And that");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeEnabled();
+  expect(said(orchard)).toHaveLength(4);
+});
+
+test("a tap to the Lead that rests on something older is refused after a lost answer, and what was written can be sent anew", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/lead");
+  const field = page.getByRole("textbox", { name: FIELD });
+  await field.fill("Look again");
+  mock.up = false;
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(field).toBeDisabled();
+  mock.leadReplies("prj-orchard", "I am done.");
+  mock.up = true;
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  const button = page.getByRole("button", { name: "Send and start the Lead" });
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
+  await expect(field).toHaveValue("Look again");
+  await expect(field).toBeEnabled();
+  await button.click();
+  await expect(field).toHaveValue("");
+  expect(said(orchard).slice(1)).toEqual(["Look again"]);
+  expect(mock.project("prj-orchard").lead!.run!.generation).toBe(5);
+});
+
+test("the field for the Lead is locked while a message is sent, and stays in view while messages come in", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  for (let i = 0; i < 20; i++) mock.leftForLead("prj-orchard", `Line ${i}`);
+  await orchard.open("projects/prj-orchard/lead");
+  const field = page.getByRole("textbox", { name: FIELD });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  // A long conversation opens at its end.
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await field.fill("First");
+  mock.slow = 600;
+  await send.click();
+  await expect(field).toBeDisabled();
+  mock.slow = 0;
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Second");
+  mock.leadReplies("prj-orchard", Array.from({ length: 30 }, (_, i) => `Answer ${i}`).join("\n"));
+  await expect(page.getByRole("log")).toContainText("Answer 29");
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await expect(field).toHaveValue("Second");
+  await expect(field).toBeFocused();
+});
+
+test("a message goes to a Lead at work whatever a start would cost, and its button says what it starts", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/lead");
+  const field = page.getByRole("textbox", { name: FIELD });
+  await field.fill("One more thing");
+  const codex = mock.world.accounts.find((one) => one.id === "acc-codex")!;
+  codex.pays = "Your ChatGPT plan, which has changed.";
+  mock.changed();
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await expect.poll(() => page.evaluate(() => fetch("/api/accounts").then((answer) => answer.text()))).toContain("which has changed");
+  await send.click();
+  await expect(field).toHaveValue("");
+  mock.leadReplies("prj-orchard", "Done.");
+  await expect(page.getByText("This starts an agent, the Lead, on the account Codex. Who pays: Your ChatGPT plan, which has changed.")).toBeVisible();
+  await expect(page.getByRole("log").getByRole("group", { name: "You" }).last()).toContainText("Answered.");
+});
