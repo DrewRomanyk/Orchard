@@ -64,18 +64,25 @@ fn belongs(text: &[char], at: usize) -> bool {
     }
 }
 
-fn mentions(design: &str) -> Mentions {
-    let found = document::Mentions::of(design);
-    let names = |names: Vec<&str>| names.into_iter().map(Into::into).collect();
+/// The form copies the outcome into the design, so both count. Each is read alone, because one could
+/// hide the headings of the other.
+fn mentions(outcome: &str, design: &str) -> Mentions {
+    let found = [outcome, design].map(document::Mentions::of);
+    let under = |name: &str| found.iter().any(|one| one.under.contains(&name));
+    let somewhere = |name: &str| found.iter().any(|one| one.somewhere.contains(&name));
+    let names = |has: &dyn Fn(&str) -> bool| {
+        let names = document::OWNERS.into_iter().filter(|name| has(name));
+        names.map(Into::into).collect()
+    };
     Mentions {
-        under: names(found.under),
-        somewhere: names(found.somewhere),
+        under: names(&under),
+        somewhere: names(&|name| somewhere(name) && !under(name)),
     }
 }
 
 fn show(draft: store::DraftView) -> Draft {
     Draft {
-        mentions: mentions(&draft.design),
+        mentions: mentions(&draft.outcome, &draft.design),
         number: draft.number,
         reader_id: draft.reader,
         tool: draft.tool,

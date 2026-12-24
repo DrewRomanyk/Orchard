@@ -723,7 +723,8 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
     let run = RunFile::read(&file_of(&reader)).unwrap();
     let mut client = Client::start(&reader);
     let sirens = json!({
-        "project": project, "title": " Sirens\nat  noon ", "outcome": "A \u{202e}siren rings.",
+        "project": project, "title": " Sirens\nat  noon ",
+        "outcome": "A \u{202e}siren.\n\n## Release\n\nMonday, in <5 ms, with permissions.",
         "design": "## Outcome\n\nIt rings.\n\n## Money\n\nBuy a siren.\u{200b}\n",
     });
     assert_eq!(reader["mayDraft"], false);
@@ -758,11 +759,11 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
     let drafts = orchard.get("/api/drafts");
     let one = &drafts[0];
     assert_eq!(one["title"], "Sirens at noon");
-    assert_eq!(one["outcome"], "A \\u{202e}siren rings.");
+    assert!(text(&one["outcome"]).starts_with("A \\u{202e}siren.\n"));
     assert!(text(&one["design"]).ends_with("siren.\\u{200b}"), "{one}");
     assert_eq!(
         one["mentions"],
-        json!({ "under": ["Money"], "somewhere": [] })
+        json!({ "under": ["Money", "Release"], "somewhere": ["Permissions"] })
     );
     assert_eq!(
         (&one["tool"], &one["projectId"]),
@@ -874,18 +875,23 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
 #[test]
 fn only_the_owner_makes_a_task_of_a_draft() {
     let place = Place::new();
-    let asks = |what: &str| {
+    let ask_for = |what: &str| {
         let help = json!({
             "kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": what,
             "blocking": true, "safeDefault": "Wait.",
         });
         format!("call request_help {help}\n")
     };
-    let file = format!("{}finish\n", asks("Which file?"));
+    let file = format!("{}finish\n", ask_for("Which file?"));
     place.script("quiet-hours.implement", &file);
     let reads = "call get_brief {}\ncall take_messages {}\ncall read_plan {}\nsay Read it all.\n";
-    place.script("lead", &format!("{reads}finish\n"));
-    let bell = asks("Which bell?");
+    let answer = json!({
+        "requestId": "$id", "version": 1, "note": "The one.", "basis": "Approved design, Scope",
+    });
+    let settles = format!("call answer_question {answer}\ncall finish {{\"note\": \"Settled\"}}");
+    let lead = format!("{reads}{settles}\nfinish\n\n== run 2\n{reads}hang\n");
+    place.script("lead", &lead);
+    let bell = ask_for("Which bell?");
     let sirens = format!("call get_brief {{}}\nsay Read it.\n{bell}hang\n");
     place.script("sirens.implement", &sirens);
     let orchard = Orchard::start(&place);
@@ -1018,7 +1024,7 @@ fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
     place.rows("UPDATE drafts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days'), opened_at=NULL WHERE number=3");
     let began = Instant::now();
     while place.rows(old)[2] != ".too_old" {
-        assert!(began.elapsed().as_secs() < 100, "its text is still there");
+        assert!(began.elapsed().as_secs() < 30, "its text is still there");
         std::thread::sleep(Duration::from_millis(200));
     }
     let heard = events.recv_timeout(Duration::from_secs(5));
