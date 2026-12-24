@@ -154,16 +154,26 @@ impl Orchard {
         };
         // The task can still be read then, and nobody can tell.
         let has = has.unwrap_or_else(|_| vec![None; accepted.len()]);
+        // What was accepted and what was sent of it are two commits, and one of them is enough.
+        let mut by_task: Vec<(&String, Vec<_>)> = Vec::new();
+        for (one, has) in accepted.iter().zip(has) {
+            match by_task.iter_mut().find(|(task, _)| **task == one.task) {
+                Some((_, all)) => all.push(has),
+                None => by_task.push((&one.task, vec![has])),
+            }
+        }
         let tasks = self.store.task_lines(SPACE, Some(&project.id)).await?;
         let mut without = Without::default();
-        for (one, has) in accepted.iter().zip(has) {
-            let title = tasks.iter().find(|task| task.id == one.task);
-            let title = title.map_or(&*one.task, |task| &*task.title);
-            match has {
-                Some(true) => {}
-                // A squash makes another commit, so its absence proves nothing.
-                Some(false) if merged[&one.task] => without.missing.push(title),
-                Some(false) | None => without.unknown.push(title),
+        for (task, has) in by_task {
+            let title = tasks.iter().find(|one| one.id == *task);
+            let title = title.map_or(&**task, |one| &*one.title);
+            if has.contains(&Some(true)) {
+                continue;
+            }
+            // A squash makes another commit, so its absence proves nothing.
+            match merged[task] && !has.contains(&None) {
+                true => without.missing.push(title),
+                false => without.unknown.push(title),
             }
         }
         let says = without.says(&view.summary.phases[position].name, from);

@@ -188,10 +188,17 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
     };
 
     // Implement of Bells begins before the others are merged.
-    for task in [&alarms, &chimes] {
-        orchard.accept_all(task);
-    }
+    orchard.accept_all(&alarms);
+    // Each with an edit of its own, or git can give two of them the same commit.
+    let edits = |file: &str| {
+        let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
+        let edit = format!("call take_messages {{}}\nwrite {file} x\n{done}\nfinish\n");
+        place.script("implement", &edit);
+    };
+    edits("chimes.txt");
+    orchard.accept_all(&chimes);
     let [merge, squash] = [&alarms, &chimes].map(|task| branch_of(&orchard, &place, task));
+    edits("bells.txt");
     orchard.start_phase(&bells, "Implement");
     orchard.until_status(&bells, "Implement", "result");
     orchard.accept(&bells, "Implement", true);
@@ -203,8 +210,8 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
 
     // One is merged. The other one is squashed, so only the owner knows.
     place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &merge]);
-    place.git(&["merge", "--quiet", "--squash", "-X", "theirs", &squash]);
-    place.git(&["commit", "--quiet", "--allow-empty", "-m", "Chimes"]);
+    place.git(&["merge", "--quiet", "--squash", &squash]);
+    place.git(&["commit", "--quiet", "-m", "Chimes"]);
     let say = json!({
         "resultId": accepted(&orchard.task(&chimes)), "newest": 0, "point": "merged",
         "reached": true, "note": "I squashed it.",
@@ -734,6 +741,14 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
         proof.ends_with(&format!("has {}", text(&open["commit"]))),
         "{proof}"
     );
+
+    // It has the commit that was sent, so nothing is missing where Bells works.
+    if phase(&orchard.task(&bells), "Implement")["status"] == "ready" {
+        orchard.start_phase(&bells, "Implement");
+    }
+    let shown = orchard.until_status(&bells, "Implement", "result");
+    let without = &phase(&shown, "Implement")["startsWithout"];
+    assert!(without.is_null(), "{without}");
 }
 
 #[test]
