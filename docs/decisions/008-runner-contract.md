@@ -217,7 +217,7 @@ If one of these is different, nothing runs, and the page says what changed. An u
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does. `room` counts both ways.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call, such as `models`, does not count either, but a missing one does. `room` counts both ways.
 
 #### When a start or a look goes wrong
 

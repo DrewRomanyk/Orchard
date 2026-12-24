@@ -819,6 +819,8 @@ export type Models = {
   /** In the tool's order. Empty if nobody knows, and then `why` says so. */
   models: Array<OfferedModel>,
   why?: string,
+  /** Who left some out, if that is not all there are. The owner can write another name. */
+  cutBy?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */

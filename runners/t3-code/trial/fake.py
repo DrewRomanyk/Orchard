@@ -243,7 +243,7 @@ class Fake:
 
     def ask(self, call, **more):
         """One process for one call. Every answer has to fit the contract."""
-        run = {} if call == "describe" else {"run": "run-1", "files": str(self.files)}
+        run = {} if call in ("describe", "models") else {"run": "run-1", "files": str(self.files)}
         done = subprocess.run(
             ["node", "--disable-warning=ExperimentalWarning", str(PLUGIN / "runner.mjs")],
             input=json.dumps({"call": call, **run, **more}).encode() + b"\n",

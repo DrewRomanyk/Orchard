@@ -216,8 +216,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Models {
         models: vec![],
         why: Some("Codex does not say which models it has.".into()),
+        cut_by: None,
     };
-    add("Models", vec![json(&models()), json(&unknown)]);
+    let cut = Models {
+        cut_by: Some("Example".into()),
+        ..models()
+    };
+    add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {

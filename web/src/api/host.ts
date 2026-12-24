@@ -88,6 +88,9 @@ const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
 const asksOutside = (path: string) => /\/pull-request(\/finish)?$/.test(path);
 
+/** The Host may have to ask a tool or a plugin first, and that one can hang. */
+const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
+
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on
  * screen comes from here, and all of it is dropped when the session ends.
@@ -531,8 +534,8 @@ export class Host {
   }
 
   /**
-   * Loads everything on screen again, and says whether all of it arrived that the Host knows itself. After a change, answers
-   * already on their way are too old.
+   * Loads everything on screen again, and says whether all of it arrived that the Host knows itself. Nothing waits
+   * for the rest, or a tool that hangs would turn every button off. After a change, answers already on their way are too old.
    */
   async #reload(discard: boolean): Promise<boolean> {
     const loads: Promise<boolean>[] = [];
@@ -541,7 +544,10 @@ export class Host {
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.
         if (discard) void this.#load(path, entry);
-      } else if (entry.users > 0) loads.push(this.#load(path, entry));
+      } else if (entry.users > 0) {
+        const load = this.#load(path, entry);
+        if (!asksTool(path)) loads.push(load);
+      }
       else if (!entry.loading) this.#entries.delete(path);
     }
     return (await Promise.all(loads)).every(Boolean);

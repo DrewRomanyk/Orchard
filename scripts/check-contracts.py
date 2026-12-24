@@ -41,10 +41,13 @@ SIZED = {
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
 SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
 ROOM = "a_room_holds_only_what_it_may_and_stays_the_one_that_was_confirmed"
+LIST = "what_it_lists_can_be_asked_for_and_the_list_starts_nothing"
 GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
     "Trusts_who_pays": "what_it_cannot_promise_is_refused_before_the_start",
+    "Lists_what_it_refuses": LIST,
+    "Lists_for_anybody": LIST,
     "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
     "Prepares_anew": "one_run_starts_once_whatever_is_repeated",
     "Starts_twice": "one_run_starts_once_whatever_is_repeated",

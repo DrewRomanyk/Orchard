@@ -160,6 +160,40 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
 });
 
+test("a list of a plugin that leaves models out helps, and another name still goes through", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  account.risk!.acceptedAt = "2026-12-23T10:00:00Z";
+  orchard.mock.offers.set(account.id, [
+    { name: "gpt-large", title: "<b>Large</b>", efforts: ["low", "high"] }, { name: "gpt-plain", efforts: [] },
+  ]);
+  orchard.mock.cutBy.set(account.id, "T3 Code");
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  expect(orchard.mock.askedForModels, "nobody asks a plugin before the list is opened").toBe(0);
+  const chosen = card.getByRole("region", { name: "Model and effort" });
+  await chosen.getByText("Choose the model and the effort").click();
+  await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
+  await chosen.getByRole("radio", { name: "<b>Large</b> gpt-large" }).check();
+  const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
+  await efforts.getByRole("radio", { name: "high" }).check();
+  await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
+  await expect(chosen).toContainText("It asks for gpt-large with high effort.");
+  await audit(page);
+  await chosen.getByRole("radio", { name: /Another one/ }).check();
+  await chosen.getByLabel("Its name").fill("gpt-older");
+  // Nobody knows what this one has, so the list of the others does not limit it.
+  await efforts.getByRole("radio", { name: "medium" }).check();
+  await expect(chosen).toContainText("Nobody told Orchard which of these this model has.");
+  await card.getByRole("button", { name: "Start with Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-older", effort: "medium" });
+
+  await orchard.open("accounts");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", exact: true }) });
+  await row.getByText("Models").click();
+  await expect(page.getByRole("main")).toContainText("T3 Code does not list all models. You can write another name there.");
+});
+
 test("a start notices that the owner took a risk back", async ({ page, orchard }) => {
   const { account } = confirmed(orchard);
   Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
