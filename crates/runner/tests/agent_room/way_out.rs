@@ -304,6 +304,30 @@ print(json.dumps({{"stuck": code, "sent": sent > 100000, "beside": beside, "clos
     assert_eq!(full.count(), 1, "{lines:?}");
 }
 
+/// Also if a little more of it comes again and again.
+#[test]
+fn a_question_that_never_ends_is_cut_off() {
+    let program = r#"
+silent, slow = [socket.create_connection(PROXY, 5) for _ in range(2)]
+began = time.time()
+slow.sendall(b"CONNECT ")
+def ended(one):
+    one.settimeout(0.5)
+    try: return one.recv(1) == b""
+    except TimeoutError: return False
+    except OSError: return True
+while time.time() - began < 9:
+    slow.sendall(b"a")
+    if ended(slow): break
+early = time.time() - began
+while time.time() - began < 14 and not (ended(silent) and ended(slow)): pass
+print(json.dumps([early >= 9, ended(silent), ended(slow)]), flush=True)
+"#;
+    let stage = Stage::new();
+    let (_run, events) = play(&stage, program);
+    assert_eq!(told(&events).0, json!([true, true, true]));
+}
+
 #[test]
 fn an_agent_cannot_fill_the_log_with_names_or_connections() {
     let server = Server::new("a server");

@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     os::{fd::AsRawFd, unix::net::UnixListener},
     path::{Path, PathBuf},
     sync::{
@@ -435,15 +435,10 @@ impl Placed {
             return Err(No::NotConfirmed);
         };
         let found = reach::addresses(server, confirmed);
-        let Ok(mut found) = found else {
+        let Ok(found) = found else {
             shared.say_once(self.no_answer(server, "has no address here"));
             return Err(No::NotThere);
         };
-        let is_host = |at: &SocketAddr| {
-            let own = shared.tools.as_ref().map(|tools| tools.port);
-            confirmed == Reach::ThisComputer && own == Some(at.port())
-        };
-        found.retain(|at| !is_host(at));
         if found.is_empty() {
             let what = match confirmed {
                 Reach::Outside => "a server on the internet",
