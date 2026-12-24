@@ -139,6 +139,7 @@ say I read the brief.
 write quiet.txt From 22 to 7 nothing rings.
 call save_progress {"note": "Written"}
 call finish_phase {"summary": "Quiet at night", "gaps": []}
+say I am done.
 finish
 "#;
 
@@ -296,12 +297,17 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     let (status, why) = shop.host.refused(&path, &ask);
     assert_eq!(status, 422);
     assert!(why.contains("each start on it needs your tap"), "{why}");
-    let log = shop.log(&task);
-    assert!(log.contains("I read the brief."), "{log}");
-    has_no_token(&log);
+    // Its lines come about once a second, so they can be later than its result.
+    shop.until_said(&task, "I read the brief.");
     shop.host.accept(&task, "Implement", false);
     assert_eq!(shop.starts(), 1);
     shop.until_clean();
+    // Nothing follows now, and each line is there once.
+    let log = shop.log(&task);
+    assert_eq!(log.matches("I read the brief.").count(), 1, "{log}");
+    assert_eq!(log.matches("I am done.").count(), 1, "{log}");
+    assert!(!log.contains("may be missing"), "{log}");
+    has_no_token(&log);
     shop.host.stop();
 }
 

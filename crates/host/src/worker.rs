@@ -131,7 +131,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
             "Next: deal with these, then name their IDs in `handled` when you save."
         }
         (Tool::SaveProgress, Role::Worker) => {
-            "Saved. The project's checks run on this commit, and take_messages brings the results."
+            "Saved. Orchard runs the project's checks on this commit by itself. You do not have to \
+             wait for them or ask for their results. Those that are there when you call \
+             take_messages come with it. Finish when your own proof is complete. If a check fails \
+             after that, the owner sees it beside your result and can send it back."
         }
         (Tool::SaveProgress, Role::Lead) => "Saved.",
         (Tool::ReadPlan, _) => {
@@ -271,6 +274,22 @@ mod tests {
         };
         let Json(repeat) = again("/worker/tools/save_progress", &receipt).unwrap();
         assert_eq!(repeat.text, first.text);
+    }
+
+    /// Without this, one asks for the results again and again, or runs everything itself.
+    #[test]
+    fn a_worker_reads_that_it_does_not_wait_for_checks() {
+        let skill = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packs/orchard/skills/work-on-orchard/SKILL.md"
+        );
+        let skill = std::fs::read_to_string(skill).unwrap();
+        let after = |role| said("{}".into(), Tool::SaveProgress, role).text;
+        for text in [skill, after(Role::Worker)] {
+            assert!(text.contains("You do not have to wait for them"), "{text}");
+            assert!(text.contains("own proof is complete"), "{text}");
+        }
+        assert!(!after(Role::Lead).contains("checks"), "it saves only notes");
     }
 
     #[test]
