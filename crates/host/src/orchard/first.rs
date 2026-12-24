@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use orchard_core::phase::Blocker;
+use orchard_core::phase::{Blocker, Status};
 use orchard_store::{AccountView, Refusal as No, TaskView};
 use tokio::time::timeout;
 
@@ -94,6 +94,9 @@ impl Orchard {
         head: Option<Head>,
     ) -> Reply<Ready> {
         let (view, position) = self.phase_in_task(phase).await?;
+        if view.summary.phases[position].status == Status::LeftOut {
+            return Err(refused(No::PhaseLeftOut));
+        }
         let account = self.usable(account).await?;
         let base = view.phases[position].base.clone();
         // Only a first phase starts at the base branch.

@@ -77,6 +77,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    add("LeftOut", vec![json(&full.left_out)]);
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -443,6 +444,9 @@ fn the_host_reads_what_the_client_sends() {
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
+            "Rest" => reads::<Rest>(name, &body, required),
+            "LeaveOut" => reads::<LeaveOut>(name, &body, required),
+            "BringBack" => reads::<BringBack>(name, &body, required),
             "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),

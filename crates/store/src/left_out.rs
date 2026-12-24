@@ -1,0 +1,194 @@
+//! The owner goes on without the last phases of a task, if those only read.
+
+use std::collections::BTreeSet;
+
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store,
+    board::{New, settle, tick},
+    commands::{Refusal, Tap, Tapped, Touches},
+    tasks::project_of,
+    values::json,
+};
+
+/// The last phases of a task, with the accepted result that is then the one of the whole task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rest {
+    /// The approval it is for.
+    pub publication: i64,
+    pub result: String,
+    /// All after the phase of that result, in order.
+    pub phases: Vec<String>,
+}
+
+/// What the owner said. It ends if that result is reopened or a design is approved again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub id: String,
+    pub rest: Rest,
+    pub by: String,
+    /// In Unix milliseconds.
+    pub at: i64,
+    /// Some of its work left this computer, or can have. So it cannot be taken back.
+    pub sent: bool,
+}
+
+impl Store {
+    /// The owner goes on without `rest`, which has to be what [`rest`] gives now. No phase of it
+    /// gets a result, so whoever asks for a review of the change finds none.
+    pub async fn leave_out(&self, tap: Tap<'_>, task: &str, shown: &Rest) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let phases: BTreeSet<_> = shown.phases.iter().collect();
+        let what = json(&("leave out", task, shown.publication, &shown.result, &phases));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let same = |now: &Rest| {
+            let all: BTreeSet<_> = now.phases.iter().collect();
+            (now.publication, &now.result, all) == (shown.publication, &shown.result, phases)
+        };
+        if !rest(&mut tx, space, task).await?.as_ref().is_some_and(same) {
+            return Ok(Refusal::Outdated.into());
+        }
+        let at = tick(&mut tx).await?;
+        // One tap, one of these.
+        sqlx::query(
+            "INSERT INTO left_out(space,id,task,result,publication,at,by) VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(tap.request)
+        .bind(task)
+        .bind(&shown.result)
+        .bind(shown.publication)
+        .bind(at)
+        .bind(tap.owner)
+        .execute(&mut *tx)
+        .await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner wants these phases after all. Nothing starts by itself with that.
+    pub async fn bring_back(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&("bring back", task, id));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let now = left_out(&mut tx, space, task).await?;
+        let Some(now) = now.filter(|now| now.id == id) else {
+            return Ok(Refusal::Outdated.into());
+        };
+        if now.sent {
+            return Ok(Refusal::AlreadySent.into());
+        }
+        let at = tick(&mut tx).await?;
+        sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
+            .bind(at)
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        settle(&mut tx, space, &[task], New::default()).await?;
+        let project = project_of(&mut tx, space, task).await?;
+        tap.record(&mut tx, &what, task, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+}
+
+/// What the owner can go on without now: every phase that is left, if each only reads and nobody
+/// works on one or waits for an answer about it. Then the accepted files are the same either way.
+pub(crate) async fn rest(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<Rest>> {
+    let phases: Vec<(String, i64, Option<String>, bool)> = sqlx::query_as(
+        "SELECT f.phase, f.publication, (SELECT r.id FROM results r WHERE r.space=f.space
+            AND r.phase=f.phase AND r.decision='accepted' AND r.superseded=0),
+        p.read_only AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        WHERE f.space=?1 AND f.task=?2 AND NOT EXISTS (SELECT 1 FROM drops d
+            WHERE d.space=?1 AND d.task=?2 AND d.taken_up IS NULL)
+        ORDER BY f.position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let done = phases
+        .iter()
+        .take_while(|(_, _, result, _)| result.is_some());
+    let (done, left) = phases.split_at(done.count());
+    let Some((_, publication, Some(result), _)) = done.last() else {
+        return Ok(None);
+    };
+    if left.is_empty() || !left.iter().all(|(.., can)| *can) {
+        return Ok(None);
+    }
+    Ok(Some(Rest {
+        publication: *publication,
+        result: result.clone(),
+        phases: left.iter().map(|(phase, ..)| phase.clone()).collect(),
+    }))
+}
+
+/// What the owner went on without, if that still counts.
+pub(crate) async fn left_out(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<LeftOut>> {
+    type Row = (String, i64, String, String, i64, bool);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT o.id, o.publication, o.result, o.by, o.at, EXISTS (SELECT 1 FROM sendings s
+            WHERE s.space=o.space AND s.result=o.result AND NOT (s.state IN ('half','set_aside')
+                AND s.branch_there='no' AND s.request_there='no'))
+        FROM left_out_now o WHERE o.space=? AND o.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, publication, result, by, at, sent)) = row else {
+        return Ok(None);
+    };
+    let phases = sqlx::query_scalar(
+        "SELECT phase FROM phase_facts WHERE space=? AND task=? AND left_out ORDER BY position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    Ok(Some(LeftOut {
+        id,
+        rest: Rest {
+            publication,
+            result,
+            phases,
+        },
+        by,
+        at,
+        sent,
+    }))
+}
+
+/// Whether what the owner saw is what counts now. For a tap that ends it.
+pub(crate) async fn is_left_out(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    shown: Option<&str>,
+) -> Result<bool> {
+    let now = left_out(tx, space, task).await?;
+    Ok(now.as_ref().map(|now| &*now.id) == shown)
+}

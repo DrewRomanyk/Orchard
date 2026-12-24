@@ -44,6 +44,10 @@ pub enum Refusal {
     HasStarted(String),
     /// The tool can say who is signed in and did not, so nothing can be approved beforehand on it.
     NobodyNamed,
+    /// The owner went on without this phase.
+    PhaseLeftOut,
+    /// What was left out cannot be brought back, because the work was sent without it.
+    AlreadySent,
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),

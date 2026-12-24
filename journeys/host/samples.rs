@@ -455,6 +455,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_itself: None,
         starts_before: None,
         pull_request: None,
+        left_out: None,
+        rest: None,
     }
 }
 
@@ -788,7 +790,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"],
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": false}}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
@@ -848,6 +850,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "opens": {"id": "i", "version": 2}}),
         ),
         (
+            "Rest",
+            json!({"publication": 1, "resultId": "r", "phaseIds": ["p"]}),
+        ),
+        (
+            "LeaveOut",
+            json!({"requestId": "1", "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
+        ),
+        ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
+        (
             "ByItself",
             json!({"accountId": "a", "phaseIds": ["p"], "before": {"number": 0, "holds": false}}),
         ),
@@ -875,7 +886,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "opens": {"id": "i", "version": 2}, "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "leftOut": "l", "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -1073,6 +1084,18 @@ pub fn full_task() -> Task {
             holds: true,
         }),
         pull_request: Some(sent(SendingState::Half)),
+        left_out: Some(LeftOut {
+            id: s("l-1"),
+            phase_ids: vec![s("p-2")],
+            by: s("Drew"),
+            at: s(AT),
+            sent: true,
+        }),
+        rest: Some(Rest {
+            publication: 1,
+            result_id: s("r-1"),
+            phase_ids: vec![s("p-2")],
+        }),
         ..task
     }
 }

@@ -234,6 +234,8 @@ impl OwnerDesk for Desk {
         tap say_point(SayPoint) -> Task = samples::full_task();
         tap drop_task(DropTask) -> Task = samples::full_task();
         tap take_up(TakeUpTask) -> Task = samples::full_task();
+        tap leave_out(LeaveOut) -> Task = samples::full_task();
+        tap bring_back(BringBack) -> Task = samples::full_task();
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
         tap finish_pull_request(FinishPullRequest) -> Task = samples::full_task();
         tap leave_pull_request(LeavePullRequest) -> Task = samples::full_task();

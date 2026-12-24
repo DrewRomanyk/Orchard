@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use orchard_core::{
     beforehand::{Ended, runs_as},
     point::{self, News, Point, Reading, Source, Stage, Word},
-    wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
+    wait::{self, About, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
 use sqlx::{Error, Result, Row, SqliteConnection};
 
@@ -213,6 +213,7 @@ impl Store {
 pub(crate) struct Phase {
     name: String,
     accepted: Option<String>,
+    left_out: bool,
     /// A worker was here. Of a phase that is the task's step now, this is what
     /// [`orchard_core::phase::went_ahead`] asks.
     begun: bool,
@@ -272,8 +273,9 @@ pub(crate) struct Known {
 
 impl Known {
     pub fn result(&self) -> Option<&str> {
-        let all = self.phases.iter().all(|phase| phase.accepted.is_some());
-        self.phases.last().filter(|_| all)?.accepted.as_deref()
+        let done = self.phases.iter().take_while(|phase| !phase.left_out);
+        let results: Option<Vec<_>> = done.map(|phase| phase.accepted.as_deref()).collect();
+        results?.pop()
     }
 
     /// `words` are its own, in the form that the rules take.
@@ -336,8 +338,8 @@ impl Known {
     }
 }
 
-/// The task, the name, the accepted result and whether a worker was there.
-pub(crate) type PhaseRow = (String, String, Option<String>, bool);
+/// The task, the name, the accepted result, whether it was left out and whether a worker was there.
+pub(crate) type PhaseRow = (String, String, Option<String>, bool, bool);
 
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
@@ -351,7 +353,9 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let phases: Vec<PhaseRow> = sqlx::query_as(
-            "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM workers w
+            "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
+                WHERE o.space=p.space AND o.task=p.task AND o.position<p.position),
+            EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id)
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
@@ -417,10 +421,11 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, name, accepted, begun) in phases {
+        for (task, name, accepted, left_out, begun) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 name,
                 accepted,
+                left_out,
                 begun,
             });
         }
@@ -776,7 +781,14 @@ impl<'a> Look<'a> {
             .iter()
             .map(|(waiter, step)| (waiter.name_of(*step), &*waiter.title));
         let vain: Vec<_> = vain.collect();
-        let says = wait::news(news.map(|news| (&*known.title, news)), &affected, &vain);
+        let without = known.phases.iter().filter(|phase| phase.left_out);
+        let without: Vec<_> = without.map(|phase| &*phase.name).collect();
+        let about = news.map(|news| About {
+            title: &known.title,
+            news,
+            without: &without,
+        });
+        let says = wait::news(about, &affected, &vain);
         let about = news.map(|_| known.id.clone());
         let mut waiters: Vec<_> = steps.iter().map(|(waiter, ..)| waiter.id.clone()).collect();
         for (waiter, _) in never {
@@ -831,7 +843,7 @@ impl New {
 
 /// Work out what the change of `task` means, and save it with the news. Every change of an
 /// approval, an accepted result, a word, a flag or a wait ends with this, and so does dropping a
-/// task and taking it up. It runs once for each and in the same transaction. So a crash loses no news and says none twice.
+/// task, taking it up, and going on without a phase or with it after all. It runs once for each and in the same transaction. So a crash loses no news and says none twice.
 ///
 /// Several tasks are for one change of all of them, such as completing an initiative.
 pub(crate) async fn settle(

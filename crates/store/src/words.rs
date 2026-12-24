@@ -223,11 +223,8 @@ impl Store {
         project: &str,
     ) -> Result<Vec<AcceptedCommit>> {
         let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-            "WITH accepted AS (SELECT p.space, p.task, r.id, r.files, r.rowid AS turn
-                FROM phases p JOIN results r
-                ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
-                WHERE p.space=? AND p.project=? AND p.task IS NOT NULL AND p.position=
-                    (SELECT max(l.position) FROM phases l WHERE l.space=p.space AND l.task=p.task))
+            "WITH accepted AS (SELECT space, task, result AS id, files, turn
+                FROM task_results WHERE space=? AND project=?)
             SELECT task, id, files, number FROM (
                 SELECT task, id, files, NULL AS number, turn FROM accepted
                 UNION SELECT a.task, a.id, s.commit_id, NULL, a.turn FROM accepted a

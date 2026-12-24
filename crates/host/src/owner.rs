@@ -188,6 +188,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
         tap!("/api/tasks/{id}/take-up", take_up),
+        tap!("/api/tasks/{id}/leave-out", leave_out),
+        tap!("/api/tasks/{id}/bring-back", bring_back),
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
         tap!("/api/tasks/{id}/pull-request/finish", finish_pull_request),
         tap!("/api/tasks/{id}/pull-request/leave", leave_pull_request),

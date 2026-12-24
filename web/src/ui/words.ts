@@ -12,7 +12,11 @@ export const phaseWord: Record<PhaseStatus, string> = {
   continue: "Ready to continue",
   result: "Result ready",
   done: "Done",
+  left_out: "Left out by you",
 };
+
+/** Nothing more happens in it, unless the owner goes back. */
+export const isFinished = ({ status }: { status: PhaseStatus }): boolean => status === "done" || status === "left_out";
 
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
@@ -54,6 +58,7 @@ export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = 
   continue: "act",
   result: "act",
   done: "done",
+  left_out: "wait",
 };
 
 export const checkWord: Record<Check["state"], string> = {

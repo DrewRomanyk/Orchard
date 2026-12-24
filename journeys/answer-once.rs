@@ -258,6 +258,7 @@ impl Screen {
             closes: &self.closes,
             saves: &self.saves,
             opens: None,
+            left_out: None,
         }
     }
 }
@@ -367,6 +368,7 @@ impl Team {
             closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            left_out: None,
             starts: None,
         };
         self.one.approve(tap, task, shown).await
@@ -827,6 +829,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             closes: &closes,
             stops: &[],
             outdates: &[],
+            left_out: None,
             starts: None,
         };
         let answer = team
@@ -986,6 +989,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         closes: &[],
         stops: &[(review.clone(), 1)],
         outdates: &[],
+        left_out: None,
         starts: None,
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
@@ -1987,6 +1991,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 closes: &[],
                 stops: &[(phase.into(), 1)],
                 outdates: &[],
+                left_out: None,
                 starts: None,
             };
             let request = format!("approve {task}");
@@ -4196,6 +4201,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             closes: &screen.closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            left_out: None,
             starts: None,
         };
         team.one.approve(tap(), &team.task, shown).await
@@ -4237,6 +4243,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         closes: &[],
         stops: &[],
         outdates: &[],
+        left_out: None,
         starts: None,
     };
     done(team.one.approve(tap(), &team.task, again).await?);

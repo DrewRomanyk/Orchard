@@ -107,6 +107,7 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            left_out: None,
             starts: None,
         };
         done(self.one.approve(tap(), task, shown).await?);
@@ -486,6 +487,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: &[],
+        left_out: None,
         starts: None,
     };
     done(desk.one.approve(tap(), &task, again).await?);

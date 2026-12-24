@@ -14,7 +14,7 @@ import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingNames, useStartingFacts, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
-import { approved as approvedOf, designChanged, undecided } from "./facts.ts";
+import { approved as approvedOf, designChanged, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 
 interface Draft {
@@ -166,14 +166,15 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
+    leftOut: leftOut(task),
   };
   const [itself, setItself] = useState<ReturnType<typeof all>>();
   const [refused, setRefused] = useState(false);
-  const { closes, running, results } = now;
+  const { closes, running, results, leftOut: left } = now;
   const shown = useShown(known && now, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     checks: CHECKS, ...startingNames(itself),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated",
+    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
@@ -200,6 +201,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
+      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the design before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
@@ -213,7 +215,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
         setRefused(false);
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
-          stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id),
+          stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
           ...(itself && { startsItself: starting(was, itself)! }),
         }, {
           say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,

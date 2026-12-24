@@ -4,7 +4,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Point {
     DesignApproved,
-    /// Every phase has an accepted result.
+    /// Every phase has an accepted result, or the owner went on without it.
     Accepted,
     Merged,
     FlagSome,
@@ -53,7 +53,7 @@ pub struct Word<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Task<'a> {
     pub approved: bool,
-    /// The accepted result of its last phase, if that stands.
+    /// The accepted result of its last phase that was not left out, if that stands.
     pub result: Option<&'a str>,
     /// The flag its change ships behind.
     pub flag: Option<&'a str>,

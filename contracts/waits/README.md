@@ -13,7 +13,7 @@ Proposal. The reasons are in [decision 009](../../docs/decisions/009-waiting.md)
 | Point, in this order | Who can say so |
 |---|---|
 | `design_approved` | Orchard |
-| `accepted`: every phase has an accepted result | Orchard |
+| `accepted`: every phase has an accepted result, or [the owner left it out](../../docs/decisions/012-who-decides.md#going-on-without-a-phase) | Orchard |
 | `merged` | The project's repository, a connector or the owner |
 | `flag_some`, `flag_everyone` | A connector or the owner |
 | `done`: merged, and on for everyone if there is a flag | Worked out from the others |

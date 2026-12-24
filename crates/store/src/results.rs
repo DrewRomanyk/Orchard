@@ -14,6 +14,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
+    left_out::is_left_out,
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -93,6 +94,8 @@ pub struct Undoes<'a> {
     pub saves: &'a [(String, i64)],
     /// The completed initiative that it opens again, with its version.
     pub opens: Option<(&'a str, i64)>,
+    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
+    pub left_out: Option<&'a str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -308,7 +311,7 @@ impl Store {
         let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
         let what = json(&(
             ("reopen", result, undoes.publication),
-            (&results, &closes, &saves, undoes.opens),
+            (&results, &closes, &saves, undoes.opens, undoes.left_out),
             note,
         ));
         let mut tx = self.write().await?;
@@ -321,7 +324,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await?
+            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+        {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
@@ -422,6 +427,9 @@ impl Store {
         };
         if facts.publication != publication {
             return Ok(Refusal::Outdated.into());
+        }
+        if facts.status == Status::LeftOut {
+            return Ok(Refusal::PhaseLeftOut.into());
         }
         if facts.status == Status::Done {
             return Ok(Refusal::PhaseDone.into());

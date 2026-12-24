@@ -19,6 +19,7 @@ use crate::{
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
     leads::Lead,
+    left_out::{LeftOut, Rest, left_out, rest},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
@@ -235,6 +236,9 @@ pub struct TaskView {
     pub phases: Vec<PhaseView>,
     /// What was sent to the place of the project.
     pub sending: Option<SendingView>,
+    /// What the owner went on without, and what they could go on without now.
+    pub left_out: Option<LeftOut>,
+    pub rest: Option<Rest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -513,7 +517,8 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
             "SELECT j.*, (SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
-                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND NOT EXISTS (SELECT 1
+                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                AND NOT EXISTS (SELECT 1
                     FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))
                 AS open_tasks
             FROM projects j WHERE j.space=? ORDER BY j.rowid",
@@ -564,6 +569,7 @@ impl Store {
                 row.try_get("task")?,
                 row.try_get("name")?,
                 row.try_get("result")?,
+                row.try_get("left_out")?,
                 ran.is_some(),
             ))
         });
@@ -669,6 +675,8 @@ impl Store {
         let phases = phases(&mut tx, space, task).await?;
         let sending = sending(&mut tx, space, task).await?;
         Ok(Some(TaskView {
+            left_out: left_out(&mut tx, space, task).await?,
+            rest: rest(&mut tx, space, task).await?,
             sending,
             summary,
             outcome,

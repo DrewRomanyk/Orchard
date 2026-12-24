@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built is only that a workflow can write down a suggestion.** Nothing acts on it, so today the owner decides everything. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, and [going on without a phase](#going-on-without-a-phase).** Nothing acts on a suggestion, so today the owner decides everything. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -22,11 +22,22 @@ A checkpoint is a place where work waits for a yes or a no. Each one has one of 
 | Accept, once for each phase | Exactly this commit is the result | The phase gets it back with a note |
 | Ready, merge, deploy: later | Orchard does this one thing, once | Nothing happens |
 
-**Not checkpoints, and always the owner's:** creating a task or accepting the Lead's list, questions about a decision or a permission, waits that get looser, dropping, completing an initiative, reopening what was accepted, and every setting: checks, budgets, accounts and who decides. So each task has at least one tap of a person.
+**Not checkpoints, and always the owner's:** creating a task or accepting the Lead's list, questions about a decision or a permission, waits that get looser, [going on without a phase](#going-on-without-a-phase), dropping, completing an initiative, reopening what was accepted, and every setting: checks, budgets, accounts and who decides. So each task has at least one tap of a person.
 
-**Accepting comes before the review.** Review starts only when Implement is accepted, because it looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed", also if checks were its only condition. It makes the branch in the owner's repository and lets the next phase start. A task counts as `accepted` for others only when every phase is, so nobody else goes on before the review. **The reviewed acceptance is the one of the review phase,** or of a later phase that also asks for the review. A merge belongs after that one.
+**Accepting comes before the review.** Review starts only when Implement is accepted, because it looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed", also if checks were its only condition. It makes the branch in the owner's repository and lets the next phase start. A task counts as `accepted` for others only when every phase is accepted or [left out by the owner](#going-on-without-a-phase), so nobody else goes on before the review unless the owner said so. **The reviewed acceptance is the one of the review phase,** or of a later phase that also asks for the review. A merge belongs after that one.
 
 **A yes starts nothing.** What may start is still in [decision 003](003-dispatch.md). A yes of the Lead to a design therefore never says that the task starts by itself. For everything that [waits](009-waiting.md), its yes counts like the owner's.
+
+## Going on without a phase
+
+Verify and Review are one more agent each. For one changed sentence that can be more than the owner wants. So they can go on without them, with one tap that names what it leaves out.
+
+- **Only the last phases, all of them together, and only if each just reads.** Then the accepted files are the same either way. A phase that changes files cannot be left out, and neither can one that comes before such a phase. No worker may be at one of them, and no result or question of one may wait for the owner.
+- **It is not an accepted result.** Orchard keeps it as what it is: which result the owner stopped at, for which approval, who and when. The task's result is the last accepted one.
+- **It is said wherever it counts:** beside the phase, in the news and the Inbox ("accepted, without Verify and Review"), before a pull request is sent, and in its text.
+- **It never holds as `independent_review`,** because unknown is not a yes. What needs a review still goes to the owner.
+- **It ends** when that result is reopened, or when a design is approved again, because it was for the one before. Both taps show it first. The owner can also bring the phases back, until the work was sent without them.
+- **Only the owner can do it.** No Lead and no worker has a word for it. A workflow has none either: it suggests, and the owner overrules it for one task.
 
 ## The workflow suggests, the project counts
 

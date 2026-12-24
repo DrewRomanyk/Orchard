@@ -17,7 +17,7 @@ use orchard_core::{
 use orchard_store::{
     Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
     LeadStarted, Moved, NewSending, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -271,6 +271,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         closes: &[],
         stops: &[],
         outdates: &[],
+        left_out: None,
         starts: None,
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
@@ -1110,6 +1111,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
+        left_out: None,
         starts: None,
     };
     let said = store.approve(tap(), &undecided, approve).await?;
@@ -1145,6 +1147,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_on", said == Tapped::Refused(NO)).await?;
     let said = store.leave_sending(tap(), &undecided, ("s1", 1), None);
     check("leave_sending", said.await? == Tapped::Refused(NO)).await?;
+    let rest = Rest {
+        publication: 1,
+        result: result.clone(),
+        phases: vec![],
+    };
+    let said = store.leave_out(tap(), &undecided, &rest).await?;
+    check("leave_out", said == Tapped::Refused(NO)).await?;
+    let said = store.bring_back(tap(), &undecided, "l1").await?;
+    check("bring_back", said == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;

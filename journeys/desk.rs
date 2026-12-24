@@ -167,6 +167,7 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            left_out: None,
             starts: None,
         };
         done(self.store.approve(tap(), task, shown).await?);

@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 64] = [
+const DOES: [(&str, &str); 67] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -692,6 +692,8 @@ const DOES: [(&str, &str); 64] = [
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    ("POST /api/tasks/:id/leave-out", "Drew leave_out x 1"),
+    ("POST /api/tasks/:id/bring-back", "Drew bring_back x 1"),
     (
         "POST /api/tasks/:id/pull-request",
         "Drew send_pull_request x 1",
@@ -699,6 +701,10 @@ const DOES: [(&str, &str); 64] = [
     (
         "POST /api/tasks/:id/pull-request/finish",
         "Drew finish_pull_request x 1",
+    ),
+    (
+        "POST /api/tasks/:id/pull-request/leave",
+        "Drew leave_pull_request x 1",
     ),
     (
         "POST /api/tasks/:id/start-by-itself",

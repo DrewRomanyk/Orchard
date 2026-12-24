@@ -117,6 +117,7 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            left_out: None,
             starts: None,
         };
         done(one.approve(tap(), &task, shown).await?);

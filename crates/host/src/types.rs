@@ -92,13 +92,16 @@ words! {
     /// - `stopped`: the worker ended without a result or a question.
     /// - `continue`: an answer, a note or a new design waits for the next worker.
     /// - `result`: a result waits for the owner.
-    enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
+    /// - `left_out`: the owner went on without it. See `Task.leftOut`.
+    enum PhaseStatus {
+        Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, LeftOut,
+    }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
     enum FolderKind { Bundle, Pack, Runner, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
-    /// - `open`: not every phase is accepted.
+    /// - `open`: a phase is neither accepted nor left out.
     /// - `on_its_way`: accepted, but nobody said that it is merged, or on for everyone if it has a
     ///   flag.
     enum TaskStage { Open, OnItsWay, Done, Dropped, }
@@ -288,6 +291,34 @@ sent! {
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
         pull_request: SentPullRequest,
+        /// What the owner went on without.
+        left_out: LeftOut,
+        /// What the owner can go on without now.
+        rest: Rest,
+    }
+
+    /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
+    /// answer about it. Send it back as it is to go on without them.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Rest {
+        /// The approval it is for.
+        publication: i64,
+        /// The accepted result that is then the one of the whole task.
+        result_id: Id,
+        phase_ids: Vec<Id>,
+    }
+
+    /// These phases have no result, and nobody reviewed the work in them. The task counts as accepted
+    /// all the same. It ends if that result is reopened or a design is approved again.
+    struct LeftOut {
+        /// Send it back to bring them back.
+        id: Id,
+        phase_ids: Vec<Id>,
+        by: String,
+        at: String,
+        /// The work was sent without them, or can have been. So they cannot be brought back.
+        sent: bool,
     }
 
     /// What the owner sent of the task.
@@ -1222,6 +1253,15 @@ received! {
         problem: String,
     }
 
+    /// Goes on without the phases of `Task.rest`.
+    struct LeaveOut { request_id: RequestId, rest: Rest, }
+
+    struct BringBack {
+        request_id: RequestId,
+        /// `Task.leftOut.id` as on screen.
+        left_out: Id,
+    }
+
     struct UpstreamAt { host: String, repository: String, branch: String, }
 
     struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
@@ -1291,6 +1331,8 @@ received! {
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
         outdates: Vec<Id>,
+        /// `Task.leftOut.id`, which this ends.
+        left_out: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
     }
@@ -1411,6 +1453,8 @@ received! {
         /// The completed initiative that this opens again. Absent if its initiative is open or it
         /// has none.
         opens: Option<SeenInitiative>,
+        /// `Task.leftOut.id`, which this ends.
+        left_out: Option<Id>,
         note: String,
     }
 
@@ -1498,7 +1542,7 @@ received! {
         request_id: RequestId,
         /// The publication number on screen, or 0.
         publication: i64,
-        /// The accepted result of the last phase, if every phase has one.
+        /// The accepted result of the whole task: of its last phase that was not left out.
         result_id: Option<Id>,
         /// The workers this stops.
         stops: Vec<SeenWorker>,

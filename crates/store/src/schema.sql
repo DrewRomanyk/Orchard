@@ -570,6 +570,43 @@ SELECT s.* FROM current_saves s WHERE NOT EXISTS (
         AND r.publication < (SELECT max(b.number) FROM publications b
             WHERE b.space = p.space AND b.task = p.task))));
 
+-- The owner went on without the phases after the one of `result`. It is for one approval, and ends
+-- if that result is reopened. `at` and `taken_back` are times of the one clock.
+CREATE TABLE IF NOT EXISTS left_out (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    result TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    taken_back INTEGER,
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS left_out_by_task ON left_out (space, task);
+
+-- Those that still count, at most one for each task. Every phase after `position` is left out.
+CREATE VIEW IF NOT EXISTS left_out_now AS
+SELECT o.*, p.position FROM left_out o
+JOIN results r ON r.space = o.space AND r.id = o.result
+    AND r.decision = 'accepted' AND r.superseded = 0
+JOIN phases p ON p.space = r.space AND p.id = r.phase
+WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
+    WHERE b.space = o.space AND b.task = o.task);
+
+-- The accepted result of each whole task: the one of its last phase that was not left out.
+CREATE VIEW IF NOT EXISTS task_results AS
+SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
+FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
+    AND r.decision = 'accepted' AND r.superseded = 0
+WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
+        WHERE o.space = p.space AND o.result = r.id)
+    OR NOT EXISTS (SELECT 1 FROM phases l
+        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
+
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
 -- previous phase was accepted at. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.
@@ -592,6 +629,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
+    EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
+        AND o.position < p.position) AS left_out,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision IS NULL AND r.superseded = 0 AND r.publication = (SELECT max(b.number)
             FROM publications b WHERE b.space = p.space AND b.task = p.task)) AS proposed,
@@ -1187,6 +1226,14 @@ CREATE TRIGGER IF NOT EXISTS sendings_insert AFTER INSERT ON sendings BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS sendings_update AFTER UPDATE ON sendings BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS left_out_insert AFTER INSERT ON left_out BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS left_out_update AFTER UPDATE ON left_out BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 

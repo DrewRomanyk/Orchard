@@ -30,7 +30,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed` |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself`, which also carries what the page knew about it |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` | `revision` `startsItself`, which also carries what the page knew about it |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` | `accountId` `phaseIds` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
@@ -39,7 +39,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
-| `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` `opens` | `note` |
+| `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` `opens` `leftOut` | `note` |
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
@@ -60,6 +60,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/tasks/:id/points` | `resultId` `flag` `newest` | `point` `reached` `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
+| `POST /api/tasks/:id/leave-out` | `rest` | |
+| `POST /api/tasks/:id/bring-back` | `leftOut` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |

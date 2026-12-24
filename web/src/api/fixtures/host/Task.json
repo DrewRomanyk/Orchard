@@ -58,6 +58,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "plan": {
@@ -117,6 +122,15 @@
     },
     "id": "t-1",
     "initiativeId": "i-1",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
     "outcome": "People sleep.",
     "phaseDetails": [
       {
@@ -342,6 +356,11 @@
         "id": "p-1",
         "name": "Build",
         "status": "done"
+      },
+      {
+        "id": "p-1",
+        "name": "Build",
+        "status": "left_out"
       }
     ],
     "plan": {
@@ -586,6 +605,13 @@
         "wordings": 1
       }
     ],
+    "rest": {
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
     "stage": "open",
     "startsBefore": {
       "holds": true,

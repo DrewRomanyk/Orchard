@@ -81,6 +81,15 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This phase is accepted. Reopen it first if something has to change.",
         ),
+        No::PhaseLeftOut => (
+            Problem::Blocked,
+            "You went on without this phase. Bring it back first.",
+        ),
+        No::AlreadySent => (
+            Problem::Blocked,
+            "This work was sent without these phases, or can have been, so they cannot be brought \
+             back.",
+        ),
         No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
@@ -862,6 +871,7 @@ impl OwnerDesk for Orchard {
             closes: &closes,
             stops: &stops,
             outdates: &approval.outdates,
+            left_out: approval.left_out.as_deref(),
             starts,
         };
         if let Did::Now(published) = did(self.store.approve(tap, task, shown).await?)? {
@@ -1044,6 +1054,7 @@ impl OwnerDesk for Orchard {
             closes: &seen(reopen.closes),
             saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
             opens: opens(&reopen.opens),
+            left_out: reopen.left_out.as_deref(),
         };
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;
@@ -1404,6 +1415,27 @@ impl OwnerDesk for Orchard {
         leave: LeavePullRequest,
     ) -> Reply<Task> {
         self.leave(owner, task, leave).await?;
+        self.full_task(task).await
+    }
+
+    async fn leave_out(&self, owner: &str, task: &str, leave: LeaveOut) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let shown = store::Rest {
+            publication: leave.rest.publication,
+            result: leave.rest.result_id,
+            phases: leave.rest.phase_ids,
+        };
+        let tap = tap(owner, &leave.request_id);
+        did(self.store.leave_out(tap, task, &shown).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn bring_back(&self, owner: &str, task: &str, bring: BringBack) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &bring.request_id);
+        did(self.store.bring_back(tap, task, &bring.left_out).await?)?;
+        self.changed();
         self.full_task(task).await
     }
 

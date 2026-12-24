@@ -10,6 +10,8 @@ pub struct Since {
     pub taken_back: bool,
     /// Also if the task was taken up again.
     pub dropped: bool,
+    /// The owner went on without the phases that were left.
+    pub left_out: bool,
     /// Another approval, or a revision that nobody has approved yet.
     pub design: bool,
     /// The waits or the flag, also if they got stricter.
@@ -24,6 +26,7 @@ pub struct Since {
 pub enum Ended {
     TakenBack,
     Dropped,
+    LeftOut,
     Design,
     Waits,
     Account,
@@ -35,6 +38,7 @@ impl Ended {
         match self {
             Self::TakenBack => "you took that back",
             Self::Dropped => "it was dropped",
+            Self::LeftOut => "you went on without it",
             Self::Design => "its design changed",
             Self::Waits => "its flag or what it waits for changed",
             Self::Account => "a phase started on another account",
@@ -54,6 +58,7 @@ pub fn ended(since: Since) -> Option<Ended> {
     let reasons = [
         (since.taken_back, Ended::TakenBack),
         (since.dropped, Ended::Dropped),
+        (since.left_out, Ended::LeftOut),
         (since.design, Ended::Design),
         (since.waits, Ended::Waits),
         (since.account, Ended::Account),
@@ -73,15 +78,18 @@ mod tests {
         let of = |place| Since {
             taken_back: place == 0,
             dropped: place == 1,
-            design: place == 2,
-            waits: place == 3,
-            account: place == 4,
-            signed_in: place == 5,
+            left_out: place == 2,
+            design: place == 3,
+            waits: place == 4,
+            account: place == 5,
+            signed_in: place == 6,
         };
-        use Ended::{Account, Design, Dropped, SignedIn, TakenBack, Waits};
-        for (place, why) in [TakenBack, Dropped, Design, Waits, Account, SignedIn]
-            .into_iter()
-            .enumerate()
+        use Ended::{Account, Design, Dropped, LeftOut, SignedIn, TakenBack, Waits};
+        for (place, why) in [
+            TakenBack, Dropped, LeftOut, Design, Waits, Account, SignedIn,
+        ]
+        .into_iter()
+        .enumerate()
         {
             assert_eq!(ended(of(place)), Some(why));
         }
