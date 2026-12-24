@@ -350,7 +350,13 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
-                let detail = format!("It could not start. {}", refusal.message);
+                let mut detail = format!("It could not start. {}", refusal.message);
+                // Its other phases still start by themselves.
+                let standing = self.standing(worker).await;
+                if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
+                    detail += " You approved one start by itself, and this was it. The next one needs \
+                               your tap.";
+                }
                 (End::new(Ending::Failed, detail), None)
             }
         }
