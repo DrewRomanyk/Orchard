@@ -176,7 +176,7 @@ impl Waiting {
             record: self.record.clone(),
             child,
             stdin,
-            log: Log::new(reader, events),
+            log: Log::new(reader, events, launch.folder.clone()),
             shared,
         };
         thread::spawn(move || watcher.watch());
@@ -474,6 +474,8 @@ impl From<std::process::ChildStderr> for Source {
 struct Log {
     reader: Box<dyn Reader>,
     events: Sender<Event>,
+    /// The worker's own.
+    folder: PathBuf,
     kept: usize,
     sent_out: usize,
     overrun: bool,
@@ -481,10 +483,11 @@ struct Log {
 }
 
 impl Log {
-    fn new(reader: Box<dyn Reader>, events: Sender<Event>) -> Self {
+    fn new(reader: Box<dyn Reader>, events: Sender<Event>, folder: PathBuf) -> Self {
         Self {
             reader,
             events,
+            folder,
             kept: 0,
             sent_out: 0,
             overrun: false,
@@ -499,7 +502,7 @@ impl Log {
         }
         for line in self.reader.line(stream, line) {
             if !line.always {
-                self.write(line.kind, &line.text);
+                self.write(line.kind, &line.shown(&self.folder));
             } else if self.sent_out < MOST_SENT_OUT {
                 self.sent_out += 1;
                 let text = plain(line.text.as_bytes(), LONGEST_TEXT);
@@ -554,7 +557,7 @@ mod tests {
     #[test]
     fn a_tool_gives_signs_without_a_line_and_with_a_full_log_but_not_too_many() {
         let (send, events) = std::sync::mpsc::channel();
-        let mut log = Log::new(Box::new(Mute), send);
+        let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
         log.kept = MOST_LINES + 1;
         let signs = |log: &mut Log| {
             log.read(Stream::Out, b"...");
