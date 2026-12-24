@@ -700,3 +700,31 @@ test("a command to try a result that was saved without an answer is not sent twi
   await expect(part.getByRole("button", { name: "Save how to try it" })).toHaveAccessibleDescription("Nothing is changed.", { timeout: 15_000 });
   await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
 });
+
+test("read older Lead messages in place and retry a failed page", async ({ page, orchard }) => {
+  orchard.mock.world.leadTalk.set("prj-orchard", Array.from({ length: 201 }, (_, i) => ({
+    n: i + 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z",
+    text: `Letter ${i + 1}`, state: i < 101 ? "answered" : "waits",
+  })));
+  await orchard.open("projects/prj-orchard/lead");
+  const more = page.getByRole("button", { name: "Load older messages" });
+  const rows = page.getByRole("group", { name: "You", exact: true });
+  await expect(rows).toHaveCount(100);
+  await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
+  await more.click();
+  await expect(page.getByText("Could not load older messages.")).toBeVisible();
+  await expect(more).toBeFocused();
+  const anchor = page.getByText("Letter 102", { exact: true });
+  const top = () => anchor.evaluate(el => el.getBoundingClientRect().top);
+  const before = await top();
+  await more.press("Enter");
+  await expect(rows).toHaveCount(200);
+  await expect(page.getByRole("log").getByRole("group", { name: "You" })).toHaveCount(100);
+  await expect.poll(top).toBeCloseTo(before, 0);
+  await expect(rows.first()).toContainText("Answered.");
+  await expect(rows.last()).toContainText("The Lead has not read it yet.");
+  await more.click();
+  await expect(rows).toHaveCount(201);
+  await expect(more).toHaveCount(0);
+  await expect(page.getByText("This is the beginning of the conversation.")).toBeFocused();
+});

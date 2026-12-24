@@ -1,18 +1,18 @@
-import { useContext, useEffect, useLayoutEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import { together } from "../api/host.ts";
 import type { Account, Lead, LeadMessage } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Missing, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useChange, useDraft, useRead, VoiceContext } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead, VoiceContext } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { ToLead, waiting, type ToldLead } from "./LeadRun.tsx";
+import { atBeginning, joinMessages, MOST, overlaps, prepend } from "./leadHistory.ts";
 import { useAccounts } from "./Limit.tsx";
 
-/** The Host sends no more than this at once. */
-const MOST = 100;
 
 /** Where the owner and the Lead of a project write to each other. What the Lead writes is a word and decides nothing. */
 export function LeadTalkPage({ id }: { id: string }) {
@@ -31,8 +31,7 @@ export function LeadTalkPage({ id }: { id: string }) {
               <Title name={`The Lead of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">The Lead of <Inert text={project.name} /></Title>
               {lead && <Now lead={lead} accounts={accounts} project={id} />}
             </div>
-            {talk.length === MOST && <p className="text-sm text-muted-foreground">These are the newest {MOST} messages.</p>}
-            <Messages talk={talk} accounts={accounts} working={lead?.status === "working"} />
+            <Messages key={id} project={id} talk={talk} accounts={accounts} working={lead?.status === "working"} />
             {lead ? <Write project={id} lead={lead} talk={talk} />
               : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one on the project’s page</a>, and then you can write to it.</p>}
             <End ready={accounts !== undefined} />
@@ -59,10 +58,57 @@ function Now({ lead, accounts, project }: { lead: Lead; accounts: Account[] | un
   );
 }
 
-function Messages({ talk, accounts, working }: { talk: LeadMessage[]; accounts: Account[] | undefined; working: boolean }) {
-  return (
-    <div role="log" aria-label="What you and the Lead wrote" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {talk.map((one) => one.from === "lead" ? (
+function Messages({ project, talk, accounts, working }: { project: string; talk: LeadMessage[]; accounts: Account[] | undefined; working: boolean }) {
+  const host = useHost();
+  const [history, setHistory] = useState(talk);
+  const [status, setStatus] = useState<"idle" | "loading" | "beginning">("idle");
+  const [failed, setFailed] = useState(false);
+  const log = useRef<HTMLDivElement>(null);
+  const beginning = useRef<HTMLParagraphElement>(null);
+  const anchor = useRef<{ row: Element; top: number; focus: boolean } | null>(null);
+  const live = useRef(talk);
+  const generation = useRef(0);
+  // Keep messages that a new arrival pushes out of the live window.
+  useLayoutEffect(() => {
+    if (!overlaps(live.current, talk)) {
+      generation.current++;
+      setStatus("idle");
+      setFailed(false);
+      anchor.current = null;
+    }
+    live.current = talk;
+    setHistory(previous => joinMessages(previous, talk));
+  }, [talk]);
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    if (!saved) return;
+    anchor.current = null;
+    if (saved.focus) beginning.current?.focus({ preventScroll: true });
+    window.scrollBy(0, saved.row.getBoundingClientRect().top - saved.top);
+  }, [status]);
+
+  async function load(button: HTMLButtonElement) {
+    const first = history[0];
+    if (!first || status === "loading") return;
+    setStatus("loading");
+    const started = generation.current;
+    const page = await host.before(paths.read.leadTalk(project), first.n);
+    // A disjoint refresh invalidates the cursor of an outstanding request.
+    if (started !== generation.current) return;
+    const row = log.current?.firstElementChild;
+    if (!row) return;
+    if (!page) {
+      setFailed(true);
+      setStatus("idle");
+      return;
+    }
+    setFailed(false);
+    anchor.current = { row, top: row.getBoundingClientRect().top, focus: document.activeElement === button };
+    setHistory(previous => prepend(previous, page));
+    setStatus(atBeginning(page) ? "beginning" : "idle");
+  }
+
+  const render = (one: LeadMessage) => one.from === "lead" ? (
         <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}>
           <p><Inert text={one.text} /></p>
           <p className="text-sm text-muted-foreground"><When at={one.at} /></p>
@@ -71,10 +117,25 @@ function Messages({ talk, accounts, working }: { talk: LeadMessage[]; accounts: 
         <div key={one.n} role="group" aria-label="You" className="grid max-w-[85%] gap-1.5 justify-self-end rounded-lg border border-border bg-hover px-3.5 py-2.5">
           <p><Inert text={one.text} /></p>
           <p className="text-sm text-muted-foreground"><When at={one.at} />{stateOf(one, working)}</p>
-        </div>
-      ))}
+        </div>);
+
+  return <>
+    {status === "beginning" ? (
+      <p ref={beginning} tabIndex={-1}>This is the beginning of the conversation.</p>
+    ) : history.length >= MOST && (
+      <div>
+        <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={status === "loading"}
+          onClick={event => void load(event.currentTarget)}>{status === "loading" ? "Loading older messages…" : "Load older messages"}</Button>
+        {failed && <p role="alert">Could not load older messages.</p>}
+      </div>
+    )}
+    <div ref={log} className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      {history.slice(0, -talk.length).map(render)}
+      <div key="live" role="log" aria-label="What you and the Lead wrote" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+        {talk.map(render)}
+      </div>
     </div>
-  );
+  </>;
 }
 
 function stateOf({ state }: LeadMessage, working: boolean): string {
