@@ -252,10 +252,12 @@ finish
         let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         // A copy of its own, so nothing here ever reaches the real one.
         fs::remove_dir_all(place.repo()).unwrap();
+        let prepared = place.data().join("prepared");
         let run = |program: &str, args: &[&str], folder: &Path| {
             let mut command = Command::new(program);
             command.args(args).current_dir(folder);
             command.env("MISE_TRUSTED_CONFIG_PATHS", folder);
+            command.env("XDG_CACHE_HOME", &prepared);
             assert!(command.status().unwrap().success(), "{program} {args:?}");
         };
         let repo = place.repo().to_str().unwrap().to_owned();
@@ -263,14 +265,16 @@ finish
         run("git", &["checkout", "--quiet", "-B", "main"], &place.repo());
         let orchard = Orchard::start(&place);
         let project = orchard.add_project_with(&place, &json!([]));
-        let store = place.data().join("prepared").join(&project);
-        let store = format!("{}/pnpm-store", store.display());
-        let fetch = ["--dir", "web", "fetch", "--store-dir", &store];
+        // The name of the project is known only now.
+        let of_project = prepared.join(&project);
+        let store = of_project.join("pnpm-store");
+        let store = store.to_str().unwrap();
+        let fetch = ["--dir", "web", "fetch", "--store-dir", store];
         run("pnpm", &fetch, &place.repo());
+        fs::rename(prepared.join("pnpm"), of_project.join("pnpm")).unwrap();
 
-        let start = "pnpm --dir web install --frozen-lockfile --offline \
-                     --store-dir \"$XDG_CACHE_HOME/pnpm-store\" \
-                     && cd web && exec node_modules/.bin/vite --mode mock";
+        let start = "node web/scripts/offline.mjs && cd web \
+                     && exec node_modules/.bin/vite --mode mock";
         let how = json!({
             "command": ["sh", "-c", start], "opens": "/needs#code=orchard-demo",
             "note": "This shows sample data.",

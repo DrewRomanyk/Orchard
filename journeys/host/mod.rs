@@ -211,7 +211,7 @@ impl OwnerDesk for Desk {
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap start_preview(StartPreview) -> Vec<Preview> =
-            vec![samples::preview(PreviewState::Starting)];
+            vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
@@ -250,7 +250,7 @@ impl OwnerDesk for Desk {
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
         let (id, tap) = (&stop.preview_id, stop.request_id.as_str());
         self.note(format!("{owner} stop_preview {id} {tap}"));
-        Ok(vec![samples::preview(PreviewState::Ended)])
+        Ok(vec![samples::preview(PreviewState::Open)])
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
