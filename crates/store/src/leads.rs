@@ -114,6 +114,8 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
+        // The owner can have given one of a paused task to the Lead that just ended.
+        hand_up_held(&mut tx, space, project).await?;
         // One that only the owner's hand gave to a Lead is no right to start another one. That one may
         // still answer it if it starts for something else.
         let asks: Option<String> = sqlx::query_scalar(
@@ -125,9 +127,13 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(asks) = asks else {
-            hand_up(&mut tx, space, project, Which::All, Skip::NotHandled).await?;
+            let why = Skip::NotHandled;
+            let left = hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
-            return Ok(LeadStarted::Skipped(Skip::NotHandled));
+            return Ok(LeadStarted::Skipped(match left {
+                0 => Skip::Paused,
+                _ => why,
+            }));
         };
         // These questions were counted when they arrived.
         let start = For::Phase(&asks);
@@ -777,7 +783,9 @@ async fn give_to_lead(
     question.send(tx, space, lead).await
 }
 
-/// Give the Lead's open questions to the owner, with the reason, and return how many it were.
+/// Give the Lead's open questions to the owner, with the reason, and return how many it were. One
+/// that a Lead took is among them even if its task was dropped meanwhile. No other Lead would get it
+/// after the task is taken up again.
 pub(crate) async fn hand_up(
     tx: &mut SqliteConnection,
     space: &str,
@@ -787,13 +795,18 @@ pub(crate) async fn hand_up(
 ) -> Result<u64> {
     let handed = sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
-        WHERE space=?2 AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
-            AND (?4 OR taken=1 OR version>1))",
+        WHERE space=?2 AND (id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
+                AND (?4 OR taken=1 OR version>1))
+            OR state='open' AND with_lead=1 AND 'pending'<>(SELECT d.state FROM deliveries d
+                JOIN events e USING(space,seq) JOIN phases p ON p.space=d.space AND p.id=d.phase
+                WHERE d.space=?2 AND p.project=?3 AND p.task IS NULL AND e.kind=?5
+                AND e.artifact=requests.id ORDER BY d.seq DESC LIMIT 1))",
     )
     .bind(why.words())
     .bind(space)
     .bind(project)
     .bind(which == Which::All)
+    .bind(QUESTION)
     .execute(tx)
     .await?;
     Ok(handed.rows_affected())
