@@ -102,15 +102,17 @@ impl Orchard {
         }
         let project = self.project_view(&view.summary.project).await?;
         self.ask_upstream_now(&project).await;
-        let (orchard, name) = (self.clone(), project.name.clone());
-        let earlier = attempt.earlier;
-        // It goes on without us if it takes long, and counts for the next try.
-        let read = tokio::spawn(async move { orchard.read_heads_since(&project, earlier).await });
-        let read = timeout(patience(), read)
-            .await
-            .map_err(|_| self.no_answer(&attempt, &name))?;
+        let (orchard, of) = (self.clone(), project.clone());
+        // It goes on without us if it takes long, and can count for the next try.
+        let read = tokio::spawn(async move { orchard.read_heads(&of).await });
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
-        read.map_err(failed).map(Some)
+        match timeout(patience(), read).await {
+            Ok(read) => read.map_err(failed).map(Some),
+            Err(_) => match self.head_for(&project, &attempt) {
+                Some(head) => Ok(Some(head)),
+                None => Err(self.no_answer(&attempt, &project.name)),
+            },
+        }
     }
 
     /// Everything again under the owner's turn, without waiting for anybody. `head` is from

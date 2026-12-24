@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use orchard_core::{
@@ -28,7 +28,7 @@ use crate::types::{Problem, Refusal, WithoutMerge};
 
 /// How long a start waits for all the repositories that it asks.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// How long what was read for a start that did not wait for it counts for the next one.
+/// How old what was read for an earlier try may be when the next one begins.
 const STILL_NEW: Duration = Duration::from_secs(60);
 
 pub(super) fn patience() -> Duration {
@@ -40,12 +40,29 @@ pub(super) fn patience() -> Duration {
 pub struct Done {
     pub began: Instant,
     pub ended: Instant,
+    /// The other clock stands still while the computer sleeps.
+    ended_at: SystemTime,
+    worked: bool,
 }
 
 impl Done {
-    /// Whether it counts for a start, although it began before that. See [`Attempt::earlier`].
-    pub(super) fn counts_since(self, earlier: Option<Instant>) -> bool {
-        earlier.is_some_and(|earlier| self.began >= earlier) && self.ended.elapsed() <= STILL_NEW
+    pub(super) fn now(began: Instant, worked: bool) -> Self {
+        Self {
+            began,
+            ended: Instant::now(),
+            ended_at: SystemTime::now(),
+            worked,
+        }
+    }
+
+    /// Whether it counts for a try that a repository is too slow for. See [`Attempt::earlier`].
+    pub(super) fn counts_for(self, attempt: &Attempt) -> bool {
+        let limit = STILL_NEW + attempt.began.elapsed();
+        self.worked
+            && attempt.earlier.is_some_and(|earlier| self.began >= earlier)
+            && self.ended.elapsed() <= limit
+            // It is an error if that is in the future, because somebody set the clock.
+            && self.ended_at.elapsed().is_ok_and(|ago| ago <= limit)
     }
 }
 
@@ -60,10 +77,10 @@ pub struct Look {
 pub(super) struct Attempt {
     of: (String, StartedBy),
     began: Instant,
-    /// When the try before this one began, if a repository was too slow for it. What was read since
-    /// then counts, or a repository that always takes longer than the limit would never do. In every
-    /// other case only what was read after this try began counts, so no merge is missed.
-    pub earlier: Option<Instant>,
+    /// When the try before this one began, if a repository was too slow for it. Each try reads
+    /// anew. Only if that takes too long again, what was read since then counts. Otherwise a
+    /// repository that is always slower than the limit would never let anything start.
+    earlier: Option<Instant>,
 }
 
 /// How long a start or a page waits for git to compare a few commits. It takes some milliseconds,
@@ -235,7 +252,7 @@ impl Orchard {
                 // First, so that the branch that is read next has the commit that this names.
                 orchard.ask_pull_requests(&project.id, None).await;
                 orchard.ask_upstream(&project, false).await;
-                orchard.look_for_merges(&project, None).await;
+                orchard.look_for_merges(&project).await;
             })
         });
         for one in looks.collect::<Vec<_>>() {
@@ -249,7 +266,7 @@ impl Orchard {
     /// Only for a tap it asks about pull requests too. What starts by itself tries again after each
     /// change, and the look once a minute makes one of a merge.
     pub(super) async fn look_before_start(&self, view: &TaskView, attempt: &Attempt) -> Reply<()> {
-        let (by, earlier) = (attempt.of.1, attempt.earlier);
+        let by = attempt.of.1;
         let waits = view.summary.plan.waits.iter();
         let others = waits.filter(|wait| wait.wait.until >= Point::Merged);
         let others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
@@ -260,13 +277,9 @@ impl Orchard {
         let of = tasks.iter().filter(|task| others.contains(&task.id));
         let of: BTreeSet<_> = of.map(|task| &task.project).collect();
         let projects = self.store.projects(SPACE).await?;
-        let counts = |done: Done| done.counts_since(earlier);
-        let projects = projects
-            .into_iter()
-            .filter(|one| of.contains(&one.id) && !self.last_look(one).is_some_and(counts));
+        let projects = projects.into_iter().filter(|one| of.contains(&one.id));
         let looks = projects.map(|project| {
-            let name = project.name.clone();
-            let others = others.clone();
+            let (of, others) = (project.clone(), others.clone());
             let look = |orchard: Self| async move {
                 let pull_requests = async {
                     if let StartedBy::Tap = by {
@@ -274,15 +287,17 @@ impl Orchard {
                     }
                 };
                 tokio::join!(pull_requests, orchard.ask_upstream_now(&project));
-                orchard.look_for_merges(&project, earlier).await;
+                orchard.look_for_merges(&project).await;
             };
-            (name, self.spawn(look))
+            (of, self.spawn(look))
         });
         let until = Instant::now() + patience();
-        for (name, look) in looks.collect::<Vec<_>>() {
-            // It goes on without us, and counts for the next try.
-            if timeout_at(until, look).await.is_err() {
-                return Err(self.no_answer(attempt, &name));
+        for (project, look) in looks.collect::<Vec<_>>() {
+            // It goes on without us, and can count for the next try.
+            if timeout_at(until, look).await.is_err()
+                && !(self.last_look(&project)).is_some_and(|done| done.counts_for(attempt))
+            {
+                return Err(self.no_answer(attempt, &project.name));
             }
         }
         Ok(())
@@ -436,7 +451,7 @@ impl Orchard {
 
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
     /// whoever waits for it goes on waiting.
-    async fn look_for_merges(&self, project: &ProjectView, earlier: Option<Instant>) {
+    async fn look_for_merges(&self, project: &ProjectView) {
         let wanted = Instant::now();
         // One at a time, so an older look never overtakes a newer one.
         let turn = lock(&self.looked)
@@ -445,12 +460,12 @@ impl Orchard {
             .clone();
         let mut looked = turn.lock().await;
         // Everybody who waited takes the first look that began after they wanted it.
-        let counts = |done: Done| done.began >= wanted || done.counts_since(earlier);
-        if self.last_look(project).is_some_and(counts) {
+        if (self.last_look(project)).is_some_and(|done| done.began >= wanted) {
             return;
         }
         let began = Instant::now();
-        if self.look(project, &mut looked).await.is_err() {
+        let worked = self.look(project, &mut looked).await.is_ok();
+        if !worked {
             *looked = Looked::default();
             let source = Source::Repository;
             let unread = self.store.cannot_read(SPACE, source, &project.id, None);
@@ -458,9 +473,8 @@ impl Orchard {
                 eprintln!("What is merged in {} is not known: {error}", project.name);
             }
         }
-        let ended = Instant::now();
         let look = Look {
-            done: Done { began, ended },
+            done: Done::now(began, worked),
             base: project.base.clone(),
             upstream: project.upstream.clone(),
         };
@@ -603,12 +617,35 @@ mod tests {
         let done = |began, ended| Done {
             began: ago(began),
             ended: ago(ended),
+            ended_at: SystemTime::now() - Duration::from_secs(ended),
+            worked: true,
+        };
+        // It has waited for ten seconds already.
+        let counts = |done: Done, earlier: Option<u64>| {
+            done.counts_for(&Attempt {
+                of: (String::new(), StartedBy::Tap),
+                began: ago(10),
+                earlier: earlier.map(ago),
+            })
         };
         // It took much longer than any try waits.
-        assert!(done(600, 50).counts_since(Some(ago(600))));
-        assert!(!done(600, 70).counts_since(Some(ago(600))), "it is old");
-        assert!(!done(20, 5).counts_since(Some(ago(19))), "it began before");
-        assert!(!done(20, 5).counts_since(None), "no try was refused for it");
+        assert!(counts(done(600, 65), Some(600)));
+        assert!(!counts(done(600, 75), Some(600)), "it is old");
+        assert!(!counts(done(20, 5), Some(19)), "it began before");
+        assert!(!counts(done(20, 5), None), "no try was refused for it");
+        let failed = Done {
+            worked: false,
+            ..done(20, 5)
+        };
+        assert!(!counts(failed, Some(20)));
+        let hour = Duration::from_secs(3600);
+        for ended_at in [SystemTime::now() - hour, SystemTime::now() + hour] {
+            let slept = Done {
+                ended_at,
+                ..done(20, 5)
+            };
+            assert!(!counts(slept, Some(20)), "{ended_at:?}");
+        }
     }
 
     fn wait(on: &str, step: u32, until: Point, reads: Reading) -> WaitView {
