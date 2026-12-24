@@ -1329,7 +1329,7 @@ export class Mock {
       design: "", checks: checks.filter((check) => !check.loopback).map((check) => check.name), keptOut: checks.filter((check) => check.loopback).map((check) => check.name),
       ...(earlier?.review && { earlier: { taskId: earlier.id, title: earlier.title, version: earlier.review.version } }), ...this.incoming,
     };
-    shown.design ||= `## Outcome\nThe owner knows whether pull request #${number} is safe to take.\n\n## The author's words\n> ${shown.title}`;
+    shown.design ||= `## Outcome\nThe owner knows what is wrong with pull request #${number}, and what the review could not check.\n\n## The author's words\n> ${shown.title}`;
     this.#looks.set(projectId, shown);
     return shown;
   }
@@ -1346,7 +1346,7 @@ export class Mock {
     const at = iso();
     const task: T.Task = {
       id: `t-${randomUUID()}`, projectId, title: whose === "others_copy" ? `Review #${id.name} from somebody else's copy` : `Review #${id.name}: ${shown.title}`,
-      outcome: `The owner knows whether pull request #${id.name} is safe to take, and what is wrong with it if it is not.`, workflow: "Review a pull request", updatedAt: at, phases: [], requests: [], ...structuredClone(alone),
+      outcome: `The owner knows what is wrong with pull request #${id.name}, and what the review could not check.`, workflow: "Review a pull request", updatedAt: at, phases: [], requests: [], ...structuredClone(alone),
       review: { host, id, version, base, link, readAt, whose, checks: body.checks, ...(author !== undefined && { author }), ...(copy !== undefined && { copy }), ...(earlier && { follows: earlier.taskId }) },
       design: { id: "", title: "", revisions: [{ number: 1, author: this.world.owner, at }], latest: { number: 1, text: shown.design }, publication: { number: 1, revision: 1, by: this.world.owner, at } },
       phaseDetails: [],
@@ -1432,7 +1432,7 @@ export class Mock {
     const { number, revision } = task.design.publication!;
     phase.run = { generation: (phase.run?.generation ?? 0) + 1, accountId: id, startedAt: iso(), publication: number, revision };
     phase.status = "working";
-    phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
+    if (!phase.readOnly) phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
     this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${name} with design r${revision}.`);
     this.#play(phase, task);
     const starts = task.startsItself;

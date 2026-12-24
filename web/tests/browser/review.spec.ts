@@ -30,7 +30,7 @@ test("the owner looks at a pull request from somebody else's copy, and one tap r
   await expect(part).toContainText("AGENTS.md changed tells agents what to do");
   await expect(part).toContainText("ring.sh new, can be run");
   await part.getByText("What the reviewer is told").click();
-  await expect(part).toContainText("The owner knows whether pull request #12 is safe to take.");
+  await expect(part).toContainText("The owner knows what is wrong with pull request #12, and what the review could not check.");
   await audit(page);
 
   // None of their code runs unless the owner says so, and an agent that nothing holds back never reads it.
@@ -44,7 +44,8 @@ test("the owner looks at a pull request from somebody else's copy, and one tap r
   const task = page.getByRole("region", { name: "What is reviewed" });
   await expect(task).toContainText("Somebody else’s copy, sam/timer");
   await expect(task).toContainText("on the author’s code");
-  await expect(page.getByText("still the newest")).toHaveCount(0);
+  // Nothing of a review goes to a branch, so none is named.
+  await expect(page.getByRole("heading", { name: "Branch", exact: true })).toHaveCount(0);
   await audit(page);
 
   const [sent, ...more] = orchard.sent();

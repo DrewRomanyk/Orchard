@@ -6,7 +6,7 @@
       "Tests"
     ],
     "copy": "sam/timer",
-    "design": "Is it safe to take?",
+    "design": "What is wrong with it?",
     "earlier": {
       "taskId": "t1",
       "title": "Review #12: Ring later",
@@ -63,7 +63,7 @@
     "checks": [
       "Tests"
     ],
-    "design": "Is it safe to take?",
+    "design": "What is wrong with it?",
     "files": [
       {
         "holds": "ordinary",

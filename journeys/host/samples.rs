@@ -702,7 +702,7 @@ pub fn incoming() -> Incoming {
         ],
         more: 0,
         steering: 1,
-        design: s("Is it safe to take?"),
+        design: s("What is wrong with it?"),
         checks: vec![s("Tests")],
         kept_out: vec![s("Browser")],
         earlier: Some(EarlierReview {

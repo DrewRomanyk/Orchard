@@ -1,6 +1,6 @@
 ## Outcome
 
-The owner knows whether this pull request is safe to take, and what is wrong with it if it is not.
+The owner knows what is wrong with this pull request, and what the review could not check.
 
 ## Acceptance
 

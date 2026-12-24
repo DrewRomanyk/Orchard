@@ -159,8 +159,7 @@ impl Orchard {
         }
         let title = offered.as_ref().map(|one| title(&one.shown));
         let outcome = format!(
-            "The owner knows whether pull request #{} is safe to take, and what is wrong with it if \
-             it is not.",
+            "The owner knows what is wrong with pull request #{}, and what the review could not check.",
             new.id.name
         );
         let made = offered.as_ref().zip(title.as_ref()).map(|(one, title)| {
