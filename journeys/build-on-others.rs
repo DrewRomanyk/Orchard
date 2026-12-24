@@ -438,9 +438,28 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         &json!({ "upstream": at }),
     );
     refused("is not accepted yet");
+    // The first result goes back, and the second one builds on it.
+    let first = format!(
+        "{taken}append notes.txt early\n{}",
+        finish("Rings, see #3\nLoud", "x")
+    );
+    let second = std::fs::read_to_string(place.scripts().join("implement.txt")).unwrap();
+    place.script("implement", &first);
+    orchard.start_phase(&alarms, "Implement");
+    orchard.until_status(&alarms, "Implement", "result");
+    let result = orchard.until_checked(&alarms, "Implement");
+    let (path, mut back) = decide(&result, "Implement", "send_back");
+    back["note"] = "Quieter".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&alarms, "Implement", "continue");
+    place.script("implement", &second);
     let accept_all = |task: &str| {
         for name in ["Implement", "Verify", "Review"] {
-            orchard.start_phase(task, name);
+            if task == alarms && name == "Implement" {
+                orchard.resume(task, name);
+            } else {
+                orchard.start_phase(task, name);
+            }
             orchard.until_status(task, name, "result");
             orchard.until_checked(task, name);
             orchard.accept(task, name, true);
@@ -509,10 +528,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     assert_eq!(sent["sends"]["notPassed"], failed);
     assert!(text(&sent["titleProblem"]).contains("fixes #12"), "{sent}");
     let about = text(&sent["text"]);
-    assert!(
-        about.contains("Fixes issue #12, thanks @ kim (skip ci)"),
-        "{about}"
-    );
+    let begins = "At night nothing rings.\n\n**In steps, the oldest first.** A later one can change \
+                  what an earlier one says.\n\n- Rings, see #3\n  Loud\n- Fixes issue #12, thanks \
+                  @ kim (skip ci)\n\n**What is missing**\n";
+    assert!(about.starts_with(begins), "{about}");
     assert!(
         about.contains("- No sound\n- Not tried on a phone\n"),
         "{about}"
