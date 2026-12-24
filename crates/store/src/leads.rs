@@ -19,6 +19,7 @@ use crate::{
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
+    talk::owes_answer,
     values::{PhaseFacts, json},
     workers::{
         Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
@@ -75,7 +76,8 @@ pub(crate) enum Which {
 
 impl Store {
     /// Start the Lead for the questions that wait, without asking the owner. `base` is where its
-    /// notes start if it has none. Call this after a question arrives and after a Lead stopped.
+    /// notes start if it has none. Call this after a question arrives and after a Lead stopped. A
+    /// message of the owner never counts here. Only a tap starts the Lead for that.
     pub async fn start_lead(
         &self,
         space: &str,
@@ -354,6 +356,9 @@ impl Store {
             tx.commit().await?;
             return Ok(Progress::Fenced);
         }
+        if owes_answer(&mut tx, lead).await? {
+            return Ok(Progress::OwnerWaits);
+        }
         let progress = save_in(&mut tx, lead, saving).await?;
         if matches!(progress, Progress::Saved(_)) {
             close_run(&mut tx, lead, Ending::Finished, "", None).await?;
@@ -388,15 +393,15 @@ impl Store {
 }
 
 /// What [`end_overdue`] did.
-struct Overdue {
-    fenced: bool,
+pub(crate) struct Overdue {
+    pub fenced: bool,
     questions: u64,
 }
 
 /// The only place that applies the time limits, for one Lead or for all of a space. Each question
 /// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
-/// own time is up, is fenced.
-async fn end_overdue(
+/// own time is up, is fenced. One that read a message of the owner and owes the answer only loses the question.
+pub(crate) async fn end_overdue(
     tx: &mut SqliteConnection,
     space: &str,
     lead: Option<&str>,
@@ -411,6 +416,9 @@ async fn end_overdue(
             AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
+            AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
+                AND m.phase=w.phase AND m.generation=w.generation AND m.speaker='owner'
+                AND m.answer IS NULL)
             OR (SELECT coalesce(d.at, unixepoch(r.started_at)+60*?4) FROM runs r
                 LEFT JOIN run_deadlines d USING(space,phase,generation)
                 WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation)<=?3)
@@ -459,7 +467,8 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 }
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
-/// never less than before. Does nothing for a task's worker.
+/// never less than before. Once it read a message of the owner, it has all the time that a run may
+/// have. Does nothing for a task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -467,6 +476,19 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
             min(max(q.deadline), unixepoch(r.started_at)+60*?)
         FROM runs r JOIN lead_queue q ON q.space=r.space AND q.lead=r.phase
         WHERE r.space=? AND r.phase=? AND r.generation=? GROUP BY r.generation
+        ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
+    )
+    .bind(RUN_MINUTES)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO run_deadlines(space,phase,generation,at)
+        SELECT space, phase, generation, unixepoch(started_at)+60*?1 FROM runs
+        WHERE space=?2 AND phase=?3 AND generation=?4 AND EXISTS (SELECT 1 FROM lead_messages
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)
@@ -485,10 +507,10 @@ pub(crate) struct Lead {
     pub account: String,
     pub allowed: bool,
     pub questions: i64,
-    worker: Option<Worker>,
+    pub worker: Option<Worker>,
     pub last: LastRun,
     /// Nothing of the last run is left and its edits are kept.
-    settled: bool,
+    pub settled: bool,
 }
 
 impl Lead {
@@ -586,7 +608,7 @@ impl Lead {
         Ok(ids.into_iter().collect())
     }
 
-    async fn start(
+    pub async fn start(
         &self,
         tx: &mut SqliteConnection,
         base: &str,

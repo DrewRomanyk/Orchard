@@ -65,6 +65,7 @@ desk! {
         changes(phase: &str, of: &str) -> Changes;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
+        lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
@@ -84,6 +85,7 @@ desk! {
         stop_trial(owner: &str, project: &str, stop: StopTrial) -> Vec<Trial>;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
+        write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
@@ -173,6 +175,7 @@ desk! {
 
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
+        reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
         /// Saves the Lead's notes and ends the run in the same step.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
@@ -297,6 +300,15 @@ told! {
         /// How many older ones are left out.
         #[serde(skip_serializing_if = "is_zero")]
         news_left_out: i64,
+        /// Only for a Lead. What the owner and the project's Leads wrote, oldest first.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        conversation: Vec<LeadMessage>,
+        /// How many older ones are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        conversation_left_out: i64,
+        /// How many newer ones of the owner wait until these are answered.
+        #[serde(skip_serializing_if = "is_zero")]
+        conversation_more: i64,
     }
 
     struct Handed {
@@ -351,6 +363,9 @@ told! {
     }
     #[derive(Deserialize)]
     struct Settled { request_id: Id, state: HelpState, with: With, }
+    /// The number of the message.
+    #[derive(Deserialize)]
+    struct Replied { message: i64, }
 }
 
 /// What a tool takes. The schemas in `contracts` were checked first, so these only carry it.
@@ -428,6 +443,8 @@ taken! {
         note: Option<String>,
         reworded: Option<Reworded>,
     }
+
+    struct ReplyToOwner { answers: i64, text: String, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {

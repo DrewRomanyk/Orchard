@@ -11,12 +11,17 @@ import { go, href } from "../ui/route.ts";
 import { count, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
 
-const STATES = { all: "All", needs: "Needs you", working: stateWord.working, waiting: stateWord.waiting, done: stateWord.done };
+const STATES = { all: "All", needs: "Needs you", working: "Under way", waiting: stateWord.waiting, done: stateWord.done };
 type Which = keyof typeof STATES;
 const GROUPS = { project: "By project", state: "By state" };
 type Group = keyof typeof GROUPS;
 
-const fits = (which: Which, state: State) => which === "all" || which === (isQuiet(state) ? state : "needs");
+/**
+ * Nothing is left to do for a dropped task either, so it stands with those that are done. What is accepted but not
+ * merged is still under way. The own word of each says what it is at.
+ */
+const placed = (state: State): Exclude<Which, "all"> => (state === "dropped" ? "done" : state === "on_its_way" ? "working" : isQuiet(state) ? state : "needs");
+const fits = (which: Which, state: State) => which === "all" || which === placed(state);
 
 /** Every task, by project or by what it is at. What is chosen stands in the address, so that Back from a task finds it again. */
 export function WorkPage({ params }: { params: URLSearchParams }) {
@@ -37,7 +42,9 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
     if (group === "project") {
       return from.map((project) => {
         const all = work.of(project.id);
-        return { key: project.id, name: <Inert text={project.name} />, detail: `${all.filter((task) => states.get(task.id) === "done").length} of ${all.length} done`, tasks: shown(all) };
+        const many = (one: State) => all.filter((task) => states.get(task.id) === one).length;
+        const dropped = many("dropped");
+        return { key: project.id, name: <Inert text={project.name} />, detail: `${many("done")} of ${all.length - dropped} done${dropped ? `, ${dropped} dropped` : ""}`, tasks: shown(all) };
       });
     }
     const all = shown(from.flatMap((project) => work.of(project.id)));
@@ -90,7 +97,7 @@ function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: 
   );
 }
 
-function WorkRow({ task, project, state, about }: { task: TaskSummary; project: string | undefined; state: State; about: InboxItem[] }) {
+export function WorkRow({ task, project, state, about }: { task: TaskSummary; project: string | undefined; state: State; about: InboxItem[] }) {
   return (
     <li className={`relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-1 py-2.25 hover:bg-hover lg:gap-x-4 ${project === undefined
       ? "lg:grid-cols-[1rem_minmax(0,1.4fr)_minmax(0,1fr)_auto]" : "lg:grid-cols-[1rem_minmax(0,.7fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"}`}>

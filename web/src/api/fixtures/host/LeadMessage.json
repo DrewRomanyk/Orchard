@@ -1,0 +1,33 @@
+[
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "codex",
+    "from": "lead",
+    "n": 2,
+    "text": "What is left?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "waits",
+    "text": "What is left?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "with_lead",
+    "text": "What is left?"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "from": "owner",
+    "n": 2,
+    "state": "answered",
+    "text": "What is left?"
+  }
+]

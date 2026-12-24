@@ -16,6 +16,9 @@ pub const LONGEST_TITLE: usize = 200;
 /// The same for a design. An older one that is longer can still be corrected, but not grow.
 pub const LONGEST_DESIGN: usize = 100_000;
 
+/// The same for a message to the Lead.
+pub const LONGEST_MESSAGE: usize = 4_000;
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -123,6 +126,9 @@ words! {
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
     enum AnswerKind { Decision, Interpretation, }
+    /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+    /// `with_lead` means that the run that goes on has read it.
+    enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
@@ -136,7 +142,8 @@ words! {
     enum Starts { Ask, Balanced, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
-    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    /// `busy` means that the same can work in a moment.
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
     enum Verdict { Accept, SendBack, }
 }
 
@@ -403,6 +410,21 @@ sent! {
         tasks: Vec<Id>,
     }
 
+    /// What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+    /// decides nothing.
+    struct LeadMessage {
+        n: i64,
+        from: With,
+        /// The owner's name, or the ID of the account that the Lead ran on.
+        by: String,
+        at: String,
+        text: String,
+        ;
+        /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+        /// `waits` needs a tap.
+        state: TalkState,
+    }
+
     struct Design {
         id: Id,
         title: String,
@@ -460,7 +482,8 @@ sent! {
         /// The accepted results of earlier phases that its next worker is told about, as its
         /// workflow says.
         earlier: Vec<Id>,
-        /// Messages the next or current worker has not handled yet.
+        /// Messages the next or current worker has not handled yet. A check that passed is left out,
+        /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         ;
         blocked_by: String,
@@ -650,6 +673,9 @@ sent! {
         /// How many initiatives ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
         initiatives: i64,
+        /// The projects in which a message to the Lead waits for a tap of the owner, because
+        /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+        leads: Vec<Id>,
     }
 
     struct Account {
@@ -1327,6 +1353,22 @@ received! {
         /// That run was still going on, so the question goes to it and nothing starts.
         working: bool,
         waiting: Vec<Id>,
+        /// The owner looked at what the Lead's last run did.
+        reviewed: bool,
+    }
+
+    /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
+    struct WriteToLead {
+        request_id: RequestId,
+        /// Left out, the tap only starts the Lead for the messages that have no answer.
+        text: Option<String>,
+        /// The Lead's account, which this may start.
+        account_id: Id,
+        /// The Lead's newest generation on screen, or 0, and whether it was at work.
+        generation: i64,
+        working: bool,
+        /// The last message on screen, or 0.
+        newest: i64,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
     }
