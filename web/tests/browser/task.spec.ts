@@ -359,9 +359,9 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
   task.waitedForBy = [waiter.id];
   await orchard.open(`tasks/${task.id}`);
   const main = page.getByRole("main");
-  await main.getByText("Drop this task").click();
+  await main.getByText("What dropping means").click();
   await expect(main.getByText(/^This stops .+, which is at work now\.$/)).toBeVisible();
-  await expect(main.getByText("This task waits for it, and would wait in vain:")).toBeVisible();
+  await expect(main.getByText("This task builds on it and may wait in vain:")).toBeVisible();
   await expect(main.getByRole("link", { name: waiter.title })).toBeVisible();
   await main.getByLabel("Why, if you want to note it").fill("Nobody needs it.");
   await audit(page);
@@ -407,4 +407,69 @@ test("nothing can be decided about a dropped task", async ({ page, orchard }) =>
       await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
     }
   }
+});
+
+test("what stays undecided, and a check that goes on, are named before and after a drop", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [aside, late] = [mock.task("t-aside"), mock.task("t-late")];
+  const main = page.getByRole("main");
+  const [question] = aside.requests.filter((r) => r.state === "open");
+  await orchard.open("tasks/t-aside");
+  await main.getByText("What dropping means").click();
+  await expect(main.getByText("This stays undecided:").locator("..")).toContainText(question!.ask);
+  await main.getByRole("button", { name: "Drop this task" }).click();
+  await expect(main.getByRole("heading", { name: "This task is dropped" })).toBeFocused();
+  await expect(main.getByText("Nobody had answered this before the task was dropped.")).toBeVisible();
+  await expect(main.getByRole("article")).toContainText(question!.ask);
+  await expect(main.getByRole("radio")).toHaveCount(0);
+  await expect(main.getByRole("textbox")).toHaveCount(0);
+  await audit(page);
+
+  // Nothing that waits for this one builds on what was merged already.
+  mock.task("t-logs").waits = [{ on: "t-aside", says: "It waits." }];
+  aside.waitedForBy = ["t-logs", "t-pays"];
+  mock.changed(["t-aside", "t-logs"], ["prj-orchard"]);
+  await expect(main.getByText("This task waits for it in vain:").locator("..").getByRole("link")).toHaveText([mock.task("t-logs").title]);
+
+  const phase = mock.phase("t-late-build")[0];
+  Object.assign(phase.checks[0]!, { state: "running", startedAt: new Date().toISOString() });
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await main.getByText("What dropping means").click();
+  await expect(main.getByText("This stays undecided:").locator("..")).toContainText("The result of Build");
+  await expect(main.getByText(`Orchard finishes the check it is running now, ${phase.checks[0]!.name}.`)).toBeVisible();
+  await main.getByRole("button", { name: "Drop this task" }).click();
+  await expect(main.getByText("You had not decided about this before the task was dropped.")).toBeVisible();
+  await page.getByRole("tab", { name: "Checks" }).click();
+  await main.getByRole("button", { name: `Stop ${phase.checks[0]!.name}` }).click();
+  await expect.poll(() => orchard.sent().at(-1)!.path).toBe("/api/phases/t-late-build/checks/stop");
+  expect(late.stage).toBe("dropped");
+});
+
+test("an accepted task can be dropped and taken up, which opens its completed initiative again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-index");
+  const build = task.phaseDetails[0]!;
+  task.stage = "on_its_way";
+  task.initiativeId = "i-done";
+  build.delivery = { state: "failed", branch: "orchard/index", why: "The branch exists." };
+  const main = page.getByRole("main");
+  await orchard.open("tasks/t-index?phase=t-index-build");
+  await expect(main.getByRole("button", { name: "Try again" })).toBeVisible();
+  await main.getByText("What dropping means").click();
+  await main.getByRole("button", { name: "Drop this task" }).click();
+  const resultId = task.phaseDetails.at(-1)!.result!.id;
+  await expect(main.getByText("The accepted commit is not in your repository yet. Orchard goes on with that once you take the task up again.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/drop", body: { resultId } });
+
+  mock.initiatives.push({
+    id: "i-done", projectId: "prj-orchard", name: "Every journey is found", goal: "One index", reachedWhen: "It lists all", version: 3, state: "completed",
+    tasks: ["t-index"], running: [], confirmedAt: new Date().toISOString(), confirmedBy: "Drew",
+  });
+  mock.changed(["t-index"], ["prj-orchard"]);
+  await expect(main.getByText("Its initiative Every journey is found is complete. Taking this up opens it again.")).toBeVisible();
+  await main.getByRole("button", { name: "Take it up again" }).click();
+  await expect(main.getByRole("heading", { name: "This task is dropped" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/take-up", body: { resultId, opens: { id: "i-done", version: 3 } } });
+  expect([task.stage, mock.initiatives.at(-1)!.state]).toEqual(["on_its_way", "open_again"]);
 });

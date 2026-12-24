@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, DropTask, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
+  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
   AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
@@ -283,7 +283,10 @@ export class Mock {
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
-    if (kind === "initiatives" && !id) return this.initiatives;
+    if (kind === "initiatives") {
+      const nothing = { results: [], open: [], unchecked: [], waitedForBy: [] };
+      return id ? { ...found(this.initiatives.find((one) => one.id === id)), warning: nothing } satisfies Initiative : this.initiatives;
+    }
     if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
@@ -362,7 +365,7 @@ export class Mock {
       act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
-      if (task.stage === "dropped" && part !== "take-up") throw new Refused("blocked", "This task was dropped. Take it up again first.");
+      if (task.stage === "dropped" && part !== "take-up" && !(part === "checks" && more === "stop")) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       act();
       const lead = this.project(task.projectId).lead;
       if (lead) lead.left = 10;
@@ -372,10 +375,13 @@ export class Mock {
     return this.#full(task);
   }
 
-  #drop(task: Task, { publication, stops, waitedForBy, note }: DropTask): void {
+  /** The last accepted result, once every phase has one. */
+  #delivered = (task: Task) => (task.phaseDetails.every((p) => p.status === "done") ? task.phaseDetails.at(-1)?.result?.id : undefined);
+
+  #drop(task: Task, { publication, stops, waitedForBy, note, resultId }: DropTask): void {
     const working = task.phaseDetails.filter((p) => p.status === "working");
-    const now = [task.design.publication?.number ?? 0, working.map((p) => ({ phaseId: p.id, generation: p.run!.generation })), task.waitedForBy];
-    if (JSON.stringify(now) !== JSON.stringify([publication, stops, waitedForBy])) throw outdated("This task has changed.");
+    const now = [task.design.publication?.number ?? 0, working.map((p) => ({ phaseId: p.id, generation: p.run!.generation })), task.waitedForBy, this.#delivered(task)];
+    if (JSON.stringify(now) !== JSON.stringify([publication, stops, waitedForBy, resultId])) throw outdated("This task has changed.");
     for (const phase of working) {
       phase.status = "stopped";
       Object.assign(phase.run!, { ending: "stopped", endedAt: iso(), detail: "Stopped because you dropped its task." });
@@ -385,9 +391,16 @@ export class Mock {
     this.project(task.projectId).openTasks--;
   }
 
-  #takeUp(task: Task, { publication }: TakeUpTask): void {
-    if (task.stage !== "dropped" || publication !== (task.design.publication?.number ?? 0)) throw outdated("This task has changed.");
-    task.stage = "open";
+  #takeUp(task: Task, { publication, resultId, opens }: TakeUpTask): void {
+    if (task.stage !== "dropped" || publication !== (task.design.publication?.number ?? 0) || resultId !== this.#delivered(task)) throw outdated("This task has changed.");
+    const group = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
+    if (opens?.id !== group?.id || opens?.version !== group?.version) throw outdated("Its initiative has changed.");
+    if (group) {
+      Object.assign(group, { state: "open_again", version: group.version + 1 });
+      delete group.confirmedAt;
+      delete group.confirmedBy;
+    }
+    task.stage = resultId ? "on_its_way" : "open";
     delete task.plan.dropped;
     this.project(task.projectId).openTasks++;
   }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { DropTask, Task, TakeUpTask } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
@@ -9,7 +9,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead, useWords } from "../ui/use.ts";
 import { isRunning, list } from "../ui/words.ts";
-import { approved, designChanged } from "./facts.ts";
+import { approved, designChanged, undecided } from "./facts.ts";
 
 /** The accepted result of the whole task, if every phase has one. */
 const delivered = ({ phaseDetails }: Task) => (phaseDetails.every((p) => p.status === "done") ? phaseDetails.at(-1)?.result?.id : undefined);
@@ -32,14 +32,28 @@ export function Drop({ task }: { task: Task }) {
   const [words, set] = useWords(`drop ${task.id}`, `${design?.number}`);
   const change = useChange();
   const stops = task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ phaseId: p.id, name: p.name, generation: p.run!.generation }));
-  const shown = useShown(waiters && { design, resultId: delivered(task), stops, waiters }, {
-    design: designChanged, resultId: "what you accepted", stops: "the work that this stops", waiters: "the tasks that wait for this one",
+  const results = task.phaseDetails.filter(undecided).map(({ id, name }) => ({ id, name }));
+  const questions = task.requests.filter((r) => r.state === "open").map(({ id, ask }) => ({ id, ask }));
+  const checks = task.phaseDetails.flatMap((p) => p.checks.filter((c) => c.state === "running").map((c) => c.name));
+  const shown = useShown(waiters && { design, resultId: delivered(task), stops, results, questions, waiters }, {
+    design: designChanged, resultId: "what you accepted", stops: "the work that this stops", results: "the results that wait for you",
+    questions: "the open questions", waiters: "the tasks that wait for this one",
   });
   return (
     <>
       <p>Nothing of it can start any more, and it leaves the sidebar. Its design and its work are kept, and you can take it up again at any time.</p>
       {stops.length > 0 && <p className="note"><b>This stops <Inert text={list(stops.map((p) => p.name))} />,</b> which is at work now.</p>}
-      {waiters && waiters.length > 0 && <div className="note"><p>{waiters.length === 1 ? "This task waits for it, and would wait" : "These tasks wait for it, and would wait"} in vain:</p><Links tasks={waiters} /></div>}
+      {results.length + questions.length > 0 && (
+        <div className="note">
+          <p>This stays undecided:</p>
+          <ul className="pl-4.5">
+            {results.map(({ id, name }) => <li key={id}>The result of <Inert text={name} /></li>)}
+            {questions.map(({ id, ask }) => <li key={id}>The question <Quote text={ask} /></li>)}
+          </ul>
+        </div>
+      )}
+      {checks.length > 0 && <p className="note">Orchard finishes the check it is running now, <Inert text={list(checks)} />. You can stop it under Checks, also later.</p>}
+      {waiters && waiters.length > 0 && <div className="note"><p>{waiters.length === 1 ? "This task builds on it and may" : "These tasks build on it and may"} wait in vain:</p><Links tasks={waiters} /></div>}
       <OldWords words={words} set={set} />
       <Field label="Why, if you want to note it">
         {(ids) => <Textarea {...ids} rows={2} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
@@ -58,7 +72,13 @@ export function Drop({ task }: { task: Task }) {
 /** What stands above a dropped task, instead of everything one could decide about it. */
 export function Dropped({ task }: { task: Task }) {
   const { dropped } = task.plan;
-  const waiters = useTitles(task.waitedForBy);
+  const all = useRead(task.waitedForBy.length ? paths.read.allTasks : undefined).value;
+  // What was merged before stays merged, so only a task that still lists it waits in vain.
+  const waiters = useTitles(task.waitedForBy.filter((id) => all?.find((one) => one.id === id)?.waits.some(({ on }) => on === task.id)));
+  // The answer to the drop got lost, but not the drop.
+  const [words, , forget] = useWords(`drop ${task.id}`, `${task.design.publication?.number}`);
+  const arrived = dropped !== undefined && words.text !== "" && words.text.trim() === dropped.note;
+  useEffect(() => { if (arrived) forget(); });
   const change = useChange();
   const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiative(task.initiativeId)).value;
   const opens = group && ["completing", "completed"].includes(group.state) ? { id: group.id, version: group.version, name: group.name } : undefined;
