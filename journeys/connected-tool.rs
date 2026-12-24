@@ -724,7 +724,7 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
     let mut client = Client::start(&reader);
     let sirens = json!({
         "project": project, "title": " Sirens\nat  noon ",
-        "outcome": "A \u{202e}siren.\n\n## Release\n\nMonday, in <5 ms, with permissions.",
+        "outcome": "A \u{202e}siren.\n\n## Release\n\nMonday.\n\n## Scope\n\nIn <5 ms, no permissions.",
         "design": "## Outcome\n\nIt rings.\n\n## Money\n\nBuy a siren.\u{200b}\n",
     });
     assert_eq!(reader["mayDraft"], false);
