@@ -307,7 +307,7 @@ sent! {
     }
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.
-    struct WaitLine { on: Id, says: String, }
+    struct WaitLine { on: Id, until: Point, says: String, }
 
     struct Task {
         #[serde(flatten)]

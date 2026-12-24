@@ -109,8 +109,9 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             Stage::Dropped => TaskStage::Dropped,
         },
         waits: (task.waits.iter())
-            .map(|(on, says)| WaitLine {
+            .map(|(on, until, says)| WaitLine {
                 on: on.clone(),
+                until: point(*until),
                 says: says.clone(),
             })
             .collect(),

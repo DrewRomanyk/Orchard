@@ -132,6 +132,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
   const change = useChange();
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
   const without = withoutOf(task.phaseDetails);
+  const says = text.includes("**Not done:**");
   return (
     <>
       <Facts rows={[
@@ -171,7 +172,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           {of.programsUnsure && <p>This changes workflow files. GitHub takes those only from some sign-ins, and did not say whether from yours. If not, it refuses the branch.</p>}
         </div>
       )}
-      {without && <p className="note"><b>You accepted it<Inert text={without} />.</b> The text that Orchard proposes says so.</p>}
+      {without && <p className="note"><b>You accepted it<Inert text={without} />.</b> The text {says ? "says so" : "does not say so"}.</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard sends the branch and opens the pull request, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>

@@ -82,7 +82,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"
@@ -643,7 +644,8 @@
     "waits": [
       {
         "on": "t-2",
-        "says": "Build waits until “Alarms” is merged."
+        "says": "Build waits until “Alarms” is merged.",
+        "until": "merged"
       }
     ],
     "workflow": "Build a change"

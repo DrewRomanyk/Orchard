@@ -1945,6 +1945,7 @@ export type Wait = {
 /** The whole sentence is Orchard's. `on` is the other task, for a link. */
 export type WaitLine = {
   on: string,
+  until: Point,
   says: string,
 };
 

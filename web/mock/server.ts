@@ -7,7 +7,7 @@ import type {
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import { ownerSays } from "../src/ui/points.ts";
+import { ownerSays, stands } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
@@ -749,12 +749,19 @@ export class Mock {
     const resultId = task.phaseDetails[last]?.result?.id;
     const { publication } = task.design;
     if (!resultId || !publication || task.stage === "dropped" || !rest.length || !rest.every((p) => p.readOnly && ["blocked", "ready", "stopped", "continue"].includes(p.status))) return {};
-    return { rest: { publication: publication.number, resultId, phaseIds: rest.map((p) => p.id) } };
+    const before = this.#lastLeftOut.get(task.id);
+    return { rest: { publication: publication.number, resultId, phaseIds: rest.map((p) => p.id), ...(before !== undefined && { last: before }) } };
   }
 
+  /** The newest decision for each task, also if it was taken back. */
+  #lastLeftOut = new Map<string, string>();
+
   #leaveOut(task: Task, { requestId, rest }: LeaveOut): void {
-    if (JSON.stringify(this.#rest(task).rest) !== JSON.stringify(rest)) throw outdated("What you would go on without has changed.");
+    const now = this.#rest(task).rest;
+    const same = now && now.publication === rest.publication && now.resultId === rest.resultId && now.last === rest.last && now.phaseIds.join() === rest.phaseIds.join();
+    if (!same) throw outdated("What you would go on without has changed.");
     for (const phase of task.phaseDetails.filter((p) => rest.phaseIds.includes(p.id))) phase.status = "left_out";
+    this.#lastLeftOut.set(task.id, requestId);
     task.leftOut = { id: requestId, phaseIds: rest.phaseIds, by: this.world.owner, at: iso(), sent: false };
     task.stage = "on_its_way";
     this.#endStarts(task, "you went on without it");
@@ -763,6 +770,8 @@ export class Mock {
   #bringBack(task: Task, { leftOut }: BringBack): void {
     if (task.leftOut?.id !== leftOut) throw outdated("These phases are back already.");
     if (task.leftOut.sent) throw new Refused("blocked", "The work was sent without them, or can have been. So they cannot come back.");
+    const resultId = this.#delivered(task);
+    if (resultId && stands(task.plan.words, { resultId, flag: task.plan.flag }, "merged")) throw new Refused("blocked", "This work is merged, so the phases that it went on without cannot be brought back. What is still to do needs another task.");
     this.#backAgain(task);
     this.#unblock(task);
   }
@@ -853,7 +862,7 @@ export class Mock {
         const seen = this.task(wait.on).plan.words.some((word) => word.by === "repository" && word.reached);
         return { ...wait, reads: now, notInBase: now === "reached" && !["design_approved", "accepted"].includes(wait.until) && !seen, ...(says !== undefined && { says }) };
       });
-      task.waits = task.plan.waits.flatMap(({ on, says }) => (says === undefined ? [] : [{ on, says }]));
+      task.waits = task.plan.waits.flatMap(({ on, until, says }) => (says === undefined ? [] : [{ on, until, says }]));
       const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title);
       delete task.plan.says;
       if (says !== undefined) task.plan.says = says;
@@ -979,7 +988,7 @@ export class Mock {
     for (const line of list.tasks) {
       const task = this.task(found(line.taskId));
       const holding = line.waits.filter(({ reached }) => !reached);
-      task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
+      task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), until: says.includes("merged") ? "merged" as const : "accepted" as const, says }));
       const start = tap.starts.find(({ key }) => key === line.key);
       const phaseIds = task.phaseDetails.filter(({ name }) => line.starts?.phases.includes(name)).map(({ id }) => id);
       if (start && line.starts) line.starts.accountId = start.accountId;

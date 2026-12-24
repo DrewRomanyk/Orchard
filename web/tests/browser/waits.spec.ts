@@ -8,7 +8,7 @@ function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "
   const task = mock.task(id);
   const plan = list.map((one): Wait => ({ step: "phase", phase: "Build", until: "merged", reads: one.says ? "not_yet" : "reached", why: "", byOwner: false, notInBase: false, ...one }));
   task.plan = { ...task.plan, version: task.plan.version + 1, waits: plan, ...(says && { says }) };
-  task.waits = plan.flatMap(({ on, says: line }) => (line === undefined ? [] : [{ on, says: line }]));
+  task.waits = plan.flatMap(({ on, until, says: line }) => (line === undefined ? [] : [{ on, until, says: line }]));
   for (const { on } of plan) mock.task(on).waitedForBy = [id];
   const [build] = task.phaseDetails;
   if (says) Object.assign(build!, { status: "blocked", blockedBy: says });
@@ -398,7 +398,7 @@ test("only what is on screen about an accepted result holds the owner's word, an
 
   const other = mock.task("t-logs");
   task.waitedForBy = ["t-logs"];
-  other.waits = [{ on: "t-index", says: "Build waits until “List every journey in one index” is merged." }];
+  other.waits = [{ on: "t-index", until: "merged", says: "Build waits until “List every journey in one index” is merged." }];
   mock.changed(["t-index", "t-logs"]);
   await expect(news).toContainText("the tasks that wait for this one");
   await expect(say).toHaveAttribute("aria-disabled", "true");

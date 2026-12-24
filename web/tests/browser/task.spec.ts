@@ -462,7 +462,7 @@ test("what stays undecided, and a check that goes on, are named before and after
   await audit(page);
 
   // Nothing that waits for this one builds on what was merged already.
-  mock.task("t-logs").waits = [{ on: "t-aside", says: "It waits." }];
+  mock.task("t-logs").waits = [{ on: "t-aside", until: "merged", says: "It waits." }];
   aside.waitedForBy = ["t-logs", "t-pays"];
   mock.changed(["t-aside", "t-logs"], ["prj-orchard"]);
   await expect(main.getByText("This task waits for it in vain:").locator("..").getByRole("link")).toHaveText([mock.task("t-logs").title]);
