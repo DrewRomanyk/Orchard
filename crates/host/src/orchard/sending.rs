@@ -13,7 +13,7 @@ use orchard_runner::{
 };
 use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
-    SendingView, Stood, TaskView, There as Has, UpstreamView, within,
+    SendingView, Stood, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::time::{Instant, sleep};
 
@@ -117,14 +117,25 @@ impl<'a> Finished<'a> {
     }
 
     /// What the owner starts from. No word in it does anything on GitHub.
-    fn text(&self, credit: &str) -> String {
+    fn text(&self, outcome: &str, made: &[Vec<Worked>], credit: &str) -> String {
         let checks = self.checks;
-        let mut text = String::new();
-        for (name, _, result) in &self.worked {
+        let mut text = format!("{}\n\n", outcome.trim());
+        for ((name, _, result), made) in self.worked.iter().zip(made) {
             if self.worked.len() > 1 {
                 let _ = writeln!(text, "## {name}\n");
             }
-            let _ = writeln!(text, "{}\n", result.summary.trim());
+            // The last one may only tell what it changed in the work of those before it.
+            let before = made.iter().filter(|w| w.generation != result.generation);
+            let before: Vec<_> = before.filter_map(|w| w.summary.as_deref()).collect();
+            if before.is_empty() {
+                let _ = writeln!(text, "{}\n", result.summary.trim());
+                continue;
+            }
+            text += "**In steps, the oldest first.** A later one can change what an earlier one says.\n\n";
+            for summary in before.into_iter().chain([&*result.summary]) {
+                let _ = writeln!(text, "- {}", summary.trim().replace('\n', "\n  "));
+            }
+            text += "\n";
         }
         // A phase that changed no file can still know what is missing.
         let mut told = BTreeSet::new();
@@ -389,12 +400,16 @@ impl Orchard {
         );
         let changes = changes.await?;
 
-        let credit = format!("Made with Orchard by {}", self.who_worked(&finished).await?);
+        let made = self.made_by(&finished, None).await?;
+        let credit = format!("Made with Orchard by {}", self.who_worked(&made).await?);
         // What they wrote for the one before is still theirs, as long as it is about the same.
         let before = view.sending.as_ref().map(|old| &old.what);
         let (title, text) = match before.filter(|old| old.result == finished.last.id) {
             Some(old) => (old.title.clone(), old.text.clone()),
-            None => (one_line(&seen(&view.summary.title)), finished.text(&credit)),
+            None => (
+                one_line(&seen(&view.summary.title)),
+                finished.text(&view.outcome, &made, &credit),
+            ),
         };
         self.still_the_same(&view, &project).await?;
         let Programs { run, removed } = there.programs.clone();
@@ -895,19 +910,28 @@ impl Orchard {
         Err(Refusal::new(Problem::Outdated, why))
     }
 
+    /// Whose work is in each phase that changed files, after `since` if the way leads over it.
+    async fn made_by(
+        &self,
+        finished: &Finished<'_>,
+        since: Option<&str>,
+    ) -> Reply<Vec<Vec<Worked>>> {
+        let mut all = Vec::new();
+        for (_, phase, result) in &finished.worked {
+            let made = self.store.made_by(SPACE, &phase.id, &result.commit, since);
+            all.push(made.await?);
+        }
+        Ok(all)
+    }
+
     /// The tools whose work this is, in words of Orchard and not of a plugin.
-    async fn who_worked(&self, finished: &Finished<'_>) -> Reply<String> {
+    async fn who_worked(&self, made: &[Vec<Worked>]) -> Reply<String> {
         let names = self.account_names().await?;
         let plugins = self.store.plugin_accounts(SPACE).await?;
         let mut who = Vec::new();
-        for (_, phase, result) in &finished.worked {
-            let run = phase
-                .runs
-                .iter()
-                .find(|run| run.generation == result.generation);
-            let account = run.map(|run| &run.account);
-            let own = account.filter(|id| !plugins.iter().any(|one| one.account == **id));
-            let name = own.and_then(|id| names.get(id));
+        for Worked { account, .. } in made.iter().flatten() {
+            let own = !plugins.iter().any(|one| one.account == *account);
+            let name = names.get(account).filter(|_| own);
             let name = name.map_or("an agent", String::as_str);
             if !who.contains(&name) {
                 who.push(name);

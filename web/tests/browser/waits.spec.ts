@@ -201,6 +201,21 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   expect(mock.task("t-late").waitedForBy).toEqual([]);
 });
 
+test("a phase that starts by itself says which merge it waits for", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "Refuse late saves from a stopped worker");
+  await form.getByRole("button", SAVE).click();
+  await expect(page.getByRole("region", { name: "What it waits for" })).toBeVisible();
+  // Another list would take back what the owner approved, so that comes after it.
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: task.phaseDetails.map((p) => p.id), by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
+  mock.changed(["t-logs"], []);
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await expect(itself).toContainText("Build starts by itself with Codex once “Refuse late saves from a stopped worker” is merged. Then Review does too, as soon as it can.");
+});
+
 test("a later phase that waits for a merge is said to go on without the merged code", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const form = await change(page);
