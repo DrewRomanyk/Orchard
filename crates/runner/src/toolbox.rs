@@ -40,6 +40,12 @@ const MISE_ASKS: [&str; 6] = [
     ".config/mise/config.local.toml",
 ];
 
+/// Who installs tools from npm. mise keeps such a tool in another place for some of them, so without
+/// this choice of the owner it takes an installed one for missing. No other setting is passed on.
+const NPM_BY: &str = "MISE_NPM_PACKAGE_MANAGER";
+/// What it can be. `auto` is what mise does by itself.
+const NPM_MANAGERS: [&str; 5] = ["npm", "aube", "aube_cli", "bun", "pnpm"];
+
 /// The programs that the commands of workers and checks find.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toolbox {
@@ -86,14 +92,21 @@ impl Toolbox {
     /// The same with the tools that the owner chose for every folder in mise's settings. Those are
     /// closed to workers and checks, because they can hold tokens, so a link of mise to such a tool
     /// finds no version there. mise itself says where they are, and only these folders are taken
-    /// over. `private` is a folder that no worker reaches.
+    /// over, and who installs tools from npm. `private` is a folder that no worker reaches.
     #[must_use]
     pub fn with_chosen(&self, home: &Path, private: &Path) -> Self {
         let mut toolbox = self.clone();
-        let said =
-            mise_on(&self.path).and_then(|mise| ask_mise(&mise, home, private, &["bin-paths"]));
-        let all = fs::canonicalize(home.join(INSTALLS));
-        let (Some(said), Ok(all)) = (said, all) else {
+        let Some(mise) = mise_on(&self.path) else {
+            return toolbox;
+        };
+        let ask = |question: &[&str]| ask_mise(&mise, home, private, question);
+        let Some(said) = ask(&["bin-paths"]) else {
+            return toolbox;
+        };
+        let by = ask(&["settings", "get", "npm.package_manager"]).unwrap_or_default();
+        let by = NPM_MANAGERS.into_iter().find(|name| *name == by.trim());
+        toolbox.env.extend(by.map(|by| (NPM_BY.into(), by.into())));
+        let Ok(all) = fs::canonicalize(home.join(INSTALLS)) else {
             return toolbox;
         };
         let folders = said.lines().filter_map(|line| fs::canonicalize(line).ok());
@@ -109,6 +122,9 @@ impl Toolbox {
     #[must_use]
     pub fn for_project(&self, project: &Path, home: &Path) -> Self {
         let mut toolbox = self.clone();
+        if chooses_npm(project) {
+            toolbox.env.retain(|(name, _)| name != NPM_BY);
+        }
         let mut folders = Vec::new();
         for (tool, version) in pins(project) {
             match installed_version(home, &tool, &version) {
@@ -449,6 +465,28 @@ fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> 
     let known = installed(home);
     let known = known.iter().any(|folder| programs.starts_with(folder));
     known.then_some(programs)
+}
+
+/// Whether the project may say itself who installs tools from npm. That counts more than the owner's
+/// choice, but not more than a variable. Rather one time too often, because without the variable
+/// everything is as if the owner had chosen nothing.
+fn chooses_npm(project: &Path) -> bool {
+    let speaks = |text: String| {
+        let plain = |c: &char| !c.is_whitespace() && !"\"'".contains(*c);
+        let text: String = text.to_lowercase().chars().filter(plain).collect();
+        let words = [
+            "package_manager",
+            "shell_out",
+            "settings.npm",
+            "npm.bun",
+            "npm={",
+        ];
+        words.iter().any(|word| text.contains(word))
+    };
+    MISE.iter().chain(&MISE_ASKS).any(|name| {
+        let there = || fs::symlink_metadata(project.join(name)).is_ok();
+        project_file(project, name).map_or_else(there, speaks)
+    })
 }
 
 /// The folder with the programs of one version: `bin`, the one with mise's own links to them, or
@@ -871,7 +909,8 @@ mod tests {
             program(
                 &mise,
                 &format!(
-                    "echo \"$* $(pwd) $(ls -A | wc -l | tr -d ' ') $MISE_CEILING_PATHS\" > {seen}\n\
+                    "[ \"$3\" = bin-paths ] || exit 1\n\
+                     echo \"$* $(pwd) $(ls -A | wc -l | tr -d ' ') $MISE_CEILING_PATHS\" > {seen}\n\
                      cat {root}/.config/mise/config.toml\n\
                      cat {root}/.config/mise/config.toml >&2\n\
                      printf '%s\\n' {all}/go/latest/bin {root}/.cargo/bin {all}/node/planted/bin \
@@ -916,6 +955,62 @@ mod tests {
         assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
         fs::remove_file(mise).unwrap();
         assert_eq!(plain.with_chosen(&root, &private), plain, "no mise");
+    }
+
+    /// The only one of the owner's settings that a worker or a check gets, and only as a word that
+    /// mise knows. What the project says about it counts more.
+    #[test]
+    fn the_owners_choice_for_npm_is_passed_on_unless_the_project_chooses() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let root = home.path().canonicalize().unwrap();
+        let private = root.join("private");
+        fs::create_dir(&private).unwrap();
+        let mise = root.join(".local/bin/mise");
+        let plain = Toolbox {
+            path: format!("{}:/usr/bin", mise.parent().unwrap().display()),
+            ..plain()
+        };
+        let chosen = |said: &str| {
+            let asked = "[ \"$*\" = '--no-env --no-hooks settings get npm.package_manager' ]";
+            program(&mise, &format!("{asked} && printf '{said}'; exit 0"));
+            plain.with_chosen(&root, &private)
+        };
+        for other in [
+            "auto\\n",
+            "",
+            "made-up-token\\n",
+            "npm\\nmade-up-token\\n",
+            "NPM\\n",
+        ] {
+            assert_eq!(chosen(other), plain, "{other}");
+        }
+        let toolbox = chosen("bun\\n");
+        let by = [(NPM_BY.to_owned(), "bun".to_owned())];
+        assert_eq!(toolbox.env, by);
+
+        let env = |name: &str, text: &str| {
+            let file = project.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, text).unwrap();
+            let env = toolbox.for_project(project.path(), &root).env;
+            fs::remove_file(file).unwrap();
+            env
+        };
+        let silent = "[tools]\npnpm = '12'\n\"npm:x\" = '1'\n[settings]\nlocked = true\n";
+        assert_eq!(env("mise.toml", silent), by);
+        for speaks in [
+            "[settings]\nnpm.package_manager = 'npm'\n",
+            "[settings]\n\"npm\" . bun = false\n",
+            "[settings]\nnpm = { bun = false }\n",
+            "[settings.npm]\nbun = false\n",
+            "[env]\nMISE_NPM_PACKAGE_MANAGER = 'npm'\n",
+        ] {
+            assert_eq!(env("mise.toml", speaks), [], "{speaks}");
+            assert_eq!(env(".config/mise/config.toml", speaks), [], "{speaks}");
+        }
+        std::os::unix::fs::symlink("elsewhere", project.path().join("mise.toml")).unwrap();
+        let unread = toolbox.for_project(project.path(), &root);
+        assert_eq!(unread.env, [], "nobody read it");
     }
 
     #[test]
