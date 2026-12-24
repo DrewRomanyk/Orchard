@@ -1,4 +1,5 @@
 import type { Account, HelpRequest, Message, Phase, Task, UsageLimit } from "../api/types.ts";
+import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
@@ -46,17 +47,19 @@ export const instructions = (waiting: Message[]) =>
   waiting.filter((m) => m.kind !== "check").map(({ id, kind, text }) => ({ id, kind, text }));
 
 /** Why nothing can start on an account now. At a usage limit the owner may still try, because it can end early. */
-export const notReady = ({ available, asking, why, limit }: Account) =>
-  (available || limit ? undefined : (asking && why) || "This account is not available.");
+export const notReady = ({ available, why, limit }: Account) =>
+  (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
 /** What an account costs and may do, as shown before a start. */
 export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts"> & {
   /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
+  /** What nobody can prove about the end of a run, and whether the owner accepts that now. */
+  risk?: { says: string; accepted: boolean };
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking, limit }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why, limit } }) });
+export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking, limit, risk }: Account): Terms =>
+  ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
 
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>

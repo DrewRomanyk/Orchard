@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Project, Repository, SkillText, Task, TaskSummary, Trial,
+  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Plugins, Project, Repository, SkillText, Task, TaskSummary, Trial,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -15,6 +15,7 @@ export const project = (id: Id) => `/api/projects/${segment(id)}`;
 export const leadTalk = (id: Id) => `${project(id)}/lead/messages`;
 export const initiative = (id: Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: Id) => `/api/accounts/${segment(id)}`;
+export const plugin = (id: Id) => `/api/plugins/${segment(id)}`;
 
 export const read = {
   inbox: "/api/inbox" as Read<Inbox>,
@@ -22,6 +23,7 @@ export const read = {
   /** What a folder belongs to, before it is connected. */
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<Repository>,
   accounts: "/api/accounts" as Read<Account[]>,
+  plugins: "/api/plugins" as Read<Plugins>,
   packs: "/api/packs" as Read<Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<SkillText>,
   bundles: "/api/bundles" as Read<Bundles>,

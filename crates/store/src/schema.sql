@@ -104,6 +104,18 @@ CREATE TABLE IF NOT EXISTS projects (
     CHECK (lead_account IS NOT NULL OR lead_starts_itself = 0)
 ) STRICT;
 
+-- The branch outside of this computer that a project's work goes to, as the owner chose it.
+CREATE TABLE IF NOT EXISTS upstreams (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind = 'github'),
+    host TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
 -- `snapshot` is the workflow as it was when the task was created. Nothing changes it later.
 CREATE TABLE IF NOT EXISTS tasks (
     space TEXT NOT NULL,
@@ -640,6 +652,14 @@ END;
 CREATE TRIGGER IF NOT EXISTS projects_update AFTER UPDATE OF lead_account, lead_starts_itself, lead_questions ON projects WHEN old.lead_account IS NOT new.lead_account OR old.lead_starts_itself <> new.lead_starts_itself
     OR old.lead_questions <> new.lead_questions BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS upstreams_insert AFTER INSERT ON upstreams BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS upstreams_delete AFTER DELETE ON upstreams BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN

@@ -466,8 +466,11 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  for (const address of ["", "projects/prj-orchard", ...["design", "changes", "checks", "log"].map((s) => `tasks/t-late?show=${s}`)]) {
+  const pages = [["", "need you"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, "[U+202E]evorppa"])];
+  for (const [address, heading] of pages) {
     await orchard.open(address);
+    // The sidebar has the text too, also while the page still loads.
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(heading!);
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
     expect(await page.locator("img, iframe, a[href*=evil], [style]").count()).toBe(0);
