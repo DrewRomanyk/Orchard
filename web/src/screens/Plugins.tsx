@@ -92,7 +92,7 @@ function One({ plugin }: { plugin: Plugin }) {
           )}
           <Runs plugin={plugin} />
           <p className="font-semibold"><Inert text={plugin.reach} /></p>
-          <p>Your yes holds until something in its folder, its command or what it gets changes. To end it, start Orchard without <Mono text={`--runner ${plugin.folder}`} />.</p>
+          <p>Your yes holds until something in its folder, its command or what it gets changes. It rests while Orchard runs without <Mono text={`--runner ${plugin.folder}`} />.</p>
           <Agree plugin={plugin} />
         </>
       ) : (

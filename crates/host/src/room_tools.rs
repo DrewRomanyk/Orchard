@@ -35,6 +35,18 @@ pub struct RoomTools {
 }
 
 impl RoomTools {
+    /// For a test whose runs have no room.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self {
+            router: Router::new(),
+            limits: Arc::default(),
+            stopping: watch::channel(false).1,
+            connections: watch::Sender::new(()),
+            runtime: Handle::current(),
+        }
+    }
+
     /// Takes the connections of the run that has this token. It never waits, and closes those that
     /// are too many.
     pub fn of(&self, token: &str) -> Arc<dyn Fn(TcpStream) + Send + Sync> {

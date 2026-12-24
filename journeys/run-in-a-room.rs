@@ -1,0 +1,690 @@
+//! A plugin whose agent works in a closed room: the owner starts a phase on it, Orchard builds the
+//! room and starts the plugin's program in there, the agent works through Orchard's tools, and the
+//! place of the run is free only once its room has ended.
+//!
+//! The program in the room starts Orchard's stand-in, as the server of a real product would start
+//! its agent. `product.json` says how the plugin behaves, and `how` what goes wrong in the room.
+//! Only a debug build starts such a run, and only with `ORCHARD_OPENS_ROOMS`.
+#![cfg(target_os = "linux")]
+
+mod program;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread::{scope, sleep},
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const PLUGIN: &str = r#"
+import json, os, sqlite3, sys, time
+from pathlib import Path
+
+PLACE = Path("PLACE")
+AGENT = PLACE / "owner/agent"
+product = json.loads((PLACE / "product.json").read_text())
+ask = json.loads(sys.stdin.readline())
+files = Path(ask.get("files", "/nowhere"))
+home = files / "home"
+
+
+def read(file):
+    return file.read_text() if file.exists() else ""
+
+
+def put(file, what):
+    new = file.with_suffix(".new")
+    new.write_text(what)
+    new.replace(file)
+
+
+def add(name, line):
+    with (PLACE / name).open("a") as file:
+        file.write(line + "\n")
+
+
+def is_recorded(what):
+    with sqlite3.connect(f"file:{PLACE}/data/private/orchard.db?mode=ro", uri=True) as store:
+        found = store.execute(f"SELECT {what} FROM plugin_runs WHERE run=?", [ask["run"]])
+        assert found.fetchone() == (1,), f"asked before it was recorded: {what}"
+
+
+def describe():
+    can = dict.fromkeys(
+        ("ownTools", "cleanSetup", "ownerSetup", "seesSent", "confirmStop"), "yes")
+    can |= dict.fromkeys(("goesOn", "sandbox", "model", "effort"), "no")
+    return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
+        "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody",
+        "reach": "orchard_only", "about": "It follows a script.", "ready": {"is": "yes"},
+        "can": can, "calls": ["room"],
+    }]}
+
+
+def room():
+    return {
+        "is": "room", "program": os.path.realpath("/usr/bin/python3"),
+        "args": ["-I", str(AGENT / "host.py"), *product.get("args", [])],
+        "readable": [str(AGENT)], "servers": [],
+    }
+
+
+def prepare():
+    is_recorded("1")
+    home.mkdir(exist_ok=True)
+    put(files / "ask.json", json.dumps(ask))
+    return {"is": "prepared"}
+
+
+def go():
+    is_recorded("go_at IS NOT NULL")
+    add("asked", ask["run"])
+    end = time.monotonic() + product.get("waits", 20)
+    while not (home / "ready").exists():
+        if time.monotonic() > end:
+            return {"is": "refused", "why": "Its program is not ready"}
+        time.sleep(0.02)
+    add("starts", ask["run"])
+    demands = json.loads((files / "ask.json").read_text())
+    tools = demands["place"]["tools"]
+    put(home / "session.json", json.dumps({
+        "run": str(len(read(PLACE / "starts").split())), "folder": demands["place"]["folder"],
+        "tools": [tools["program"], *tools["args"]],
+        "script": "lead.txt" if demands["title"].startswith("Lead of") else "implement.txt",
+    }))
+    return {"is": "started"}
+
+
+def picture():
+    # What it knows is what the program in the room wrote. It cannot see whether that still runs.
+    place, said = int(ask["after"] or 0), read(home / "said").split("\n")[:-1]
+    said = [
+        json.loads(line) if line.startswith("{") else {"kind": "problem", "text": line}
+        for line in said
+    ]
+    is_over = (home / "ended").exists() or (files / "closed").exists()
+    is_done = bool(said) and said[-1]["kind"] == "finished"
+    lines = [
+        {"kind": one["kind"], "text": one["text"][:4000], "sent": False}
+        for one in said if one["kind"] != "finished"
+    ]
+    state = {"is": "working", "turn": "1"}
+    if is_over:
+        end = "completed" if is_done else "interrupted"
+        state = {"is": "over", "turn": "1", "end": {"is": end}}
+    return {
+        "is": "seen", "thread": "thread-7", "state": state, "lines": lines[place:],
+        "facts": dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands")),
+        "missing": "nothing", "next": str(len(lines)), "last": is_over,
+    }
+
+
+def look():
+    end = time.monotonic() + ask["wait"] / 1000
+    while True:
+        now = picture()
+        if now["lines"] or now["last"] or time.monotonic() > end:
+            return now
+        time.sleep(0.05)
+
+
+def stop():
+    # Orchard ends the room first. So nothing in there may be at work any more.
+    before = read(home / "beat")
+    time.sleep(0.2)
+    if read(home / "beat") != before:
+        add("wrong", "Something still works in the room.")
+    if files.exists():
+        (files / "closed").touch()
+    return {"left": "nothing"}
+
+
+print(json.dumps({"call": ask["call"], **globals()[ask["call"]]()}), flush=True)
+"#;
+
+const PROGRAM: &str = r#"
+import json, os, signal, subprocess, sys, threading, time
+from pathlib import Path
+
+agent, home = Path(__file__).parent, Path(os.environ["HOME"])
+how = (agent / "how").read_text()
+
+
+def beats():
+    n = 0
+    while True:
+        (home / "beat").write_text(str(n))
+        n += 1
+        time.sleep(0.02)
+
+
+threading.Thread(target=beats, daemon=True).start()
+print("I am up.", flush=True)
+if how == "never ready":
+    time.sleep(600)
+if how == "breaks at once":
+    sys.exit("I broke.")
+(home / "ready").touch()
+while not (home / "session.json").exists():
+    time.sleep(0.02)
+session = json.loads((home / "session.json").read_text())
+if how == "is stubborn":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with (home / "said").open("w") as said:
+    one = subprocess.Popen(
+        ["ORCHARD", "stand-in", "--script", agent / session["script"], "--run", session["run"],
+         "--mcp", *session["tools"]],
+        cwd=session["folder"], stdin=subprocess.DEVNULL, stdout=said, stderr=said,
+    )
+if how == "breaks later":
+    while "Written." not in (home / "said").read_text():
+        time.sleep(0.02)
+    sys.exit("I broke.")
+one.wait()
+(home / "ended").touch()
+if how == "ends with it":
+    sys.exit()
+time.sleep(600)
+"#;
+
+const WORKS: &str = r#"
+call get_brief {}
+say I read the brief.
+write quiet.txt From 22 to 7 nothing rings.
+call save_progress {"note": "Written"}
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+say I am done.
+finish
+"#;
+
+const HANGS: &str = "call get_brief {}\nwrite quiet.txt Half.\nsay Written.\nhang\n";
+
+/// The owner attached the plugin, agreed to it and confirmed its account with its room.
+struct Workshop {
+    place: Place,
+    host: Orchard,
+    account: String,
+    project: String,
+}
+
+impl Workshop {
+    fn new(how: &str, script: &str) -> Self {
+        let place = Place::new();
+        let (folder, agent) = (place.path("runners/workshop"), place.path("owner/agent"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&agent).unwrap();
+        let orchard = own(env!("CARGO_BIN_EXE_orchard"));
+        let plugin = PLUGIN.replace("\"PLACE\"", &format!("{:?}", place.path("")));
+        let program = PROGRAM.replace("\"ORCHARD\"", &format!("{orchard:?}"));
+        fs::write(folder.join("plugin.py"), plugin).unwrap();
+        fs::write(agent.join("host.py"), program).unwrap();
+        let manifest = json!({
+            "format": 1, "name": "workshop", "version": "1.0.0", "description": "For tests.",
+            "command": ["python3", "-B", "./plugin.py"], "environment": [],
+        });
+        fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+        behaves(&place, &json!({}));
+        goes(&place, how);
+        plays(&place, script);
+
+        let host = start_host(&place, &[]);
+        let project = host.add_project(&place);
+        let plugin = plugin_when(&host, "attached", |plugin| !plugin.is_null());
+        let needs = json!({ "needs": plugin["needs"] });
+        host.tap("/api/plugins/workshop/agree", &needs);
+        let is_there = |plugin: &Value| !plugin["accounts"][0]["room"].is_null();
+        let offered = plugin_when(&host, "described", is_there)["accounts"][0].clone();
+        assert_eq!(offered["notes"], json!([]), "nothing waits for Orchard");
+        let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
+        let confirmed = host.tap("/api/plugins/workshop/accounts", &confirm);
+        let account = &confirmed["accounts"][0];
+        assert!(account["why"].is_null(), "{account:#}");
+        let account = text(&account["account"]).to_owned();
+        Self {
+            place,
+            host,
+            account,
+            project,
+        }
+    }
+
+    fn on_it(&self, (path, mut body): (String, Value)) -> (String, Value) {
+        self.host.choose(&mut body, &self.account);
+        (path, body)
+    }
+
+    fn begin(&self) -> String {
+        let task = self.host.add_task(&self.project, "Quiet hours");
+        let (path, body) = self.on_it(start(&self.host.task(&task), "Implement"));
+        self.host.tap(&path, &body);
+        task
+    }
+
+    fn go_on(&self, task: &str) {
+        let (path, mut body) = self.on_it(resume(&self.host.task(task), "Implement"));
+        body["reviewed"] = true.into();
+        self.host.tap(&path, &body);
+    }
+
+    fn log(&self, task: &str) -> String {
+        self.host
+            .log_text(phase(&self.host.task(task), "Implement"))
+    }
+
+    fn until_said(&self, task: &str, words: &str) {
+        until(
+            || self.log(task).contains(words),
+            || self.log(task) + "\nnever said: " + words,
+        );
+    }
+
+    fn stop(&self, task: &str) {
+        let view = self.host.task(task);
+        let view = phase(&view, "Implement");
+        let path = format!("/api/phases/{}/stop", text(&view["id"]));
+        let body = json!({ "generation": view["run"]["generation"] });
+        self.host.tap(&path, &body);
+    }
+
+    /// How the run ended, in the words that the owner reads.
+    fn ended(&self, task: &str) -> String {
+        let view = self.host.until_status(task, "Implement", "stopped");
+        text(&phase(&view, "Implement")["run"]["detail"]).to_owned()
+    }
+
+    fn count(&self, name: &str) -> usize {
+        let lines = fs::read_to_string(self.place.path(name));
+        lines.unwrap_or_default().lines().count()
+    }
+
+    /// Whether a program is at work in the room of the only run so far.
+    fn works(&self) -> bool {
+        works(&self.place)
+    }
+    /// Nothing of any run is left, and each stop of the plugin came after the end of its room.
+    fn until_clean(&self) {
+        let left = |folder: &str| {
+            let folder = fs::read_dir(self.place.data().join(folder));
+            folder.map_or(0, Iterator::count)
+        };
+        let all = || left("work") + left("private/plugin-notes") + left("private/runs");
+        until(|| all() == 0, || "something of it is left".into());
+        assert_eq!(self.count("wrong"), 0);
+    }
+}
+
+fn works(place: &Place) -> bool {
+    let notes = place.data().join("private/plugin-notes");
+    let beat = || fs::read_to_string(only(&notes).join("home/beat")).unwrap_or_default();
+    let before = beat();
+    sleep(Duration::from_millis(200));
+    beat() != before
+}
+
+fn start_host(place: &Place, more: &[(&str, &str)]) -> Orchard {
+    let home = place.path("owner");
+    let mut variables = vec![
+        ("HOME", home.to_str().unwrap()),
+        ("ORCHARD_OPENS_ROOMS", "1"),
+    ];
+    variables.extend(more);
+    Orchard::start_with(&own(env!("CARGO_BIN_EXE_orchard")), place, &variables)
+}
+
+/// Another Host on the same data, once it knows the plugin.
+fn again(place: &Place, more: &[(&str, &str)]) -> Orchard {
+    let host = start_host(place, more);
+    plugin_when(&host, "described", |plugin| {
+        !plugin["accounts"][0]["room"].is_null()
+    });
+    host
+}
+
+fn behaves(place: &Place, product: &Value) {
+    let new = place.path("product.new");
+    fs::write(&new, product.to_string()).unwrap();
+    fs::rename(new, place.path("product.json")).unwrap();
+}
+
+fn goes(place: &Place, how: &str) {
+    fs::write(place.path("owner/agent/how"), how).unwrap();
+}
+
+fn plays(place: &Place, script: &str) {
+    fs::write(place.path("owner/agent/implement.txt"), script).unwrap();
+}
+
+fn only(folder: &Path) -> PathBuf {
+    let mut all = fs::read_dir(folder).unwrap();
+    all.next().unwrap().unwrap().path()
+}
+
+fn until(is: impl Fn() -> bool, why: impl Fn() -> String) {
+    let began = Instant::now();
+    while !is() {
+        assert!(began.elapsed().as_secs() < 40, "{}", why());
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_phase_is_built_in_a_closed_room_and_accepted() {
+    let shop = Workshop::new("", WORKS);
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
+    shop.until_said(&task, "I am done.");
+    shop.until_clean();
+    let log = shop.log(&task);
+    for line in [
+        "The program in the closed room says: I am up.",
+        "I read the brief.",
+        "I am done.",
+    ] {
+        assert_eq!(log.matches(line).count(), 1, "{line}: {log}");
+    }
+    assert!(!log.contains("\"token\""), "{log}");
+    // Its checks find no programs, because the made-up home folder has none.
+    shop.host.accept(&task, "Implement", true);
+    assert_eq!(shop.count("starts"), 1);
+    shop.host.stop();
+}
+
+/// Each start of a run comes the same way, and each run has a room of its own.
+#[test]
+fn whoever_goes_on_after_a_stop_or_a_question_gets_a_room_too() {
+    let asks = json!({
+        "kind": "clarification", "goal": "Test it", "situation": "There is one file.",
+        "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+    });
+    let script = format!(
+        "{HANGS}\n== run 2\ncall get_brief {{}}\ncall request_help {asks}\n\
+         say I asked.\nfinish\n\n== run 3\ncall take_messages {{}}{WORKS}"
+    );
+    let shop = Workshop::new("", &script);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let brief = shop.host.task(&task);
+    let brief = call(
+        &shop.place,
+        phase(&brief, "Implement"),
+        "get_brief",
+        &json!({}),
+    );
+    let tried_in = brief.unwrap()["commands"]["triedIn"].to_string();
+    assert!(tried_in.contains("in a closed room"), "{tried_in}");
+    shop.stop(&task);
+    let ended = shop.ended(&task);
+    assert!(ended.contains("You stopped it"), "{ended}");
+    shop.until_clean();
+    shop.go_on(&task);
+    shop.host.until_status(&task, "Implement", "asks");
+    shop.until_clean();
+    let view = shop.host.task(&task);
+    let (path, mut body) = answer(&view, &view["requests"][0]);
+    body.as_object_mut().unwrap().remove("responseId");
+    body["note"] = "Beside it.".into();
+    shop.host.tap(&path, &body);
+    shop.host.until_status(&task, "Implement", "continue");
+    shop.go_on(&task);
+    shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    assert_eq!(shop.count("starts"), 3);
+    shop.host.stop();
+}
+
+#[test]
+fn a_lead_works_in_a_closed_room() {
+    let mut shop = Workshop::new("", HANGS);
+    let lead = "call get_brief {}\nwrite notes.md It is quiet.\nhang\n";
+    fs::write(shop.place.path("owner/agent/lead.txt"), lead).unwrap();
+    let path = format!("/api/projects/{}/lead", shop.project);
+    let account = json!({ "accountId": shop.account, "startsItself": false });
+    shop.host.tap(&path, &account);
+    let message = json!({
+        "text": "Hello.", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+    });
+    let (path, body) = shop.on_it((format!("{path}/messages"), message));
+    shop.host.tap(&path, &body);
+    let written = || {
+        let work = fs::read_dir(shop.place.data().join("work"));
+        let mut all = work.into_iter().flatten();
+        all.any(|one| one.unwrap().path().join("notes.md").exists())
+    };
+    until(written, || "the Lead wrote nothing".into());
+    assert!(shop.works());
+    // Closing ends the room, and the next Host finishes what is left.
+    shop.host.stop();
+    shop.host = again(&shop.place, &[]);
+    shop.until_clean();
+    shop.host.stop();
+}
+
+#[test]
+fn an_agent_whose_room_ends_with_it_has_ended_as_its_plugin_says() {
+    let shop = Workshop::new("ends with it", "call get_brief {}\nsay I forgot.\nfinish\n");
+    let task = shop.begin();
+    let ended = shop.ended(&task);
+    assert_eq!(ended, "It ended its turn without a result or a question.");
+    shop.until_said(&task, "I forgot.");
+    shop.until_clean();
+    shop.host.stop();
+}
+
+/// Nobody tells the plugin, so only Orchard can know it.
+#[test]
+fn a_room_that_breaks_ends_the_run_and_the_work_is_kept() {
+    let shop = Workshop::new("breaks later", HANGS);
+    let task = shop.begin();
+    let ended = shop.ended(&task);
+    let broke = |ended: &str| {
+        let words = "The program in its closed room has ended. It ended with code 1";
+        ended.contains(words) && ended.ends_with("I broke.")
+    };
+    assert!(broke(&ended), "{ended}");
+    shop.until_clean();
+    let view = shop.host.task(&task);
+    let aside = &phase(&view, "Implement")["run"]["setAside"]["files"];
+    assert_eq!(*aside, 1, "{view:#}");
+
+    // While the plugin still waits for it, that is said too.
+    behaves(&shop.place, &json!({ "waits": 3 }));
+    goes(&shop.place, "breaks at once");
+    let task = shop.begin();
+    let ended = shop.ended(&task);
+    let refused = "The plugin workshop did not start the agent in its closed room. It says: Its \
+                   program is not ready.";
+    assert!(ended.contains(refused) && broke(&ended), "{ended}");
+    shop.until_clean();
+    assert_eq!(shop.count("starts"), 1, "only the first one");
+    shop.host.stop();
+}
+
+#[test]
+fn a_room_that_is_never_ready_ends_as_a_failure_of_the_room() {
+    let shop = Workshop::new("never ready", HANGS);
+    behaves(&shop.place, &json!({ "waits": 2 }));
+    let task = shop.begin();
+    let ended = shop.ended(&task);
+    let words = "did not start the agent in its closed room. It says: Its program is not ready.";
+    assert!(ended.contains(words), "{ended}");
+    shop.until_clean();
+    let log = shop.log(&task);
+    assert!(log.contains("in the closed room says: I am up."), "{log}");
+    assert_eq!(shop.count("starts"), 0);
+    shop.host.stop();
+}
+
+/// It ends the room at once. The plugin still answers first, because an agent can be on its way.
+#[test]
+fn a_stop_while_the_room_gets_ready_does_not_wait_for_it() {
+    let shop = Workshop::new("never ready", HANGS);
+    behaves(&shop.place, &json!({ "waits": 12 }));
+    let task = shop.begin();
+    until(|| shop.count("asked") == 1, || "never asked".into());
+    let began = Instant::now();
+    assert!(shop.works());
+    shop.stop(&task);
+    until(|| !shop.works(), || "the room goes on".into());
+    let ended = began.elapsed().as_secs();
+    assert!(ended < 9, "it waited for the plugin: {ended} s");
+    assert!(shop.ended(&task).contains("You stopped it"));
+    shop.until_clean();
+    assert_eq!(shop.count("starts"), 0);
+    shop.host.stop();
+}
+
+/// Before the room, and between the room and the agent.
+#[test]
+fn a_stop_right_before_the_agent_lets_nothing_start() {
+    for point in ["prepared", "room runs"] {
+        let mut shop = Workshop::new("", HANGS);
+        shop.host.stop();
+        let (at, hold) = Hold::at(&shop.place, point);
+        shop.host = again(&shop.place, &[("ORCHARD_HOLD_AT", &at)]);
+        hold.on();
+        let task = shop.begin();
+        hold.until_there();
+        shop.stop(&task);
+        hold.go_on();
+        assert!(shop.ended(&task).contains("You stopped it"));
+        shop.until_clean();
+        assert_eq!(shop.count("asked"), 0, "{point}");
+        shop.host.stop();
+    }
+}
+
+/// Between the tap and the start, the plugin asks for another room.
+#[test]
+fn nothing_starts_in_a_room_that_the_owner_did_not_confirm() {
+    let mut shop = Workshop::new("", HANGS);
+    shop.host.stop();
+    let (at, hold) = Hold::at(&shop.place, "copied");
+    shop.host = again(&shop.place, &[("ORCHARD_HOLD_AT", &at)]);
+    hold.on();
+    let task = shop.begin();
+    hold.until_there();
+    behaves(&shop.place, &json!({ "args": ["--unsafe"] }));
+    hold.go_on();
+    let ended = shop.ended(&task);
+    let words = "Its closed room is not the one that you confirmed. This has changed: what runs in \
+                 its room.";
+    assert!(ended.contains(words), "{ended}");
+    shop.until_clean();
+    plugin_when(&shop.host, "shown as another one", |plugin| {
+        plugin["accounts"][0]["changed"].is_string()
+    });
+    let log = shop.log(&task);
+    assert!(!log.contains("I am up."), "{log}");
+    shop.host.stop();
+}
+
+/// The agent hands in a save, and its room is gone before that is through.
+#[test]
+fn work_is_kept_if_its_room_is_ended_by_force_during_a_save() {
+    let script = "call get_brief {}\nignore-signals\nwrite quiet.txt Half.\n\
+                  call save_progress {\"note\": \"Half\"}\nhang\n";
+    let mut shop = Workshop::new("is stubborn", script);
+    shop.host.stop();
+    let (at, hold) = Hold::at(&shop.place, "save written");
+    shop.host = again(&shop.place, &[("ORCHARD_HOLD_AT", &at)]);
+    hold.on();
+    let task = shop.begin();
+    hold.until_there();
+    fs::write(only(&shop.place.data().join("work")).join("later.txt"), "x").unwrap();
+    shop.stop(&task);
+    until(|| !shop.works(), || "the room goes on".into());
+    hold.go_on();
+    shop.ended(&task);
+    shop.until_clean();
+    let view = shop.host.task(&task);
+    let view = phase(&view, "Implement");
+    // Whether the save still counts or not, both files are in what is kept.
+    let saved = usize::from(!view["save"]["commit"].is_null());
+    assert_eq!(view["run"]["setAside"]["files"], 2 - saved, "{view:#}");
+    shop.host.stop();
+}
+
+/// Whoever comes after a Host that died ends what it left, and never starts it a second time.
+#[test]
+fn a_host_that_dies_at_any_step_leaves_no_room_and_no_second_agent() {
+    let points = [
+        ("plugin recorded", 0),
+        ("prepared", 0),
+        ("go recorded", 0),
+        ("room runs", 0),
+        ("agent runs", 1),
+        ("run ended", 1),
+        ("room ended", 1),
+        ("run stopped", 1),
+    ];
+    let one = |(point, starts): (&str, usize)| {
+        let ends = point.starts_with("run ") || point == "room ended";
+        let mut shop = Workshop::new("", if ends { WORKS } else { HANGS });
+        shop.host.stop();
+        shop.host = again(&shop.place, &[("ORCHARD_DIE_AT", point)]);
+        let task = shop.host.add_task(&shop.project, "Quiet hours");
+        let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+        let _ = shop.host.try_tap(&path, &body);
+        shop.host.died();
+        shop.host = again(&shop.place, &[]);
+        let status = if ends { "result" } else { "stopped" };
+        shop.host.until_status(&task, "Implement", status);
+        shop.until_clean();
+        assert_eq!(shop.count("starts"), starts, "{point}");
+        // Its place is free again.
+        plays(&shop.place, WORKS);
+        let next = shop.begin();
+        shop.host.until_status(&next, "Implement", "result");
+        shop.until_clean();
+        shop.host.stop();
+    };
+    // Few at a time, because each has a Host and a room.
+    for some in points.chunks(4) {
+        scope(|scope| {
+            for point in some {
+                scope.spawn(|| one(*point));
+            }
+        });
+    }
+}
+
+/// Nobody can accept that. Only a restart of the computer settles it, here with a made-up one.
+#[test]
+fn a_room_whose_end_nobody_can_show_keeps_its_place_until_the_computer_restarts() {
+    let mut shop = Workshop::new("", HANGS);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    shop.host.signal("-KILL");
+    shop.host.died();
+    until(|| !works(&shop.place), || "the room goes on".into());
+    let run = only(&shop.place.data().join("private/runs"));
+    let note = fs::read(run.join("room.json")).unwrap();
+    fs::write(run.join("room.json"), &note[..note.len() / 2]).unwrap();
+    shop.host = again(&shop.place, &[]);
+    let words = "Orchard cannot show that the closed room of this agent has ended. It keeps \
+                 looking, and no other worker starts here meanwhile. Restart this computer, then \
+                 Orchard knows that it has ended.";
+    shop.until_said(&task, words);
+    let view = shop.host.task(&task);
+    assert_eq!(phase(&view, "Implement")["run"]["closing"], true);
+    let accounts = shop.host.get("/api/accounts").to_string();
+    assert!(
+        !accounts.contains("\"risk\""),
+        "nothing to accept: {accounts}"
+    );
+    shop.host.stop();
+
+    let mark = fs::read_dir(&run).unwrap().map(|one| one.unwrap().path());
+    let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mark = mark
+        .into_iter()
+        .find(|path| name(path).starts_with("since-"));
+    fs::rename(mark.unwrap(), run.join("since-before")).unwrap();
+    shop.host = again(&shop.place, &[]);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    shop.host.stop();
+}

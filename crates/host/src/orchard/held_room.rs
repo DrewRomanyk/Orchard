@@ -1,0 +1,209 @@
+//! The closed room of one run, from its start until nothing of it is left. What belongs in one is
+//! in [`super::rooms`]. The place of a run is free only once its room has ended, whatever the plugin
+//! says about the rest.
+
+use std::{path::PathBuf, sync::Arc};
+
+use orchard_runner::{
+    AgentRoom, Assignment, Ending, Event, GuardCommand, LineKind, Needs, Run, RunFolder, Tools,
+    end_room,
+};
+use orchard_store::{PluginAccount, Worker};
+use tokio::sync::{mpsc, watch};
+
+use super::{
+    Orchard, Reply, blocking, places, rooms, runner,
+    runs::{GRACE, log_kind},
+    sentence,
+};
+use crate::types::{Problem, Refusal};
+
+/// A room that this Host started. Dropping it ends it, but nobody waits for that.
+pub struct HeldRoom {
+    run: Arc<Run>,
+    /// How its program ended, once all that it said is in the log.
+    over: watch::Receiver<Option<String>>,
+}
+
+impl HeldRoom {
+    pub(super) fn over(&self) -> watch::Receiver<Option<String>> {
+        self.over.clone()
+    }
+
+    /// Begins to end it. [`Orchard::end_room_of`] says when that is done.
+    pub(super) fn end(&self) {
+        let run = self.run.clone();
+        tokio::task::spawn_blocking(move || run.stop(GRACE));
+    }
+}
+
+/// What a run may see of its own in there, beside what the owner confirmed.
+pub(super) struct Own<'a> {
+    pub assignment: &'a Assignment,
+    /// What the plugin prepared.
+    pub home: PathBuf,
+    pub token: &'a str,
+    pub readable: Vec<PathBuf>,
+}
+
+impl Orchard {
+    /// The room as the owner confirmed it, if the plugin still asks for the same one and nothing in
+    /// it is somewhere else since.
+    pub(super) async fn room_to_start(
+        &self,
+        known: &PluginAccount,
+        account: &orchard_runner::contract::Account,
+    ) -> Reply<(AgentRoom, rooms::Facts)> {
+        let blocked = |why: String| Refusal::new(Problem::Blocked, why);
+        let confirmed = super::attached::confirmed_room(known);
+        let confirmed =
+            confirmed.ok_or_else(|| blocked("You did not confirm its closed room.".into()))?;
+        let now = self.find_room(&known.plugin, account).await;
+        let now = now.ok_or_else(super::plugins::closed)?;
+        let (room, now) = now.map_err(blocked)?;
+        let changed = now.changed(&confirmed);
+        if !changed.is_empty() {
+            // The page shows the new one.
+            self.ask_plugin_again(&known.plugin);
+            return Err(blocked(format!(
+                "Its closed room is not the one that you confirmed. This has changed: {}. Look at \
+                 it on the Accounts page.",
+                changed.join(", ")
+            )));
+        }
+        // Never the newer answer, also if the two mean the same.
+        Ok((room, confirmed))
+    }
+
+    /// Whatever comes of it, [`Orchard::end_room_of`] says afterwards whether something is left.
+    pub(super) async fn start_room(
+        &self,
+        plugin: &str,
+        (room, facts): (AgentRoom, rooms::Facts),
+        worker: &Worker,
+        own: Own<'_>,
+    ) -> Reply<HeldRoom> {
+        let missing = |why: &str| Refusal::new(Problem::Failed, why);
+        let plan = facts.plan();
+        let plan = plan.ok_or_else(|| missing("Orchard cannot read what you confirmed."))?;
+        let outside = self.outside.get();
+        let outside = outside.ok_or_else(|| missing("Orchard is still starting."))?;
+        let tools = Tools {
+            port: outside.port,
+            take: outside.room_tools.of(own.token),
+        };
+        let command = |name: &str| GuardCommand {
+            program: self.options.program.clone(),
+            args: vec![name.into()],
+        };
+        let (guard, helper) = (command("guard"), command("room"));
+        let closed = self.closed_to(plugin);
+        let (home, readable) = (own.home, own.readable);
+        let (folder, scratch, run) = (
+            own.assignment.folder.clone(),
+            own.assignment.scratch.clone(),
+            own.assignment.run.clone(),
+        );
+        let start = move || {
+            let closed: Vec<_> = closed.iter().map(|path| &**path).collect();
+            let needs = Needs {
+                plan: &plan,
+                confirmed: &plan,
+                closed: &closed,
+                run: &run,
+                folder: &folder,
+                scratch: &scratch,
+                home: &home,
+                readable: &readable,
+                reach: facts.reach(),
+                tools,
+            };
+            room.start(&needs, &guard, &helper)
+        };
+        let (run, events) = runner(start).await?;
+        Ok(HeldRoom {
+            run: Arc::new(run),
+            over: self.hear_room(worker, events),
+        })
+    }
+
+    /// Its program is no agent. What it says is for whoever looks for a fault.
+    fn hear_room(
+        &self,
+        worker: &Worker,
+        events: std::sync::mpsc::Receiver<Event>,
+    ) -> watch::Receiver<Option<String>> {
+        let (send, mut heard) = mpsc::unbounded_channel();
+        // The runner's channel blocks, so a thread of its own passes the events on.
+        std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
+        let (tell, over) = watch::channel(None);
+        let worker = worker.clone();
+        self.spawn(|orchard| async move {
+            let mut batch = Vec::new();
+            let mut how = None;
+            while how.is_none() && heard.recv_many(&mut batch, 200).await > 0 {
+                let mut lines = Vec::new();
+                for event in batch.drain(..) {
+                    match event {
+                        // The rest is Orchard's own, about the way out.
+                        Event::Line(line) if line.kind == LineKind::Problem => {
+                            let text =
+                                format!("The program in the closed room says: {}", line.text);
+                            lines.push((log_kind(line.kind), text));
+                        }
+                        Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                        Event::Ended(ended) => how = Some(in_words(ended.ending)),
+                        Event::Sign | Event::Answered(_) => {}
+                    }
+                }
+                let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+                orchard.write_down(&worker, &lines).await;
+            }
+            let how = how.unwrap_or_else(|| "Orchard lost sight of it.".into());
+            tell.send_replace(Some(how));
+        });
+        over
+    }
+
+    /// Tries until nothing of a run's room is left, whoever started it. If there never was one, none
+    /// can start from here on. Nobody can accept that this stays open: a restart of the computer
+    /// settles it.
+    pub(super) async fn end_room_of(&self, worker: &Worker, room: Option<HeldRoom>) -> Reply<()> {
+        if let Some(HeldRoom { run, mut over }) = room {
+            let stopped = blocking(move || run.stop(GRACE)).await?;
+            self.remember(worker, &stopped.known).await?;
+            // So its last lines are in the log before the end of the run.
+            let _ = over.wait_for(Option::is_some).await;
+        }
+        let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
+        self.until_gone(worker, not_shown, move |known| {
+            end_room(&RunFolder::open(&runs, &name)?, known, GRACE)
+        })
+        .await
+    }
+}
+
+fn in_words(ending: Ending) -> String {
+    match ending {
+        Ending::Finished => "It ended by itself, without an error.".into(),
+        Ending::Stopped => "Orchard ended it.".into(),
+        Ending::Failed { detail, .. } => sentence(&detail),
+    }
+}
+
+/// Why nobody may take the place of this run yet, and what helps.
+fn not_shown(strange: &[u32]) -> String {
+    let numbers: Vec<String> = strange.iter().map(u32::to_string).collect();
+    let left = match &numbers[..] {
+        [] => String::new(),
+        numbers => format!(
+            " These processes may be left of it: {}.",
+            numbers.join(", ")
+        ),
+    };
+    format!(
+        "Orchard cannot show that the closed room of this agent has ended.{left} It keeps looking, \
+         and no other worker starts here meanwhile. Restart this computer, then Orchard knows that \
+         it has ended."
+    )
+}

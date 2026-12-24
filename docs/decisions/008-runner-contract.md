@@ -116,7 +116,7 @@ Nowhere does this undo what a tool started on another computer.
 
 ### A room that the Host holds
 
-Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
+Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host builds it and holds the guard. This widens what a plugin may ask for, so the list of what is refused came first. The Host can start and end such a room now. No owner can use that before a real plugin was tried: a variable opens it for the tests, and a released Orchard does not read it.
 
 It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing new is required of a call that exists.
 
@@ -128,9 +128,13 @@ It is asked for each account and not for each run, because the owner confirms ac
 |---|---|---|
 | Ended, from before the computer started, or the start never began | `nothing` | Free |
 | Ended, from before the computer started, or the start never began | `something` or `unknown` | Taken, and the Host asks again. `detached` can be accepted by the owner, as for any plugin. |
-| Not ended, torn or not readable | Whatever it says | Taken. The Host ends the room again. The owner's accepted risk does not help, because this is no doubt about the plugin. |
+| Not ended, torn or not readable | Whatever it says | Taken. The Host ends the room again. The owner's accepted risk does not help, because this is no doubt about the plugin. A restart of the computer does. |
 
 **A run gets one room at most.** The note about it is never replaced. An end that finds none leaves one, so that no late start comes after it.
+
+**A restart of the computer always settles a room.** A place that nobody can free would be worse than a risk that the owner accepts. So a room leaves a file before its note, whose name is the one that Linux gives to this start of the computer. After a restart it has another name, and then the room has ended, whatever became of the notes. A time would not do, because clocks are set. If Linux does not tell the name, nothing counts as ended.
+
+**The Host builds what the owner confirmed.** It asks the plugin for the room again before each start and compares, but takes nothing from the new answer. The room starts before `go`, so there is one more look for a stop in between: then `go` is never sent.
 
 **A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
 

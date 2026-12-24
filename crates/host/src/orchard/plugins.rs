@@ -532,7 +532,7 @@ impl Orchard {
     }
 }
 
-fn closed() -> Refusal {
+pub(super) fn closed() -> Refusal {
     Refusal::new(Problem::Failed, "Orchard was closed before that.")
 }
 

@@ -10,14 +10,14 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
+    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Stopped,
     TokenCommand, Waiting, park, stop_guarded,
 };
 use orchard_store::{
@@ -28,7 +28,9 @@ use tokio::{
     time::{Instant, sleep, sleep_until},
 };
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
+use super::{
+    Orchard, Reply, SPACE, blocking, fault, held_room::HeldRoom, lock, places, runner, sentence,
+};
 use crate::{
     RunFile, Tool,
     by_use::Token,
@@ -38,7 +40,7 @@ use crate::{
 };
 
 /// How long an agent may take to end after it was asked to.
-const GRACE: Duration = Duration::from_secs(5);
+pub(super) const GRACE: Duration = Duration::from_secs(5);
 /// How often the pages hear that an agent still gives signs if its log says nothing new. It has to
 /// be shorter than what a page calls silence.
 const TELL_SIGNS: Duration = Duration::from_secs(60);
@@ -101,8 +103,8 @@ pub type Key = (String, i64);
 pub enum Remains {
     /// Its process group, and what was seen of it when it could not be stopped.
     Process(Recorded, Vec<Seen>),
-    /// Only its plugin can say.
-    Plugin(PluginRun),
+    /// Its closed room if it had one, which this Host may hold. Only its plugin can say the rest.
+    Plugin(PluginRun, Option<HeldRoom>),
 }
 
 /// The runs this process looks after.
@@ -553,7 +555,7 @@ impl Orchard {
         let (send, mut lines) = mpsc::unbounded_channel();
         // The runner's channel blocks, so a thread of its own passes the events on.
         std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
-        let run = std::sync::Arc::new(run);
+        let run = Arc::new(run);
         let mut patience: Option<Instant> = None;
         let mut asked = false;
         let mut batch = Vec::new();
@@ -783,7 +785,11 @@ impl Orchard {
             Some(Remains::Process(process, known)) => {
                 self.make_sure(worker, process, known).await?;
             }
-            Some(Remains::Plugin(run)) => self.end_through_plugin(worker, &run).await?,
+            Some(Remains::Plugin(run, room)) => {
+                self.end_room_of(worker, room).await?;
+                fault::point("room ended");
+                self.end_through_plugin(worker, &run).await?;
+            }
             None => {}
         }
         self.store.confirm_stopped(worker).await?;
@@ -795,9 +801,25 @@ impl Orchard {
     /// Tries until nothing of a run is left. What an earlier try saw counts too, because it may
     /// have left the group.
     async fn make_sure(&self, worker: &Worker, process: Recorded, seen: Vec<Seen>) -> Reply<()> {
-        let mut told = Told::default();
         let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
         self.remember(worker, &seen).await?;
+        self.until_gone(worker, still_running, move |known| {
+            let record = RunFolder::open(&runs, &name)?.guard_record();
+            Ok(stop_guarded(&process, &record, known, GRACE)?)
+        })
+        .await
+    }
+
+    /// `end` gets what earlier tries saw. `words` say what the owner reads if it did not work, with
+    /// the processes that may be left.
+    pub(super) async fn until_gone(
+        &self,
+        worker: &Worker,
+        words: fn(&[u32]) -> String,
+        end: impl Fn(&[Seen]) -> orchard_runner::Result<Stopped> + Send + Sync + 'static,
+    ) -> Reply<()> {
+        let mut told = Told::default();
+        let end = Arc::new(end);
         loop {
             let known = self.store.left_running(worker).await?.into_iter();
             let known: Vec<_> = known
@@ -806,13 +828,9 @@ impl Orchard {
                     Some(Seen { id, started })
                 })
                 .collect();
-            let (group, runs, name) = (process.clone(), runs.clone(), name.clone());
-            let work = move || {
-                let record = RunFolder::open(&runs, &name)?.guard_record();
-                Ok(stop_guarded(&group, &record, &known, GRACE)?)
-            };
+            let end = end.clone();
             let mut strange = Vec::new();
-            if let Ok(stopped) = runner(work).await {
+            if let Ok(stopped) = runner(move || end(&known)).await {
                 if stopped.confirmed {
                     return Ok(());
                 }
@@ -821,7 +839,7 @@ impl Orchard {
                 strange.retain(|id| !stopped.known.iter().any(|seen| seen.id == *id));
             }
             if told.is_news(&strange, Instant::now()) {
-                let line = still_running(&strange);
+                let line = words(&strange);
                 self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             if self.is_closing() {
@@ -831,7 +849,7 @@ impl Orchard {
         }
     }
 
-    async fn remember(&self, worker: &Worker, seen: &[Seen]) -> Reply<()> {
+    pub(super) async fn remember(&self, worker: &Worker, seen: &[Seen]) -> Reply<()> {
         let seen = seen.iter().map(|p| (p.id.into(), p.started.clone()));
         let seen: Vec<_> = seen.collect();
         Ok(self.store.keep_left_running(worker, &seen).await?)

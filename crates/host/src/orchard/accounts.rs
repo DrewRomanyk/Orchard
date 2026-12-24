@@ -1284,6 +1284,7 @@ mod tests {
             port,
             key,
             feed: feed.clone(),
+            room_tools: crate::RoomTools::none(),
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

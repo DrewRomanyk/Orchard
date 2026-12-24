@@ -17,6 +17,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod held_room;
 mod incoming;
 mod lead;
 mod lists;
@@ -62,7 +63,7 @@ pub use previews::PREVIEW_PORTS;
 pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
-    Feed, HostKey,
+    Feed, Host, HostKey, RoomTools,
     by_use::{BY_USE, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
@@ -169,6 +170,7 @@ struct Outside {
     port: u16,
     key: HostKey,
     feed: Arc<Feed>,
+    room_tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -316,8 +318,13 @@ impl Orchard {
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
-    pub async fn begin(&self, port: u16, key: HostKey, feed: Arc<Feed>) -> Reply<()> {
-        let outside = Outside { port, key, feed };
+    pub async fn begin(&self, host: &Host<Self>, key: HostKey) -> Reply<()> {
+        let outside = Outside {
+            port: host.port(),
+            key,
+            feed: host.feed(),
+            room_tools: host.room_tools(),
+        };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }

@@ -21,8 +21,11 @@ use tokio::{
 use super::{
     Orchard, Reply,
     attached::NOT_AGREED,
-    blocking, fault, places,
+    blocking, fault,
+    held_room::{HeldRoom, Own},
+    places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
+    rooms,
     runs::{End, LAST_WORDS, Remains, Why},
 };
 use crate::{
@@ -49,9 +52,34 @@ struct Patience<'a> {
     told: &'a mut watch::Receiver<Option<Why>>,
     /// It handed its work in, and this is when its last words have to be over.
     until: Option<Instant>,
+    /// How its closed room ended, if it has one.
+    room: Option<watch::Receiver<Option<String>>>,
 }
 
 impl Patience<'_> {
+    /// The same as [`Patience::wait`], and also `None` once its closed room has ended.
+    async fn wait_in_room<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        let mut room = self.room.clone();
+        let over = async {
+            match &mut room {
+                Some(room) => drop(room.wait_for(Option::is_some).await),
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = over => None,
+            done = self.wait(work) => done,
+        }
+    }
+
+    /// How its room ended by itself, while nobody wanted the run to end.
+    fn room_ended(&self) -> Option<String> {
+        let wanted = self.told.borrow().is_some();
+        let how = self.room.as_ref()?.borrow().clone();
+        how.filter(|_| !wanted)
+    }
+
     /// `None` if the run has to end now.
     async fn wait<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
         let mut work = pin!(work);
@@ -99,8 +127,9 @@ impl Orchard {
         known: &PluginAccount,
         told: &mut watch::Receiver<Option<Why>>,
     ) -> (End, Option<Remains>) {
-        let mut run = None;
-        let ended = self.start_and_follow(worker, known, told, &mut run).await;
+        let (mut run, mut room) = (None, None);
+        let ended = self.start_and_follow(worker, known, told, &mut run, &mut room);
+        let ended = ended.await;
         let closing = self.is_closing().then_some(Why::Closing);
         let why = told.borrow().or(closing);
         let end = match ended {
@@ -115,22 +144,28 @@ impl Orchard {
             }
             _ => End::new(Ending::Stopped, why.map_or("", Why::words)),
         };
-        (end, run.map(Remains::Plugin))
+        (end, run.map(|run| Remains::Plugin(run, room)))
     }
 
-    /// `None` if it had to end before its agent did. `run` is what the plugin may know of it.
+    /// `None` if it had to end before its agent did. `run` is what the plugin may know of it, and
+    /// `held` its closed room.
     async fn start_and_follow(
         &self,
         worker: &Worker,
         known: &PluginAccount,
         told: &mut watch::Receiver<Option<Why>>,
         run: &mut Option<PluginRun>,
+        held: &mut Option<HeldRoom>,
     ) -> Reply<Option<Exit>> {
         let id = &*known.plugin;
         let (product, account) = self.offers_now(known)?;
         let plugin = self.plugins.get(id);
         let plugin = plugin.ok_or_else(|| super::nothing_here("plugin"))?;
-        let mut patience = Patience { told, until: None };
+        let mut patience = Patience {
+            told,
+            until: None,
+            room: None,
+        };
 
         let standing = self.standing(worker).await?;
         let (task, phase, _) = self.names(&standing, worker).await?;
@@ -150,7 +185,10 @@ impl Orchard {
                 orchard.programs.of(path, places, &folder)
             };
             let tools = blocking(tools).await?;
-            self.programs.tell_outside(worker, &product, &tools);
+            match rooms::needs_one(&account) {
+                true => self.programs.tell_in_room(worker, &tools),
+                false => self.programs.tell_outside(worker, &product, &tools),
+            }
         }
         let token = secret::random::<32>();
         if patience.told.borrow().is_some() || !self.store.admit(worker, &hash(&token)).await? {
@@ -159,9 +197,17 @@ impl Orchard {
         let outside = self.outside.get().ok_or_else(|| {
             Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
         })?;
-        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let file = RunFile::new(outside.port, token.clone(), &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
+        // The plugin says it again, and that can take long. So it comes before anything of this run.
+        let room = match rooms::needs_one(&account) {
+            false => None,
+            true => match patience.wait(self.room_to_start(known, &account)).await {
+                None => return Ok(None),
+                Some(room) => Some(room?),
+            },
+        };
 
         let notes = self.places.plugin_notes().join(places::run_name(worker));
         crate::data::private_folder(&notes)?;
@@ -249,19 +295,72 @@ impl Orchard {
             return Ok(None);
         }
         fault::point("go recorded");
+        let turn = match room {
+            None => turn,
+            Some(room) => {
+                // The room comes first, and so long nobody asked for the agent. The next Host cannot
+                // tell, so it takes this run for one that was let go.
+                begun.let_go = false;
+                drop(turn);
+                let lead = assignment.readable.iter().filter(|one| **one == readable);
+                // The whole folder of the token, because around a single file the room makes one that
+                // others could open, and `orchard mcp` refuses that.
+                let secret = path.parent().map(Into::into);
+                let own = Own {
+                    assignment: &assignment,
+                    home: notes.join("home"),
+                    token: &token,
+                    readable: lead.cloned().chain(secret).collect(),
+                };
+                let room = held.insert(self.start_room(id, room, worker, own).await?);
+                patience.room = Some(room.over());
+                fault::point("room runs");
+                let turn = self.owner_turn.clone().lock_owned().await;
+                if patience.told.borrow().is_some() {
+                    return Ok(None);
+                }
+                begun.let_go = true;
+                turn
+            }
+        };
         // Nobody cuts this short, because then a start could be on its way that no one knows of.
         let asked = ask.clone();
         let go = move |limit: &Limit| {
             drop(turn);
             plugin.go(&asked, limit)
         };
-        let went = self.call(GO, go).await?;
+        let mut went = pin!(self.call(GO, go));
+        let went = match held {
+            None => went.await?,
+            Some(room) => match patience.wait_in_room(&mut went).await {
+                Some(went) => went?,
+                // The plugin may wait for this room, or have started the agent. It answers first.
+                None => {
+                    room.end();
+                    let went = went.await?;
+                    if patience.told.borrow().is_some() {
+                        return Ok(None);
+                    }
+                    went
+                }
+            },
+        };
         fault::point("agent runs");
         let unsure = match went {
             Ok(Started::Started) => None,
             Ok(Started::Refused { why }) => {
-                let what = format!("The plugin {id} did not start it. {}", its_words(&why));
-                return Err(Refusal::new(Problem::Blocked, what));
+                let room = if held.is_some() {
+                    " in its closed room"
+                } else {
+                    ""
+                };
+                let how = patience.room_ended().map(|how| room_over(&how));
+                let what = format!(
+                    "The plugin {id} did not start the agent{room}. {} {}",
+                    its_words(&why),
+                    how.unwrap_or_default()
+                );
+                return Err(Refusal::new(Problem::Blocked, what.trim_end()));
             }
             Err(NoAnswer::NotStarted(why)) => {
                 // Nobody was asked, so there is no agent.
@@ -315,9 +414,9 @@ impl Orchard {
             let looked = match self.plugins.get(id) {
                 Some(plugin) => {
                     let look = self.call(LOOK, move |limit| plugin.look(&look, limit));
-                    match patience.wait(look).await {
+                    match patience.wait_in_room(look).await {
                         Some(looked) => looked?,
-                        None => return Ok(None),
+                        None => return self.look_once_more(followed, patience, run, tail).await,
                     }
                 }
                 None => return Err(super::nothing_here("plugin")),
@@ -408,10 +507,40 @@ impl Orchard {
                     return Err(Refusal::new(Problem::Failed, what));
                 }
             }
-            if patience.wait(sleep_until(next)).await.is_none() {
-                return Ok(None);
+            if patience.wait_in_room(sleep_until(next)).await.is_none() {
+                return self.look_once_more(followed, patience, run, tail).await;
             }
         }
+    }
+
+    /// Something ended the run, or its closed room ended by itself. Then no agent works any more,
+    /// and only its plugin may know how it got on.
+    async fn look_once_more(
+        &self,
+        followed: Followed<'_>,
+        patience: &mut Patience<'_>,
+        run: &mut PluginRun,
+        mut tail: Tail,
+    ) -> Reply<Option<Exit>> {
+        let Some(how) = patience.room_ended() else {
+            return Ok(None);
+        };
+        let (worker, id, look) = (followed.worker, followed.plugin, followed.look);
+        if let Some(plugin) = self.plugins.get(id) {
+            let looked = self.call(LOOK, move |limit| plugin.look(&look, limit));
+            let Some(looked) = patience.wait(looked).await else {
+                return Ok(None);
+            };
+            if let Ok(Looked::Seen(seen)) = looked? {
+                self.store_seen(worker, &mut tail, &seen).await?;
+                run.after.clone_from(&tail.after);
+                if let State::Over { end, .. } = &seen.state {
+                    let is_over = self.last_calls(worker, patience).await;
+                    return Ok(is_over.then(|| exit(id, end)));
+                }
+            }
+        }
+        Err(Refusal::new(Problem::Failed, room_over(&how)))
     }
 
     /// The agent ended, and what it handed in at last can still be on its way. False if something
@@ -441,6 +570,11 @@ impl Followed<'_> {
             super::sentence(&said(text))
         )
     }
+}
+
+/// Of its program, before anybody ended it.
+fn room_over(how: &str) -> String {
+    format!("The program in its closed room has ended. {how}")
 }
 
 fn wish_id(wish: &Wish) -> String {
