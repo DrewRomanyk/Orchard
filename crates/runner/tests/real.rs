@@ -16,8 +16,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Event, GuardCommand, Kind,
-    Launch, McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
+    Adapter, Antigravity, Assignment, Claude, Codex, Ending, Event, GuardCommand, Kind, Launch,
+    McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
 };
 use own_program::own;
 
@@ -224,7 +224,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         },
         token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
-        effort: Some(Effort::Low),
+        effort: Some("low".into()),
         path: tools.path,
         env: tools.env,
     };

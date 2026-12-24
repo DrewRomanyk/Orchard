@@ -632,6 +632,9 @@ sent! {
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         ;
+        /// What the owner chose last for a phase of this name in the project, for each account where
+        /// they chose anything.
+        chosen_before: Vec<ChosenBefore>,
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
         /// nobody can tell. Say it beside Start and Continue.
@@ -661,6 +664,8 @@ sent! {
         publication: i64,
         revision: i64,
         ;
+        /// Absent if the owner chose nothing.
+        asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
         /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
         /// minute at least. A long command gives no sign, and a tool that tries again after an
@@ -679,6 +684,8 @@ sent! {
         /// nobody has read all of it yet.
         closing: bool,
     }
+
+    struct ChosenBefore { account_id: Id, asks: Asks, }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
 
@@ -1375,6 +1382,19 @@ pub struct HowToTry {
     pub note: Option<String>,
 }
 
+/// What the owner chose for a run, in the tool's own words. It takes its own default for what is
+/// absent. This is what it was asked for, and not what answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct Asks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// How hard it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1638,6 +1658,7 @@ received! {
         /// What the next worker gets, as shown.
         earlier: Vec<Id>,
         waiting: Vec<Id>,
+        asks: Option<Asks>,
     }
 
     struct Continue {
@@ -1660,6 +1681,7 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
+        asks: Option<Asks>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }

@@ -18,7 +18,9 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked};
+use super::{
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked,
+};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -32,6 +34,8 @@ pub struct Around {
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
     pub given: BTreeMap<String, String>,
+    /// What the owner chose before for phases of these names.
+    pub chosen: Vec<store::ChosenBefore>,
     /// The check that runs in the project now.
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
@@ -565,6 +569,15 @@ fn phase(
     });
     let base_commit = base(view, position, around);
     let commit = full.save.as_ref().map(|save| &save.commit);
+    let chosen: Vec<_> = (around.chosen.iter())
+        .filter(|before| before.phase == line.name)
+        .filter_map(|before| {
+            Some(ChosenBefore {
+                account_id: before.account.clone(),
+                asks: asks::shown(&before.asks)?,
+            })
+        })
+        .collect();
     Phase {
         id: line.id.clone(),
         task_id: view.summary.id.clone(),
@@ -651,6 +664,7 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
+        chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
             .map(message)
@@ -700,6 +714,7 @@ pub fn run(run: &store::RunView) -> Run {
         detail: some(&run.detail),
         publication: run.publication,
         revision: run.revision,
+        asks: asks::shown(&run.asks),
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,

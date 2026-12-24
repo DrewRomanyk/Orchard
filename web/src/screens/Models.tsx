@@ -15,17 +15,29 @@ function List({ account }: { account: Account }) {
       {({ models, why }) => models.length ? (
         <>
           <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{models.map((one) => <li key={one.name}><Line model={one} /></li>)}</ul>
-          <p className="quiet">This is what <Inert text={account.name} /> says. You cannot choose one in Orchard yet.</p>
+          <p className="quiet">This is what <Inert text={account.name} /> says. You choose one where you start a worker.</p>
         </>
       ) : <p className="quiet"><Inert text={why ?? "Nobody knows which models it has."} /></p>}
     </Wait>
   );
 }
 
-function Line({ model: { name, title, standsFor, efforts } }: { model: Model }) {
+/** What people call it, what the tool calls it, and what a short name stands for now. */
+export function Name({ model: { name, title, standsFor } }: { model: Model }) {
+  return (
+    <span className="wrap-anywhere">
+      <Inert text={title ?? name} />
+      {title !== undefined && <> <code><Inert text={name} /></code></>}
+      {standsFor !== undefined && <>, now <code><Inert text={standsFor} /></code></>}
+    </span>
+  );
+}
+
+function Line({ model }: { model: Model }) {
+  const { efforts } = model;
   return (
     <>
-      <p className="wrap-anywhere"><Inert text={title ?? name} />{title !== undefined && <> <code><Inert text={name} /></code></>}{standsFor !== undefined && <>, now <code><Inert text={standsFor} /></code></>}</p>
+      <p><Name model={model} /></p>
       {efforts !== undefined && <p className="text-sm text-muted-foreground">{efforts.length ? <>Effort: <Inert text={efforts.join(", ")} /></> : "No choice of effort"}</p>}
     </>
   );

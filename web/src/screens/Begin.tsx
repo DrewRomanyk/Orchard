@@ -10,6 +10,7 @@ import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
@@ -103,6 +104,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
+  const [asking, ask] = useAsks(phase, chosen);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
@@ -115,6 +117,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : !account ? "Choose an agent first."
     : notReady(account) ? notReady(account)
     : account.budget === "spent" ? "This account’s budget is used up."
+    : notNamed(asking) ? notNamed(asking)
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
     : undefined;
 
@@ -191,10 +194,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}
+      {account && <ChooseAsks phase={phase} account={account} asking={asking} onAsk={ask} />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { ...chosenAccount(on), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
+        const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
@@ -240,8 +244,9 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
       {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
-      <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
-        ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />
+      <Facts rows={[...what(account, task).map((row, i): [string, ReactNode] => i === 0 && run.publication !== task.design.publication?.number
+        ? ["Works from", `Design r${run.revision}, an earlier approval`] : row),
+        ...(run.asks ? [["Asked for", <InWords asks={run.asks} account={accountName(accounts, run.accountId)} />]] as [string, ReactNode][] : [])]} />
       {asked
         ? <StopNow phase={phase} task={task} cancel={() => { setAsked(false); focusOn(`phase-${phase.id}`); }} />
         : <Button variant="outline" className="justify-self-start" onClick={() => { setAsked(true); focusOn(`stop-${phase.id}`); }}>Stop this worker</Button>}

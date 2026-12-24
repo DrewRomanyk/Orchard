@@ -25,7 +25,7 @@ use crate::{
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json},
-    workers::Worker,
+    workers::{Asks, Worker},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +142,16 @@ pub struct RunView {
     /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
     /// beforehand.
     pub automatic: bool,
+    /// What the owner chose for it, and not what answered.
+    pub asks: Asks,
+}
+
+/// The name of a phase, and what was chosen for it on an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChosenBefore {
+    pub phase: String,
+    pub account: String,
+    pub asks: Asks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -525,6 +535,34 @@ pub(crate) async fn how_to_try(
 }
 
 impl Store {
+    /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
+    /// for each account, among all phases of the project with the same name.
+    pub async fn chosen_before(&self, space: &str, task: &str) -> Result<Vec<ChosenBefore>> {
+        let rows = sqlx::query(
+            "SELECT name, account, asked_model, asked_effort FROM (
+                SELECT p.name, r.account, r.asked_model, r.asked_effort, row_number() OVER (
+                    PARTITION BY p.name, r.account ORDER BY r.started_at DESC, r.rowid DESC) AS n
+                FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                JOIN tasks t ON t.space=p.space AND t.id=?2
+                WHERE p.space=?1 AND p.project=t.project AND p.task IS NOT NULL
+                AND coalesce(r.asked_model, r.asked_effort) IS NOT NULL
+                AND p.name IN (SELECT name FROM phases o WHERE o.space=?1 AND o.task=?2))
+            WHERE n=1 ORDER BY name, account",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&self.0)
+        .await?;
+        let chosen = rows.iter().map(|row| {
+            Ok(ChosenBefore {
+                phase: row.try_get("name")?,
+                account: row.try_get("account")?,
+                asks: Asks::from(row)?,
+            })
+        });
+        chosen.collect()
+    }
+
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
         type Row = (String, String, String, String, bool);
         let mut limits = limits(&self.0, space).await?;
@@ -1072,6 +1110,7 @@ impl RunView {
                 .map(|(reference, files)| SetAside { reference, files }),
             stopped: row.try_get("stopped")?,
             automatic: row.try_get("automatic")?,
+            asks: Asks::from(row)?,
         })
     }
 }

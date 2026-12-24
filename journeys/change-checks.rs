@@ -142,6 +142,7 @@ impl Desk {
             plan: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
+            asks: &orchard_store::Asks::NOTHING,
         };
         // The Host names the results this phase builds on. It is no part of these cases.
         let earlier: Vec<String> = sqlx::query_scalar(
@@ -681,5 +682,52 @@ async fn data_number_14_gets_a_place_for_how_to_try_a_result() -> Result<()> {
     let nowhere = desk.one.set_how_to_try(tap(), "nowhere", Some(&how), None);
     assert_eq!(nowhere.await?, Refusal::Missing.into());
     assert_eq!(kept().await?.as_ref(), Some(&how));
+    Ok(())
+}
+
+/// A run from before says nothing about what was asked for, and a tap from before can come again.
+#[tokio::test]
+async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()> {
+    let desk = Desk::open(&[check("test", "test")]).await?;
+    let task = desk.approved("Volume").await?;
+    let phase = desk.phase(&task, 0).await?.id;
+    let order = Order {
+        account: "codex",
+        publication: 1,
+        plan: 0,
+        policy: OPEN,
+        reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
+    };
+    let started = desk.one.start(tap(), &phase, "base", &[], &[], order);
+    let worker = done(started.await?).worker;
+    let stored: String =
+        sqlx::query_scalar("SELECT what FROM commands WHERE what LIKE '%\"start\"%'")
+            .fetch_one(&desk.raw)
+            .await?;
+    let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
+    assert_eq!(stored, always, "as it was always stored");
+    let before = "ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
+        ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
+        ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;";
+    // One of number 0 is from before there were numbers.
+    for number in [17, 0] {
+        sqlx::raw_sql(before).execute(&desk.raw).await?;
+        let back = format!("PRAGMA user_version = {number}");
+        sqlx::raw_sql(&*back).execute(&desk.raw).await?;
+        let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
+        let asks = store.standing(&worker).await?.unwrap().asks;
+        assert_eq!(asks, orchard_store::Asks::NOTHING);
+        assert_eq!(store.chosen_before("home", &task).await?, []);
+        let columns: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master m, pragma_table_info(m.name) c
+            WHERE m.type='table' AND c.name IN
+            ('asked_model','asked_effort','lead_model','lead_effort')",
+        )
+        .fetch_one(&desk.raw)
+        .await?;
+        assert_eq!(columns, 6);
+        store.close().await;
+    }
     Ok(())
 }

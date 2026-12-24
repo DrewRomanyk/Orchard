@@ -20,6 +20,7 @@ pub fn run() -> Run {
         started_at: s(AT),
         publication: 3,
         revision: 1,
+        asks: Some(asks()),
         last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
@@ -30,8 +31,23 @@ pub fn run() -> Run {
     }
 }
 
+pub fn asks() -> Asks {
+    Asks {
+        model: Some(s("big")),
+        effort: Some(s("high")),
+    }
+}
+
+pub fn chosen_before() -> ChosenBefore {
+    ChosenBefore {
+        account_id: s("codex"),
+        asks: asks(),
+    }
+}
+
 pub fn ended(ending: Ending) -> Run {
     Run {
+        asks: None,
         last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
@@ -136,6 +152,7 @@ pub fn phase() -> Phase {
         evidence: vec![],
         earlier: vec![],
         waiting: vec![],
+        chosen_before: None,
         blocked_by: None,
         starts_without: None,
         branch: None,
@@ -215,6 +232,7 @@ pub fn full_phase() -> Phase {
             other_name: Some(s("orchard-task-build-r1")),
         }),
         handoff_blocked: Some(s("The last worker may still run.")),
+        chosen_before: Some(vec![chosen_before()]),
         ..phase()
     }
 }
@@ -962,12 +980,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
-            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"],
+            "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x",
+            "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",

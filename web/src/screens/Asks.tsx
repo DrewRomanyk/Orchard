@@ -1,0 +1,126 @@
+import * as paths from "../api/paths.ts";
+import type { Account, Asks, Model, Phase } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Choice, Choices } from "../components/choice.tsx";
+import { Segmented } from "../components/segmented.tsx";
+import { Inert } from "../text/Text.tsx";
+import { Field, More, Wait } from "../ui/parts.tsx";
+import { same } from "../ui/shown.ts";
+import { useDraft, useRead } from "../ui/use.ts";
+import { Name } from "./Models.tsx";
+
+/** What the owner asks a tool for. An empty name of a model is one that they still have to write. */
+export interface Asking {
+  asks: Asks;
+  /** They write the name themselves. */
+  other: boolean;
+}
+
+/**
+ * What the next worker is asked for, and how to change it. At first that is what the last worker of this
+ * phase was asked for, if it goes on with the same account, and else nothing. Another account has other
+ * models, so a choice never goes along to it.
+ */
+export function useAsks(phase: Phase, account: string | undefined): [Asking, (next: Asking) => void] {
+  const [kept, keep] = useDraft<Asking & { about: string }>(`asks ${phase.id}`);
+  const about = `${account} ${phase.run?.generation ?? 0}`;
+  const last = phase.run?.accountId === account ? phase.run?.asks : undefined;
+  return [kept?.about === about ? kept : { asks: last ?? {}, other: false }, (next) => keep({ ...next, about })];
+}
+
+/** Why nothing can be started with this. */
+export const notNamed = ({ asks }: Asking): string | undefined =>
+  asks.model === "" ? "Write the name of the model first."
+    : asks.model !== undefined && !/^(?!-)[!-~]{1,200}$/.test(asks.model) ? "The name of a model has no spaces and no special letters."
+    : undefined;
+
+/** What to send of it. */
+export const sentAsks = ({ asks }: Asking): { asks?: Asks } => (same(asks, {}) ? {} : { asks });
+
+/** What a run is or was asked for, inside a sentence. */
+export function InWords({ asks: { model, effort }, account }: { asks: Asks; account: string }) {
+  if (model !== undefined && effort !== undefined) return <><code><Inert text={model} /></code> with <Inert text={effort} /> effort</>;
+  if (model !== undefined) return <><code><Inert text={model} /></code>, with the effort that <Inert text={account} /> takes by itself</>;
+  if (effort !== undefined) return <>the model that <Inert text={account} /> takes by itself, with <Inert text={effort} /> effort</>;
+  return <>the model and effort that <Inert text={account} /> takes by itself</>;
+}
+
+/** What is chosen, always in sight, and behind a tap everything that could be. */
+export function ChooseAsks({ phase, account, asking, onAsk }: { phase: Phase; account: Account; asking: Asking; onAsk: (next: Asking) => void }) {
+  if (account.kind === "stand_in") return null;
+  const before = phase.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
+  return (
+    <section aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
+      <p>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
+      {before && !same(before, asking.asks) && (
+        <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => onAsk({ asks: before, other: false })}>
+          <span>As before: <InWords asks={before} account={account.name} /></span>
+        </Button>
+      )}
+      <More title="Choose the model and the effort">{() => <Offered group={phase.id} account={account} asking={asking} onAsk={onAsk} />}</More>
+    </section>
+  );
+}
+
+function Offered({ group, account, asking, onAsk }: { group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void }) {
+  return (
+    <Wait of={useRead(paths.read.models(account.id))} what={`what ${account.name} offers`}>
+      {({ models, why }) => <Pick {...{ group, account, asking, onAsk, models }} {...(why !== undefined && { why })} />}
+    </Wait>
+  );
+}
+
+/** Every tool has these. */
+const USUAL = ["low", "medium", "high"];
+
+function Pick({ group, account, asking: { asks, other }, onAsk, models, why }: {
+  group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void; models: Model[]; why?: string;
+}) {
+  const listed = models.find((one) => one.name === asks.model);
+  const writes = other || (asks.model !== undefined && !listed);
+  // Without a model it can be any of them, so any effort that one of them has can be asked for.
+  const all = [...new Set(models.flatMap((one) => one.efforts ?? []))];
+  const effortsOf = (model: Model | undefined) => model?.efforts ?? (all.length ? all : USUAL);
+  const efforts = effortsOf(listed);
+  const sure = listed ? listed.efforts !== undefined : asks.model === undefined && all.length > 0;
+  const take = (model: Model | undefined) => {
+    const { effort } = asks;
+    // It would refuse one that it does not have.
+    onAsk({ other: false, asks: { ...(model && { model: model.name }), ...(effort !== undefined && effortsOf(model).includes(effort) && { effort }) } });
+  };
+  return (
+    <>
+      {why !== undefined && <p className="quiet"><Inert text={why} /> You can still write a name.</p>}
+      <fieldset>
+        <legend className="font-semibold">Which model?</legend>
+        <Choices>
+          <Choice group={`model ${group}`} checked={!writes && !listed} onChoose={() => take(undefined)} title={<>What <Inert text={account.name} /> takes by itself</>} />
+          {models.map((one) => (
+            <Choice key={one.name} group={`model ${group}`} checked={!writes && one === listed} onChoose={() => take(one)} title={<Name model={one} />} />
+          ))}
+          <Choice group={`model ${group}`} checked={writes} onChoose={() => onAsk({ asks: { ...asks, model: "" }, other: true })} title="Another one">
+            The name goes to <Inert text={account.name} /> as you write it, and it can refuse it.
+          </Choice>
+        </Choices>
+      </fieldset>
+      {writes && (
+        <Field label="Its name">
+          {(ids) => <input {...ids} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={asks.model ?? ""} onChange={(e) => onAsk({ asks: { ...asks, model: e.target.value.trim() }, other: true })} />}
+        </Field>
+      )}
+      <fieldset className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
+        <legend className="font-semibold">How much effort?</legend>
+        {efforts.length === 0 ? <p className="text-muted-foreground">This model has no choice of effort.</p> : (
+          <Segmented
+            aria-label="Effort"
+            // The first one is no word of a tool, because those have no space.
+            options={Object.fromEntries([[" ", "As it is"], ...efforts.map((word) => [word, <Inert text={word} />])])}
+            value={asks.effort ?? " "}
+            onValueChange={(word) => onAsk({ asks: { ...(asks.model !== undefined && { model: asks.model }), ...(word !== " " && { effort: word }) }, other })}
+          />
+        )}
+        {!sure && <p className="text-sm text-muted-foreground">Nobody told Orchard which of these this model has.</p>}
+      </fieldset>
+    </>
+  );
+}

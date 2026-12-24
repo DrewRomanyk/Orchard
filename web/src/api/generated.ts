@@ -179,6 +179,16 @@ export type AskTool = {
   requestId: string,
 };
 
+/**
+ * What the owner chose for a run, in the tool's own words. It takes its own default for what is
+ * absent. This is what it was asked for, and not what answered.
+ */
+export type Asks = {
+  model?: string,
+  /** How hard it thinks. */
+  effort?: string,
+};
+
 /** The flag of a task that exists and that a line of a Lead's list waits for. */
 export type AwaitedFlag = {
   taskId: string,
@@ -305,6 +315,11 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+export type ChosenBefore = {
+  accountId: string,
+  asks: Asks,
+};
+
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -357,6 +372,7 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
+  asks?: Asks,
 };
 
 export type Corrected = {
@@ -957,6 +973,11 @@ export type Phase = {
    * because nobody has to do anything about it. The worker still hears of it.
    */
   waiting: Array<Message>,
+  /**
+   * What the owner chose last for a phase of this name in the project, for each account where
+   * they chose anything.
+   */
+  chosenBefore?: Array<ChosenBefore>,
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
@@ -1423,6 +1444,8 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /** Absent if the owner chose nothing. */
+  asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
    * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
@@ -1728,6 +1751,7 @@ export type Start = {
   /** What the next worker gets, as shown. */
   earlier: Array<string>,
   waiting: Array<string>,
+  asks?: Asks,
 };
 
 /** The same for a design that is approved already. It takes the place of an earlier one. */

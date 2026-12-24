@@ -308,8 +308,8 @@ impl Adapter for Antigravity {
         if let Some(model) = &assignment.model {
             args.extend(["--model".into(), model.clone()]);
         }
-        if let Some(effort) = assignment.effort {
-            args.extend(["--effort".into(), effort.as_str().into()]);
+        if let Some(effort) = &assignment.effort {
+            args.extend(["--effort".into(), effort.clone()]);
         }
         Ok(Launch {
             program: self.program.clone(),

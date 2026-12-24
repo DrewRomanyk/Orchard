@@ -579,7 +579,7 @@ impl Tool {
             ),
             pays: format!(
                 "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \
-                 {models}. The first one does the work."
+                 {models}. The first one does the work if you choose none."
             ),
             how,
             token: Some(account.command.clone()),

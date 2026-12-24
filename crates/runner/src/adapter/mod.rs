@@ -133,7 +133,8 @@ pub struct ByUse {
     pub address: String,
     /// What it wants with each request besides the token. No secrets.
     pub headers: Vec<(String, String)>,
-    /// As it is called there. The tool sends no other name, also for work on the side.
+    /// As it is called there, if the owner chose none for the run. The tool sends no other name than
+    /// the one of the run, also for work on the side.
     pub model: String,
     /// Another one for another command, address, header or list of models.
     pub id: String,
@@ -160,9 +161,10 @@ pub struct Assignment {
     pub mcp: McpCommand,
     /// Prints a fresh token for this run and nothing else. Only for an account that is paid by use.
     pub token: Option<TokenCommand>,
-    /// The tool's own default when absent.
+    /// What the owner chose, in the tool's words. The tool takes its own default when absent, and an
+    /// account that is paid by use the first model of its list.
     pub model: Option<String>,
-    pub effort: Option<Effort>,
+    pub effort: Option<String>,
     /// `PATH` for the tool and its commands, and what their programs need besides, both from a
     /// [`crate::Toolbox`].
     pub path: String,
@@ -178,11 +180,13 @@ pub enum Effort {
 }
 
 impl Effort {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
+    /// Only these can be asked of a plugin. The tools themselves have more.
+    pub fn named(word: &str) -> Option<Self> {
+        match word {
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
         }
     }
 }
@@ -471,9 +475,10 @@ fn check(assignment: &Assignment) -> Result<Assignment> {
     if !assignment.mcp.tools.iter().all(word) {
         return refused("That is not a tool name");
     }
-    let model = assignment.model.as_deref().unwrap_or("default");
-    let allowed = |c: char| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c);
-    if model.is_empty() || model.starts_with('-') || !model.chars().all(allowed) {
+    let chosen = [&assignment.model, &assignment.effort]
+        .into_iter()
+        .flatten();
+    if !chosen.into_iter().all(|name| is_a_model(name)) {
         return refused("That is not a model name");
     }
     Ok(assignment)

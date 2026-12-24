@@ -356,7 +356,8 @@ impl Adapter for Claude {
             Some(by_use) => {
                 settings["apiKeyHelper"] = helper(assignment)?.into();
                 let mut env = environment(assignment, &[]);
-                env.extend(through(by_use, &run.folder("claude")?));
+                let model = assignment.model.as_ref().unwrap_or(&by_use.model);
+                env.extend(through(by_use, model, &run.folder("claude")?));
                 env
             }
         };
@@ -372,12 +373,12 @@ impl Adapter for Claude {
         for path in assignment.readable.iter().filter(|path| path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
-        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = by_use.or(assignment.model.as_ref()) {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = assignment.model.as_ref().or(first) {
             args.extend(["--model".into(), model.clone()]);
         }
-        if let Some(effort) = assignment.effort {
-            args.extend(["--effort".into(), effort.as_str().into()]);
+        if let Some(effort) = &assignment.effort {
+            args.extend(["--effort".into(), effort.clone()]);
         }
         // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
         env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
@@ -421,7 +422,7 @@ const MODELS: [&str; 7] = [
 ];
 
 /// An empty settings folder keeps the owner's sign-in out, so their plan never pays instead.
-fn through(by_use: &ByUse, folder: &Path) -> Vec<(String, String)> {
+fn through(by_use: &ByUse, model: &str, folder: &Path) -> Vec<(String, String)> {
     let headers = by_use.headers.iter();
     let headers: Vec<_> = headers
         .map(|(name, value)| format!("{name}: {value}"))
@@ -433,7 +434,7 @@ fn through(by_use: &ByUse, folder: &Path) -> Vec<(String, String)> {
     if !headers.is_empty() {
         env.push(("ANTHROPIC_CUSTOM_HEADERS".into(), headers.join("\n")));
     }
-    env.extend(MODELS.map(|name| (name.into(), by_use.model.clone())));
+    env.extend(MODELS.map(|name| (name.into(), model.into())));
     env
 }
 

@@ -251,13 +251,12 @@ impl Adapter for Codex {
         .map(Into::into)
         .into();
         args.push(text(&assignment.folder));
-        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = by_use.or(assignment.model.as_ref()) {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = assignment.model.as_ref().or(first) {
             args.extend(["--model".into(), model.clone()]);
         }
-        let effort = assignment
-            .effort
-            .map(|e| format!("model_reasoning_effort=\"{}\"", e.as_str()));
+        let effort = assignment.effort.as_ref();
+        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
         let settings = SETTINGS.iter().map(|s| (*s).to_owned());
         let own = [
             Self::variables(assignment),

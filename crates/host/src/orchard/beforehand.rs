@@ -89,7 +89,12 @@ impl Orchard {
             .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
-            ..self.order(&ready.account, 0, ready.view.summary.plan.version)
+            ..self.order(
+                &ready.account,
+                0,
+                ready.view.summary.plan.version,
+                &store::Asks::NOTHING,
+            )
         };
         let who = self.tools.who(&ready.account.id);
         let handed =

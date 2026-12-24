@@ -7,8 +7,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Error, Exit, Failure, Kind,
-    Launch, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
+    Adapter, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind, Launch,
+    LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -48,7 +48,7 @@ fn assignment(dir: &TempDir) -> Assignment {
         },
         token: None,
         model: Some("some-model".into()),
-        effort: Some(Effort::Low),
+        effort: Some("low".into()),
         path: "/usr/bin:/bin".into(),
         env: vec![("OPENSSL_CONF".into(), "/dev/null".into())],
     }

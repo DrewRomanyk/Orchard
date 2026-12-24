@@ -22,8 +22,8 @@ use crate::{
     talk::owes_answer,
     values::{PhaseFacts, json},
     workers::{
-        Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
-        save_in,
+        Asks, Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active,
+        review, save_in,
     },
 };
 
@@ -634,6 +634,7 @@ impl Lead {
             plan: 0,
             policy,
             reach,
+            asks: &Asks::NOTHING,
         };
         if let Some(old) = &self.worker {
             let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;

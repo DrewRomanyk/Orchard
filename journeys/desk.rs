@@ -64,6 +64,7 @@ pub fn order() -> Order<'static> {
             balanced: true,
         },
         reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 

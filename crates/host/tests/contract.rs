@@ -127,6 +127,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Phase", vec![json(&phase()), json(&full_phase())]);
     let runs = all(Ending::ALL, |ending| json(&ended(ending)));
     add("Run", [vec![json(&run())], runs].concat());
+    let plain = json(&Asks::default());
+    add("Asks", vec![json(&asks()), plain]);
+    add("ChosenBefore", vec![json(&chosen_before())]);
     add("Save", vec![json(&full_phase().save)]);
     add("WithoutMerge", vec![json(&full_phase().starts_without)]);
     add("Check", checks().iter().map(json).collect());

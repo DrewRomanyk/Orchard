@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Model, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
@@ -351,6 +351,13 @@ export class Mock {
 
   #account(id: string): Account {
     return found(this.world.accounts.find((a) => a.id === id));
+  }
+
+  /** As the Host, it only looks at the effort. The tool itself knows about the model. */
+  #canAsk({ id }: Account, { model, effort }: Asks = {}): void {
+    const known = this.offers.get(id)?.find((one) => one.name === model)?.efforts;
+    if (effort === undefined || !known || known.includes(effort)) return;
+    throw new Refused("blocked", `${model} does not have the effort ${effort}. It has ${known.join(", ")}.`);
   }
 
   /** What each account's tool offers. One without a list does not say. */
@@ -1499,9 +1506,20 @@ export class Mock {
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       this.#samePerson(b.accountId, b.signedIn);
+      this.#canAsk(account, b.asks);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
-      return this.#begin(phase, task, account);
+      this.#begin(phase, task, account);
+      if (b.asks) {
+        phase.run!.asks = b.asks;
+        for (const one of this.world.tasks) {
+          if (one.projectId !== task.projectId) continue;
+          for (const same of one.phaseDetails.filter((p) => p.name === phase.name)) {
+            same.chosenBefore = [...(same.chosenBefore ?? []).filter((c) => c.accountId !== account.id), { accountId: account.id, asks: b.asks }];
+          }
+        }
+      }
+      return;
     }
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");

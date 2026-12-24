@@ -19,6 +19,7 @@ use orchard_store::{
 use super::{
     Orchard, Reply, SPACE,
     accounts::Ask,
+    asks,
     beforehand::may_spend,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
@@ -252,6 +253,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
+            chosen: Vec::new(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
             copied: project.map(|project| Copied {
@@ -272,6 +274,7 @@ impl Orchard {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;
+        around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         Ok(show::task(&view, &around))
     }
@@ -349,6 +352,7 @@ impl Orchard {
         account: &'a store::AccountView,
         publication: i64,
         plan: i64,
+        asks: &'a store::Asks,
     ) -> Order<'a> {
         Order {
             account: &account.id,
@@ -356,6 +360,7 @@ impl Orchard {
             plan,
             policy: self.policy(account),
             reach: self.reach(account),
+            asks,
         }
     }
 
@@ -865,7 +870,10 @@ impl OwnerDesk for Orchard {
             reviewed: write.reviewed,
             newest: write.newest,
         };
-        let (text, order) = (write.text.as_deref(), self.order(&account, 0, 0));
+        let (text, order) = (
+            write.text.as_deref(),
+            self.order(&account, 0, 0, &store::Asks::NOTHING),
+        );
         let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
@@ -1102,11 +1110,14 @@ impl OwnerDesk for Orchard {
 
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
+        let asks = asks::asked(start.asks.as_ref());
         let head = if self.store.was_made(tap).await? {
             None
         } else {
-            self.look_before_first(phase, &start.account_id, StartedBy::Tap)
-                .await?
+            let by = StartedBy::Tap;
+            let head = self.look_before_first(phase, &start.account_id, by).await?;
+            self.can_ask(&start.account_id, &asks).await?;
+            head
         };
         let _turn = self.owner_turn.lock().await;
         let (task, account) = if self.store.was_made(tap).await? {
@@ -1125,7 +1136,7 @@ impl OwnerDesk for Orchard {
             same_results(&ready.earlier, &start.earlier)?;
             (ready.view.summary.id, ready.account)
         };
-        let order = self.order(&account, start.publication, start.plan);
+        let order = self.order(&account, start.publication, start.plan, &asks);
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
         let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
@@ -1137,9 +1148,11 @@ impl OwnerDesk for Orchard {
 
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let tap = tap(owner, &resume.request_id);
+        let asks = asks::asked(resume.asks.as_ref());
         if !self.store.was_made(tap).await? {
             let (view, _) = self.phase_in_task(phase).await?;
             self.look_and_ask(&view, &resume.account_id).await?;
+            self.can_ask(&resume.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
@@ -1161,7 +1174,7 @@ impl OwnerDesk for Orchard {
             earlier: &resume.earlier,
             waiting: &waiting,
         };
-        let order = self.order(&account, resume.publication, resume.plan);
+        let order = self.order(&account, resume.publication, resume.plan, &asks);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
             self.launch(handed.worker, account.id, resume.signed_in);
         }
@@ -1372,7 +1385,7 @@ impl OwnerDesk for Orchard {
             reviewed: ask.reviewed,
             waiting: &messages(&ask.waiting)?,
         };
-        let order = self.order(&account, 0, 0);
+        let order = self.order(&account, 0, 0, &store::Asks::NOTHING);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(about_the_lead)?;
         if let Did::Now(Some(handed)) = asked {
