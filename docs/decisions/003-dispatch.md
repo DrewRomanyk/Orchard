@@ -65,7 +65,8 @@ The owner can approve that phases of a task start by themselves, with the approv
 - **It is for whoever was signed in.** Claude Code says who that is, and Orchard keeps a hash of it, never the address. If it is somebody else, or if it does not say who, the approval ends. Without that answer none can be given on a Claude subscription. Codex and Antigravity never say it, so there the sentence names the limit.
 - **"Ask me first" does not reach back.** Once a worker has begun, the owner stops it there, as after a tap. A late approval brings nothing back that was taken back since. It carries the number of the newest approval and whether that still held, and the page gets both also once all of it has started.
 - **Budget and model are the ones of the moment it starts,** as with a tap. A budget counts from when it is changed, and the model is whatever the tool uses.
-- **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list. When plugins run agents, a run through one that cannot prove that nothing is left needs its own tap at first.
+- **Not through a plugin.** Each run there needs its own tap. The approval is refused, and so is the start. `core` has that as the route `Plugin`.
+- **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list.
 
 `core` has the rule in [beforehand](../../crates/core/src/beforehand.rs) and as the trigger `ApprovedStart`.
 

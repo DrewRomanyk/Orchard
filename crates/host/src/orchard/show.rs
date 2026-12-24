@@ -32,6 +32,8 @@ pub struct Around {
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
     pub kept: BTreeMap<(String, i64), String>,
+    /// When the tool of each worker last wrote anything, by phase and generation.
+    pub last_signs: BTreeMap<(String, i64), i64>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
 }
@@ -311,7 +313,9 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             at: moment(one.at),
             holds: one.ended.is_none(),
             says: one.says.clone(),
-            stuck: one.phases.iter().find_map(|phase| around.stuck(phase)),
+            stuck: (one.phases.iter())
+                .filter(|_| one.ended.is_none())
+                .find_map(|phase| around.stuck(phase)),
         }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
@@ -338,6 +342,9 @@ fn phase(
     let first = view.phases[0].base.as_ref();
     let mut runs = full.runs.iter().map(|one| Run {
         kept: around.kept.get(&(line.id.clone(), one.generation)).cloned(),
+        last_sign: (around.last_signs.get(&(line.id.clone(), one.generation)))
+            .filter(|_| one.ending.is_none())
+            .map(|at| moment(*at)),
         ..run(one)
     });
     let base_commit = base(view, position, around);
@@ -452,6 +459,7 @@ pub fn run(run: &store::RunView) -> Run {
         generation: run.generation,
         account_id: run.account.clone(),
         started_at: run.started_at.clone(),
+        last_sign: None,
         ended_at: run.ended_at.clone(),
         ending: run.ending.map(|ending| match ending {
             store::Ending::Finished => Ending::Finished,

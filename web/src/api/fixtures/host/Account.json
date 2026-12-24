@@ -25,6 +25,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask"
   },
   {
@@ -67,6 +68,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -82,6 +84,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -97,6 +100,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -112,6 +116,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
   },
@@ -124,6 +129,7 @@
     "name": "Codex",
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask",
     "why": "Orchard is still asking this tool whether it is ready."
   },
@@ -136,6 +142,7 @@
     "needsRestart": true,
     "pays": "Your plan",
     "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
     "starts": "ask",
     "why": "Codex was not found."
   }

@@ -12,6 +12,7 @@ import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
+import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
@@ -25,6 +26,8 @@ import { Result } from "./Result.tsx";
 export interface TaskView {
   task: Task;
   project: Project | undefined;
+  /** Orchard answered, but without the project. */
+  projectUnread: boolean;
   accounts: Account[] | undefined;
   /** Opens it beside the task, or as a tab of the page if it is one already or the screen is small. */
   show: (what: Show, more?: Params) => void;
@@ -32,12 +35,12 @@ export interface TaskView {
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
   const loaded = useRead(paths.read.task(id));
-  const projects = useRead(paths.read.projects).value;
+  const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
-        <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} accounts={accounts} params={params} />
+        <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} projectUnread={refusal !== undefined && !projects} accounts={accounts} params={params} />
       )}
     </WaitPage>
   );
@@ -61,8 +64,8 @@ const OVERVIEW = "overview";
 const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, value) ? value as Show : undefined);
 
 /** Everything of a task that is open stands in the address: the phase, the tab, and what stands beside it. */
-function Loaded({ task, project, accounts, params }: {
-  task: Task; project: Project | undefined; accounts: Account[] | undefined; params: URLSearchParams;
+function Loaded({ task, project, projectUnread, accounts, params }: {
+  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
   const wide = useWide("(min-width: 67.5rem)");
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
@@ -114,7 +117,7 @@ function Loaded({ task, project, accounts, params }: {
     last.current = tab;
   }, [tab, beside]);
 
-  const view: TaskView = { task, project, accounts, show };
+  const view: TaskView = { task, project, projectUnread, accounts, show };
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
   const needsApproval = !publication || edit !== undefined;
@@ -147,6 +150,7 @@ function Loaded({ task, project, accounts, params }: {
               </section>
             )}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
                 <h3 id="design-is" className="font-semibold">Design</h3>
@@ -200,7 +204,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
       <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
-      {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
+      {/* Before the first approval that is the only reason there is, and the card above says it. */}
+      {phase.status === "blocked" && task.design.publication && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
       {open.map((r) => <Question key={r.id} request={r} phase={phase} view={view} focus={r.id === question} />)}
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}

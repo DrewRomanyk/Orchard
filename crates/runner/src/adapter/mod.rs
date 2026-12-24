@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use antigravity::Antigravity;
+pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
 pub(crate) use probe::{answer, ask as asked};

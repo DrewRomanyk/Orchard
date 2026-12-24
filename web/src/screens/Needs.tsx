@@ -7,6 +7,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { useWork } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
+import { placeOf } from "../ui/notices.ts";
 import { Place, Quote, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
@@ -15,14 +16,6 @@ import { Choice, known, projectIn, type Option } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Chosen, TakeOver } from "./Question.tsx";
-
-function link(item: InboxItem): string {
-  return href(["tasks", item.taskId], {
-    phase: item.phaseId,
-    question: item.requestId,
-    show: item.kind === "approve_design" ? "design" : undefined,
-  });
-}
 
 /** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
 const FIRST: InboxItem["kind"][] = ["question", "result"];
@@ -168,7 +161,7 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
       <td role="cell" className="col-span-2 row-start-3 p-0 pl-6.5 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0">
         <div className="grid content-start gap-1">
           <p>
-            <a id={`i-${item.id}`} href={link(item)} aria-labelledby={`${id}q ${id}t`}
+            <a id={`i-${item.id}`} href={placeOf(item)} aria-labelledby={`${id}q ${id}t`}
               className="font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
               <span id={`${id}q`} className="oneline">{title}</span>
             </a>
@@ -250,7 +243,7 @@ function BranchMissing({ item }: { item: InboxItem }) {
 function Take({ item }: { item: InboxItem }) {
   const request = requestOf(useRead(paths.read.task(item.taskId)).value, item);
   if (!request || request.with !== "lead" || request.state !== "open") return null;
-  return <Above><TakeOver request={request} to={link(item)} /></Above>;
+  return <Above><TakeOver request={request} to={placeOf(item)} /></Above>;
 }
 
 /** Stands above the link that covers the row, so that its own buttons can be used. */

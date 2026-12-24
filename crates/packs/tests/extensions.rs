@@ -690,7 +690,7 @@ fn run_checks_reports_each_check_on_the_commit() {
         [
             ("good", "pass"),
             ("forged", "fail"),
-            ("absent", "cancelled"),
+            ("absent", "fail"),
             ("leaves a child", "pass")
         ]
     );
@@ -702,7 +702,10 @@ fn run_checks_reports_each_check_on_the_commit() {
         output(1).contains("forged"),
         "a check cannot report for itself"
     );
-    assert!(output(2).contains("no-such-program"));
+    assert_eq!(
+        output(2),
+        "Could not run. There is no program with this name: no-such-program"
+    );
     assert!(started.elapsed() < Duration::from_secs(60));
 }
 

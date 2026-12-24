@@ -295,7 +295,7 @@ fn a_program_that_fails_gave_no_answer() {
     let mut nowhere = shell.bridge("");
     nowhere.command = vec![shell.file("missing").into()];
     let told = nowhere.describe(&soon());
-    assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+    assert!(matches!(told, Err(NoAnswer::NotStarted(_))), "{told:?}");
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_program_starts_only_with_a_folder_that_is_its_own() {
 
     let refuses = |bridge: &Bridge| {
         let told = bridge.ask(&stop, &soon());
-        assert!(matches!(told, Err(NoAnswer::Died(_))), "{told:?}");
+        assert!(matches!(told, Err(NoAnswer::NotStarted(_))), "{told:?}");
         assert!(!data.join("was").exists());
     };
     let at = |folder: PathBuf| Bridge {
