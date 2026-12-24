@@ -472,7 +472,6 @@ impl Orchard {
             return false;
         };
         lock(&one.told).asked = None;
-        lock(&one.listed).clear();
         let asked = self.spawn(|orchard| async move { orchard.ask_plugins().await });
         let _ = tokio::time::timeout(super::PATIENCE, asked).await;
         // While it is asked, this is a moment to come.
@@ -489,6 +488,13 @@ impl Orchard {
             let why = plugins::fault_in_words(&fault);
             format!("The plugin {id} did not say what it offers. {why}")
         }))
+    }
+
+    /// The owner asked this plugin about itself, so its lists are asked for anew as well.
+    pub(super) fn forget_models(&self, id: &str) {
+        if let Ok(one) = self.plugin_called(id) {
+            lock(&one.listed).clear();
+        }
     }
 
     /// Which models there are on this account. Only for an owner who looks at the choice.
@@ -508,7 +514,7 @@ impl Orchard {
         }
         let one = self.plugin_called(&known.plugin)?;
         let _alone = one.listing.lock().await;
-        let version = account.version.as_ref().map(ToString::to_string);
+        let version = account.version.clone().map(String::from);
         let by = (one.found().0.needs.files, version);
         let kept = lock(&one.listed)
             .get(&known.theirs)

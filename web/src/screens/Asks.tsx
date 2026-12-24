@@ -1,7 +1,7 @@
 import { useId } from "react";
 
 import * as paths from "../api/paths.ts";
-import type { Account, Asks, OfferedModel, Phase } from "../api/types.ts";
+import type { Account, Asks, Models, OfferedModel, Phase } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Segmented } from "../components/segmented.tsx";
@@ -102,7 +102,7 @@ function Offered(choose: Choose) {
   const { account } = choose;
   return (
     <Wait of={useRead(paths.read.models(account.id))} what={`what ${account.name} offers`}>
-      {({ models, why }) => <Pick {...choose} models={models} {...(why !== undefined && { why })} />}
+      {(offered) => <Pick {...choose} offered={offered} />}
     </Wait>
   );
 }
@@ -110,9 +110,9 @@ function Offered(choose: Choose) {
 /** Every tool has these. */
 const USUAL = ["low", "medium", "high"];
 
-function Pick({ group, account, asking: { asks, other }, onAsk, alone, models, why }: Choose & { models: OfferedModel[]; why?: string }) {
+function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: { models, why, cutBy } }: Choose & { offered: Models }) {
   const listed = models.find((one) => one.name === asks.model);
-  const canWrite = !alone || models.length === 0;
+  const canWrite = !alone || models.length === 0 || cutBy !== undefined;
   const writes = canWrite && (other || (asks.model !== undefined && !listed));
   // Without a model it can be any of them, so any effort that one of them has can be asked for.
   const all = [...new Set(models.flatMap((one) => one.efforts ?? []))];
@@ -127,6 +127,7 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, models, w
   return (
     <>
       {why !== undefined && <p className="quiet"><Inert text={why} /> You can still write a name.</p>}
+      {cutBy !== undefined && <p className="quiet"><Inert text={cutBy} /> does not list all models. You can write another name.</p>}
       <fieldset>
         <legend className="font-semibold">Which model?</legend>
         <Choices>

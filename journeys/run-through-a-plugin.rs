@@ -55,11 +55,22 @@ def describe():
     if product.get("gone"):
         return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
-    can |= {"sandbox": "no", "model": "no", "effort": "no", "confirmStop": product["proves"]}
+    lists = "models" in product
+    chooses = "yes" if lists else "no"
+    can |= {"sandbox": "no", "model": chooses, "effort": chooses, "confirmStop": product["proves"]}
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
         "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody", "reach": "own_logins",
-        "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can, "calls": [],
+        "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can,
+        "calls": ["models"] if lists else [],
     }]}
+
+
+def models():
+    with (PLACE / "listed").open("a") as listed:
+        listed.write(ask["account"] + "\n")
+    if not product["models"]:
+        return {"is": "unknown", "why": "The Workshop is dark"}
+    return {"is": "models", "models": product["models"], "all": product.get("all", False)}
 
 
 def prepare():
@@ -161,6 +172,10 @@ struct Workshop {
 
 impl Workshop {
     fn new(proves: &str, script: &str) -> Self {
+        Self::like(&json!({ "proves": proves }), script)
+    }
+
+    fn like(product: &Value, script: &str) -> Self {
         let place = Place::new();
         place.script("implement", script);
         let folder = place.path("runners/workshop");
@@ -177,7 +192,7 @@ impl Workshop {
             "command": ["python3", "-B", "./plugin.py"], "environment": [],
         });
         fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
-        behaves(&place, &json!({ "proves": proves }));
+        behaves(&place, product);
 
         let host = Orchard::start(&place);
         let plugin = plugin_when(&host, "attached", |plugin| !plugin.is_null());
@@ -255,11 +270,15 @@ impl Workshop {
 
     /// The program of the only agent so far.
     fn agent(&self) -> String {
+        self.notes()["agent"].to_string()
+    }
+
+    /// What the plugin noted about the only run so far.
+    fn notes(&self) -> Value {
         let notes = self.place.data().join("private/plugin-notes");
         let run = fs::read_dir(notes).unwrap().next().unwrap().unwrap();
         let notes = fs::read(run.path().join("notes.json")).unwrap();
-        let notes: Value = serde_json::from_slice(&notes).unwrap();
-        notes["agent"].to_string()
+        serde_json::from_slice(&notes).unwrap()
     }
 
     fn until_clean(&self) {
@@ -480,6 +499,92 @@ hang
     assert_eq!(kinds, ["note", "check", "check"], "checks are older");
     assert_eq!(told[0]["text"], *note);
     shop.host.stop();
+}
+
+/// Without a list the owner has to know the name of a model by heart.
+#[test]
+fn a_plugin_is_asked_for_its_models_when_the_owner_looks_and_its_list_forbids_nothing() {
+    let model = |name: &str, title: Value, efforts: Value| json!({ "name": name, "title": title, "efforts": efforts });
+    let long = "x".repeat(200);
+    let offers =
+        |models: Value, all: bool| json!({ "proves": "yes", "models": models, "all": all });
+    let some = [
+        model("large", json!("Large"), json!(["low", "high"])),
+        model("small", json!("small"), json!([])),
+        model("odd", json!(long), Value::Null),
+    ];
+    let shop = Workshop::like(&offers(json!(some), false), "call get_brief {}\nhang\n");
+    let path = format!("/api/accounts/{}/models", shop.account);
+    let listed = || {
+        let asked = fs::read_to_string(shop.place.path("listed"));
+        asked.unwrap_or_default().lines().count()
+    };
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.get("/api/accounts");
+    assert_eq!(listed(), 0, "nobody looked at the choice yet");
+
+    let told = json!({ "cutBy": "Workshop", "models": [
+        { "name": "large", "title": "Large", "efforts": ["low", "high"] },
+        { "name": "small", "efforts": [] },
+        { "name": "odd", "title": "x".repeat(80) },
+    ] });
+    // The page reads it again after each change. That asks the plugin nothing.
+    for _ in 0..3 {
+        assert_eq!(shop.host.get(&path), told);
+    }
+    assert_eq!(listed(), 1);
+
+    let (start, mut body) = start(&shop.host.task(&task), "Implement");
+    body["asks"] = json!({ "model": "not-in-the-list", "effort": "medium" });
+    shop.on_it((start, body));
+    shop.until_said(&task, "get_brief");
+    let asked = &shop.notes()["ask"];
+    assert_eq!(
+        (&asked["model"], &asked["effort"]),
+        (&json!("not-in-the-list"), &json!("medium"))
+    );
+    assert_eq!(listed(), 1, "a start does not look at the list");
+
+    // The owner asks the plugin about itself, so the list is asked for anew when they look at it.
+    let look_again = |product: &Value| {
+        behaves(&shop.place, product);
+        let ask = format!("/api/accounts/{}/ask", shop.account);
+        shop.host.tap(&ask, &json!({}));
+        shop.host.get(&path)
+    };
+    let whole = look_again(&offers(json!([some[1]]), true));
+    assert_eq!(
+        whole,
+        json!({ "models": [{ "name": "small", "efforts": [] }] })
+    );
+    for (wrong, why) in [
+        (json!([some[0], some[0]]), "Two models share a name"),
+        (
+            json!([model("two words", Value::Null, Value::Null)]),
+            "Orchard cannot read its answer",
+        ),
+        (json!(vec![&some[1]; 101]), "Orchard cannot read its answer"),
+        (json!([]), "It says: The Workshop is dark."),
+    ] {
+        let told = look_again(&offers(wrong, true));
+        assert_eq!(told["models"], json!([]));
+        let said = text(&told["why"]);
+        assert!(
+            said.starts_with("The plugin workshop did not say which models it has."),
+            "{said}"
+        );
+        assert!(said.contains(why), "{said}");
+    }
+    shop.host.stop();
+
+    let older = Workshop::new("yes", WORKS);
+    let told = older
+        .host
+        .get(&format!("/api/accounts/{}/models", older.account));
+    let why = "Its plugin does not tell Orchard which models it has.";
+    assert_eq!(told, json!({ "models": [], "why": why }));
+    older.host.stop();
 }
 
 /// The shell of a product knows nothing of what the project pins.

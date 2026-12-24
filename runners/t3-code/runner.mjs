@@ -169,8 +169,9 @@ class Runner {
   async models(ask) {
     const account = this.account(ask.account), { driver } = account.provider;
     const { models: found, omittedModels } = await this.offer(this.t3(), account);
-    const named = new Map(found.filter(({ id }) => A_MODEL.test(id)).map((one) => [one.id, one]));
-    const models = [...named.values()].slice(0, MOST_MODELS).map((one) => ({
+    const isFirst = (one, at) => found.findIndex(({ id }) => id === one.id) === at;
+    const fit = found.filter((one, at) => A_MODEL.test(one.id) && isFirst(one, at));
+    const models = fit.slice(0, MOST_MODELS).map((one) => ({
       name: one.id, title: label(one.label, 80),
       efforts: EFFORTS.filter((effort) => effortsOf(one, driver).includes(effort)),
     }));
@@ -202,9 +203,11 @@ class Runner {
   }
 
   async model(t3, account, name) {
-    const { models: [first] } = name ? { models: [] } : await this.offer(t3, account);
-    if (first) return first;
-    if (!name) throw new Unfit("T3 Code names no model for this account.");
+    if (!name) {
+      const [first] = (await this.offer(t3, account)).models;
+      if (!first) throw new Unfit("T3 Code names no model for this account.");
+      return first;
+    }
     // A short name is part of many others, and then what is found can lack the model itself.
     for (const search of [name, null]) {
       const { models } = await this.offer(t3, account, search);

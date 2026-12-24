@@ -1503,7 +1503,10 @@ impl OwnerDesk for Orchard {
         let (view, at) = (self.account(account).await?, self.store.now().await?);
         let called = Instant::now();
         let answered = match self.of_plugin(account) {
-            Some(known) => self.ask_plugin_in_time(&known.plugin, called).await,
+            Some(known) => {
+                self.forget_models(&known.plugin);
+                self.ask_plugin_in_time(&known.plugin, called).await
+            }
             None => {
                 self.ask_in_time(account).await;
                 let (orchard, id) = (self.clone(), account.to_owned());

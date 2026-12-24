@@ -69,8 +69,73 @@ class Answers(unittest.TestCase):
                 one for one in self.t3.ask("describe")["accounts"] if one["name"].startswith("claude")
             ]
             self.assertEqual((claude["ready"], claude["pays"]), ({"is": "yes"}, pays))
-            self.assertEqual(claude["calls"], [], "Nobody tried its questions yet")
+            self.assertEqual(claude["calls"], ["models"], "Nobody tried its questions yet")
             self.assertIn("full access", claude["about"])
+
+    def list(self, driver="codex"):
+        return self.t3.ask("models", account=self.account(driver))
+
+    def account(self, driver):
+        accounts = self.t3.ask("describe")["accounts"]
+        (account,) = [one["id"] for one in accounts if one["name"].startswith(driver)]
+        return account
+
+    def offer(self, **more):
+        """Changes what T3 Code says about Codex."""
+        self.t3.offers = [{**self.t3.offers[0], **more}, *self.t3.offers[1:]]
+
+    def test_the_owner_sees_the_models_and_whether_there_are_others(self):
+        self.assertEqual(self.list(), {"call": "models", "is": "models", "all": True, "models": [
+            {"name": "gpt-one", "title": None, "efforts": ["low", "high"]},
+            {"name": "gpt-two", "title": None, "efforts": []},
+        ]})
+        # T3 Code shows only some of them, and says how many are missing.
+        more = [{"id": "reasoningEffort", "values": ["low", "high", "xhigh", "max", 7]}]
+        self.offer(omittedModels=5, models=[{"id": "gpt-one", "label": "GPT One", "options": more}])
+        told = self.list()
+        self.assertEqual((told["all"], told["models"]), (False, [
+            {"name": "gpt-one", "title": "GPT One", "efforts": ["low", "high"]},
+        ]))
+        self.assertEqual(self.list("antigravity")["models"][0]["efforts"], ["low", "high"])
+        self.assertEqual(self.t3.acts(), [], "to look changes nothing")
+
+    def test_what_does_not_fit_is_left_out_of_the_list_and_the_list_says_so(self):
+        odd = ["-x", "two words", "é", "x" * 201, "", "gpt-one", "gpt-one\n"]
+        self.offer(models=[{"id": "gpt-one", "label": ODD}, *({"id": name} for name in odd)])
+        told = self.list()
+        self.assertEqual(([one["name"] for one in told["models"]], told["all"]), (["gpt-one"], False))
+        self.assertLessEqual(len(told["models"][0]["title"]), 80)
+        self.offer(models=[{"id": f"gpt-{number}", "label": 7} for number in range(101)])
+        told = self.list()
+        self.assertEqual((len(told["models"]), told["all"]), (100, False))
+        self.assertIsNone(told["models"][0]["title"])
+        for models in ([], None, [{"id": "two words"}]):
+            self.offer(models=models)
+            self.assertEqual(self.list()["is"], "unknown")
+
+    def test_who_cannot_say_the_models_says_why(self):
+        self.assertEqual(self.t3.ask("models", account="of somebody else"), {
+            "call": "models", "is": "unknown", "why": "There is no such account now.",
+        })
+        codex = self.account("codex")
+        self.offer(constraints=["Provider instance is disabled."])
+        told = self.t3.ask("models", account=codex)
+        self.assertEqual((told["is"], told["why"]), ("unknown", "Provider instance is disabled."))
+        (self.t3.data / "sign-in.json").unlink()
+        self.assertEqual(self.t3.ask("models", account=codex)["is"], "unknown")
+
+    def test_a_model_that_the_search_leaves_out_can_still_start(self):
+        """T3 Code finds it by any part of its name, and shows only some of what it found."""
+        def finds(wanted, usual):
+            if "search" not in wanted:
+                return usual()
+            others = [{"id": f"{wanted['search']}-{number}"} for number in range(6)]
+            return {"providers": [{**self.t3.offers[0], "models": others, "omittedModels": 3}]}
+
+        self.t3.instead["orchestrator_capabilities"] = finds
+        self.assertEqual(self.t3.prepare("codex", "gpt-two")["is"], "prepared")
+        (wanted,) = [more for tool, more in self.t3.called if tool == "t3_thread_launch"]
+        self.assertEqual(wanted["modelSelection"]["model"], "gpt-two")
 
     # Whose thread and project it is.
 

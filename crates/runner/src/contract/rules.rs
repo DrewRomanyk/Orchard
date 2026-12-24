@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     NoAnswer,
     answers::{
-        Answer, Description, End, Left, Listed, Looked, Missing, Prepared, Seen, Settled, Started, State,
-        Wish,
+        Answer, Description, End, Left, Listed, Looked, Missing, Prepared, Seen, Settled, Started,
+        State, Wish,
     },
     requests::{Local, Look, Pays, Place, Prepare, Reach, Request},
     words::{FullPath, Id, RunId, Words},

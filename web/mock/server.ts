@@ -58,6 +58,8 @@ export class Mock {
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
+  /** The accounts whose product leaves some models out, with its name. */
+  readonly cutBy = new Map<string, string>();
   /** The models of an account, by its ID. */
   readonly offers = new Map<string, OfferedModel[]>([
     ["acc-codex", [
@@ -371,8 +373,8 @@ export class Mock {
   /** What each account's tool offers. One without a list does not say. */
   #models({ id, name }: Account): Models {
     this.askedForModels += 1;
-    const models = this.offers.get(id);
-    return models ? { models } : { models: [], why: `${name} does not say which models it has.` };
+    const models = this.offers.get(id), cutBy = this.cutBy.get(id);
+    return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
 
   /** Answers one request under /api. */

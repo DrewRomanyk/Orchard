@@ -91,7 +91,7 @@ export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins
 
 /** T3 Code as the owner attached it, before they looked at it. */
 export const attached = (): Plugin => ({
-  id: "t3-code", name: "t3-code", version: "0.1.0", description: "Starts agents in T3 Code",
+  id: "t3-code", name: "t3-code", version: "0.2.0", description: "Starts agents in T3 Code",
   reach: "This program runs as you, outside of any sandbox. It can read and change everything that you can.",
   folder: "/Users/drew/orchard/runners/t3-code", data: "/Users/drew/.orchard/private/plugins/t3-code",
   command: "/usr/local/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs", environment: ["HOME"],
