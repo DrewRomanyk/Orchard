@@ -196,6 +196,23 @@ impl Store {
         tx.commit().await?;
         Ok(n)
     }
+
+    /// How many lines this run has in the log and how many bytes of text, and whether Orchard said
+    /// `words` there.
+    pub async fn log_size(&self, worker: &Worker, words: &str) -> Result<(i64, i64, bool)> {
+        sqlx::query_as(
+            "SELECT count(*), coalesce(sum(length(CAST(text AS BLOB))),0),
+            coalesce(max(kind=? AND text=?),0)
+            FROM log_lines WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(LogKind::Orchard.name())
+        .bind(words)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await
+    }
 }
 
 /// See [`Store::log`].

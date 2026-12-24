@@ -456,7 +456,7 @@ impl Store {
     ///
     /// Lines that look like Orchard's own get the plugin's name here, so that nobody forgets it.
     /// `gap` is really Orchard's own and stands before them. Afterwards nobody would hear again
-    /// that something is missing there.
+    /// that something is missing there. `full` is Orchard's own too and stands after them.
     pub async fn log_from_plugin(
         &self,
         worker: &Worker,
@@ -464,6 +464,7 @@ impl Store {
         next: &str,
         gap: Option<&str>,
         lines: &[(LogKind, &str)],
+        full: &[(LogKind, &str)],
     ) -> Result<bool> {
         if !lines.is_empty() && after == Some(next) {
             return Ok(false);
@@ -491,7 +492,7 @@ impl Store {
         let named: Vec<_> = named.collect();
         let gap = gap.map(|gap| (LogKind::Problem, gap)).into_iter();
         let named = named.iter().map(|(kind, text)| (*kind, &**text));
-        let lines: Vec<_> = gap.chain(named).collect();
+        let lines: Vec<_> = gap.chain(named).chain(full.iter().copied()).collect();
         add_lines(&mut tx, worker, &lines).await?;
         tx.commit().await?;
         Ok(true)

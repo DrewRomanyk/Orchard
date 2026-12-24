@@ -21,7 +21,7 @@
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
 //! | `leave PROGRAM ARGS` | Starts a program that keeps the output open, and does not wait for it |
-//! | `flood LINES` | Prints that many lines |
+//! | `flood LINES LETTERS` | Prints that many lines, each at least that long. The length can be left out. |
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
 //! | `ignore-signals` | From here on, only a forced stop works |
 //! | `crash CODE` | Ends at once with that code |
@@ -136,8 +136,11 @@ impl Actor<'_> {
             "wait" => thread::sleep(Duration::from_secs_f64(first.parse()?)),
             "flood" => {
                 let mut out = io::stdout().lock();
-                for n in 0..first.parse::<u64>()? {
-                    writeln!(out, "{}", event("said", &format!("Line {n} of a flood")))?;
+                let (lines, letters) = rest.split_once(' ').unwrap_or((rest, "0"));
+                let letters = letters.parse()?;
+                for n in 0..lines.parse::<u64>()? {
+                    let line = format!("{:.<letters$}", format!("Line {n} of a flood"));
+                    writeln!(out, "{}", event("said", &line))?;
                 }
             }
             "garbage" => {

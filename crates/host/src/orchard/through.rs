@@ -323,9 +323,7 @@ impl Orchard {
             let trouble = match looked {
                 Ok(Looked::Seen(seen)) => {
                     blind = 0;
-                    // Never cut short, so that `after` is always what the store has.
-                    self.store_lines(worker, &mut tail, &seen, usize::MAX)
-                        .await?;
+                    self.store_lines(worker, &mut tail, &seen).await?;
                     run.after.clone_from(&tail.after);
                     followed.look.after = Some(seen.next.clone());
                     match &seen.state {

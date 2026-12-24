@@ -21,7 +21,7 @@ use common::{
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
     LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,
-    Waiting, stop_guarded, stop_recorded,
+    Waiting, room::FULL, stop_guarded, stop_recorded,
 };
 use tempfile::TempDir;
 
@@ -444,9 +444,10 @@ fn a_flood_and_garbage_are_bounded_and_the_ending_is_still_found() {
     let (_run, events) = stage.start("garbage 20000000\nsay \nflood 60000\nfinish");
     let (lines, ended) = rest(&events);
     assert_eq!(ended.ending, Ending::Finished);
-    assert_eq!(lines.len(), 5_001);
+    // Very short lines have an end too, long before 4 MB of text.
+    assert!((30_000..40_000).contains(&lines.len()), "{}", lines.len());
     assert!(lines[0].1.contains("bytes was skipped"), "{}", lines[0].1);
-    assert_eq!(lines[5_000].0, LineKind::Orchard);
+    assert_eq!(*lines.last().unwrap(), (LineKind::Orchard, FULL.into()));
 }
 
 /// A worker could fill the log first and reach out afterwards.
@@ -466,12 +467,16 @@ fn a_full_log_still_takes_what_must_be_seen() {
         }
     }
     let stage = Stage::new();
-    let (_, launch) = stage.prepare("flood 6000\nsay secret\nfinish");
+    let (_, launch) = stage.prepare("flood 1100 4000\nsay secret\nfinish");
     let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
     let (_run, events) = waiting.go(&launch, Box::new(Pushy)).unwrap();
     let (lines, _) = rest(&events);
-    assert_eq!(lines.len(), 5_002);
-    assert!(lines[5_001].1.contains("secret"));
+    let [.., full, last] = &lines[..] else {
+        panic!("{lines:?}")
+    };
+    assert_eq!(full.1, FULL);
+    assert!(last.1.contains("secret"));
+    assert!(lines.len() < 1_000, "{}", lines.len());
 
     // That has an end too, and so has the run then, because nobody would see the rest.
     let script = "say secret\n".repeat(2_100) + "hang";

@@ -312,6 +312,17 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     assert!(page("?before=1").is_empty());
 }
 
+/// The same limit holds for a run through a plugin, see `run-through-a-plugin`.
+#[test]
+fn an_agent_that_writes_without_end_goes_on_and_its_end_is_told() {
+    let (place, orchard, _, task) = a_task(WRITES_TOO_MUCH);
+    orchard.start_phase(&task, BUILD);
+    let view = orchard.until_status(&task, BUILD, "stopped");
+    assert!(!phase(&view, BUILD)["save"]["commit"].is_null());
+    log_is_full_and_has_the_end(&place);
+    orchard.stop();
+}
+
 /// On a busy computer one write can take seconds. A result that came meanwhile was refused, and the
 /// agent, which had done its work, ended without one.
 #[test]

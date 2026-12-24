@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, request, type IncomingMessage } from "node:http";
+import { duplexPair } from "node:stream";
+import { json } from "node:stream/consumers";
 import test from "node:test";
 import type { AcceptProposal, Proposal, Refusal } from "../../src/api/types.ts";
 import { Mock } from "../../mock/server.ts";
@@ -12,25 +13,25 @@ async function tap(change: (mock: Mock, tap: Tap) => void): Promise<{ mock: Mock
   const mock = new Mock();
   mock.proposes();
   const server = createServer((req, res) => void mock.handle(req, res));
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-  try {
-    const entry = await fetch(`${url}/session`, { method: "POST", headers: { "x-orchard-page-key": "" }, body: JSON.stringify({ code: mock.code }) });
-    const { pageKey } = (await entry.json()) as { pageKey: string };
-    const headers = { cookie: entry.headers.get("set-cookie")!.split(";")[0]!, "x-orchard-page-key": pageKey };
-    const path = `${url}/projects/prj-orchard/proposals`;
-    const [list] = (await (await fetch(path, { headers })).json()) as Proposal[];
-    const body: Tap = { proposal: list!.number, base: list!.base, flags: list!.flags, starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] };
-    Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { budget: "no_limit" });
-    const before = new Set(mock.world.tasks.map(({ id }) => id));
-    change(mock, body);
-    const answer = await fetch(`${path}/accept`, { method: "POST", headers, body: JSON.stringify({ requestId: "1", ...body }) });
-    const { error, message = "" } = (await answer.json()) as Partial<Refusal>;
-    return { mock, error, says: message, made: mock.world.tasks.filter(({ id }) => !before.has(id)).map(({ id }) => id) };
-  } finally {
-    server.closeAllConnections();
-    server.close();
-  }
+  // Without a port, because the sandbox of a check allows none.
+  const ask = async <T>(path: string, headers: Record<string, string>, body?: object): Promise<{ answer: T; from: IncomingMessage }> => {
+    const [near, far] = duplexPair();
+    server.emit("connection", far);
+    const from = await new Promise<IncomingMessage>((done, fail) => {
+      request({ path: `/api${path}`, method: body ? "POST" : "GET", headers, createConnection: () => near }, done).on("error", fail).end(body && JSON.stringify(body));
+    });
+    return { answer: (await json(from)) as T, from };
+  };
+  const { answer: { pageKey }, from } = await ask<{ pageKey: string }>("/session", { "x-orchard-page-key": "" }, { code: mock.code });
+  const headers = { cookie: from.headers["set-cookie"]![0]!.split(";")[0]!, "x-orchard-page-key": pageKey };
+  const path = "/projects/prj-orchard/proposals";
+  const [list] = (await ask<Proposal[]>(path, headers)).answer;
+  const body: Tap = { proposal: list!.number, base: list!.base, flags: list!.flags, starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] };
+  Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { budget: "no_limit" });
+  const before = new Set(mock.world.tasks.map(({ id }) => id));
+  change(mock, body);
+  const { error, message = "" } = (await ask<Partial<Refusal>>(`${path}/accept`, headers, { requestId: "1", ...body })).answer;
+  return { mock, error, says: message, made: mock.world.tasks.filter(({ id }) => !before.has(id)).map(({ id }) => id) };
 }
 
 const CANNOT = "Nothing was created. “Write a month as CSV” cannot start by itself";
