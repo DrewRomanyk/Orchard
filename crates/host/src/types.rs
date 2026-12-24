@@ -647,6 +647,8 @@ sent! {
         /// How many initiatives ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
         initiatives: i64,
+        /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
+        plugins: i64,
     }
 
     struct Account {
@@ -1353,6 +1355,8 @@ received! {
         request_id: RequestId,
         /// False takes it back. It still counts for the runs that began before.
         accept: bool,
+        /// `Risk.acceptedAt` on screen. Absent if they had not accepted it.
+        accepted_at: Option<String>,
     }
 
     struct SetBudget {

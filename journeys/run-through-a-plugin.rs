@@ -47,7 +47,7 @@ def describe():
     can |= {"sandbox": "no", "model": "no", "effort": "no", "confirmStop": product["proves"]}
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
         "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody", "reach": "own_logins",
-        "about": "It follows a script.", "ready": {"is": "yes"}, "can": can, "calls": [],
+        "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can, "calls": [],
     }]}
 
 
@@ -221,7 +221,11 @@ impl Workshop {
 
     fn accept_risk(&self, accept: bool) -> Value {
         let path = format!("/api/accounts/{}/risk", self.account);
-        self.host.tap(&path, &json!({ "accept": accept }))
+        let mut body = json!({ "accept": accept });
+        if let Some(at) = self.shown()["risk"].get("acceptedAt") {
+            body["acceptedAt"] = at.clone();
+        }
+        self.host.tap(&path, &body)
     }
 
     fn until_clean(&self) {
@@ -239,20 +243,6 @@ impl Workshop {
             folder.map_or(0, Iterator::count)
         };
         left("work") + left("private/plugin-notes") == 0
-    }
-}
-
-/// The one plugin, once it is like this.
-fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
-    let began = Instant::now();
-    loop {
-        let plugins = host.get("/api/plugins");
-        let plugin = &plugins["attached"][0];
-        if is(plugin) {
-            return plugin.clone();
-        }
-        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -347,6 +337,54 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
     shop.until_clean();
     assert_eq!(shop.log(&task).matches("It waits for").count(), 1);
+    shop.host.stop();
+}
+
+/// What the owner agreed to and confirmed is looked at again at each start, not only on the page.
+#[test]
+fn nothing_starts_that_is_not_what_the_owner_agreed_to() {
+    let shop = Workshop::new("yes", WORKS);
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    let confirmed = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
+    let is_other = |plugin: &Value| !plugin["accounts"][0]["changed"].is_null();
+    let on_it = |task: &str| {
+        let (path, mut body) = start(&shop.host.task(task), "Implement");
+        body["accountId"] = shop.account.clone().into();
+        (path, body)
+    };
+
+    // The plugin says something else about the account since.
+    let product = shop.place.path("product.json");
+    fs::write(&product, r#"{"proves": "yes", "about": "Mallory pays."}"#).unwrap();
+    plugin_when(&shop.host, "another account", is_other);
+    let (path, body) = on_it(&task);
+    let (status, why) = shop.host.refused(&path, &body);
+    assert_eq!(status, 422);
+    assert!(why.contains("before you confirm it again"), "{why}");
+    fs::write(&product, r#"{"proves": "yes"}"#).unwrap();
+    plugin_when(&shop.host, "as before", |plugin| {
+        confirmed(plugin) && !is_other(plugin)
+    });
+
+    // Its program is another one since, and the tap comes before Orchard could notice.
+    let (path, body) = on_it(&task);
+    let script = shop.place.path("runners/workshop/plugin.py");
+    let ran = shop.place.path("other-code-ran");
+    let original = fs::read_to_string(&script).unwrap();
+    fs::write(&script, format!("open({ran:?}, 'w').close()\n{original}")).unwrap();
+    let (status, answer) = shop.host.try_tap(&path, &body).unwrap();
+    if status == 200 {
+        let failed = shop.host.until_status(&task, "Implement", "stopped");
+        let why = text(&phase(&failed, "Implement")["run"]["detail"]).to_owned();
+        assert!(why.contains("You have not agreed to this plugin"), "{why}");
+    } else {
+        assert!(text(&answer["message"]).contains("You have not agreed"));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!ran.exists(), "it ran before anybody agreed");
+    assert_eq!(shop.starts(), 0);
+    shop.until_clean();
     shop.host.stop();
 }
 

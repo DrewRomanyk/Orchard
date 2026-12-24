@@ -437,6 +437,12 @@ impl Orchard {
         }
     }
 
+    /// How many of them only the owner can bring back to an agent that may still be working.
+    pub(super) fn holding_plugins(&self) -> usize {
+        let held = |one: &&Arc<Attached>| self.plugins.holds_agent(&one.id);
+        self.attached.iter().filter(held).count()
+    }
+
     pub(super) fn show_plugin(&self, one: &Attached) -> types::Plugin {
         let description = one.description();
         let accounts = description.iter().flat_map(|told| {

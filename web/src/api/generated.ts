@@ -9,6 +9,8 @@ export type AcceptRisk = {
   requestId: string,
   /** False takes it back. It still counts for the runs that began before. */
   accept: boolean,
+  /** `Risk.acceptedAt` on screen. Absent if they had not accepted it. */
+  acceptedAt?: string,
 };
 
 export type Account = {
@@ -493,6 +495,8 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
    */
   initiatives: number,
+  /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
+  plugins: number,
 };
 
 export type InboxItem = {

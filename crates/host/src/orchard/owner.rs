@@ -365,6 +365,7 @@ impl OwnerDesk for Orchard {
         Ok(Inbox {
             items,
             initiatives: asking,
+            plugins: i64::try_from(self.holding_plugins()).unwrap_or(i64::MAX),
         })
     }
 
@@ -1082,7 +1083,8 @@ impl OwnerDesk for Orchard {
     async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &risk.request_id);
-        did(self.store.accept_risk(tap, account, risk.accept).await?)?;
+        let was = risk.accepted_at.as_deref();
+        did((self.store.accept_risk(tap, account, risk.accept, was)).await?)?;
         self.read_confirmed().await?;
         self.plugins.look_again();
         self.everything_changed();

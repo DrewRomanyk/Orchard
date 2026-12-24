@@ -693,7 +693,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
-        ("AcceptRisk", json!({"requestId": "1", "accept": true})),
+        (
+            "AcceptRisk",
+            json!({"requestId": "1", "accept": false, "acceptedAt": "2026-07-28T09:12:00Z"}),
+        ),
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",

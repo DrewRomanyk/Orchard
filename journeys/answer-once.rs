@@ -2833,6 +2833,57 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     Ok(())
 }
 
+/// The owner accepts for an account that an end cannot be proven, and can take that back.
+#[tokio::test]
+async fn an_accepted_risk_counts_for_the_runs_that_began_before_it_was_taken_back() -> Result<()> {
+    let team = Team::open().await?;
+    let (one, two) = (&team.one, &team.two);
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    let own = one.accept_risk(tap(), "codex", true, None).await?;
+    assert_eq!(own, Tapped::Refused(Refusal::Missing), "it needs none");
+    one.know_plugin("home", "t3", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3','x','chatgpt_plan','own_logins','')",
+    )
+    .execute(&team.raw)
+    .await?;
+    let moment = "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+    let since = async || -> Result<Option<String>> {
+        Ok(two.plugin_accounts("home").await?[0]
+            .risk_accepted_at
+            .clone())
+    };
+    assert_eq!(one.accepted_risk(&worker).await?, None);
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    let back = one.accept_risk(tap(), "codex", false, None).await?;
+    assert_eq!(back, outdated, "nothing to take back");
+
+    let first = tap();
+    done(one.accept_risk(first, "codex", true, None).await?);
+    let again = two.accept_risk(first, "codex", true, None).await?;
+    assert_eq!(again, Tapped::Repeat("codex".into()));
+    let other = two.accept_risk(first, "codex", false, None).await?;
+    assert_eq!(other, Tapped::Refused(Refusal::Conflict));
+    let at = since().await?.unwrap();
+    // Also for a run that waits already.
+    assert_eq!(one.accepted_risk(&worker).await?.as_ref(), Some(&at));
+    for (accept, was) in [(true, None), (true, Some(&*at)), (false, Some("another"))] {
+        let old = two.accept_risk(tap(), "codex", accept, was).await?;
+        assert_eq!(old, outdated, "{accept} {was:?}");
+    }
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    done(one.accept_risk(tap(), "codex", false, Some(&at)).await?);
+    assert_eq!(since().await?, None);
+    assert_eq!(two.accepted_risk(&worker).await?, Some(at), "it had begun");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    sqlx::query(moment).execute(&team.raw).await?;
+    assert_eq!(two.accepted_risk(&worker).await?, None, "it begins now");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result<()> {
     let team = Team::open().await?;

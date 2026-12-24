@@ -140,6 +140,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Inbox {
             items,
             initiatives: 1,
+            plugins: 1,
         })],
     );
     let mut accounts = all(AccountKind::ALL, |k| {
@@ -164,6 +165,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
+    let risk = Risk {
+        accepted_at: None,
+        ..accounts[0].risk.clone().unwrap()
+    };
+    add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),

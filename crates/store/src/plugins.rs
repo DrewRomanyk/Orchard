@@ -292,14 +292,16 @@ impl Store {
 
     /// The owner accepts for this account that a run's place is given away once all that its plugin
     /// ever saw has ended, although something could have got away unseen. Or they take that back,
-    /// and then it still counts for the runs that began before.
+    /// and then it still counts for the runs that began before. `was` is the date that the screen
+    /// showed, if they had accepted it.
     pub async fn accept_risk(
         &self,
         tap: Tap<'_>,
         account: &str,
         accept: bool,
+        was: Option<&str>,
     ) -> Result<Tapped<()>> {
-        let what = json(&("risk", account, accept));
+        let what = json(&("risk", account, accept, was));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -314,12 +316,21 @@ impl Store {
         if !known {
             return Ok(Refusal::Missing.into());
         }
-        // Twice the same keeps the first date.
+        let now: Option<String> = sqlx::query_scalar(
+            "SELECT accepted_at FROM accepted_risks
+            WHERE space=? AND account=? AND taken_back_at IS NULL",
+        )
+        .bind(tap.space)
+        .bind(account)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if now.as_deref() != was || accept == was.is_some() {
+            return Ok(Refusal::Outdated.into());
+        }
         let change = if accept {
             "INSERT INTO accepted_risks(space,account,accepted_at)
             VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-            ON CONFLICT DO UPDATE SET accepted_at=excluded.accepted_at, taken_back_at=NULL
-            WHERE taken_back_at IS NOT NULL"
+            ON CONFLICT DO UPDATE SET accepted_at=excluded.accepted_at, taken_back_at=NULL"
         } else {
             "UPDATE accepted_risks SET taken_back_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE space=? AND account=? AND taken_back_at IS NULL"
