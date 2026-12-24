@@ -670,8 +670,8 @@ pub fn models() -> Models {
     }
 }
 
-pub fn model() -> Model {
-    Model {
+pub fn model() -> OfferedModel {
+    OfferedModel {
         name: s("big"),
         title: Some(s("Big")),
         stands_for: Some(s("maker-big-2")),
@@ -679,8 +679,8 @@ pub fn model() -> Model {
     }
 }
 
-pub fn only_a_name() -> Model {
-    Model {
+pub fn only_a_name() -> OfferedModel {
+    OfferedModel {
         name: s("gateway-model"),
         title: None,
         stands_for: None,

@@ -1006,12 +1006,12 @@ sent! {
     /// What an account's tool says about its models. Orchard keeps no list of its own.
     struct Models {
         /// In the tool's order. Empty if nobody knows, and then `why` says so.
-        models: Vec<Model>,
+        models: Vec<OfferedModel>,
         ;
         why: String,
     }
 
-    struct Model {
+    struct OfferedModel {
         /// What a run asks for.
         name: String,
         ;

@@ -16,7 +16,7 @@ use crate::{
     by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
-    types::{Account, AccountKind, KeptAnswer, Model, Models, Starts, UsageLimit},
+    types::{Account, AccountKind, KeptAnswer, Models, OfferedModel, Starts, UsageLimit},
 };
 
 /// Tools change rarely, and asking one takes up to half a minute.
@@ -383,7 +383,7 @@ impl Tools {
             return unknown("This Orchard was started without it.".into());
         };
         if !tool.named.is_empty() {
-            let named = tool.named.iter().map(|name| Model {
+            let named = tool.named.iter().map(|name| OfferedModel {
                 name: name.clone(),
                 title: None,
                 stands_for: None,
