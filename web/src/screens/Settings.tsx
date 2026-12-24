@@ -50,7 +50,7 @@ function Notifications() {
     : unanswered ? "The browser has no answer from you yet. Choose again, and allow them when it asks."
     : undefined;
   return (
-    <Setting name="Notifications" about="When something new needs you while you look at something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. Kept in this browser.">
+    <Setting name="Notifications" about="When something new needs you while you look at something else. They come only as long as a window or tab with Orchard is open, signed in and connected. If Orchard does not answer for some minutes, one says so. A sign-in lasts 12 hours, or until Orchard starts again. Kept in this browser.">
       {(names) => (<>
         {allowed !== "missing" && <Segmented {...names} options={NOTIFY} value={value} onValueChange={(next) => void pick(next)} />}
         <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 has-[p:empty]:hidden">

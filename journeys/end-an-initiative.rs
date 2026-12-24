@@ -16,8 +16,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Moved, NewSending, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    LeadStarted, Moved, NewSending, NewsView, PauseShown, Plan, Planned, Receiver, Refusal,
+    Replaced, Report, Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -85,10 +85,12 @@ impl Desk {
         let one = self.store.initiative("home", initiative).await?.unwrap();
         // The list says the same, without the warning.
         let all = self.store.initiatives("home").await?;
-        // The inbox counts those that ask, from the tasks it has read anyway.
+        // The inbox names those that ask, from the tasks it has read anyway.
         let asks = all.iter().filter(|one| one.standing == Standing::Asks);
+        let asks: BTreeSet<_> = asks.map(|one| &*one.id).collect();
         let inbox = self.store.inbox("home").await?;
-        assert_eq!(usize::try_from(inbox.1), Ok(asks.count()));
+        let named: BTreeSet<_> = inbox.asking.iter().map(|(id, _)| &**id).collect();
+        assert_eq!(named, asks);
         let listed = all.into_iter().find(|listed| listed.id == initiative);
         let warning = one.warning.clone();
         assert_eq!(
@@ -932,7 +934,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 80] = [
+const STILL: [(&str, &str); 85] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -959,10 +961,15 @@ const STILL: [(&str, &str); 80] = [
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
     ("set_lead", "about a project"),
+    ("pause", "about a project"),
+    ("go_on", "about a project"),
+    ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
     ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
+    ("set_starts", "about an account"),
+    ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
     ("know_plugin", "about an account"),
@@ -1171,6 +1178,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
     let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
     check("renew_checks", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .choose_task(tap(), &half, PauseShown { number: 1, pace: 0 })
+        .await?;
+    check("choose_task", said == Tapped::Refused(NO)).await?;
     let first = store
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;

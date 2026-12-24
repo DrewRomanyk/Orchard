@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS commands (
     PRIMARY KEY (space, request)
 ) STRICT;
 
+-- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
+-- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -82,6 +85,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     kind TEXT NOT NULL CHECK (kind IN ('stand_in', 'codex', 'antigravity', 'claude')),
     budget TEXT NOT NULL DEFAULT 'not_set' CHECK (budget IN ('not_set', 'no_limit', 'left', 'spent')),
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
+    by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
+    choice INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id)
 ) STRICT;
 
@@ -457,7 +462,8 @@ WHERE decision = 'accepted' AND superseded = 0;
 
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
--- list of name, who and what has to hold, in order. A number is never used again, and a setting never
+-- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
+-- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A number is never used again, and a setting never
 -- changes: another one takes its place, or the owner takes it back.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
@@ -466,6 +472,7 @@ CREATE TABLE IF NOT EXISTS who_accepts (
     workflow TEXT NOT NULL,
     snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
     phases TEXT NOT NULL CHECK (json_valid(phases)),
+    lead_account TEXT,
     set_by TEXT NOT NULL,
     set_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     ended_by TEXT,
@@ -480,7 +487,8 @@ WHERE ended_at IS NULL;
 
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
--- also if the owner decided. `checks` is a JSON list of name, state and attempt. `reviews` is one of
+-- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
+-- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
 -- result and word, for each review of the same commit and approval. Today only the owner decides. The
 -- other two are for the next steps of decision 012.
 CREATE TABLE IF NOT EXISTS result_decisions (
@@ -489,18 +497,22 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
     permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
     setting INTEGER,
+    generation INTEGER,
+    reason TEXT NOT NULL DEFAULT '',
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
-    CHECK (role = 'owner' OR setting IS NOT NULL)
+    CHECK (role = 'owner' OR setting IS NOT NULL),
+    CHECK ((role = 'lead') = (generation IS NOT NULL))
 ) STRICT;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
 -- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
--- else has it, so an old screen matches nothing. `lead_by_owner` means that the owner asked the
--- Lead. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
+-- else has it, so an old screen matches nothing. One that is with the Lead at version 1 came there by
+-- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
+-- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
@@ -1250,6 +1262,65 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS beforehand_update AFTER UPDATE ON beforehand BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- The owner paused a project. It is paused as long as its newest one has no end. `at` is a time of the
+-- one clock.
+CREATE TABLE IF NOT EXISTS pauses (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
+
+-- What the owner said about one task during a pause: it goes on, or it is held again. The newest word
+-- of that pause counts.
+CREATE TABLE IF NOT EXISTS pause_words (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    pause INTEGER NOT NULL,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    goes_on INTEGER NOT NULL CHECK (goes_on IN (0, 1)),
+    FOREIGN KEY (pause) REFERENCES pauses (number),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS pause_words_by_task ON pause_words (space, task, pause, number);
+
+-- The tasks for which a pause counts now.
+CREATE VIEW IF NOT EXISTS held_tasks AS
+SELECT t.space, t.project, t.id AS task FROM tasks t
+JOIN pauses p ON p.space = t.space AND p.project = t.project AND p.ended_at IS NULL
+WHERE coalesce((SELECT w.goes_on FROM pause_words w WHERE w.space = t.space AND w.task = t.id
+    AND w.pause = p.number ORDER BY w.number DESC LIMIT 1), 0) = 0;
+
+-- A number for each task that goes up whenever the owner lets it go on or holds it, and whenever what
+-- they approved to start by itself is saved or ends. Letting a task go on also lets go of that.
+CREATE VIEW IF NOT EXISTS task_paces AS
+SELECT t.space, t.id AS task,
+    (SELECT count(*) FROM pause_words w WHERE w.space = t.space AND w.task = t.id)
+    + (SELECT count(*) + count(b.ended) FROM beforehand b
+        WHERE b.space = t.space AND b.task = t.id) AS pace
+FROM tasks t;
+
+CREATE TRIGGER IF NOT EXISTS pauses_insert AFTER INSERT ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS pauses_update AFTER UPDATE ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS pause_words_insert AFTER INSERT ON pause_words BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
 END;
 
 -- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The

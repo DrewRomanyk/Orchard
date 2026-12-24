@@ -197,7 +197,7 @@ impl Project {
         Ok(Snapshot { tree, left_out })
     }
 
-    fn indexed(&self, index: &Path) -> Git {
+    pub(super) fn indexed(&self, index: &Path) -> Git {
         self.git().env("GIT_INDEX_FILE", index)
     }
 

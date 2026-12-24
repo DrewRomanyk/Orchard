@@ -2935,7 +2935,10 @@ fn only_a_merge_of_exactly_our_commit_names_the_one_to_look_for() {
     let says = |what: &str| fs::write(there.path("instead"), what).unwrap();
     says("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
     let why = there.one.stands(7).unwrap().unwrap_err();
-    assert!(why.contains("There is no tide/timer"), "{why}");
+    assert!(
+        why.contains("There is no pull request #7 in tide/timer"),
+        "{why}"
+    );
     for silence in [
         "echo 'error connecting to api.github.com' >&2; exit 1",
         "echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1",

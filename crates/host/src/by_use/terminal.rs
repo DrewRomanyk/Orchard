@@ -124,7 +124,8 @@ fn add(
         writeln!(out, "Nothing was run or saved.")?;
         return Ok(());
     }
-    match new_token(&account.command, LIMIT, &*stop()?) {
+    let token = new_token(&account.command, LIMIT, &*stop()?);
+    match token.and_then(|token| token.for_tool()) {
         Err(why) => return failed(format!("{why} Nothing was saved.")),
         // Not where it stands, because that would show it.
         Ok(token) if account.holds(&token) => {
@@ -541,6 +542,19 @@ mod tests {
             let why = desk.why(&args, "y\n");
             assert!(why.contains("stands in the account itself"), "{why}");
             assert!(!why.contains("secret-1"), "{why}");
+        }
+        assert_eq!(desk.kept(), []);
+    }
+
+    #[test]
+    fn an_account_with_the_token_of_a_claude_plan_is_not_saved_whatever_its_address() {
+        let desk = Desk::new();
+        for address in ["maker", "https://gateway.example"] {
+            let command = ["sh", "-c", "a=sk-ant-; echo ${a}oat01-made-up"];
+            let args = [&ADD[..4], &["--address", address, "--"], &command].concat();
+            let why = desk.why(&args, "y\n");
+            assert!(why.contains("like the one of a Claude plan"), "{why}");
+            assert!(!why.contains("oat01") && why.ends_with("Nothing was saved."));
         }
         assert_eq!(desk.kept(), []);
     }

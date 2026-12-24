@@ -170,7 +170,7 @@ export function focusOn(id: string | readonly string[]): void {
 }
 
 /** For what can go by itself, as after a tap in another window: the focus then goes to `to` and not away with it. */
-export function useHandsOver(box: RefObject<HTMLElement | null>, to: string): void {
+export function useHandsOver(box: RefObject<HTMLElement | null>, to: string | readonly string[]): void {
   useLayoutEffect(() => {
     const own = box.current;
     return () => { if (own?.contains(document.activeElement)) focusOn(to); };

@@ -6,9 +6,7 @@ mod desk;
 
 use desk::{Desk, done, tap};
 use orchard_core::accept::{Misfit, Need, Who};
-use orchard_store::{
-    Accepts, InForce, Refusal, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView,
-};
+use orchard_store::{Accepts, Refusal, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView};
 use sqlx::Result;
 
 const WORKFLOW: &str = "engineering/build-a-change";
@@ -39,7 +37,15 @@ fn setting<'a>(snapshot: &'a str, phases: &'a [SetPhase]) -> SetWhoAccepts<'a> {
         workflow: WORKFLOW,
         snapshot,
         phases,
+        lead: Some("codex"),
     }
+}
+
+async fn with_lead() -> Result<Desk> {
+    let desk = Desk::open().await?;
+    let lead = (desk.store).set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    Ok(desk)
 }
 
 /// The number of the setting that counts for each phase of the task, and who accepts there.
@@ -47,14 +53,14 @@ async fn counts(desk: &Desk, task: &str) -> Result<Vec<Option<(i64, Who)>>> {
     let mut all = vec![];
     for (phase, ..) in desk.phases(task).await? {
         let found = desk.store.accepts("home", &phase).await?;
-        all.push(found.map(|InForce { number, accepts }| (number, accepts.who)));
+        all.push(found.map(|one| (one.number, one.accepts.who)));
     }
     Ok(all)
 }
 
 #[tokio::test]
 async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result<()> {
-    let mut desk = Desk::open().await?;
+    let mut desk = with_lead().await?;
     let project = desk.project.clone();
     let task = desk.task("Louder").await?;
     assert_eq!(counts(&desk, &task).await?, [None; 3], "nobody set it");
@@ -99,29 +105,67 @@ async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result
         workflow: WORKFLOW.into(),
         snapshot: EDITED.into(),
         phases: fewer.into_iter().map(|one| one.accepts).collect(),
+        lead: Some("codex".into()),
         by: "drew".into(),
         at: view.at.clone(),
+        ended_at: None,
     };
     assert_eq!(*view, expected);
 
     let back = |numbers| desk.store.take_back_who_accepts(tap(), &project, numbers);
     assert_eq!(back(&[2, 1]).await?, Tapped::Refused(Refusal::Outdated));
-    assert_eq!(desk.store.who_accepts("home", &project).await?.len(), 1);
+    let newest = async || -> Result<_> {
+        let all = desk.store.who_accepts("home", &project).await?;
+        let all = all
+            .into_iter()
+            .map(|one| (one.number, one.ended_at.is_some()));
+        Ok(all.collect::<Vec<_>>())
+    };
+    assert_eq!(newest().await?, [(2, false)]);
     done(back(&[2]).await?);
     assert_eq!(back(&[2]).await?, Tapped::Refused(Refusal::Outdated));
-    assert_eq!(desk.store.who_accepts("home", &project).await?, []);
+    assert_eq!(newest().await?, [(2, true)]);
+    assert_eq!(counts(&desk, &task).await?, [None; 3]);
 
+    // Screens from before it was taken back, also from before it was ever set, bring nothing back.
+    for was in [None, Some(1)] {
+        let late = desk.store.set_who_accepts(tap(), &project, set, was);
+        assert_eq!(late.await?, Tapped::Refused(Refusal::Outdated), "{was:?}");
+    }
     // The same right given again is another one.
-    let new = desk.store.set_who_accepts(tap(), &project, set, None);
+    let new = desk.store.set_who_accepts(tap(), &project, set, Some(2));
     assert_eq!(done(new.await?), SetNow::Set(3));
     let lead = Some((3, Who::LeadWhenSure));
     assert_eq!(counts(&desk, &task).await?[2], lead);
     Ok(())
 }
 
+/// The right is for the account that the owner had on screen.
+#[tokio::test]
+async fn a_right_for_the_lead_names_its_account() -> Result<()> {
+    let desk = Desk::open().await?;
+    let project = &desk.project;
+    let all = choices(&Need::ALL);
+    let set = |lead| {
+        let set = SetWhoAccepts {
+            lead,
+            ..setting(SAME, &all)
+        };
+        desk.store.set_who_accepts(tap(), project, set, None)
+    };
+    assert_eq!(set(None).await?, Tapped::Refused(Refusal::NoLead));
+    let lead = (desk.store).set_lead(tap(), project, Some("codex"), true, None, None);
+    done(lead.await?);
+    for other in [None, Some("another")] {
+        assert_eq!(set(other).await?, Tapped::Refused(Refusal::Outdated));
+    }
+    assert_eq!(done(set(Some("codex")).await?), SetNow::Set(1));
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_owner_still_decides_and_the_record_says_what_counted() -> Result<()> {
-    let desk = Desk::open().await?;
+    let desk = with_lead().await?;
     let task = desk.ready("Louder").await?;
     desk.accept(&task, 0).await?;
     let all = choices(&[]);

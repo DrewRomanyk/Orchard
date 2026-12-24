@@ -333,7 +333,10 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
         (dropped, "it was dropped"),
         (design, "its design changed"),
         (waits, "its flag or what it waits for changed"),
-        (account, "a phase started on another account"),
+        (
+            account,
+            "its account was taken away, or a phase started on another one",
+        ),
     ];
     for ((task, _), why) in why {
         let starts = desk.plan(task).await?.starts.unwrap();

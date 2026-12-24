@@ -145,7 +145,8 @@ words! {
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
-    enum Section { NeedsYou, Working, Waiting, Settled, }
+    /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
+    enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
@@ -163,6 +164,13 @@ words! {
     enum Stands { Open, Closed, Merged, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
+    /// Whose repository the branch of a pull request is in. In the project's `place` only people
+    /// with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
+    /// have an `others_copy`.
+    enum Whose { Place, OwnCopy, OthersCopy, }
+    enum FileWas { Added, Changed, Removed, }
+    /// A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that.
+    enum FileHolds { Ordinary, Program, Link, Submodule, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
@@ -206,12 +214,61 @@ sent! {
         /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
+        /// Absent if it is not paused.
+        paused: Paused,
         /// The names of the checks that never passed or failed, neither for a task nor when the
         /// owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
         unseen_checks: Vec<String>,
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
+    }
+
+    /// Only the owner's own taps start anything in a paused project. Everything that would ask them
+    /// waits there, see `Inbox.paused`.
+    struct Paused {
+        /// A tap that starts work, chooses a task or ends the pause names it.
+        number: i64,
+        at: String,
+        by: String,
+        /// The tasks that the owner chose or started since. For them nothing is paused.
+        goes_on: Vec<Id>,
+    }
+
+    /// What a tap that pauses or that ends the pause would be about now.
+    struct Pausing {
+        /// The newest pause, also one that ended, or 0.
+        newest: i64,
+        /// Every worker in the project, the Lead last. Also one that Orchard still prepares.
+        running: Vec<RunsNow>,
+        /// What starts right after the project goes on, because it was approved to start by itself
+        /// and got ready meanwhile. Empty if the project is not paused.
+        starts: Vec<StartsThen>,
+    }
+
+    struct RunsNow {
+        phase_id: Id,
+        generation: i64,
+        /// Of the phase, or `Lead`.
+        name: String,
+        ;
+        /// Absent for the Lead.
+        task_id: Id,
+        title: String,
+    }
+
+    struct StartsThen {
+        task_id: Id,
+        title: String,
+        phase_id: Id,
+        name: String,
+        account_id: Id,
+        /// Which approval says so, and when the owner gave it.
+        approval: i64,
+        at: String,
+        ;
+        /// Why it does not start at once.
+        detail: String,
     }
 
     /// Two tasks can have the same commit. Then it counts for both, and this names the first.
@@ -257,6 +314,56 @@ sent! {
         command: String,
         /// An example of a check that uses those downloads: a program and its arguments.
         check: Vec<String>,
+    }
+
+    /// An open pull request at the project's place. All texts and names in it are
+    /// theirs, so show them as inert text. The first four fields say what was looked at, as a
+    /// connector will.
+    struct Incoming {
+        /// Such as `github.com`.
+        host: String,
+        id: VersionOf,
+        /// The commit. Everything here is about exactly this one.
+        version: String,
+        read_at: String,
+        link: String,
+        title: String,
+        text: String,
+        /// The text goes on at GitHub.
+        text_cut: bool,
+        /// The branch it is for.
+        onto: String,
+        /// The commit where it left that branch. `files` are what changed since.
+        base: String,
+        whose: Whose,
+        /// Those that a coding tool would follow come first.
+        files: Vec<TheirFile>,
+        /// How many more there are.
+        more: i64,
+        /// How many of all a coding tool would follow.
+        steering: i64,
+        ;
+        /// Absent if that account was removed.
+        author: String,
+        /// The repository with the branch, if that is not the place. Absent if it was removed too.
+        copy: String,
+    }
+
+    /// Which thing at the host, in a part of it.
+    struct VersionOf {
+        /// Such as `tide/timer`.
+        scope: String,
+        /// Such as `12`.
+        name: String,
+    }
+
+    struct TheirFile {
+        path: String,
+        was: FileWas,
+        /// What it is now, or was before it was removed.
+        holds: FileHolds,
+        /// A coding tool would follow what it says, such as `AGENTS.md`.
+        steers: bool,
     }
 
     /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
@@ -362,6 +469,9 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        /// Goes up whenever the owner lets the task go on in a paused project or holds it again,
+        /// and whenever what they approved to start by itself is saved or ends.
+        pace: i64,
         ;
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
@@ -929,9 +1039,9 @@ sent! {
 
     struct Inbox {
         items: Vec<InboxItem>,
-        /// How many initiatives ask whether they are complete. They need the owner like the items
-        /// under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
-        initiatives: i64,
+        /// The initiatives that ask whether they are complete. They need the owner like the items
+        /// under `needs_you`, but belong to no task. One in a paused project is not among them.
+        asks: Vec<Id>,
         /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
         plugins: i64,
         /// The projects in which a message to the Lead waits for a tap of the owner, because
@@ -940,6 +1050,17 @@ sent! {
         /// The projects in which a list of new tasks waits for the owner.
         /// `GET /api/projects/:id/proposals` has it.
         proposals: Vec<Id>,
+        /// The paused projects in which something waits that would ask otherwise. None of it is in
+        /// the numbers and lists above.
+        paused: Vec<WaitsThere>,
+    }
+
+    struct WaitsThere {
+        project_id: Id,
+        /// The questions of workers.
+        questions: i64,
+        /// Everything else.
+        others: i64,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1036,7 +1157,8 @@ sent! {
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
-        /// No Lead does. On an account of a plugin nothing does.
+        /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
+        /// `by_use` is there.
         starts: Starts,
         ;
         why: String,
@@ -1055,6 +1177,8 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Only on an account that is paid by use. `SetStarts` sends it back.
+        by_use: PaidByUse,
         /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
         /// sends it back with every tap that starts something, now or later. It never shows it.
         signed_in: String,
@@ -1523,6 +1647,18 @@ pub struct AwaitedFlag {
     pub flag: Option<String>,
 }
 
+/// What an account that is paid by use goes by, for a tap that lets it start by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PaidByUse {
+    /// Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+    /// "ask" again. The page never shows it.
+    pub mark: String,
+    /// Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing.
+    pub number: i64,
+}
+
 /// The newest approval of a task to start by itself: its number, and whether it still held.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1761,6 +1897,35 @@ received! {
     /// A worker exactly as it was on screen.
     struct SeenWorker { phase_id: Id, generation: i64, }
 
+    /// From here on nothing in the project starts by itself.
+    struct PauseProject {
+        request_id: RequestId,
+        /// `Pausing.newest` on screen.
+        newest: i64,
+        /// The workers on screen, to stop all of them now. Absent lets them finish.
+        stops: Option<Vec<SeenWorker>>,
+    }
+
+    /// The project goes on, and with it what starts by itself.
+    struct GoOn {
+        request_id: RequestId,
+        /// `Paused.number` on screen.
+        pause: i64,
+        /// `Pausing.starts` on screen.
+        starts: Vec<SeenStart>,
+    }
+
+    struct SeenStart { phase_id: Id, approval: i64, }
+
+    /// One task goes on while its project stays paused, or is held again.
+    struct InPause {
+        request_id: RequestId,
+        /// `Paused.number` on screen.
+        pause: i64,
+        /// `Task.pace` on screen.
+        pace: i64,
+    }
+
     /// A phase's newest save as it was on screen.
     struct SeenSave { phase_id: Id, number: i64, }
 
@@ -1779,6 +1944,11 @@ received! {
         /// What the next worker gets, as shown.
         earlier: Vec<Id>,
         waiting: Vec<Id>,
+        /// `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+        /// the project is not paused.
+        pause: Option<i64>,
+        /// `Task.pace` on screen, with `pause`.
+        pace: Option<i64>,
         asks: Option<Asks>,
     }
 
@@ -1802,6 +1972,9 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
+        /// Both as in `Start`.
+        pause: Option<i64>,
+        pace: Option<i64>,
         asks: Option<Asks>,
         /// `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
         /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
@@ -2016,6 +2189,9 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+        /// `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
+        /// not paused.
+        pause: Option<i64>,
     }
 
     /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
@@ -2034,6 +2210,8 @@ received! {
         newest: i64,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+        /// As in `AskLead`.
+        pause: Option<i64>,
     }
 
     /// All tasks of the list on screen, or nothing.
@@ -2077,6 +2255,15 @@ received! {
         accept: bool,
         /// `Risk.number` on screen, so an old screen changes nothing.
         number: i64,
+    }
+
+    /// Whether an account that is paid by use may start by itself. A Lead also needs
+    /// `SetLead.starts_itself`, and both need a budget.
+    struct SetStarts {
+        request_id: RequestId,
+        starts: Starts,
+        /// `Account.by_use` on screen, so a yes never counts for other settings.
+        by_use: PaidByUse,
     }
 
     struct SetBudget {

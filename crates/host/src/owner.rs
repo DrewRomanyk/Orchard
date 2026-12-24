@@ -76,6 +76,11 @@ struct Newer {
 }
 
 #[derive(Deserialize)]
+struct Link {
+    link: String,
+}
+
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -95,6 +100,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
+        show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/pull-request", pull_request, id),
@@ -148,6 +154,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/projects/{id}/pull-request",
+            async |State(app): Host<D>, Path(id): Given, Query(Link { link }): Query<Link>| {
+                app.desk.incoming(&id, &link).await.map(Json)
+            },
+        ),
+        read(
             "/api/phases/{id}/changes",
             async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
                 app.desk.changes(&id, &edits.of).await.map(Json)
@@ -176,6 +188,10 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
+        tap!("/api/projects/{id}/pause", pause),
+        tap!("/api/projects/{id}/go-on", go_on),
+        tap!("/api/tasks/{id}/go-on", choose_task),
+        tap!("/api/tasks/{id}/hold", hold_task),
         tap!("/api/projects/{id}/trials", try_check),
         tap!("/api/projects/{id}/trials/stop", stop_trial),
         tap!("/api/projects/{id}/proposals/accept", accept_proposal),
@@ -203,6 +219,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/requests/{id}/take", take),
         tap!("/api/requests/{id}/ask-lead", ask_lead),
         tap!("/api/accounts/{id}/budget", set_budget),
+        tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/risk", accept_risk),
         tap!("/api/plugins/{id}/agree", agree_to_plugin),
         tap!("/api/plugins/{id}/accounts", confirm_account),

@@ -36,9 +36,12 @@ pub struct SetWhoAccepts<'a> {
     pub snapshot: &'a str,
     /// All of them, in order.
     pub phases: &'a [SetPhase],
+    /// The account of the project's Lead on the screen. The right is only for a Lead on it, because
+    /// another account is another tool that sees the project and may judge worse.
+    pub lead: Option<&'a str>,
 }
 
-/// One that counts now.
+/// The newest one of a workflow in a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhoAcceptsView {
     /// Every setting of a project has a new one. So a right that was given again is another right.
@@ -46,8 +49,12 @@ pub struct WhoAcceptsView {
     pub workflow: String,
     pub snapshot: String,
     pub phases: Vec<Accepts>,
+    /// The account that a Lead has to work on. `None` if the Lead accepts nothing.
+    pub lead: Option<String>,
     pub by: String,
     pub at: String,
+    /// When the owner took it back. It counts only if this is `None`.
+    pub ended_at: Option<String>,
 }
 
 /// The setting that a phase of a task falls under.
@@ -55,6 +62,8 @@ pub struct WhoAcceptsView {
 pub struct InForce {
     pub number: i64,
     pub accepts: Accepts,
+    /// See [`WhoAcceptsView::lead`].
+    pub lead: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,16 +106,18 @@ impl WhoAcceptsView {
             workflow: row.try_get("workflow")?,
             snapshot: row.try_get("snapshot")?,
             phases: read(row.try_get("phases")?)?,
+            lead: row.try_get("lead_account")?,
             by: row.try_get("set_by")?,
             at: row.try_get("set_at")?,
+            ended_at: row.try_get("ended_at")?,
         })
     }
 }
 
 impl Store {
-    /// The owner sets who accepts each phase of a workflow. `was` is the number of the setting that
-    /// counted for it on the screen. It ends with this, also for tasks with an older text of the
-    /// workflow.
+    /// The owner sets who accepts each phase of a workflow. `was` is the number of the newest
+    /// one on the screen, also if that was taken back, so a screen from before that brings nothing
+    /// back. It ends with this, also for tasks with an older text of the workflow.
     pub async fn set_who_accepts(
         &self,
         tap: Tap<'_>,
@@ -119,15 +130,17 @@ impl Store {
         let what = json(&(
             "who accepts",
             project,
-            (new.workflow, new.snapshot, &phases),
+            (new.workflow, new.snapshot, &phases, new.lead),
             was,
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let (known, last): (bool, i64) = sqlx::query_as(
+        type Known = (bool, Option<String>, i64);
+        let (known, lead, last): Known = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM projects WHERE space=?1 AND id=?2),
+            (SELECT lead_account FROM projects WHERE space=?1 AND id=?2),
             (SELECT coalesce(max(number),0) FROM who_accepts WHERE space=?1 AND project=?2)",
         )
         .bind(tap.space)
@@ -148,25 +161,30 @@ impl Store {
         if let Err(misfit) = may_be_set(&rules) {
             return Ok(Tapped::Done(SetNow::Misfit(misfit)));
         }
-        let counts: Option<i64> = sqlx::query_scalar(
-            "SELECT number FROM who_accepts WHERE space=? AND project=? AND workflow=?
-            AND ended_at IS NULL",
+        let newest: Option<i64> = sqlx::query_scalar(
+            "SELECT max(number) FROM who_accepts WHERE space=? AND project=? AND workflow=?",
         )
         .bind(tap.space)
         .bind(project)
         .bind(new.workflow)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-        if counts != was {
+        let mut choices = new.phases.iter();
+        let for_lead = choices.any(|one| one.accepts.who == Who::LeadWhenSure);
+        if newest != was || for_lead && lead.as_deref() != new.lead {
             return Ok(Refusal::Outdated.into());
         }
-        if let Some(number) = counts {
+        if for_lead && lead.is_none() {
+            return Ok(Refusal::NoLead.into());
+        }
+        if let Some(number) = newest {
             end(&mut tx, tap, project, number).await?;
         }
         let number = last + 1;
         sqlx::query(
-            "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,set_by)
-            VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,lead_account,
+                set_by)
+            VALUES (?,?,?,?,?,?,?,?)",
         )
         .bind(tap.space)
         .bind(project)
@@ -174,6 +192,7 @@ impl Store {
         .bind(new.workflow)
         .bind(new.snapshot)
         .bind(&phases)
+        .bind(lead.filter(|_| for_lead))
         .bind(tap.owner)
         .execute(&mut *tx)
         .await?;
@@ -209,11 +228,13 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// What counts in this project now, one for each workflow at most.
+    /// The newest setting of each workflow in this project, also one that was taken back.
     pub async fn who_accepts(&self, space: &str, project: &str) -> Result<Vec<WhoAcceptsView>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT * FROM who_accepts WHERE space=? AND project=? AND ended_at IS NULL
+            "SELECT * FROM who_accepts WHERE (space,project,number) IN
+                (SELECT space, project, max(number) FROM who_accepts
+                WHERE space=? AND project=? GROUP BY workflow)
             ORDER BY workflow",
         )
         .bind(space)
@@ -250,8 +271,8 @@ pub(crate) async fn in_force(
     space: &str,
     phase: &str,
 ) -> Result<Option<InForce>> {
-    let found: Option<(i64, String, i64)> = sqlx::query_as(
-        "SELECT w.number, w.phases, p.position FROM phases p
+    let found: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT w.number, w.phases, w.lead_account, p.position FROM phases p
         JOIN tasks t ON t.space=p.space AND t.id=p.task
         JOIN who_accepts w ON w.space=t.space AND w.project=t.project AND w.snapshot=t.snapshot
             AND w.ended_at IS NULL
@@ -261,10 +282,14 @@ pub(crate) async fn in_force(
     .bind(phase)
     .fetch_optional(tx)
     .await?;
-    let Some((number, phases, position)) = found else {
+    let Some((number, phases, lead, position)) = found else {
         return Ok(None);
     };
     let at = usize::try_from(position - 1).map_err(|error| Error::Decode(error.into()))?;
     let accepts = read(&phases)?.into_iter().nth(at);
-    Ok(accepts.map(|accepts| InForce { number, accepts }))
+    Ok(accepts.map(|accepts| InForce {
+        number,
+        accepts,
+        lead,
+    }))
 }

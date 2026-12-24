@@ -11,7 +11,7 @@ use crate::{
     projects::kind_name,
     read::{JoinedView, SaveView},
     sessions::Role,
-    values::new_id,
+    values::{json, new_id},
     workers::{Asks, Worker},
 };
 
@@ -185,6 +185,8 @@ async fn made(tx: &mut SqliteConnection, worker: &Worker, call: &str) -> Result<
 
 impl Store {
     /// Make a tool known. `balanced` holds only for a new one, because later the owner decides.
+    /// `by_use` is a mark of all settings of an account that is paid by use, and `None` for every
+    /// other. With another mark the account asks the owner first again.
     pub async fn know_account(
         &self,
         space: &str,
@@ -192,21 +194,47 @@ impl Store {
         name: &str,
         kind: AccountKind,
         balanced: bool,
+        by_use: Option<&str>,
     ) -> Result<()> {
         self.change(
             sqlx::query(
-                "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,?)
-            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind
-            WHERE name<>excluded.name OR kind<>excluded.kind",
+                "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
+                balanced=balanced AND by_use IS excluded.by_use, by_use=excluded.by_use,
+                choice=choice+(by_use IS NOT excluded.by_use)
+            WHERE name<>excluded.name OR kind<>excluded.kind OR by_use IS NOT excluded.by_use",
             )
             .bind(space)
             .bind(id)
             .bind(name)
             .bind(kind_name(kind))
-            .bind(balanced),
+            .bind(balanced)
+            .bind(by_use),
         )
         .await?;
         Ok(())
+    }
+
+    /// The accounts that are paid by use are `known` now. The owner took away every other, so what
+    /// they allowed there ends, also if the same one comes back. One that went before there were
+    /// marks has none, and only its ID tells, which begins with `prefix`.
+    pub async fn forget_by_use(&self, space: &str, prefix: &str, known: &[&str]) -> Result<()> {
+        let known = json(&known);
+        let mut tx = self.write().await?;
+        for forget in [
+            "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN
+                (SELECT id FROM accounts WHERE space=?1
+                AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+                AND id NOT IN (SELECT value FROM json_each(?3)))",
+            "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
+            WHERE space=?1 AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+                AND id NOT IN (SELECT value FROM json_each(?3))
+                AND (by_use IS NOT NULL OR balanced OR budget<>'not_set')",
+        ] {
+            let forget = sqlx::query(forget).bind(space).bind(prefix).bind(&known);
+            forget.execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
     /// Whether this tap already made its change. The Host asks before it compares anything

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    AccountKind, Disposition, RoutePolicy, Trigger,
+    AccountKind, Disposition, Pace, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
     handoff::Blocked,
     phase::Status,
@@ -14,8 +14,9 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    pauses::{For, pace},
     projects::{dispatch, kind_named},
-    read::limits,
+    read::{limits, lines},
     tasks::project_of,
     values::json,
     workers::{Asks, Handed, Order, first_worker},
@@ -82,6 +83,11 @@ pub struct ToStart {
     pub asks: Asks,
     /// The account reached its usage limit, and that is not over yet.
     pub limited: bool,
+    /// The number of that approval, and when it was given in Unix milliseconds.
+    pub approval: i64,
+    pub at: i64,
+    /// Whom it was given for, see [`ByItself::signed_in`].
+    pub signed_in: Option<String>,
 }
 
 /// The newest one of a task.
@@ -191,30 +197,7 @@ impl Store {
     /// The phases that may start now without another tap. The Host starts each with
     /// [`Store::start_approved`], which looks at everything again.
     pub async fn to_start(&self, space: &str) -> Result<Vec<ToStart>> {
-        let mut all = read(&mut *self.0.acquire().await?, space, None).await?;
-        all.retain(|_, one| one.ended.is_none() && !one.phases.is_empty());
-        if all.is_empty() {
-            return Ok(Vec::new());
-        }
-        let limited = limits(&self.0, space).await?;
-        let mut found = Vec::new();
-        for task in self.task_lines(space, None).await? {
-            let Some(one) = all.remove(&task.id) else {
-                continue;
-            };
-            let ready = task.phases.into_iter().find(|p| p.status == Status::Ready);
-            let ready = ready.filter(|phase| one.phases.iter().any(|(id, _)| *id == phase.id));
-            if let Some(phase) = ready {
-                found.push(ToStart {
-                    task: task.id,
-                    phase: phase.id,
-                    limited: limited.contains_key(&one.account),
-                    account: one.account,
-                    asks: one.asks,
-                });
-            }
-        }
-        Ok(found)
+        ready(&mut *self.0.begin().await?, space, None).await
     }
 
     /// Start the first worker of a phase, because the owner approved that beforehand. `base` counts
@@ -259,6 +242,9 @@ impl Store {
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
+        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
+            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        }
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space).await?.contains_key(order.account) {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
@@ -270,6 +256,48 @@ impl Store {
         }
         Ok(handed.map(|(handed, _)| handed))
     }
+}
+
+/// The phases that may start now without another tap, or the ones that only the pause of this project
+/// holds.
+pub(crate) async fn ready(
+    tx: &mut SqliteConnection,
+    space: &str,
+    paused: Option<&str>,
+) -> Result<Vec<ToStart>> {
+    let mut all = read(tx, space, None).await?;
+    all.retain(|_, one| one.ended.is_none() && !one.phases.is_empty());
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held: Vec<String> = sqlx::query_scalar("SELECT task FROM held_tasks WHERE space=?")
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+    let held: BTreeSet<_> = held.into_iter().collect();
+    all.retain(|task, _| held.contains(task) == paused.is_some());
+    let limited = limits(&mut *tx, space).await?;
+    let mut found = Vec::new();
+    for task in lines(tx, space, paused).await? {
+        let Some(one) = all.remove(&task.id) else {
+            continue;
+        };
+        let ready = task.phases.into_iter().find(|p| p.status == Status::Ready);
+        let ready = ready.filter(|phase| one.phases.iter().any(|(id, _)| *id == phase.id));
+        if let Some(phase) = ready {
+            found.push(ToStart {
+                task: task.id,
+                phase: phase.id,
+                limited: limited.contains_key(&one.account),
+                account: one.account,
+                asks: one.asks,
+                approval: one.number,
+                at: one.at,
+                signed_in: one.signed_in,
+            });
+        }
+    }
+    Ok(found)
 }
 
 fn named(starts: ByItself<'_>) -> (&str, BTreeSet<&str>, (i64, bool)) {
@@ -305,7 +333,8 @@ pub(crate) async fn add(
     let space = tap.space;
     let (account, phases, _) = named(starts);
     let by = Trigger::ApprovedStart;
-    match dispatch(tx, space, account, starts.policy, by).await? {
+    // Nothing starts yet, so a pause does not count here. It counts at the start.
+    match dispatch(tx, space, account, starts.policy, by, For::Nothing).await? {
         None => return Ok(Err(Refusal::Missing)),
         Some(Disposition::EligibleForDispatch) => {}
         Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),

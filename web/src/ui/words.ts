@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -186,6 +186,13 @@ export function list(items: string[]): string {
 }
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+/** What waits in a paused project. A worker with a question comes first, because only an answer lets it go on. */
+export function waitsThere({ questions, others }: Pick<WaitsThere, "questions" | "others">): string {
+  const waits = (n: number, what: string) => `${count(n, what)} ${n === 1 ? "waits" : "wait"}`;
+  const asks = questions && `${waits(questions, "worker")} for your answer`;
+  return asks ? asks + (others ? `, and ${waits(others, "other thing")}` : "") : waits(others, "thing");
+}
 
 /**
  * How long a tool has been silent for sure, in milliseconds. The runner reports signs every 5 seconds and the Host

@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Downloads, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, Models, NewsLine, Pack, Plugins, Preview, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial, WouldBring,
+  Account, Bundles, Changes, DesignRevision, Downloads, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, Models, NewsLine, Pack, Pausing, Plugins, Preview, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial, WouldBring,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -57,5 +57,7 @@ export const read = {
   leadTalk: (id: Id) => leadTalk(id) as Read<LeadMessage[]>,
   /** The newest list of tasks that the Lead proposed, or none. */
   proposals: (id: Id) => `${project(id)}/proposals` as Read<Proposal[]>,
+  /** What pausing it, or going on, would be about now. */
+  pausing: (id: Id) => `${project(id)}/pause` as Read<Pausing>,
   leadNotes: (id: Id) => `${project(id)}/lead/notes` as Read<Changes>,
 };

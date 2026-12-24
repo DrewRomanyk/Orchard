@@ -69,6 +69,7 @@ pub enum Why {
     NewDesign,
     LeadChanged,
     Dropped,
+    Paused,
     TooLate,
     /// It began to work without Orchard's tools, and will not find them later.
     NoTools,
@@ -84,6 +85,7 @@ impl Why {
             Self::NewDesign => "Stopped because a new design was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
+            Self::Paused => "Stopped because you paused its project.",
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
             Self::NoTools => {
                 "Antigravity started without Orchard's tools. Nothing was changed. Try again."
@@ -454,6 +456,7 @@ impl Orchard {
         let none = || Refusal::new(Problem::NotFound, "This account has no token of its own.");
         let command = self.tools.token(account).ok_or_else(none)?;
         let token = self.tokens.fresh(command).await;
+        let token = token.and_then(|token| token.for_tool());
         token.map_err(|why| Refusal::new(Problem::Blocked, why))
     }
 

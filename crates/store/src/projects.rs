@@ -1,5 +1,5 @@
 use orchard_core::{
-    AccountKind, Budget, Disposition, ExecutionRoute, RoutePolicy, Trigger, lead::Skip,
+    AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
 };
 use sqlx::{Result, SqliteConnection};
 
@@ -9,7 +9,8 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
-    read::{HowToTry, UpstreamView, how_to_try, upstream},
+    pauses::{For, pace},
+    read::{HowToTry, PaidByUse, UpstreamView, how_to_try, upstream},
     values::{json, new_id},
     workers::Asks,
 };
@@ -136,12 +137,45 @@ impl Store {
         if now != was {
             return Ok(Refusal::Outdated.into());
         }
-        sqlx::query("UPDATE accounts SET balanced=? WHERE space=? AND id=?")
+        sqlx::query("UPDATE accounts SET balanced=?, choice=choice+1 WHERE space=? AND id=?")
             .bind(balanced)
             .bind(tap.space)
             .bind(account)
             .execute(&mut *tx)
             .await?;
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The same for an account that is paid by use. `shown` has to be what is there now: its number
+    /// goes up with each change, so a tap that comes late never brings back what was taken back.
+    pub async fn set_starts(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        balanced: bool,
+        shown: &PaidByUse,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("starts", account, balanced, &shown.mark, shown.number));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let set = sqlx::query(
+            "UPDATE accounts SET balanced=?, choice=choice+1
+            WHERE space=? AND id=? AND by_use=? AND choice=?",
+        )
+        .bind(balanced)
+        .bind(tap.space)
+        .bind(account)
+        .bind(&shown.mark)
+        .bind(shown.number)
+        .execute(&mut *tx)
+        .await?;
+        if set.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -494,7 +528,8 @@ impl Store {
                 balanced: true,
                 ..policy
             };
-            let answer = decided.evaluate(Trigger::LeadQuestion);
+            // A pause ends, and this setting stays.
+            let answer = decided.evaluate(Trigger::LeadQuestion, Pace::Runs);
             may_ever = answer == Disposition::EligibleForDispatch;
         }
         let mut fenced: Option<(String, i64)> = None;
@@ -553,8 +588,8 @@ pub(crate) async fn stored_policy(
     space: &str,
     account: &str,
 ) -> Result<Option<RoutePolicy>> {
-    let stored: Option<(String, String, bool, bool)> = sqlx::query_as(
-        "SELECT kind,budget,balanced,EXISTS
+    let stored: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT kind,budget,balanced,by_use IS NOT NULL,EXISTS
             (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
         FROM accounts a WHERE space=? AND id=?",
     )
@@ -563,10 +598,11 @@ pub(crate) async fn stored_policy(
     .fetch_optional(tx)
     .await?;
     Ok(
-        stored.map(|(kind, budget, balanced, of_plugin)| RoutePolicy {
-            route: match of_plugin {
-                true => ExecutionRoute::Plugin,
-                false => kind_named(&kind).route(),
+        stored.map(|(kind, budget, balanced, by_use, of_plugin)| RoutePolicy {
+            route: match kind_named(&kind) {
+                _ if of_plugin => ExecutionRoute::Plugin,
+                kind if by_use => kind.route_by_use(),
+                kind => kind.route(),
             },
             source_allowed: true,
             provider_allowed: true,
@@ -579,17 +615,20 @@ pub(crate) async fn stored_policy(
 }
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
-/// transaction that starts the work, so a budget that just ran out counts. `None` means there is
-/// no such account.
+/// transaction that starts the work, so a budget that just ran out counts, and so does a pause.
+/// `None` means there is no such account.
 pub(crate) async fn dispatch(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
     policy: RoutePolicy,
     trigger: Trigger,
+    start: For<'_>,
 ) -> Result<Option<Disposition>> {
     let stored = stored_policy(tx, space, account).await?;
-    Ok(stored.map(|stored| stored.evaluate(trigger).min(policy.evaluate(trigger))))
+    let pace = pace(tx, space, start).await?;
+    let answer = |policy: RoutePolicy| policy.evaluate(trigger, pace);
+    Ok(stored.map(|stored| answer(stored).min(answer(policy))))
 }
 
 const KINDS: [(AccountKind, &str); 4] = [
