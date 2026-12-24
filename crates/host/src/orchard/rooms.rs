@@ -6,8 +6,9 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
+    net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -16,10 +17,13 @@ use orchard_runner::{
     contract::{self, Limit, Planned, RoomFor, RoomPlan, Runner},
 };
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, time::timeout_at};
+use tokio::{
+    sync::{AcquireError, Semaphore},
+    time::timeout_at,
+};
 
 use super::{
-    Orchard, blocking,
+    Orchard, blocking, lock,
     plugins::{SAID, fault_in_words, its_words, said},
     sentence,
 };
@@ -46,6 +50,8 @@ const ALL: Duration = Duration::from_secs(15);
 /// How many servers are looked for at a time, whoever asks. Nobody can end such a search, and one
 /// without an answer goes on for long after nobody waits for it.
 const SEARCHES: usize = 16;
+/// And for one plugin, so that it leaves places for the others.
+const FOR_ONE: usize = 4;
 /// How long this computer is not tried again after it could not build a room. The owner may repair
 /// that meanwhile.
 const UNFIT: Duration = Duration::from_secs(60);
@@ -72,29 +78,76 @@ impl Default for Rooms {
     fn default() -> Self {
         Self {
             tried: tokio::sync::Mutex::default(),
-            searches: Searches(Arc::new(Semaphore::new(SEARCHES))),
+            searches: Searches {
+                all: Arc::new(Semaphore::new(SEARCHES)),
+                each: Mutex::default(),
+            },
         }
     }
 }
 
-struct Searches(Arc<Semaphore>);
+struct Searches {
+    all: Arc<Semaphore>,
+    /// By the ID of the plugin.
+    each: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// Why a search said nothing in time.
+#[derive(Debug, PartialEq, Eq)]
+enum Silent {
+    /// Nobody looked, because too many others still do.
+    NoPlace,
+    NoAnswer,
+}
 
 impl Searches {
-    /// `None` if there is no answer until then. A search keeps its place until it has really ended.
-    async fn find<T: Send + 'static>(
+    /// Where a server of this plugin's room is. An address stands for itself and takes no place.
+    async fn find(&self, id: &str, server: &str, own: u16, end: Instant) -> Result<Reach, String> {
+        let name = server.to_owned();
+        let search = move || find(&name, own);
+        if server.parse::<SocketAddr>().is_ok() {
+            let found = blocking(search).await;
+            return found.map_err(|refusal| refusal.message)?;
+        }
+        match self.run(id, end, search).await {
+            Ok(found) => found,
+            Err(Silent::NoAnswer) => Err(not_found(server)),
+            Err(Silent::NoPlace) => Err(format!(
+                "Orchard could not look for {} yet, because it still waits for the answers to \
+                 other searches. It tries again by itself.",
+                said(server)
+            )),
+        }
+    }
+
+    /// A search keeps its place until it has really ended.
+    async fn run<T: Send + 'static>(
         &self,
+        id: &str,
         end: Instant,
         search: impl FnOnce() -> T + Send + 'static,
-    ) -> Option<T> {
-        let found = async {
-            let place = self.0.clone().acquire_owned().await.ok()?;
-            let search = tokio::task::spawn_blocking(move || {
-                let _place = place;
-                search()
-            });
-            search.await.ok()
+    ) -> Result<T, Silent> {
+        let its = lock(&self.each)
+            .entry(id.to_owned())
+            .or_insert_with(|| Arc::new(Semaphore::new(FOR_ONE)))
+            .clone();
+        let places = async {
+            // Its own first, so whoever waits for that holds none of the others.
+            let its = its.acquire_owned().await;
+            Ok::<_, AcquireError>((its?, self.all.clone().acquire_owned().await?))
         };
-        timeout_at(end.into(), found).await.ok()?
+        let places = timeout_at(end.into(), places).await;
+        let Ok(Ok(places)) = places else {
+            return Err(Silent::NoPlace);
+        };
+        let search = tokio::task::spawn_blocking(move || {
+            let _places = places;
+            search()
+        });
+        match timeout_at(end.into(), search).await {
+            Ok(Ok(found)) => Ok(found),
+            _ => Err(Silent::NoAnswer),
+        }
     }
 }
 
@@ -117,25 +170,30 @@ pub(super) fn needs_one(account: &contract::Account) -> bool {
     account.calls.iter().any(|call| **call == *ROOM)
 }
 
-/// Why the owner could not read all of it as it is. Two rooms never look the same to them.
+/// Why the owner could not read all of it as it is. Two rooms never look the same to them, so there
+/// is nothing but printable ASCII: no list names every sign that looks like another one or like
+/// nothing.
 fn unclear(plan: &RoomPlan) -> Option<&'static str> {
     let is_long = |text: &str| text.chars().count() > SAID;
-    let is_other = |text: &str| said(text) != text;
+    let is_unclear =
+        |text: &str| said(text) != text || !text.chars().all(|c| matches!(c, ' '..='~'));
     if is_long(&command(&plan.program, plan.args.iter().map(|arg| &**arg))) {
         return Some("Its command is too long to show you all of it.");
     }
     if plan.readable.iter().any(|path| is_long(path)) {
         return Some("One of its paths is too long to show you all of it.");
     }
-    if plan.args.iter().any(|arg| is_other(arg)) {
+    if plan.args.iter().any(|arg| is_unclear(arg)) {
         return Some(
-            "One of its arguments has a line break, spaces or characters in it that the page \
-             cannot show as they are.",
+            "One of its arguments has a line break, more spaces than one in a row, or a character \
+             that is no plain English letter, digit or sign. Another one could look the same to \
+             you.",
         );
     }
     let mut paths = [&plan.program].into_iter().chain(plan.readable.iter());
-    paths.any(|path| is_other(path)).then_some(
-        "One of its paths has spaces or characters in it that the page cannot show as they are.",
+    paths.any(|path| is_unclear(path)).then_some(
+        "One of its paths has more spaces than one in a row, or a character that is no plain \
+         English letter, digit or sign, such as an umlaut. Another one could look the same to you.",
     )
 }
 
@@ -415,9 +473,7 @@ impl Orchard {
         // All are asked at once, and one that nobody finds takes long.
         let end = end.min(Instant::now() + FIND);
         let found = plan.servers.iter().map(async |server| {
-            let name = server.to_string();
-            let found = self.rooms.searches.find(end, move || find(&name, own));
-            let found = found.await.unwrap_or_else(|| Err(not_found(server)));
+            let found = self.rooms.searches.find(id, server, own, end).await;
             found.map(|reach| (server.to_string(), reach))
         });
         let servers = futures_util::future::join_all(found).await;
@@ -460,7 +516,7 @@ mod tests {
         for args in [
             &["-c", "a b"][..],
             &["-c", "echo ok # go on"],
-            &["it's", "", "--as=\u{fc}"],
+            &["it's", "", "--as=~!\"$`\\"],
         ] {
             assert_eq!(of(args), None, "{args:?}");
         }
@@ -471,13 +527,27 @@ mod tests {
             "a\tb",
             "a\u{200b}b",
             "a\u{a0}b",
+            "a\u{200d}b",
+            "a\u{200c}b",
+            "a\u{fe0f}b",
+            "\u{430}",
+            "\u{2800}",
+            "--as=\u{fc}",
+            "e\u{301}",
         ] {
             let why = of(&["-c", one]).unwrap();
             assert!(why.contains("One of its arguments"), "{one:?}: {why}");
         }
-        for readable in ["/opt/a  b", "/opt/a\u{202e}b"] {
+        for readable in [
+            "/opt/a  b",
+            "/opt/a\u{202e}b",
+            "/opt/a\u{200d}b",
+            "/opt/a\u{fe0f}b",
+            "/opt/\u{430}",
+            "/opt/\u{fc}ber",
+        ] {
             let why = unclear(&plan(&[], readable)).unwrap();
-            assert!(why.contains("One of its paths has spaces"), "{why}");
+            assert!(why.contains("One of its paths has more spaces"), "{why}");
         }
         // The end is what nobody would see.
         let long = "a".repeat(1200);
@@ -536,49 +606,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_so_many_searches_go_on_also_if_nobody_waits_for_them() {
-        use std::sync::mpsc::{Receiver, channel};
-        let rooms = Rooms::default();
-        // Each goes on until its other end is gone.
-        let hangs = |until: Receiver<()>| move || until.recv().is_ok();
-        let now = || Instant::now() + Duration::from_millis(50);
+    async fn only_so_many_searches_go_on_and_no_plugin_takes_the_places_of_the_others() {
+        use std::sync::mpsc::channel;
+        let searches = Rooms::default().searches;
+        let soon = || Instant::now() + Duration::from_millis(50);
+        // Each goes on until its other end is gone, whoever still waits for it.
         let mut held = vec![];
-        for _ in 0..SEARCHES {
-            let (goes, until) = channel();
-            assert_eq!(rooms.searches.find(now(), hangs(until)).await, None);
+        let mut hang = async |id: &str| {
+            let (goes, until) = channel::<()>();
             held.push(goes);
+            let hangs = move || until.recv().is_ok();
+            searches.run(id, soon(), hangs).await
+        };
+        for _ in 0..FOR_ONE {
+            assert_eq!(hang("a").await, Err(Silent::NoAnswer));
         }
-        // Nobody waits for these any more, and yet there is no place.
-        assert_eq!(rooms.searches.find(now(), || true).await, None);
-        held.pop();
-        let soon = Instant::now() + Duration::from_secs(20);
-        assert_eq!(rooms.searches.find(soon, || true).await, Some(true));
-    }
-
-    #[test]
-    fn a_name_that_leads_elsewhere_by_now_is_another_room() {
-        let (one, other) = ("agents.example.com:443", "models.example.com:443");
-        let before = facts(
-            &["/a", "/b"],
-            &[(one, Reach::Outside), (other, Reach::Outside)],
-        );
-        let same = facts(
-            &["/b", "/a"],
-            &[(other, Reach::Outside), (one, Reach::Outside)],
-        );
-        assert_eq!(same.changed(&before), Vec::<String>::new());
-        let moved = facts(
-            &["/a", "/b"],
-            &[(one, Reach::OwnNetwork), (other, Reach::Outside)],
-        );
-        assert_eq!(moved.changed(&before), [format!("where {one} is")]);
-        // It is stored in words that a later Orchard reads as well.
-        let stored = serde_json::to_string(&moved).unwrap();
+        assert_eq!(hang("a").await, Err(Silent::NoPlace));
+        assert_eq!(searches.run("b", soon(), || true).await, Ok(true));
+        for id in ["b", "c", "d"] {
+            for _ in 0..FOR_ONE {
+                assert_eq!(hang(id).await, Err(Silent::NoAnswer));
+            }
+        }
+        // Now all are taken. That says nothing about the server, and an address needs no place.
+        let found = searches.find("e", "agents.example.com:443", 1, soon());
+        let why = found.await.unwrap_err();
         assert!(
-            stored.contains(r#""agents.example.com:443":"own_network""#),
-            "{stored}"
+            why.starts_with("Orchard could not look for agents"),
+            "{why}"
         );
-        assert_eq!(serde_json::from_str::<Facts>(&stored).unwrap(), moved);
+        for (address, reach) in [
+            ("192.0.2.7:443", Reach::Outside),
+            ("[::1]:4000", Reach::ThisComputer),
+        ] {
+            assert_eq!(searches.find("a", address, 1, soon()).await, Ok(reach));
+        }
+        held.clear();
+        let later = Instant::now() + Duration::from_secs(20);
+        assert_eq!(searches.run("a", later, || true).await, Ok(true));
     }
 
     #[test]

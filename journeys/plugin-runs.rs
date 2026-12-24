@@ -1006,7 +1006,7 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
         (
             "args",
             json!(["-c", "one  two"]),
-            "One of its arguments has a line break, spaces",
+            "One of its arguments has a line break",
         ),
         (
             "args",
