@@ -200,6 +200,17 @@ sent! {
         /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
+        /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
+        /// if none runs.
+        running_check: RunningCheck,
+    }
+
+    /// Two tasks can have the same commit. Then it counts for both, and this names the first.
+    struct RunningCheck {
+        name: String,
+        task_id: Id,
+        title: String,
+        started_at: String,
     }
 
     struct OlderChecks {

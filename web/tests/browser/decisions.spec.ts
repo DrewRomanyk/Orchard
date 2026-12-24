@@ -962,6 +962,29 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
 });
 
+test("checks that wait for one of another task name it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-late-build");
+  const project = mock.project(task.projectId);
+  for (const check of phase.checks) Object.assign(check, { state: "waiting", attempt: 2, output: undefined });
+  project.runningCheck = { name: "Browser tests", taskId: "t-quiet", title: "Quiet <hours>", startedAt: "2026-12-22T09:00:00Z" };
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  const says = /These wait for “Browser tests”, which started at .+ for Quiet <hours>\./;
+  await expect(list.getByText(says)).toBeVisible();
+  await expect(list.getByRole("link", { name: "Quiet <hours>" })).toHaveAttribute("href", "#/tasks/t-quiet?show=checks");
+  await audit(page);
+
+  project.runningCheck.taskId = task.id;
+  mock.changed([], [project.id]);
+  await expect(list.getByText("for another phase of this task.")).toBeVisible();
+  // One that runs here has its own line, also if the project was read earlier.
+  Object.assign(phase.checks[0]!, { state: "running", startedAt: "2026-12-22T09:05:00Z" });
+  mock.changed([task.id]);
+  await expect(list).toContainText("Repository checks started at");
+  await expect(list.getByText("These wait for")).toHaveCount(0);
+});
+
 test("checks that never ran can run, and the owner's own tap is no change to read about", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase] = mock.phase("t-late-build");

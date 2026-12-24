@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check, Phase, PhaseResult, ResultDecision, SeenCheck, Task } from "../api/types.ts";
+import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, modelWord, short } from "../ui/words.ts";
@@ -35,6 +36,19 @@ export function CheckLine({ check }: { check: Check }) {
     <p className="flex justify-between gap-3">
       <span className="min-w-0"><Inert text={check.name} /></span>{" "}
       <b className={`shrink-0 font-semibold ${LOOKS[check.state] ?? "text-muted-foreground"}`}>{ended(check)}</b>
+    </p>
+  );
+}
+
+/** What the waiting checks of a phase wait for, if that runs elsewhere. The task of a check that runs here says so itself. */
+export function WaitsFor({ phase, commit, project }: { phase: Phase; commit: string; project: Project | undefined }) {
+  const now = project?.runningCheck;
+  const wait = phase.checks.some((c) => c.state === "waiting" && c.commit === commit);
+  if (!now || !wait || phase.checks.some((c) => c.startedAt)) return null;
+  return (
+    <p>
+      A project runs one check at a time. These wait for “<Inert text={now.name} />”, which started at <When at={now.startedAt} /> for{" "}
+      {now.taskId === phase.taskId ? "another phase of this task" : <a className="text-primary" href={href(["tasks", now.taskId], { show: "checks" })}><Inert text={now.title} /></a>}.
     </p>
   );
 }
@@ -79,6 +93,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
             {checks.map((c) => <li key={c.name} className="py-1.75"><CheckLine check={c} /></li>)}
           </ul>
         ) : <p className="text-muted-foreground">This task has no checks, so nothing but the worker’s word supports this result.</p>}
+        {task.stage !== "dropped" && <WaitsFor phase={phase} commit={result.commit} project={view.project} />}
         {open && view.projectUnread && <Unread />}
         {open && olderOf(task, view.project) && (
           <p><b>The project has other checks now.</b> This task keeps those from its first approval. <Button variant="link" className="h-auto px-0" onClick={() => view.show("checks")}>Compare them</Button></p>

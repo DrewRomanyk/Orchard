@@ -281,7 +281,8 @@ impl Orchard {
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
         let prepared = self.places.prepared(&view.id);
-        show::project(view, needs_review, &self.asked(view), &prepared)
+        let running = self.running_check(&view.id);
+        show::project(view, needs_review, &self.asked(view), &prepared, running)
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {
@@ -291,7 +292,7 @@ impl Orchard {
     }
 
     /// The task of a phase. A Lead's phase has none, and nothing here is about one.
-    async fn task_of(&self, phase: &str) -> Reply<String> {
+    pub(super) async fn task_of(&self, phase: &str) -> Reply<String> {
         let place = self.store.place(SPACE, phase).await?;
         let task = place.and_then(|place| place.task);
         task.ok_or_else(|| nothing_here("phase"))

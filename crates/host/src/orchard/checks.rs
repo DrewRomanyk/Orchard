@@ -60,6 +60,8 @@ pub struct Checks {
 /// A check that runs.
 #[derive(Clone)]
 pub struct Now {
+    /// The task that it runs for, and its title.
+    pub task: (String, String),
     pub commit: String,
     pub name: String,
     pub attempt: i64,
@@ -161,7 +163,9 @@ impl Orchard {
             return Ok(true);
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let task = self.task_view(&self.task_of(&next.phase).await?).await?;
         let now = Now {
+            task: (task.summary.id, task.summary.title),
             commit: next.commit.clone(),
             name: next.name.clone(),
             attempt,
@@ -171,6 +175,8 @@ impl Orchard {
         };
         lock(&self.checks.now).insert(project.id.clone(), now);
         self.changed();
+        // The store tells only the tasks with this commit, but the others wait for it.
+        self.tell_project(&project.id);
         fault::point("check started");
         let outcome = self.run_while_wanted(on, attempt, check, &stop).await;
         // From here on it is too late to stop it.
@@ -186,6 +192,7 @@ impl Orchard {
         fault::point("check ended");
         self.store.end_check(on, attempt, state, &output).await?;
         self.changed();
+        self.tell_project(&project.id);
         Ok(true)
     }
 
