@@ -479,7 +479,7 @@ fn a_room_ends_when_nobody_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let door = dir.path().join("out");
     let host = UnixListener::bind(&door).unwrap();
-    let inside = json!({"made_of": [], "door": door, "ports": []}).to_string();
+    let inside = json!({"made_of": [], "door": dir.path(), "ports": []}).to_string();
     let start = || {
         Command::new(helper().program)
             .args([&inside, "/usr/bin/sleep", "60"])

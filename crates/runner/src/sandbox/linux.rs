@@ -29,7 +29,7 @@ use crate::{
     in_room::Inside,
     leash::lifeline,
     run::GuardCommand,
-    way_out::{DOOR, SOCKET, WayOut},
+    way_out::{DOOR, WayOut},
 };
 
 const SHELL: &str = "/bin/sh";
@@ -389,32 +389,67 @@ pub(super) fn agent_command(
     Ok((SHELL.into(), args, ids?))
 }
 
+/// For a tool that Orchard runs with its own sandbox, only another network. It keeps the process
+/// list, so the guard goes on seeing everything below it.
+const TOOL: &str = "--unshare-user --unshare-net --cap-drop ALL --seccomp 9 --dev-bind / / --chdir";
+const SECOND_NETWORK: &str =
+    "--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev -- /usr/bin/true";
+
+/// The program that builds that network, and its arguments up to the program in it.
+pub(super) fn tool_command(sandbox: &Sandbox, folder: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let mut all: Vec<PathBuf> = ["-c", OPEN_FILTER_AND_STAY, "sh"].map(Into::into).into();
+    let filter = &sandbox.how.written.agents_filter;
+    all.extend([filter.clone(), sandbox.program.clone()]);
+    all.extend(TOOL.split(' ').map(PathBuf::from));
+    all.extend([folder.into(), "--".into()]);
+    (SHELL.into(), all)
+}
+
 /// Builds such a room and a second one in it, as an agent does. `helper` starts the program in every
-/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like [`try_out`].
+/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like
+/// [`try_out`].
 pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
     if sandbox.how.way != Way::Whole {
         return refused("this container does not let it have a process list of its own.");
     }
-    let bwrap = &sandbox.program;
     let program = helper.program.canonicalize()?;
+    let shown = [sandbox.program.as_path(), &program].map(|path| ("--ro-bind", path));
+    let around = |door: &Path| agent(&shown, door, sandbox, Path::new("/"), None);
+    try_inside(sandbox, helper, around, Some(DOOR), SECOND_ROOM)
+}
+
+/// The same for the network of [`tool_command`].
+pub(super) fn try_tool(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
+    let around = |_: &Path| tool_command(sandbox, Path::new("/")).1;
+    try_inside(sandbox, helper, around, None, SECOND_NETWORK)
+}
+
+/// `door` is where the folder with the socket is in there, if not at its own path.
+fn try_inside(
+    sandbox: &Sandbox,
+    helper: &GuardCommand,
+    around: impl Fn(&Path) -> Vec<PathBuf>,
+    door_inside: Option<&str>,
+    second: &str,
+) -> Result<()> {
     let files = WayOut::files(&BTreeMap::new(), None)?;
     let door = sandbox.private.join(format!("door-{}", unique()));
     fs::create_dir(&door)?;
     let way_out = WayOut::open(&door, BTreeMap::new(), None, files);
-    let shown = [bwrap.as_path(), &program].map(|path| ("--ro-bind", path));
     let inside = Inside {
         made_of: vec![],
-        door: Path::new(DOOR).join(SOCKET),
+        door: door_inside.map_or_else(|| door.clone(), Into::into),
         ports: vec![],
+        reads: false,
     };
     let mut command = Command::new(SHELL);
     command
-        .args(agent(&shown, &door, sandbox, Path::new("/"), None))
-        .arg(&program)
+        .args(around(&door))
+        .arg(helper.program.canonicalize()?)
         .args(&helper.args)
         .arg(serde_json::to_string(&inside).unwrap_or_default())
-        .arg(bwrap)
-        .args(SECOND_ROOM.split(' '))
+        .arg(&sandbox.program)
+        .args(second.split(' '))
         .env_clear()
         .current_dir("/")
         .process_group(0)

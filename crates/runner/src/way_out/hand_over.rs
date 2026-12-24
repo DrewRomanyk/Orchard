@@ -25,6 +25,8 @@ use rustix::{
     },
 };
 
+use super::through;
+
 /// The Host has them.
 const DONE: &[u8] = b"k";
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -39,7 +41,7 @@ pub(crate) fn give(ports: &[u16], door: &Path) -> io::Result<u16> {
     let all: io::Result<Vec<_>> = ports.iter().copied().chain([0]).map(listen).collect();
     let all = all?;
     let own = all[all.len() - 1].local_addr()?.port();
-    let mut to = UnixStream::connect(door)?;
+    let mut to = through(door, |socket| UnixStream::connect(socket))?;
     to.set_read_timeout(Some(PATIENCE))?;
     let files: Vec<_> = all.iter().map(AsFd::as_fd).collect();
     let mut space = [MaybeUninit::uninit(); cmsg_space!(ScmRights(MOST))];

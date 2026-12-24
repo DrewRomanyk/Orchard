@@ -21,7 +21,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, SOCKET, Tools, WayOut, local},
+    way_out::{DOOR, Reach, Tools, WayOut, leads, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -140,8 +140,9 @@ impl AgentRoom {
         let (bwrap, mut args, made_of) = self.0.around_agent(&shown, &door, needs.folder)?;
         let inside = serde_json::to_string(&Inside {
             made_of,
-            door: Path::new(DOOR).join(SOCKET),
+            door: DOOR.into(),
             ports: local(&servers, Some(&needs.tools)),
+            reads: false,
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
@@ -177,27 +178,9 @@ impl AgentRoom {
 
 /// Every server of the plan with where it may lead.
 fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
-    let one = |server: &str| {
-        let Some(&reach) = needs.reach.get(server) else {
-            return refused(format!("The owner did not confirm where {server} is"));
-        };
-        let port: Option<u16> = server
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse().ok());
-        let Some(port) = port.filter(|_| reach == Reach::ThisComputer) else {
-            return Ok((server.to_owned(), reach));
-        };
-        if port == needs.tools.port {
-            return refused(format!(
-                "{server} is Orchard itself. A room reaches only its tools"
-            ));
-        }
-        if port < 1024 {
-            return refused(format!(
-                "{server} has a number below 1024, which no program in a room can have"
-            ));
-        }
-        Ok((server.to_owned(), reach))
+    let one = |server: &str| match needs.reach.get(server) {
+        Some(&reach) => leads(server, reach, needs.tools.port),
+        None => refused(format!("The owner did not confirm where {server} is")),
     };
     needs
         .plan

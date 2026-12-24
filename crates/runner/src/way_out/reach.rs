@@ -3,7 +3,7 @@
 
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
 };
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,21 @@ pub enum Reach {
     /// The owner's own network, also one at work or behind a tunnel.
     OwnNetwork,
     ThisComputer,
+}
+
+impl Reach {
+    /// Where this server is, seen from here now. `None` if nobody finds it, or if its addresses are
+    /// of more than one kind. Waits for the system to find the name.
+    pub fn of(server: &str) -> Option<Self> {
+        // Without the list only the address tells. Rooms need it, and they ask again.
+        let here = Here::now().unwrap_or_default();
+        let mut kinds = server
+            .to_socket_addrs()
+            .ok()?
+            .map(|one| here.kind(one.ip()));
+        let first = kinds.next()??;
+        kinds.all(|kind| kind == Some(first)).then_some(first)
+    }
 }
 
 /// Which addresses this computer has, and which are on a cable with it. A device at home usually has

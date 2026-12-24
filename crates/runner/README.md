@@ -171,6 +171,17 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - Its temporary files go to the run's own folder, because `/tmp` and `/private/var/folders` are closed to its commands. If its commands fail at once in the first run, look here first.
 - The first run Drew starts is also the first test of all this. The log says so if another MCP server was loaded or Orchard's was not reached.
 
+## Only the gateway
+
+`OnlyGateway` holds the program of a run to one server. Linux only. The Host does not use it yet. It is for runs on an account that is paid by use.
+
+- **Only the network is another one.** Bubblewrap shows the same files, variables and processes. `orchard room` starts first, hands the ports to the Host and starts the tool, as in the [closed room](#a-closed-room-for-an-agent) below. The way out, its limits and its lines in the log are the same.
+- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. It refuses with the reason and the next step if that does not work, before anything starts.
+- **It also closes** sockets without a file, which belong to a network, and sockets to the computer around a virtual machine. A socket that is a file stays open.
+- **The guard sees everything below it,** because the process list stays the same. A stop gives the tool its time, as without this.
+- **Ubuntu 24.04 with its restriction for AppArmor was not tried.** The profile for bubblewrap there may forbid the second network. Then `try_out` refuses.
+- **Not as root.** Linux gives root without its extra rights no second network inside the first, so it is refused there too.
+
 ## A closed room for an agent
 
 `AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.

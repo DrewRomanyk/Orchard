@@ -228,6 +228,26 @@ pub(crate) fn local(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) ->
     ports(servers, tools).into_keys().collect()
 }
 
+/// A server with where it may lead, if a room can have it. `tools` is the port of the Host.
+pub(crate) fn leads(server: &str, reach: Reach, tools: u16) -> Result<(String, Reach)> {
+    let port: Option<u16> = server
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok());
+    if let Some(port) = port.filter(|_| reach == Reach::ThisComputer) {
+        if port == tools {
+            return refused(format!(
+                "{server} is Orchard itself. A room reaches only its tools"
+            ));
+        }
+        if port < 1024 {
+            return refused(format!(
+                "{server} has a number below 1024, which no program in a room can have"
+            ));
+        }
+    }
+    Ok((server.to_owned(), reach))
+}
+
 fn ports(servers: &BTreeMap<String, Reach>, tools: Option<&Tools>) -> BTreeMap<u16, To> {
     let mut all = BTreeMap::new();
     for server in servers.keys() {

@@ -1,0 +1,118 @@
+//! Holds the program of a run to the gateway of its account. It sees the same files as without this,
+//! but its network has nothing in it except one way out to the gateway and one to Orchard's tools
+//! for this run. The sandbox that a tool makes for its commands stands inside of it. Linux only.
+//!
+//! What this does not close: a socket that is a file. A program could ask a service of the owner
+//! that listens on one to do something outside.
+
+use std::{collections::BTreeMap, path::Path};
+
+use crate::{
+    adapter::{Answered, Ending, Exit, LogLine, Reader, Stream},
+    error::{Result, refused},
+    guard::HOLDS,
+    in_room::Inside,
+    private::RunFolder,
+    run::{GuardCommand, Launch},
+    sandbox::{Sandbox, text},
+    way_out::{Reach, Tools, WayOut, leads, local},
+};
+
+/// Where the program of a run may go.
+pub struct Goal<'a> {
+    /// The name and the port of the gateway, in small letters.
+    pub server: &'a str,
+    /// Where the owner confirmed that it is.
+    pub reach: Reach,
+    /// Those of this run, with what else its program asks of Orchard.
+    pub tools: Tools,
+    pub run: &'a RunFolder,
+}
+
+/// That this computer can hold a program to one server.
+#[derive(Debug, Clone)]
+pub struct OnlyGateway(Sandbox);
+
+impl OnlyGateway {
+    /// Whether this kind of system can do it at all.
+    pub const EXISTS: bool = cfg!(target_os = "linux");
+
+    /// Builds such a network and a sandbox in it, and refuses with the reason and the next step if
+    /// that does not work. `private` is Orchard's private folder. `helper` is how to run
+    /// [`crate::in_room::main`], such as `orchard room`.
+    pub fn try_out(private: &Path, helper: &GuardCommand) -> Result<Self> {
+        Sandbox::for_tools(private, helper).map(Self)
+    }
+
+    /// The same program in that network. Start it with a guard from [`Self::guard`]. The reader has
+    /// to stay with the run, because the way out ends with it.
+    pub fn around(
+        &self,
+        launch: Launch,
+        reader: Box<dyn Reader>,
+        helper: &GuardCommand,
+        goal: Goal<'_>,
+    ) -> Result<(Launch, Box<dyn Reader>)> {
+        let Goal {
+            server,
+            reach,
+            tools,
+            run,
+        } = goal;
+        let server = leads(server, reach, tools.port)?;
+        let servers = BTreeMap::from([server]);
+        let door = run.folder("door")?;
+        let program = helper.program.canonicalize()?;
+        let (bwrap, mut args) = self.0.around_tool(&launch.folder)?;
+        let inside = serde_json::to_string(&Inside {
+            made_of: vec![],
+            door: door.clone(),
+            ports: local(&servers, Some(&tools)),
+            reads: launch.stdin.is_some(),
+        });
+        let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
+        args.push(text(&program)?);
+        args.extend(helper.args.iter().cloned());
+        args.extend([inside, text(&launch.program)?]);
+        args.extend(launch.args);
+        let files = WayOut::files(&servers, Some(&tools))?;
+        let way_out = WayOut::open(&door, servers, Some(tools), files)?;
+        let launch = Launch {
+            program: bwrap,
+            args,
+            ..launch
+        };
+        Ok((launch, Box::new(Both { reader, way_out })))
+    }
+
+    pub fn guard(mut guard: GuardCommand) -> GuardCommand {
+        guard.args.push(HOLDS.into());
+        guard
+    }
+}
+
+/// What the tool says, and what went out.
+struct Both {
+    reader: Box<dyn Reader>,
+    way_out: WayOut,
+}
+
+impl Reader for Both {
+    fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
+        self.reader.line(stream, line)
+    }
+
+    fn answered(&mut self) -> Option<Answered> {
+        self.reader.answered()
+    }
+
+    fn besides(&mut self, over: bool) -> Vec<LogLine> {
+        let mut all = self.reader.besides(over);
+        all.extend(self.way_out.news(over));
+        all
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        self.reader.end(exit)
+    }
+}

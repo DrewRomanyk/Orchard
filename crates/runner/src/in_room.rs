@@ -1,5 +1,5 @@
 //! The first program of a room for an agent, run by the `orchard` program through [`main`] and put
-//! there by [`crate::AgentRoom::start`]. It looks whether the room is made of what was checked, gives
+//! there by [`crate::AgentRoom::start`] or [`crate::OnlyGateway::around`]. It looks whether the room is made of what was checked, gives
 //! the ports of the room to the Host, and starts the plugin's program. When that one ends, this ends
 //! too, and the system ends everything else in the room with it. It also ends when the guard outside
 //! is gone.
@@ -14,10 +14,13 @@ use crate::sandbox::Ids;
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Inside {
     pub made_of: Ids,
-    /// The socket where the Host waits for the ports of the room.
+    /// The folder with the socket where the Host waits for the ports of the room.
     pub door: PathBuf,
     /// Those with a number that is known before.
     pub ports: Vec<u16>,
+    /// The program gets what this one has to read.
+    #[serde(default)]
+    pub reads: bool,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
@@ -90,7 +93,10 @@ mod inside {
             command.env(name, "127.0.0.1,localhost");
         }
         close_fds::set_fds_cloexec(3, &[]);
-        let status = spawning(command.args(args).stdin(Stdio::null()))
+        if !inside.reads {
+            command.stdin(Stdio::null());
+        }
+        let status = spawning(command.args(args))
             .map_err(|error| {
                 io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
             })?
