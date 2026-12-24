@@ -12,6 +12,7 @@ use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
 use super::{
     Orchard, Reply, SPACE,
+    asks::For,
     first::StartedBy,
     lock,
     owner::{outdated, refused},
@@ -77,9 +78,11 @@ impl Orchard {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         may_spend(&account)?;
+        // Before the tool, so that it is not asked for nothing again and again.
+        self.is_known_to_have(&account, &one.asks).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
-        self.has_what_is_asked(&one.account, &one.asks).await?;
+        self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());

@@ -2795,8 +2795,11 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     scripts(&place);
     let says = made_up_codex(&place);
     says(
-        "case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
+        "echo $1 >> \"$(dirname \"$0\")/calls\"
+        case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
     );
+    let calls = || std::fs::read_to_string(place.path("tools/calls")).unwrap();
+    let lists = || calls().lines().filter(|call| *call == "debug").count();
     let offers = |names: &[&str]| {
         let of = |name: &&str| {
             json!({ "slug": name, "visibility": "list",
@@ -2810,7 +2813,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     let project = orchard.add_project_with(&place, &json!([]));
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     orchard.tap("/api/accounts/codex/budget", &budget);
-    let [alarms, bells] = ["Alarms", "Bells"].map(|title| {
+    let [alarms, bells, chimes] = ["Alarms", "Bells", "Chimes"].map(|title| {
         let task = orchard.add_task(&project, title);
         orchard.start_phase(&task, "Implement");
         orchard.until_status(&task, "Implement", "result");
@@ -2839,7 +2842,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     assert_eq!(orchard.refused(&path, &body), (422, why.into()));
 
     let asks = json!({ "model": "six", "effort": "ultra" });
-    for task in [&alarms, &bells] {
+    for task in [&alarms, &bells, &chimes] {
         let (path, body) = approve(&orchard, task, &asks);
         assert_eq!(orchard.tap(&path, &body)["startsItself"]["asks"], asks);
     }
@@ -2847,19 +2850,41 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     until("it starts", || run(&orchard, &alarms) != Value::Null);
     assert_eq!(run(&orchard, &alarms)["asks"], asks);
 
-    // The tool has another list by the time that the second one could start.
-    orchard.stop();
+    // The tool has another list by the time that the others could start.
     offers(&["five"]);
-    let orchard = Orchard::start(&place);
     ready(&orchard);
+    let before = lists();
+    let stuck = |task: &str| orchard.task(task)["startsItself"]["stuck"].clone();
     orchard.accept(&bells, "Implement", true);
-    let stuck = || orchard.task(&bells)["startsItself"]["stuck"].clone();
-    until("the owner reads why", || stuck().is_string());
-    assert_eq!(text(&stuck()), gone("six"));
+    until("the owner reads why", || stuck(&bells).is_string());
+    assert_eq!(text(&stuck(&bells)), gone("six"));
     assert_eq!(run(&orchard, &bells), Value::Null);
-    let asks = json!({ "model": "five" });
-    let (path, body) = approve(&orchard, &bells, &asks);
+    assert_eq!(lists(), before + 1);
+    // Each change here is a reason to look again, and none to ask the tool. Not even whether the
+    // owner is signed in.
+    let before = calls();
+    offers(&["six", "five"]);
+    orchard.accept(&chimes, "Implement", true);
+    until("the owner reads why", || stuck(&chimes).is_string());
+    for title in ["Gongs", "Horns", "Rattles"] {
+        orchard.add_task(&project, title);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    for task in [&bells, &chimes] {
+        assert_eq!(text(&stuck(task)), gone("six"));
+        assert_eq!(run(&orchard, task), Value::Null);
+    }
+    assert_eq!(calls(), before);
+    // The owner can choose anew, or ask the tool. Then what they approved still counts.
+    offers(&["five"]);
+    let other = json!({ "model": "five" });
+    let (path, body) = approve(&orchard, &chimes, &other);
     orchard.tap(&path, &body);
+    until("it starts", || run(&orchard, &chimes) != Value::Null);
+    assert_eq!(run(&orchard, &chimes)["asks"], other);
+    assert_eq!(run(&orchard, &bells), Value::Null);
+    offers(&["six", "five"]);
+    ready(&orchard);
     until("it starts", || run(&orchard, &bells) != Value::Null);
     assert_eq!(run(&orchard, &bells)["asks"], asks);
 }

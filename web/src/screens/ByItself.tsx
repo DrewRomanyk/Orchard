@@ -143,7 +143,9 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
       <p><Inert text={now.says} /></p>
       <Facts rows={[
         ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
-        ...(now.asks ? [["Asks for", <InWords asks={now.asks} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
+        // Only the stand-in has no model.
+        ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
+          ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
         ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
       ]} />
       {now.holds && <AskMeFirst task={task} number={now.number} />}
