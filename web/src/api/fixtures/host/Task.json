@@ -259,7 +259,10 @@
           "note": "Half.",
           "number": 1
         },
-        "startsWithout": "“Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet.",
+        "startsWithout": {
+          "asksFirst": true,
+          "says": "“Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet."
+        },
         "status": "ready",
         "taskId": "t-1",
         "waiting": [

@@ -833,10 +833,9 @@ export type Phase = {
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
-   * nobody can tell, in plain words. Say it beside Start and Continue. It holds nothing back
-   * but a start by itself.
+   * nobody can tell. Say it beside Start and Continue.
    */
-  startsWithout?: string,
+  startsWithout?: WithoutMerge,
   /** The branch that Orchard adds this phase's accepted work to the owner's repository as. */
   branch?: string,
   /** The exact commit the work started from or would start from. */
@@ -1653,6 +1652,15 @@ export type WarnedTask = {
 };
 
 export type With = "lead" | "owner";
+
+export type WithoutMerge = {
+  says: string,
+  /**
+   * The phase does not start by itself like this. `false` if the owner started an earlier
+   * phase that it builds on with the same thing on screen. It holds back no tap.
+   */
+  asksFirst: boolean,
+};
 
 /** What somebody said about a point outside Orchard. */
 export type Word = {

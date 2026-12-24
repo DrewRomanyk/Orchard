@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 use super::{
     Orchard, Reply, brief,
-    merges::{PATIENCE, no_answer},
+    merges::{PATIENCE, StartsWithout, no_answer},
     owner::refused,
     projects::Head,
 };
@@ -73,8 +73,9 @@ impl Orchard {
         }
     }
 
-    /// Whoever waited for a merge needs its code. So a phase that would start without it, or where
-    /// nobody can tell, does not start by itself.
+    /// Whoever waited for a merge needs its code. So a phase that would start without it does not
+    /// start by itself. If nobody can tell, the owner is asked once, and their tap on Start answers
+    /// for the phases that build on it.
     pub(super) async fn has_its_merges(
         &self,
         view: &TaskView,
@@ -82,13 +83,8 @@ impl Orchard {
         base: &str,
     ) -> Reply<()> {
         let project = self.project_view(&view.summary.project).await?;
-        match self.without(view, position, base, &project).await? {
-            Some(without) if without.needs_owner => {
-                let why = format!("{} Start it yourself if that is fine.", without.says);
-                Err(Refusal::new(Problem::Blocked, why))
-            }
-            _ => Ok(()),
-        }
+        let without = self.without(view, position, base, &project).await?;
+        without.map_or(Ok(()), StartsWithout::may_start_itself)
     }
 
     /// The merges come first. If one is found that came after the page, the base branch is read

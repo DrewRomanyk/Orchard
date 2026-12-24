@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, brief, checks::Now, upstream::Asked};
+use super::{Reply, brief, checks::Now, merges::StartsWithout, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -37,8 +37,8 @@ pub struct Around {
     pub last_signs: BTreeMap<(String, i64), i64>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
-    /// What a phase would start without, in a sentence, by phase.
-    pub without: BTreeMap<String, String>,
+    /// What a phase would start without, by phase.
+    pub without: BTreeMap<String, StartsWithout>,
 }
 
 impl Around {
@@ -487,7 +487,7 @@ fn phase(
             }),
             _ => None,
         },
-        starts_without: around.without.get(&line.id).cloned(),
+        starts_without: around.without.get(&line.id).map(StartsWithout::shown),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
         base_moved: first

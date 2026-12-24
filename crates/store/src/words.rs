@@ -246,6 +246,24 @@ impl Store {
         Ok(rows.collect())
     }
 
+    /// Since when what is known about the merge of a task's accepted work is as it is, in Unix
+    /// milliseconds: since it was accepted, or since somebody last gave another answer.
+    pub async fn merge_known_since(&self, space: &str, task: &str) -> Result<Option<i64>> {
+        sqlx::query_scalar(
+            "SELECT max(CAST(round(unixepoch(r.decided_at,'subsec')*1000) AS INTEGER), coalesce(
+                (SELECT max(w.at) FROM words w WHERE w.space=p.space AND w.task=p.task
+                    AND w.result=r.id AND w.point='merged'), 0))
+            FROM phases p JOIN results r
+                ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
+            WHERE p.space=?1 AND p.task=?2 AND p.position=
+                (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_optional(&self.0)
+        .await
+    }
+
     /// Whether the Host looked at this project before, see [`Report::first`].
     pub async fn has_looked(&self, space: &str, project: &str) -> Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM first_looks WHERE space=? AND project=?)")

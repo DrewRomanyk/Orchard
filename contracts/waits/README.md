@@ -50,18 +50,21 @@ A connector adds a source and changes no rule. It reports what it saw and never 
 
 **A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge.
 
-So the Host asks git whether the commit that a step would start from contains each accepted commit that it waited for, and `startsWithout` of the phase says what is not there:
+So the Host asks git whether the commit that a step would start from contains each accepted commit that it or a step before it waited for, and `startsWithout` of the phase says what is not there:
 
 > “Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet.
 
-If no branch shows the merge, as after a squash, or the history is cut off, nobody can tell, and it says that instead. It says nothing about a task of another project, because that code never is in this one.
+If no branch shows the merge, as after a squash or before the owner pulled it, or if the history is cut off, nobody can tell, and it says that instead. It says nothing about a task of another project, because that code never is in this one.
 
-| The next worker starts from | The merge is not there | Nobody can tell |
-|---|---|---|
-| The base branch | Not by itself | By itself too, because whoever said that it is merged spoke about this branch |
-| Accepted work or a save | Not by itself | Not by itself |
+**Neither starts by itself, also not from the base branch.** `asksFirst` says so, and the owner can start it all the same:
 
-The owner can start it all the same. Orchard does not bring the merge in.
+| | The owner is asked |
+|---|---|
+| The merge is clearly missing | At every phase, because each time they may want to bring it in first |
+| Nobody can tell | Once. Their tap on Start or Continue answers for the later phases of the task, which build on that start |
+| Git gave no answer | It is an error and no question. Orchard tries again |
+
+That one answer is about what was on screen. They are asked again if somebody gave another answer about the merge since, if the other task has another accepted result, or if the flag or the waits of this task changed. Orchard does not bring the merge in.
 
 ## What it says
 

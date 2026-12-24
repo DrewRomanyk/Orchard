@@ -72,7 +72,7 @@ fn new_enough(version: &str) -> Result<()> {
 }
 
 /// For what works on files Orchard has already, which ends by itself.
-const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long the last words of a program that ended may take to arrive.
 const LAST_WORDS: Duration = Duration::from_secs(5);

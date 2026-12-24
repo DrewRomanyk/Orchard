@@ -155,9 +155,10 @@ fn a_task_waits_for_a_merge_and_its_initiative_ends() {
 }
 
 /// A merge brings its code to the base branch, and a later phase does not start there. The owner
-/// reads that beside Start, and such a phase does not start by itself.
+/// reads that beside Start, and such a phase does not start by itself. If nobody can tell, one tap
+/// on Start answers for the later phases as well.
 #[test]
-fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
+fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell() {
     let place = Place::new();
     scripts(&place);
     let orchard = Orchard::start(&place);
@@ -173,10 +174,14 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
         let plan = json!({ "version": version, "waits": waits });
         orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
     };
-    let by_itself = |task: &str, name: &str| {
+    let by_itself = |task: &str, names: &[&str]| {
         let shown = orchard.task(task);
+        let ids: Vec<_> = names
+            .iter()
+            .map(|name| &phase(&shown, name)["id"])
+            .collect();
         let ask = json!({
-            "accountId": STAND_IN, "phaseIds": [phase(&shown, name)["id"]], "publication": 1,
+            "accountId": STAND_IN, "phaseIds": ids, "publication": 1,
             "newest": 1, "plan": shown["plan"]["version"],
             "before": { "number": 0, "holds": false },
         });
@@ -185,6 +190,13 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
     let without = |task: &str, name: &str| {
         let shown = orchard.task(task);
         phase(&shown, name)["startsWithout"].clone()
+    };
+    let asks = |says: &str| json!({ "says": says, "asksFirst": true });
+    let is_stuck = |task: &str, says: &str| {
+        until("it says why it does not start by itself", || {
+            orchard.task(task)["startsItself"]["stuck"]
+                == format!("{says} Start it yourself if that is fine.")
+        });
     };
 
     // Implement of Bells begins before the others are merged.
@@ -205,18 +217,27 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
     branch_of(&orchard, &place, &bells);
     set_waits(&bells, "Verify", &[&alarms, &chimes]);
     set_waits(&doors, "Implement", &[&alarms, &chimes]);
-    by_itself(&bells, "Verify");
+    by_itself(&bells, &["Verify", "Review"]);
     assert_eq!(without(&bells, "Verify"), Value::Null, "it still waits");
 
     // One is merged. The other one is squashed, so only the owner knows.
     place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &merge]);
     place.git(&["merge", "--quiet", "--squash", &squash]);
     place.git(&["commit", "--quiet", "-m", "Chimes"]);
-    let say = json!({
-        "resultId": accepted(&orchard.task(&chimes)), "newest": 0, "point": "merged",
-        "reached": true, "note": "I squashed it.",
-    });
-    orchard.tap(&format!("/api/tasks/{chimes}/points"), &say);
+    let say = |reached: bool| {
+        let shown = orchard.task(&chimes);
+        let words = shown["plan"]["words"].as_array().unwrap();
+        let newest = words
+            .iter()
+            .filter_map(|word| word["number"].as_i64())
+            .max();
+        let say = json!({
+            "resultId": accepted(&shown), "newest": newest.unwrap_or(0), "point": "merged",
+            "reached": reached, "note": "I look after it.",
+        });
+        orchard.tap(&format!("/api/tasks/{chimes}/points"), &say);
+    };
+    say(true);
     let (path, body) = start(&orchard.task(&doors), "Implement");
     let mut other = body.clone();
     other["baseCommit"] = "0".repeat(40).into();
@@ -224,35 +245,59 @@ fn a_later_phase_without_the_merge_says_so_and_waits_for_the_owner() {
 
     let says = "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
                 have it yet. Orchard cannot see whether “Chimes” is in it.";
-    assert_eq!(without(&bells, "Verify"), says);
+    assert_eq!(without(&bells, "Verify"), asks(says));
     assert_eq!(
         without(&bells, "Review"),
         Value::Null,
         "nobody knows where it starts"
     );
-    let stuck = || orchard.task(&bells)["startsItself"]["stuck"].clone();
-    until("it says why it does not start by itself", || {
-        stuck() == format!("{says} Start it yourself if that is fine.")
-    });
+    is_stuck(&bells, says);
     assert_eq!(phase(&orchard.task(&bells), "Verify")["status"], "ready");
 
-    // At the base branch the owner's word is enough, so that one starts by itself.
+    // At the base branch nobody can tell either: the owner may not have pulled the merge yet.
     let from_main = "Implement starts from main, and Orchard cannot see whether “Chimes” is in it.";
     until("the base branch is read", || {
-        without(&doors, "Implement") == from_main
+        without(&doors, "Implement") == asks(from_main)
     });
-    by_itself(&doors, "Implement");
-    orchard.until_status(&doors, "Implement", "result");
+    by_itself(&doors, &["Implement", "Verify", "Review"]);
+    is_stuck(&doors, from_main);
 
-    // The owner's tap starts the other one all the same.
+    // Their tap answers it for the phases that build on that start.
+    let ends = |name: &str, asks: bool| {
+        orchard.until_status(&doors, name, "result");
+        let shown = without(&doors, name);
+        assert_eq!(shown["asksFirst"], asks, "{name}: {shown}");
+        let says = format!("{name} goes on from its last save, and Orchard cannot see whether");
+        assert!(text(&shown["says"]).starts_with(&says), "{shown}");
+    };
+    orchard.start_phase(&doors, "Implement");
+    ends("Implement", true);
+    orchard.accept(&doors, "Implement", true);
+    ends("Verify", false);
+
+    // It is about the merge that they knew of. With another word of theirs it is asked again, and
+    // Continue answers as well as Start.
+    say(false);
+    say(true);
+    ends("Verify", true);
+    let (path, mut back) = decide(&orchard.task(&doors), "Verify", "send_back");
+    back["note"] = "Look again.".into();
+    orchard.tap(&path, &back);
+    orchard.resume(&doors, "Verify");
+    ends("Verify", true);
+    orchard.accept(&doors, "Verify", true);
+    ends("Review", false);
+
+    // What is clearly missing is asked about each time. The tap starts it all the same.
     orchard.start_phase(&bells, "Verify");
-    let shown = orchard.until_status(&bells, "Verify", "result");
-    assert!(
-        text(&phase(&shown, "Verify")["startsWithout"]).contains("goes on from"),
-        "{shown:#}"
-    );
+    orchard.until_status(&bells, "Verify", "result");
     orchard.accept(&bells, "Verify", true);
     assert_eq!(without(&bells, "Verify"), Value::Null, "it is over");
+    is_stuck(
+        &bells,
+        "“Alarms” is merged, but Review starts from the work of Verify, which does not have it \
+         yet. Orchard cannot see whether “Chimes” is in it.",
+    );
 }
 
 /// Somebody rewrites the base branch, and the folder is gone for a while.

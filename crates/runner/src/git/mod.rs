@@ -14,6 +14,7 @@ use std::{
     fmt, fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 pub use changes::{Becomes, Changes, FileChange};
@@ -26,7 +27,7 @@ pub use sending::{Place, author};
 pub use upstream::{Newer, SignIn, Upstream};
 
 use crate::error::{Error, Result, failed, refused};
-use command::Git;
+use command::{Git, NO_LIMIT};
 
 /// A full commit ID. Never a branch, tag or abbreviation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -297,11 +298,23 @@ impl Project {
     /// Whether `head` contains each of them, asked at once. `None` if nobody can tell, because the
     /// history here is cut off somewhere. One that is not here at all is not in a whole history.
     pub fn contained(&self, commits: &[Commit], head: &Commit) -> Result<Vec<Option<bool>>> {
+        self.contained_within(NO_LIMIT, commits, head)
+    }
+
+    /// The same for somebody who cannot wait long. Git ends after `limit`, and that is an error.
+    pub fn contained_within(
+        &self,
+        limit: Duration,
+        commits: &[Commit],
+        head: &Commit,
+    ) -> Result<Vec<Option<bool>>> {
+        let until = Instant::now() + limit;
+        let left = || until.saturating_duration_since(Instant::now());
         let lines = |all: &[Commit]| all.iter().map(|one| format!("{one}\n")).collect::<String>();
         let known = self
             .git()
             .args(["cat-file", "--batch-check=%(objecttype)"])
-            .run(lines(commits).as_bytes())?;
+            .run_within(left(), lines(commits).as_bytes())?;
         let known = String::from_utf8_lossy(&known).into_owned();
         let known: Vec<_> = known.lines().map(|line| line == "commit").collect();
         if known.len() != commits.len() {
@@ -313,7 +326,7 @@ impl Project {
         let outside = self
             .git()
             .args(["rev-list", "--stdin"])
-            .run(format!("{}^{head}\n", lines(&here)).as_bytes())?;
+            .run_within(left(), format!("{}^{head}\n", lines(&here)).as_bytes())?;
         let outside = String::from_utf8_lossy(&outside).into_owned();
         let outside: HashSet<_> = outside.lines().collect();
         let no = (!self.is_cut_off()).then_some(false);
