@@ -9,7 +9,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useUnsure, VoiceContext } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
@@ -67,7 +67,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
   const texts = kept ? [["Title", kept.title], ["Outcome", kept.outcome], ["Design", kept.design ?? ""]].filter(([, text]) => text) : [];
   return (
     <Missing title="This draft is not here any more" why={lost ? undefined : "You used it or threw it away, you disconnected its tool, or nobody opened it for 30 days."}>
-      {lost && <Lost projectId={projectId} project={project} />}
+      {lost && <Lost at={at} projectId={projectId} project={project} />}
       {texts.length > 0 && (
         <section aria-labelledby="kept" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           <h2 id="kept">What stood in your form</h2>
@@ -85,16 +85,16 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
   );
 }
 
-/** The answer to "Create task" never came, and the draft went meanwhile. That says enough, so what the tap itself said goes. */
-function Lost({ projectId, project }: { projectId: string; project: Project | undefined }) {
+/** The answer to "Create task" never came, and the draft went meanwhile. That says enough, so what that tap itself said goes. */
+function Lost({ at, projectId, project }: { at: string; projectId: string; project: Project | undefined }) {
   const { troubles } = useContext(VoiceContext);
   const box = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    const quiet = () => troubles.set(undefined);
+    const quiet = () => troubles.drop(at);
     quiet();
     box.current?.focus({ preventScroll: true });
     return troubles.subscribe(quiet);
-  }, [troubles]);
+  }, [troubles, at]);
   return (
     <p className="note" role="status" tabIndex={-1} ref={box}>
       The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "the project"}</a>.
@@ -147,7 +147,9 @@ function Form({ projectId, projects, packs, begun, onPick }: {
   const [asked, setAsked] = useState<string>();
   const at = sentFrom(projectId, begun?.draft.number);
   const host = useHost();
-  const change = useChange(undefined, true);
+  const sent = useChange(undefined, true);
+  // It can also be on its way from before the owner left and came back.
+  const change = { ...sent, busy: useSending(at) || sent.busy };
   const unsure = useUnsure(at);
   const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
@@ -266,7 +268,7 @@ function Form({ projectId, projects, packs, begun, onPick }: {
       )}
       </fieldset>
       {asked === projectId && missing && <p className="note bad" role="alert">{missing}</p>}
-      {lost ? <Lost projectId={projectId} project={projects.find((p) => p.id === projectId)} /> : (
+      {lost ? <Lost at={at} projectId={projectId} project={projects.find((p) => p.id === projectId)} /> : (
         <>
           {unsure && <Unsure at={at} what="task" where="the project" />}
           {begun?.gone && !change.busy && <p className="note" role="status">This draft is not here any more, so no task can be made of it. What you see is only on this page. You used it or threw it away somewhere else, or you disconnected its tool.</p>}

@@ -70,7 +70,12 @@ export function useLeft(number: number): { drafts: Loaded<Draft[]>; draft: Draft
   // A page that just loaded reads before it counts as online, and nothing is sent until then.
   const opened = useStatus().online && here;
   // Nothing depends on the answer: at worst it goes as early as it would have.
-  useEffect(() => { if (opened) void host.change(`${paths.draft(number)}/opened`, {}, paths.read.drafts); }, [host, number, opened]);
+  // Once it was sent it is over, or a Host that never answers this would be asked without end.
+  const told = useRef<number>(undefined);
+  useEffect(() => {
+    if (!opened || told.current === number) return;
+    void host.change(`${paths.draft(number)}/opened`, {}, paths.read.drafts).then(({ kind }) => { if (kind !== "ignored") told.current = number; });
+  }, [host, number, opened]);
   return { drafts, draft: now ?? last, gone: drafts.value !== undefined && !here };
 }
 

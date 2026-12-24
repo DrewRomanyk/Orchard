@@ -148,7 +148,7 @@ export function useChange(near = FRAME, keep = false): Change {
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
       : undefined;
-    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false });
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true, at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
   };
   return { busy, place, send };
 }
@@ -157,6 +157,13 @@ export function useChange(near = FRAME, keep = false): Change {
 export function useUnsure(at: string): boolean {
   const host = useHost();
   const snapshot = () => host.isUnsure(at) && !host.isBusy(at);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/** True while a change is on its way, also one that was sent before the owner left this page and came back. */
+export function useSending(at: string): boolean {
+  const host = useHost();
+  const snapshot = () => host.isBusy(at);
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 

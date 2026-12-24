@@ -195,6 +195,58 @@ test("a lost answer to “Create task” says one thing once the draft is gone",
   await expect(page.getByText(/You used it or threw it away/)).toBeVisible();
 });
 
+test("what went wrong with another tap stays beside a lost answer", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock);
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await page.getByRole("radio").first().check();
+  mock.loseAnswers = true;
+  await form(page).create.click();
+  await expect(page.getByText(/The answer got lost, and the draft is gone/)).toBeVisible();
+  mock.loseAnswers = false;
+
+  await page.goto(`${orchard.url}#/tasks/t-council`);
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  mock.slow = 400;
+  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
+  await expect(page.getByText(/The answer got lost, and the draft is gone/)).toBeVisible();
+  const refused = page.getByRole("alert").filter({ hasText: "About the page you left: Your answer was not recorded." });
+  await expect(refused).toBeVisible();
+  // Long enough for the page to have loaded everything again after the refusal.
+  await page.waitForTimeout(500);
+  await expect(refused).toBeVisible();
+});
+
+test("a form whose “Create task” is on its way is still locked when the owner comes back to it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock);
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const { title, create } = form(page);
+  await page.getByRole("radio").first().check();
+  mock.slow = 1500;
+  await create.click();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.locator("h1")).toHaveText("Needs you");
+  await page.goBack();
+  await expect(title).toBeDisabled();
+  await expect(create).toBeDisabled();
+  await expect(page.getByText("Sending…")).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Say in the log why a check was skipped");
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/tasks"))).toHaveLength(1);
+});
+
+test("that a draft was opened is sent once, also if the Host never answers that", async ({ page, orchard }) => {
+  leave(orchard.mock);
+  let tries = 0;
+  await page.route("**/api/drafts/1/opened", async (route) => { tries++; await route.abort(); });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect.poll(() => tries).toBe(1);
+  await expect(form(page).create).toHaveAccessibleDescription("");
+  await page.waitForTimeout(2500);
+  expect(tries).toBe(1);
+});
+
 test("a lost answer of one form says nothing about another form of the same project", async ({ page, orchard }) => {
   const { mock } = orchard;
   leave(mock);
