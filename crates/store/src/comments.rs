@@ -5,7 +5,12 @@ use orchard_core::{
 use sqlx::{Result, SqliteConnection};
 use std::collections::BTreeSet;
 
-use crate::{Store, commands::Touches, projects::dispatch};
+use crate::{
+    Store,
+    commands::Touches,
+    pauses::{For, pace},
+    projects::dispatch,
+};
 
 /// Whose comments may send themselves on one connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +74,11 @@ impl Store {
         shown: &[i64],
         policy: RoutePolicy,
     ) -> Result<u64> {
-        if policy.evaluate(Trigger::OwnerRequest) != Disposition::EligibleForDispatch {
+        let mut tx = self.write().await?;
+        let pace = pace(&mut tx, space, For::Phase(phase)).await?;
+        if policy.evaluate(Trigger::OwnerRequest, pace) != Disposition::EligibleForDispatch {
             return Ok(0);
         }
-        let mut tx = self.write().await?;
         if Touches::Phase(phase)
             .refused(&mut tx, space)
             .await?
@@ -128,7 +134,8 @@ async fn chosen(
     account: &str,
     policy: RoutePolicy,
 ) -> Result<Vec<Chosen>> {
-    let answer = dispatch(db, space, account, policy, Trigger::ChosenComment).await?;
+    let (by, start) = (Trigger::ChosenComment, For::Phase(phase));
+    let answer = dispatch(db, space, account, policy, by, start).await?;
     if answer != Some(Disposition::EligibleForDispatch) {
         return Ok(Vec::new());
     }

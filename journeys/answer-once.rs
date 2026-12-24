@@ -21,9 +21,9 @@ use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
     LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Offered,
-    Order, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach,
-    Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
-    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
+    Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck,
+    Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside,
+    Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -86,6 +86,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         account,
         publication,
         plan: 0,
+        pause: PauseShown::default(),
         policy: OPEN,
         reach: Reach::HostOnly,
         asks: &orchard_store::Asks::NOTHING,
@@ -469,6 +470,8 @@ impl Team {
             reviewed: false,
             earlier: &[],
             waiting: &waiting,
+            newer: None,
+            joins: None,
         };
         let order = on("codex", publication);
         self.one.resume(tap, phase, shown, order).await
@@ -1101,6 +1104,8 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     let old = team
         .one
@@ -1779,6 +1784,8 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     for stale in [
         Shown {
@@ -1842,6 +1849,8 @@ async fn a_worker_with_its_own_logins_needs_a_look_before_continue() -> Result<(
         reviewed,
         earlier: &[],
         waiting: &waiting,
+        newer: None,
+        joins: None,
     };
     let resume = |shown| team.one.resume(tap(), build, shown, on("codex", 1));
     let not_reviewed = refused(Refusal::Handoff(Blocked::NotReviewed));
@@ -2113,6 +2122,8 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 reviewed: false,
                 earlier: &[],
                 waiting: &[],
+                newer: None,
+                joins: None,
             };
             let request = format!("resume {phase}");
             let order = on("codex", 1);
@@ -4265,6 +4276,8 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     done(team.reopen(&built, "Ramps").await?);
     let next = team.resume(build).await?;
@@ -4592,6 +4605,8 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
                 reviewed: false,
                 earlier: &[],
                 waiting,
+                newer: None,
+                joins: None,
             };
             assert!(save == 0 || team.phase(phase).await?.save.unwrap().commit == files);
             let order = on("codex", publication);
@@ -4637,6 +4652,8 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
         reviewed: false,
         earlier: &[],
         waiting: &seen,
+        newer: None,
+        joins: None,
     };
     done(team.one.note_now(tap(), build, "Hm", 1, None).await?);
     let order = on("codex", 1);

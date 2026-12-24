@@ -102,6 +102,14 @@ pub enum Trigger {
     ApprovedStart,
 }
 
+/// Whether the owner paused what a start is for. See decision 003.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// Nobody paused the project, or the owner chose this task to go on meanwhile.
+    Runs,
+    Paused,
+}
+
 /// From strictest to loosest, so the smaller of two answers is the one that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Disposition {
@@ -134,7 +142,17 @@ pub struct RoutePolicy {
 }
 
 impl RoutePolicy {
-    pub fn evaluate(self, trigger: Trigger) -> Disposition {
+    /// The one answer to "may this start now". Whoever asks has to say how it stands with a pause.
+    /// Then only the owner's own request starts anything, and the rest waits for them.
+    pub fn evaluate(self, trigger: Trigger, pace: Pace) -> Disposition {
+        let answer = self.unless_paused(trigger);
+        match pace {
+            Pace::Paused if trigger != Trigger::OwnerRequest => answer.min(Disposition::Inbox),
+            Pace::Paused | Pace::Runs => answer,
+        }
+    }
+
+    fn unless_paused(self, trigger: Trigger) -> Disposition {
         if !(self.source_allowed
             && self.provider_allowed
             && self.data_allowed
@@ -221,7 +239,7 @@ mod tests {
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
             ]
-            .map(|t| policy.evaluate(t));
+            .map(|t| policy.evaluate(t, Pace::Runs));
             assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
             answers[0] == Disposition::Inbox
         };
@@ -245,7 +263,7 @@ mod tests {
                 budget,
                 ..allowed(ExecutionRoute::PersonalSubscription(plan))
             };
-            policy.evaluate(Trigger::ApprovedStart)
+            policy.evaluate(Trigger::ApprovedStart, Pace::Runs)
         };
         for plan in PLANS {
             assert_eq!(on(plan, Budget::Left), Disposition::EligibleForDispatch);
@@ -255,8 +273,49 @@ mod tests {
     }
 
     #[test]
+    fn in_a_paused_project_only_the_owner_starts_anything() {
+        let everything = [
+            Trigger::OwnerRequest,
+            Trigger::SharedJob,
+            Trigger::ExternalMessage,
+            Trigger::FollowUp,
+            Trigger::Replacement,
+            Trigger::ChosenComment,
+            Trigger::LeadQuestion,
+            Trigger::ApprovedStart,
+        ];
+        let routes = [
+            ExecutionRoute::PersonalSubscription(Subscription::Claude),
+            ExecutionRoute::PersonalSubscription(Subscription::ChatGpt),
+            ExecutionRoute::Managed {
+                allow_automatic: true,
+            },
+            // The owner lets it start by itself, and a pause holds all the same.
+            AccountKind::Claude.route_by_use(),
+            ExecutionRoute::Plugin,
+        ];
+        for route in routes {
+            for budget in [Budget::Left, Budget::Spent] {
+                let policy = RoutePolicy {
+                    budget,
+                    ..allowed(route)
+                };
+                for trigger in everything {
+                    let before = policy.evaluate(trigger, Pace::Runs);
+                    let expected = match trigger {
+                        Trigger::OwnerRequest => before,
+                        _ => before.min(Disposition::Inbox),
+                    };
+                    let paused = policy.evaluate(trigger, Pace::Paused);
+                    assert_eq!(paused, expected, "{route:?} {budget:?} {trigger:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_run_through_a_plugin_needs_its_own_tap() {
-        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger);
+        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger, Pace::Runs);
         assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
         // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
         for by in [
@@ -282,7 +341,7 @@ mod tests {
                     balanced,
                     ..allowed(kind.route_by_use())
                 };
-                policy.evaluate(trigger)
+                policy.evaluate(trigger, Pace::Runs)
             };
             for trigger in [Replacement, ChosenComment, LeadQuestion] {
                 let starts = |budget, balanced| on(budget, balanced, trigger);
@@ -308,7 +367,7 @@ mod tests {
     #[test]
     fn each_tool_runs_on_the_plan_that_pays_for_it() {
         let starts = |kind: AccountKind| {
-            allowed(kind.route()).evaluate(Trigger::LeadQuestion)
+            allowed(kind.route()).evaluate(Trigger::LeadQuestion, Pace::Runs)
                 == Disposition::EligibleForDispatch
         };
         use AccountKind::{Antigravity, Claude, Codex, StandIn};
@@ -344,14 +403,18 @@ mod tests {
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
             ] {
-                assert_eq!(policy.evaluate(trigger), expected, "{budget:?} {trigger:?}");
+                assert_eq!(
+                    policy.evaluate(trigger, Pace::Runs),
+                    expected,
+                    "{budget:?} {trigger:?}"
+                );
             }
             let by_owner = match budget {
                 Budget::Spent => Disposition::Block,
                 _ => Disposition::EligibleForDispatch,
             };
             assert_eq!(
-                policy.evaluate(Trigger::OwnerRequest),
+                policy.evaluate(Trigger::OwnerRequest, Pace::Runs),
                 by_owner,
                 "{budget:?}"
             );
@@ -360,7 +423,7 @@ mod tests {
             budget: Budget::NoLimit,
             ..allowed(ExecutionRoute::PersonalSubscription(Subscription::Claude))
         };
-        let answer = claude.evaluate(Trigger::ChosenComment);
+        let answer = claude.evaluate(Trigger::ChosenComment, Pace::Runs);
         assert_eq!(
             answer,
             Disposition::Inbox,
@@ -378,7 +441,11 @@ mod tests {
                 (Trigger::OwnerRequest, Disposition::EligibleForDispatch),
                 (Trigger::SharedJob, Disposition::Block),
             ] {
-                assert_eq!(personal.evaluate(trigger), expected, "{plan:?} {trigger:?}");
+                assert_eq!(
+                    personal.evaluate(trigger, Pace::Runs),
+                    expected,
+                    "{plan:?} {trigger:?}"
+                );
             }
         }
     }
@@ -390,11 +457,14 @@ mod tests {
             (false, Disposition::Inbox),
         ] {
             let policy = allowed(ExecutionRoute::Managed { allow_automatic });
-            assert_eq!(policy.evaluate(Trigger::ExternalMessage), expected);
-            assert_eq!(policy.evaluate(Trigger::SharedJob), expected);
-            assert_eq!(policy.evaluate(Trigger::FollowUp), expected);
             assert_eq!(
-                policy.evaluate(Trigger::OwnerRequest),
+                policy.evaluate(Trigger::ExternalMessage, Pace::Runs),
+                expected
+            );
+            assert_eq!(policy.evaluate(Trigger::SharedJob, Pace::Runs), expected);
+            assert_eq!(policy.evaluate(Trigger::FollowUp, Pace::Runs), expected);
+            assert_eq!(
+                policy.evaluate(Trigger::OwnerRequest, Pace::Runs),
                 Disposition::EligibleForDispatch
             );
         }
@@ -443,7 +513,7 @@ mod tests {
                     Trigger::ChosenComment,
                     Trigger::LeadQuestion,
                 ] {
-                    assert_eq!(policy.evaluate(trigger), Disposition::Block);
+                    assert_eq!(policy.evaluate(trigger, Pace::Runs), Disposition::Block);
                 }
             }
         }

@@ -10,7 +10,8 @@
     { "$ref": "#/$defs/hint" },
     { "$ref": "#/$defs/decide" },
     { "$ref": "#/$defs/answer" },
-    { "$ref": "#/$defs/room" }
+    { "$ref": "#/$defs/room" },
+    { "$ref": "#/$defs/models" }
   ],
   "$defs": {
     "describe": { "type": "object", "additionalProperties": false, "required": ["call"], "properties": { "call": { "const": "describe" } } },
@@ -134,6 +135,13 @@
       "additionalProperties": false,
       "required": ["call", "account"],
       "properties": { "call": { "const": "room" }, "account": { "$ref": "#/$defs/id" } }
+    },
+    "models": {
+      "description": "Which models this account has. It is about no run and starts nothing. Orchard asks it when the owner opens the choice.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "account"],
+      "properties": { "call": { "const": "models" }, "account": { "$ref": "#/$defs/id" } }
     },
     "files": { "description": "A folder on Orchard's own disk for the runner's notes about this run. Orchard keeps it until the run is settled. The agent may not read it.", "$ref": "#/$defs/path" },
     "id": {

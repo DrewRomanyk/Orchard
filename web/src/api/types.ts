@@ -27,10 +27,16 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/upstream SetUpstream → Project
+ * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
+ * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
+ * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
+ * POST   /api/tasks/:id/hold     InPause → Task  Takes that back. What runs goes on
  * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
+ * GET    /api/projects/:id/downloads       Downloads  Commands for the owner's terminal. Reads the lock files on the base branch, and runs nothing
  * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project
  * POST   /api/phases/:id/preview StartPreview → Preview[]  Starts the project's program from this result, and answers before its page is there
  * POST   /api/previews/stop {previewId} → Preview[]
@@ -71,6 +77,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
+ * GET    /api/phases/:id/newer-base?of=x&save=n WouldBring   What Continue would bring into save n with this `newerBase`
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap

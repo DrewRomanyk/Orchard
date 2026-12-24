@@ -18,6 +18,7 @@ use crate::{
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
+    pauses::{For, PauseShown, goes_on},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -80,6 +81,9 @@ pub struct Order<'a> {
     /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
+    /// Only the owner's own taps carry a pause. One that starts or continues work on a task lets
+    /// that task go on.
+    pub pause: PauseShown,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -102,6 +106,24 @@ pub struct Shown<'a> {
     pub earlier: &'a [String],
     /// The messages that waited for the next worker. See [`crate::PhaseView::waiting`].
     pub waiting: &'a [i64],
+    /// A newer commit of the base branch that they want in the work first. The work counts as begun
+    /// there from then on.
+    pub newer: Option<&'a str>,
+    /// What the Host made of both. Only a tap that comes again can do without it.
+    pub joins: Option<Joins<'a>>,
+}
+
+/// The work so far and the newer commit of the base branch, which the Host joined already.
+#[derive(Clone, Copy, Debug)]
+pub struct Joins<'a> {
+    pub branch: &'a str,
+    /// Both together.
+    pub files: &'a str,
+    /// The files that did not fit.
+    pub conflicts: &'a [String],
+    /// Files whose work was taken out of the base branch again, and so out of this work too.
+    pub taken_back: &'a [String],
+    pub note: &'a str,
 }
 
 /// A new worker and where it starts. It does not run until the Host launches it.
@@ -118,7 +140,7 @@ pub struct Handed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartTap {
     pub phase: String,
-    /// Where the work on the phase began.
+    /// Where the work on the phase began, or begins since this tap.
     pub base: String,
     /// The version of the task's flag and waits, see [`Order::plan`].
     pub plan: i64,
@@ -203,20 +225,23 @@ impl Store {
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
-        let what = order.asks.with(what);
+        let what = order.asks.with(with_pause(what, order.pause));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
+        // The start itself can end what was approved for another account.
+        let knew = knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         let by = Trigger::OwnerRequest;
         let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
         let (handed, project) = match first {
             Ok(first) => first,
             Err(refusal) => return Ok(refusal.into()),
         };
-        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
+        let seen = knew
+            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
             return Ok(Refusal::Outdated.into());
@@ -236,7 +261,7 @@ impl Store {
     ) -> Result<Tapped<Handed>> {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let earlier: BTreeSet<_> = shown.earlier.iter().map(String::as_str).collect();
-        let what = json(&(
+        let seen = (
             (
                 "resume",
                 phase,
@@ -252,8 +277,13 @@ impl Store {
                 shown.reviewed,
                 (&earlier, &waiting),
             ),
-        ));
-        let what = order.asks.with(what);
+        );
+        let what = match shown.newer {
+            // As it was before there was a choice.
+            None => json(&seen),
+            Some(newer) => json(&(&seen.0, &seen.1, newer)),
+        };
+        let what = order.asks.with(with_pause(what, order.pause));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -280,19 +310,31 @@ impl Store {
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
-            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?
+            && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
         if shown.reviewed {
             review(&mut tx, &old, tap.owner).await?;
         }
-        let project = facts.project.clone();
+        let (project, builds_on) = (facts.project.clone(), facts.base.is_some());
         let handed = match hand_over(&mut tx, &old, Asker::Owner, &order, facts).await? {
             Next::Handed(handed) => handed,
             Next::Blocked(why) => return Ok(Refusal::Handoff(why).into()),
             Next::NotFenced => return Ok(Refusal::Outdated.into()),
             Next::Refused(refusal) => return Ok(refusal.into()),
+        };
+        let handed = match (shown.newer, shown.joins) {
+            (None, None) => handed,
+            // Only where the work on the whole task begins.
+            (Some(newer), Some(joins)) if !builds_on => {
+                match join(&mut tx, tap.owner, handed, newer, joins).await? {
+                    Some(handed) => handed,
+                    None => return Ok(Refusal::Outdated.into()),
+                }
+            }
+            _ => return Ok(Refusal::Outdated.into()),
         };
         tap.record(&mut tx, &what, phase, Some(&project)).await?;
         tx.commit().await?;
@@ -306,7 +348,7 @@ impl Store {
         let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
             "SELECT phase, base, plan, at FROM (SELECT c.about AS phase,
                 CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[0][2]'
-                    WHEN 'resume' THEN c.what->>'$[1][1]' END AS base,
+                    WHEN 'resume' THEN coalesce(c.what->>'$[2]', c.what->>'$[1][1]') END AS base,
                 CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[1][2]'
                     WHEN 'resume' THEN c.what->>'$[0][4]' END AS plan,
                 CAST(round(unixepoch(c.at,'subsec')*1000) AS INTEGER) AS at
@@ -489,6 +531,46 @@ impl Store {
     }
 }
 
+/// What was joined becomes the first save of the new worker, which goes on from there. `None` if it
+/// cannot be saved now.
+async fn join(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    handed: Handed,
+    newer: &str,
+    joins: Joins<'_>,
+) -> Result<Option<Handed>> {
+    let saving = Saving {
+        after: handed.after,
+        files: joins.files,
+        note: joins.note,
+        handled: &[],
+    };
+    let Progress::Saved(number) = save_in(tx, &handed.worker, saving).await? else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "INSERT INTO joined(space,phase,save,branch,start,into_work,conflicts,taken_back,by)
+        VALUES (?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(&handed.worker.space)
+    .bind(&handed.worker.phase)
+    .bind(number)
+    .bind(joins.branch)
+    .bind(newer)
+    .bind(&handed.files)
+    .bind(json(joins.conflicts))
+    .bind(json(joins.taken_back))
+    .bind(owner)
+    .execute(tx)
+    .await?;
+    Ok(Some(Handed {
+        after: number,
+        files: joins.files.into(),
+        ..handed
+    }))
+}
+
 /// The number of this exact save, if this worker made it before.
 async fn made(
     tx: &mut SqliteConnection,
@@ -630,6 +712,29 @@ async fn sees_waiting(
     Ok(named == messages)
 }
 
+/// The owner starts a phase, so its task goes on while the rest of the project stays paused. False
+/// as in [`goes_on`]. The caller then gives up its changes, as it does for a phase that is none.
+async fn knew_the_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    shown: PauseShown,
+) -> Result<bool> {
+    let facts = PhaseFacts::read(tx, space, phase).await?;
+    let Some((project, Some(task))) = facts.map(|facts| (facts.project, facts.task)) else {
+        return Ok(false);
+    };
+    goes_on(tx, space, &project, &task, shown).await
+}
+
+/// Without a pause a tap says what it always said, so that one from before an update is known again.
+pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
+    match what.strip_suffix(']') {
+        Some(open) if pause.number != 0 => format!("{open},{}]", json(&pause)),
+        _ => what,
+    }
+}
+
 /// Whether each of these is still the accepted result of a phase before this one.
 async fn still_stand(
     tx: &mut SqliteConnection,
@@ -673,7 +778,8 @@ pub(crate) async fn first_worker(
     if facts.status != Status::Ready || expected != base {
         return Ok(Err(Refusal::Outdated));
     }
-    match dispatch(tx, space, order.account, order.policy, trigger).await? {
+    let start = For::Phase(phase);
+    match dispatch(tx, space, order.account, order.policy, trigger, start).await? {
         None => return Ok(Err(Refusal::Missing)),
         Some(Disposition::EligibleForDispatch) => {}
         Some(_) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
@@ -752,7 +858,15 @@ async fn hand_over(
         Asker::Owner => (true, Trigger::OwnerRequest),
         Asker::Host => (false, Trigger::Replacement),
     };
-    let policy = dispatch(tx, &old.space, order.account, order.policy, trigger).await?;
+    let policy = dispatch(
+        tx,
+        &old.space,
+        order.account,
+        order.policy,
+        trigger,
+        For::Phase(&old.phase),
+    )
+    .await?;
     let Some(policy) = policy else {
         return Ok(Next::Refused(Refusal::Missing));
     };

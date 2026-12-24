@@ -457,8 +457,9 @@ WHERE decision = 'accepted' AND superseded = 0;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
 -- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
--- else has it, so an old screen matches nothing. `lead_by_owner` means that the owner asked the
--- Lead. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
+-- else has it, so an old screen matches nothing. One that is with the Lead at version 1 came there by
+-- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
+-- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
@@ -630,6 +631,25 @@ WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
 
+-- A newer commit of the base branch came into the work on a phase, as the save of this number. From
+-- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
+-- `conflicts` a list of the files that did not fit. `taken_back` lists files whose work was merged
+-- before and taken out of the base branch again, and so out of this work too.
+CREATE TABLE IF NOT EXISTS joined (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    save INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    start TEXT NOT NULL,
+    into_work TEXT NOT NULL,
+    conflicts TEXT NOT NULL CHECK (json_valid(conflicts)),
+    taken_back TEXT NOT NULL CHECK (json_valid(taken_back)),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    by TEXT NOT NULL,
+    PRIMARY KEY (space, phase, save),
+    FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
+) STRICT;
+
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
 -- previous phase was accepted at. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.
@@ -648,8 +668,11 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE s.space = p.space AND s.phase = p.id) AS save,
     (SELECT s.files FROM current_saves s WHERE s.space = p.space AND s.phase = p.id
         ORDER BY s.number DESC LIMIT 1) AS files,
+    coalesce((SELECT j.start FROM joined j JOIN current_saves s
+            ON s.space = j.space AND s.phase = j.phase AND s.number = j.save
+        WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
-        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
+        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
@@ -1107,6 +1130,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     let_be INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1)),
     onto INTEGER,
     later TEXT,
+    joined TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -1177,6 +1201,65 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS beforehand_update AFTER UPDATE ON beforehand BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- The owner paused a project. It is paused as long as its newest one has no end. `at` is a time of the
+-- one clock.
+CREATE TABLE IF NOT EXISTS pauses (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
+
+-- What the owner said about one task during a pause: it goes on, or it is held again. The newest word
+-- of that pause counts.
+CREATE TABLE IF NOT EXISTS pause_words (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    pause INTEGER NOT NULL,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    goes_on INTEGER NOT NULL CHECK (goes_on IN (0, 1)),
+    FOREIGN KEY (pause) REFERENCES pauses (number),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS pause_words_by_task ON pause_words (space, task, pause, number);
+
+-- The tasks for which a pause counts now.
+CREATE VIEW IF NOT EXISTS held_tasks AS
+SELECT t.space, t.project, t.id AS task FROM tasks t
+JOIN pauses p ON p.space = t.space AND p.project = t.project AND p.ended_at IS NULL
+WHERE coalesce((SELECT w.goes_on FROM pause_words w WHERE w.space = t.space AND w.task = t.id
+    AND w.pause = p.number ORDER BY w.number DESC LIMIT 1), 0) = 0;
+
+-- A number for each task that goes up whenever the owner lets it go on or holds it, and whenever what
+-- they approved to start by itself is saved or ends. Letting a task go on also lets go of that.
+CREATE VIEW IF NOT EXISTS task_paces AS
+SELECT t.space, t.id AS task,
+    (SELECT count(*) FROM pause_words w WHERE w.space = t.space AND w.task = t.id)
+    + (SELECT count(*) + count(b.ended) FROM beforehand b
+        WHERE b.space = t.space AND b.task = t.id) AS pace
+FROM tasks t;
+
+CREATE TRIGGER IF NOT EXISTS pauses_insert AFTER INSERT ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS pauses_update AFTER UPDATE ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS pause_words_insert AFTER INSERT ON pause_words BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
 END;
 
 -- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The

@@ -23,6 +23,17 @@ class Trusts_who_pays(Runner):
         return super().why_not({**ask, "pays": account["pays"], "reach": account["reach"]})
 
 
+class Lists_what_it_refuses(Runner):
+    def why_not(self, ask):
+        return "There is no such model." if ask["model"] == "script-small" else super().why_not(ask)
+
+
+class Lists_for_anybody(Runner):
+    def models(self, ask):
+        (account,) = self.describe(None)["accounts"]
+        return super().models({**ask, "account": account["id"]})
+
+
 class Rechecks_nothing(Runner):
     def go(self, ask):
         self.why_not = lambda _: None

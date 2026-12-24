@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -182,6 +182,13 @@ export function list(items: string[]): string {
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+/** What waits in a paused project. A worker with a question comes first, because only an answer lets it go on. */
+export function waitsThere({ questions, others }: Pick<WaitsThere, "questions" | "others">): string {
+  const waits = (n: number, what: string) => `${count(n, what)} ${n === 1 ? "waits" : "wait"}`;
+  const asks = questions && `${waits(questions, "worker")} for your answer`;
+  return asks ? asks + (others ? `, and ${waits(others, "other thing")}` : "") : waits(others, "thing");
+}
+
 /**
  * How long a tool has been silent for sure, in milliseconds. The runner reports signs every 5 seconds and the Host
  * tells an open page once a minute, so the last sign can be that much newer than the page knows.
@@ -246,6 +253,10 @@ export function joinCommand(words: string[]): string {
     : `'${word.split("'").join(`'"'"'`)}'`
   )).join(" ");
 }
+
+/** The Host's own words for a text that it would refuse, and counted as it does. */
+export const tooLong = (what: string, text: string, most: number): string | undefined =>
+  text.length > most ? `${what} has ${text.length} characters. At most ${most} are possible.` : undefined;
 
 /** For whoever writes a design. A check that passes says nothing about these, so somebody has to try them. */
 export const ONLY_YOU = "Checks run in a closed room. They reach neither the internet nor programs that run outside it. So write under Acceptance what only you can try, for example what needs a browser and a server, a device or an account.";

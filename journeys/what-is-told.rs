@@ -1507,10 +1507,12 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
+        "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
@@ -1987,13 +1989,33 @@ finish
     let renew = json!({ "checks": checks, "was": had });
     taps.tap("POST /api/tasks/:id/checks", &path, &renew);
 
+    // From here on the project is paused, and only this task goes on.
+    let path = format!("{project}/pause");
+    let body = json!({ "newest": 0, "stops": [] });
+    let paused = &taps.tap("POST /api/projects/:id/pause", &path, &body)["paused"];
+    let number = &paused["number"];
+    // The page has both of the task that it shows.
+    let pause = || json!({ "pause": number, "pace": orchard.task(&id)["pace"] });
+    let paused_too = |mut body: Value| {
+        body["pause"] = number.clone();
+        body["pace"] = orchard.task(&id)["pace"].clone();
+        body
+    };
+    for (tap, goes_on) in [("go-on", json!([id])), ("hold", json!([]))] {
+        let (route, path) = ["/api/tasks/:id", &format!("/api/tasks/{id}")]
+            .map(|task| format!("{task}/{tap}"))
+            .into();
+        taps.tap(&format!("POST {route}"), &path, &pause());
+        assert_eq!(orchard.get("/api/projects")[0]["paused"]["goesOn"], goes_on);
+    }
+
     let (path, body) = start(&orchard.task(&id), BUILD);
-    taps.tap("POST /api/phases/:id/start", &path, &body);
+    taps.tap("POST /api/phases/:id/start", &path, &paused_too(body));
     let task = orchard.until_status(&id, BUILD, "asks");
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
-        "reviewed": false,
+        "reviewed": false, "pause": number,
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
@@ -2017,7 +2039,7 @@ finish
     taps.tap("POST /api/phases/:id/notes", &path, &body);
     let task = orchard.until_status(&id, BUILD, "continue");
     let (path, body) = resume(&task, BUILD);
-    orchard.tap(&path, &body);
+    orchard.tap(&path, &paused_too(body));
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("late.txt")
     });
@@ -2037,7 +2059,14 @@ finish
     let waits = phase(&task, BUILD)["waiting"].as_array().unwrap().iter();
     let words = waits.filter(|message| message["kind"] != "check");
     body["waiting"] = words.map(|message| message["id"].clone()).collect();
-    taps.tap("POST /api/phases/:id/continue", &path, &body);
+    taps.tap("POST /api/phases/:id/continue", &path, &paused_too(body));
+    let on = json!({ "pause": number, "starts": [] });
+    let on = taps.tap(
+        "POST /api/projects/:id/go-on",
+        &format!("{project}/go-on"),
+        &on,
+    );
+    assert_eq!(on["paused"], Value::Null);
     orchard.until_status(&id, BUILD, "result");
 
     let task = orchard.until_checked(&id, BUILD);
@@ -3326,10 +3355,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     // It is all that its initiative has, so the owner is asked whether that is complete.
     let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
     let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
-    assert_eq!(orchard.get("/api/inbox")["initiatives"], 0);
+    assert_eq!(orchard.get("/api/inbox")["asks"], json!([]));
     let to = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
-    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
+    assert_eq!(orchard.get("/api/inbox")["asks"], json!([made["id"]]));
     orchard.stop();
     // The next Host looks at once, so its git waits until the page was read.
     let marker = place.path("unread");

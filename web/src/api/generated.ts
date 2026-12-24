@@ -175,6 +175,11 @@ export type AskLead = {
   waiting: Array<string>,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+  /**
+   * `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
+   * not paused.
+   */
+  pause?: number,
 };
 
 /** Changes nothing, so there is nothing to compare. */
@@ -376,7 +381,16 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
   asks?: Asks,
+  /**
+   * `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+   * Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+   * `baseCommit` is this one.
+   */
+  newerBase?: string,
 };
 
 export type Corrected = {
@@ -441,6 +455,14 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** What the owner runs so that checks find their downloads. Orchard never does. */
+export type Downloads = {
+  /** One for each lock file that Orchard knows, those at the top of the repository first. */
+  preparing: Array<Preparing>,
+  /** How many more there are. */
+  more: number,
 };
 
 /** Nothing of the task can start until it is taken up again. Its work is kept. */
@@ -514,6 +536,15 @@ export type FinishPullRequest = {
 };
 
 export type FolderKind = "bundle" | "pack" | "runner";
+
+/** The project goes on, and with it what starts by itself. */
+export type GoOn = {
+  requestId: string,
+  /** `Paused.number` on screen. */
+  pause: number,
+  /** `Pausing.starts` on screen. */
+  starts: Array<SeenStart>,
+};
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -589,13 +620,22 @@ export type HowToTry = {
   note?: string,
 };
 
+/** One task goes on while its project stays paused, or is held again. */
+export type InPause = {
+  requestId: string,
+  /** `Paused.number` on screen. */
+  pause: number,
+  /** `Task.pace` on screen. */
+  pace: number,
+};
+
 export type Inbox = {
   items: Array<InboxItem>,
   /**
-   * How many initiatives ask whether they are complete. They need the owner like the items
-   * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
+   * The initiatives that ask whether they are complete. They need the owner like the items
+   * under `needs_you`, but belong to no task. One in a paused project is not among them.
    */
-  initiatives: number,
+  asks: Array<string>,
   /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
   plugins: number,
   /**
@@ -608,6 +648,11 @@ export type Inbox = {
    * `GET /api/projects/:id/proposals` has it.
    */
   proposals: Array<string>,
+  /**
+   * The paused projects in which something waits that would ask otherwise. None of it is in
+   * the numbers and lists above.
+   */
+  paused: Array<WaitsThere>,
 };
 
 export type InboxItem = {
@@ -816,6 +861,8 @@ export type Models = {
   /** In the tool's order. Empty if nobody knows, and then `why` says so. */
   models: Array<OfferedModel>,
   why?: string,
+  /** Who left some out, if that is not all there are. The owner can write another name. */
+  cutBy?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */
@@ -963,6 +1010,41 @@ export type PaidByUse = {
 
 export type PartKind = "extension" | "kind" | "connector" | "runner";
 
+/** From here on nothing in the project starts by itself. */
+export type PauseProject = {
+  requestId: string,
+  /** `Pausing.newest` on screen. */
+  newest: number,
+  /** The workers on screen, to stop all of them now. Absent lets them finish. */
+  stops?: Array<SeenWorker>,
+};
+
+/**
+ * Only the owner's own taps start anything in a paused project. Everything that would ask them
+ * waits there, see `Inbox.paused`.
+ */
+export type Paused = {
+  /** A tap that starts work, chooses a task or ends the pause names it. */
+  number: number,
+  at: string,
+  by: string,
+  /** The tasks that the owner chose or started since. For them nothing is paused. */
+  goesOn: Array<string>,
+};
+
+/** What a tap that pauses or that ends the pause would be about now. */
+export type Pausing = {
+  /** The newest pause, also one that ended, or 0. */
+  newest: number,
+  /** Every worker in the project, the Lead last. Also one that Orchard still prepares. */
+  running: Array<RunsNow>,
+  /**
+   * What starts right after the project goes on, because it was approved to start by itself
+   * and got ready meanwhile. Empty if the project is not paused.
+   */
+  starts: Array<StartsThen>,
+};
+
 export type Phase = {
   id: string,
   taskId: string,
@@ -1022,6 +1104,12 @@ export type Phase = {
   baseCommit?: string,
   /** Why nobody knows what it would start from, and what to do. */
   baseProblem?: string,
+  /**
+   * The newest commit of the base branch, if Continue can bring it into the work first. Never
+   * do that without asking. Absent for a phase that builds on another one, that only reads or
+   * that cannot be continued now.
+   */
+  newerBase?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -1157,6 +1245,16 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
  */
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
+export type Preparing = {
+  /** The path of the lock file. A name from the repository, so inert text. */
+  file: string,
+  tool: string,
+  /** For a terminal of the owner, in their own copy. */
+  command: string,
+  /** An example of a check that uses those downloads: a program and its arguments. */
+  check: Array<string>,
+};
+
 /**
  * A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
  * it stops.
@@ -1223,6 +1321,18 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+  /** Absent if it is not paused. */
+  paused?: Paused,
+  /**
+   * The names of the checks that never passed or failed, neither for a task nor when the
+   * owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+   */
+  unseenChecks?: Array<string>,
+  /**
+   * The one check that runs in the project now. Those of its other tasks wait for it. Absent
+   * if none runs.
+   */
+  runningCheck?: RunningCheck,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -1519,9 +1629,27 @@ export type RunChecks = {
   checks: Array<SeenCheck>,
 };
 
+/** Two tasks can have the same commit. Then it counts for both, and this names the first. */
+export type RunningCheck = {
+  name: string,
+  taskId: string,
+  title: string,
+  startedAt: string,
+};
+
 export type RunningWorker = {
   phaseId: string,
   generation: number,
+};
+
+export type RunsNow = {
+  phaseId: string,
+  generation: number,
+  /** Of the phase, or `Lead`. */
+  name: string,
+  /** Absent for the Lead. */
+  taskId?: string,
+  title?: string,
 };
 
 export type SaidBy = "repository" | "connector" | "owner";
@@ -1546,7 +1674,8 @@ export type SayPoint = {
   note?: string,
 };
 
-export type Section = "needs_you" | "working" | "waiting" | "settled";
+/** `paused` would need the owner, but its project is paused. So it waits there and asks nobody. */
+export type Section = "needs_you" | "working" | "waiting" | "settled" | "paused";
 
 /** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
 export type SeenCheck = {
@@ -1571,6 +1700,11 @@ export type SeenRequest = {
 export type SeenSave = {
   phaseId: string,
   number: number,
+};
+
+export type SeenStart = {
+  phaseId: string,
+  approval: number,
 };
 
 /** `WarnedTask.taskId` and its `state`. */
@@ -1642,6 +1776,11 @@ export type Sends = {
    * commit gets the title. Absent if this opens a new one.
    */
   onto?: number,
+  /**
+   * The commit of the base branch that came into the work after `parent`. It becomes the second
+   * parent, so the commit is a merge, and `changes` compares with this one instead.
+   */
+  joined?: string,
 };
 
 /** What the owner sent of the task. */
@@ -1807,6 +1946,13 @@ export type Start = {
   /** What the next worker gets, as shown. */
   earlier: Array<string>,
   waiting: Array<string>,
+  /**
+   * `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+   * the project is not paused.
+   */
+  pause?: number,
+  /** `Task.pace` on screen, with `pause`. */
+  pace?: number,
   asks?: Asks,
 };
 
@@ -1871,6 +2017,19 @@ export type StartsShown = {
   holds: boolean,
 };
 
+export type StartsThen = {
+  taskId: string,
+  title: string,
+  phaseId: string,
+  name: string,
+  accountId: string,
+  /** Which approval says so, and when the owner gave it. */
+  approval: number,
+  at: string,
+  /** Why it does not start at once. */
+  detail?: string,
+};
+
 /** The words of a pull request at GitHub. Somebody else can have written them. */
 export type StaysThere = {
   title: string,
@@ -1929,6 +2088,11 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   plan: TaskPlan,
+  /**
+   * Goes up whenever the owner lets the task go on in a paused project or holds it again,
+   * and whenever what they approved to start by itself is saved or ends.
+   */
+  pace: number,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**
@@ -2109,6 +2273,14 @@ export type WaitLine = {
   says: string,
 };
 
+export type WaitsThere = {
+  projectId: string,
+  /** The questions of workers. */
+  questions: number,
+  /** Everything else. */
+  others: number,
+};
+
 export type WarnedTask = {
   taskId: string,
   /** Stands for everything that was known about the task. Only send it back. */
@@ -2171,6 +2343,21 @@ export type WorkflowPhase = {
   skills: Array<string>,
 };
 
+/** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
+export type WouldBring = {
+  /** The branch as the owner knows it. */
+  branch: string,
+  /** How many commits the work does not have yet. With 0 there is nothing to bring in. */
+  commits: number,
+  /** The files that would not fit. The next worker would get both sides and solve that. */
+  conflicts: Array<string>,
+  /**
+   * Files with work of this task that was merged there and taken out again. The work would
+   * lose it too.
+   */
+  takenBack: Array<string>,
+};
+
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
 export type WriteToLead = {
   requestId: string,
@@ -2187,4 +2374,6 @@ export type WriteToLead = {
   newest: number,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+  /** As in `AskLead`. */
+  pause?: number,
 };

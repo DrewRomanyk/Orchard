@@ -69,6 +69,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let previews = all(PreviewState::ALL, |state| json(&preview(state)));
     add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
+    add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
         read_at: None,
         problem: None,
@@ -76,6 +77,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..upstream()
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
+    add("Downloads", vec![json(&downloads())]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -169,12 +171,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Inbox",
         vec![json(&Inbox {
             items,
-            initiatives: 1,
+            asks: vec!["i-1".into()],
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            paused: vec![waits_there()],
         })],
     );
+    add("Pausing", vec![json(&pausing())]);
+    add("Paused", vec![json(&paused())]);
+    add("WaitsThere", vec![json(&waits_there())]);
+    add("RunsNow", pausing().running.iter().map(json).collect());
+    add("StartsThen", pausing().starts.iter().map(json).collect());
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),
@@ -215,8 +223,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Models {
         models: vec![],
         why: Some("Codex does not say which models it has.".into()),
+        cut_by: None,
     };
-    add("Models", vec![json(&models()), json(&unknown)]);
+    let cut = Models {
+        cut_by: Some("Example".into()),
+        ..models()
+    };
+    add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {
@@ -282,6 +295,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&name(None)), json(&name(Some(FileKind::Link)))],
     );
     add("Changes", vec![json(&changes()), json(&all_listed)]);
+    add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,
@@ -363,6 +377,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "Answered",
+    "Preparing",
     "CompletionWarning",
     "Corrected",
     "Decided",
@@ -460,6 +475,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "PauseProject" => reads::<PauseProject>(name, &body, required),
+            "GoOn" => reads::<GoOn>(name, &body, required),
+            "SeenStart" => reads::<SeenStart>(name, &body, required),
+            "InPause" => reads::<InPause>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

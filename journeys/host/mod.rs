@@ -177,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![], proposals: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], paused: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -195,11 +195,14 @@ impl OwnerDesk for Desk {
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
+        read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        read downloads(project: &str) -> Downloads = samples::downloads();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
+        read pausing(project: &str) -> Pausing = samples::pausing();
 
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
@@ -212,6 +215,10 @@ impl OwnerDesk for Desk {
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap pause(PauseProject) -> Project = samples::project(None);
+        tap go_on(GoOn) -> Project = samples::project(None);
+        tap choose_task(InPause) -> Task = samples::full_task();
+        tap hold_task(InPause) -> Task = samples::full_task();
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -354,6 +361,7 @@ impl WorkerDesk for Desk {
             design: None,
             last_save: None,
             base_commit: None,
+            newer_base: None,
             earlier: vec![],
             taken_up: vec![],
             commands: None,

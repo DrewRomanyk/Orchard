@@ -140,6 +140,7 @@ impl Desk {
             account: "codex",
             publication: newest.fetch_one(&self.raw).await?,
             plan: 0,
+            pause: PauseShown::default(),
             policy: OPEN,
             reach: Reach::HostOnly,
             asks: &orchard_store::Asks::NOTHING,
@@ -695,6 +696,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         account: "codex",
         publication: 1,
         plan: 0,
+        pause: PauseShown::default(),
         policy: OPEN,
         reach: Reach::HostOnly,
         asks: &orchard_store::Asks::NOTHING,
@@ -729,7 +731,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     done(desk.one.set_budget(tap(), "work", no_limit, none).await?);
     let choices = desk.one.accounts("home").await?;
     // One of number 0 is from before there were numbers.
-    for number in [19, 17, 0] {
+    for number in [21, 19, 17, 0] {
         sqlx::raw_sql(before).execute(&desk.raw).await?;
         let back = format!("PRAGMA user_version = {number}");
         sqlx::raw_sql(&back).execute(&desk.raw).await?;
@@ -761,7 +763,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let shown = work.by_use.unwrap();
     done((store.set_starts(tap(), "work", true, &shown)).await?);
     store.close().await;
-    let before = "ALTER TABLE accounts DROP COLUMN choice; PRAGMA user_version = 19;";
+    let before = "ALTER TABLE accounts DROP COLUMN choice; PRAGMA user_version = 21;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
     let work = known(&store).await?;

@@ -19,7 +19,8 @@ use orchard_packs as packs;
 use orchard_store as store;
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked,
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    upstream::Asked,
 };
 use crate::types::*;
 
@@ -392,6 +393,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .filter(|_| one.ended.is_none())
                 .find_map(|phase| around.stuck(phase)),
         }),
+        pace: design.plan.pace,
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
             .map(|shown| StartsShown {
@@ -614,6 +616,9 @@ fn phase(
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
+        newer_base: (around.starts_at())
+            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .cloned(),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -1039,6 +1044,8 @@ pub fn project(
     needs_review: bool,
     asked: &Asked,
     prepared: &Path,
+    unseen: Vec<String>,
+    running: Option<Now>,
 ) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
@@ -1059,6 +1066,19 @@ pub fn project(
         prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
+        paused: project.pause.now.as_ref().map(|now| Paused {
+            number: project.pause.number,
+            at: moment(now.at),
+            by: now.by.clone(),
+            goes_on: now.goes_on.clone(),
+        }),
+        unseen_checks: Some(unseen).filter(|unseen| !unseen.is_empty()),
+        running_check: running.map(|now| RunningCheck {
+            name: now.name,
+            task_id: now.task.0,
+            title: now.task.1,
+            started_at: now.since,
+        }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
@@ -1074,6 +1094,45 @@ pub fn project(
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
         }),
+    }
+}
+
+/// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
+pub fn pausing(
+    pause: &store::PauseView,
+    running: Vec<store::InProject>,
+    starts: Vec<(store::ToStart, Option<String>)>,
+    tasks: &[store::TaskLine],
+) -> Pausing {
+    let title = |id: &str| {
+        let task = tasks.iter().find(|task| task.id == id);
+        task.map(|task| task.title.clone()).unwrap_or_default()
+    };
+    let running = running.into_iter().map(|one| RunsNow {
+        title: one.task.as_deref().map(title),
+        phase_id: one.phase,
+        generation: one.generation,
+        name: one.name,
+        task_id: one.task,
+    });
+    let starts = starts.into_iter().map(|(one, detail)| {
+        let mut phases = tasks.iter().flat_map(|task| &task.phases);
+        let phase = phases.find(|phase| phase.id == one.phase);
+        StartsThen {
+            title: title(&one.task),
+            task_id: one.task,
+            name: phase.map(|phase| phase.name.clone()).unwrap_or_default(),
+            phase_id: one.phase,
+            account_id: one.account,
+            approval: one.approval,
+            at: moment(one.at),
+            detail,
+        }
+    });
+    Pausing {
+        newest: pause.number,
+        running: running.collect(),
+        starts: starts.collect(),
     }
 }
 
@@ -1178,6 +1237,7 @@ pub fn blocked(why: Blocked) -> &'static str {
              has ended, you can accept that once for its account, on the Accounts page."
         }
         Blocked::AskOwner => "This needs your tap.",
+        Blocked::Paused => "The project is paused.",
     }
 }
 
@@ -1284,6 +1344,78 @@ pub fn inbox(
     }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
     items
+}
+
+/// Something that would ask the owner.
+enum Asks<'a> {
+    Task(&'a store::TaskSummary, InboxKind),
+    /// It belongs to no task.
+    Project(&'a str),
+}
+
+/// The only place that says whether something may ask now. Needs you, its number, the notifications
+/// and the mark beside the project all show what is left after this, so they count alike.
+fn may_ask(what: Asks, paused: &[String]) -> bool {
+    match what {
+        // Half of it is outside of this computer already.
+        Asks::Task(_, InboxKind::PullRequest) => true,
+        Asks::Task(task, _) => !task.plan.held,
+        Asks::Project(project) => !paused.iter().any(|id| id == project),
+    }
+}
+
+/// What waits for the owner beside the tasks and initiatives.
+pub struct More {
+    pub leads: Vec<Id>,
+    pub proposals: Vec<Id>,
+    pub plugins: usize,
+}
+
+/// Everything that needs the owner. What a paused project would ask is only counted.
+pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More) -> Inbox {
+    let mut waits: BTreeMap<Id, WaitsThere> = BTreeMap::new();
+    let mut waits_in = |project: &str, question: bool| {
+        let there = waits.entry(project.into()).or_insert_with(|| WaitsThere {
+            project_id: project.into(),
+            questions: 0,
+            others: 0,
+        });
+        if question {
+            there.questions += 1;
+        } else {
+            there.others += 1;
+        }
+    };
+    let mut may = |project: &str| {
+        let may = may_ask(Asks::Project(project), &known.paused);
+        if !may {
+            waits_in(project, false);
+        }
+        may
+    };
+    let asking = known.asking.iter().filter(|(_, project)| may(project));
+    let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
+    more.leads.retain(|project| may(project));
+    more.proposals.retain(|project| may(project));
+    for item in &mut items {
+        let task = known.tasks.iter().find(|task| task.id == item.task_id);
+        let Some(task) = task.filter(|_| item.section == Section::NeedsYou) else {
+            continue;
+        };
+        if !may_ask(Asks::Task(task, item.kind), &known.paused) {
+            item.section = Section::Paused;
+            waits_in(&task.project, item.kind == InboxKind::Question);
+        }
+    }
+    let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+    Inbox {
+        items,
+        asks,
+        plugins: count(more.plugins),
+        leads: more.leads,
+        proposals: more.proposals,
+        paused: waits.into_values().collect(),
+    }
 }
 
 /// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.

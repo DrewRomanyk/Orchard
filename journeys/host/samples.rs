@@ -164,6 +164,7 @@ pub fn phase() -> Phase {
         branch: None,
         base_commit: None,
         base_problem: None,
+        newer_base: None,
         run: None,
         save: None,
         result: None,
@@ -229,6 +230,7 @@ pub fn full_phase() -> Phase {
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
+        newer_base: Some(s("c9")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -498,6 +500,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         plan: plan(),
+        pace: 2,
         starts_itself: None,
         starts_before: None,
         pull_request: None,
@@ -520,10 +523,58 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        paused: lead.as_ref().map(|_| paused()),
+        unseen_checks: lead.as_ref().map(|_| vec![s("test")]),
+        running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         lead,
+    }
+}
+
+pub fn paused() -> Paused {
+    Paused {
+        number: 2,
+        at: s(AT),
+        by: s("Drew"),
+        goes_on: vec![s("t-1")],
+    }
+}
+
+pub fn waits_there() -> WaitsThere {
+    WaitsThere {
+        project_id: s("pr-2"),
+        questions: 1,
+        others: 2,
+    }
+}
+
+pub fn pausing() -> Pausing {
+    let run = |task: Option<&str>| RunsNow {
+        phase_id: s("p-1"),
+        generation: 3,
+        name: s(task.map_or("Lead", |_| "Build")),
+        task_id: task.map(s),
+        title: task.map(|_| s("Quiet hours")),
+    };
+    let start = |detail: Option<&str>| StartsThen {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        phase_id: s("p-1"),
+        name: s("Build"),
+        account_id: s("codex"),
+        approval: 4,
+        at: s(AT),
+        detail: detail.map(s),
+    };
+    Pausing {
+        newest: 2,
+        running: vec![run(Some("t-1")), run(None)],
+        starts: vec![
+            start(None),
+            start(Some("Codex has reached its limit for now.")),
+        ],
     }
 }
 
@@ -546,6 +597,15 @@ pub fn upstream() -> Upstream {
     }
 }
 
+pub fn running_check() -> RunningCheck {
+    RunningCheck {
+        name: s("test"),
+        task_id: s("t-1"),
+        title: s("Bells"),
+        started_at: s(AT),
+    }
+}
+
 pub fn older_checks() -> OlderChecks {
     OlderChecks {
         task_id: s("t-1"),
@@ -559,6 +619,18 @@ pub fn with_loopback() -> CheckCommand {
         name: s("test"),
         command: vec![s("npm"), s("test")],
         loopback: Some(true),
+    }
+}
+
+pub fn downloads() -> Downloads {
+    Downloads {
+        preparing: vec![Preparing {
+            file: s("web/bun.lock"),
+            tool: s("Bun"),
+            command: s("(cd /code/orchard/web && bun install)"),
+            check: ["sh", "-c", "cd web && bun test"].map(s).into(),
+        }],
+        more: 1,
     }
 }
 
@@ -684,6 +756,7 @@ pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
         why: None,
+        cut_by: None,
     }
 }
 
@@ -1003,16 +1076,26 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
+            "PauseProject",
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+        ),
+        (
+            "GoOn",
+            json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
+        ),
+        ("SeenStart", json!({"phaseId": "p", "approval": 4})),
+        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
-            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"],
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
             "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x",
-            "asks": {"model": "big", "effort": "high"}}),
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
@@ -1054,7 +1137,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
         ),
         (
             "AcceptProposal",
@@ -1069,7 +1152,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
-            "working": false, "waiting": ["m1"], "reviewed": true}),
+            "working": false, "waiting": ["m1"], "reviewed": true, "pause": 1}),
         ),
     ])
 }
@@ -1197,6 +1280,15 @@ pub fn changes() -> Changes {
     }
 }
 
+pub fn would_bring() -> WouldBring {
+    WouldBring {
+        branch: s("next"),
+        commits: 3,
+        conflicts: vec![s("src/lib.rs")],
+        taken_back: vec![s("src/bell.rs")],
+    }
+}
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         sends: Sends {
@@ -1216,6 +1308,7 @@ pub fn pull_request() -> PullRequest {
                 state: CheckState::Fail,
             }],
             onto: None,
+            joined: None,
         },
         base_commit: s("c0"),
         base_read_at: s(AT),

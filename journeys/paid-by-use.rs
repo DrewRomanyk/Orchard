@@ -873,6 +873,84 @@ fn an_account_that_the_owner_took_away_says_so() {
     host.stop();
 }
 
+/// The tap that lets Verify start by itself on the account.
+fn beforehand(host: &Orchard, task: &str, account: &str) -> (String, Value) {
+    let shown = host.task(task);
+    let approval = approval(&shown);
+    let tap = json!({
+        "accountId": account, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
+        "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(account),
+        "publication": approval["publication"], "newest": approval["newest"],
+        "plan": approval["plan"],
+    });
+    (format!("/api/tasks/{task}/start-by-itself"), tap)
+}
+
+/// A pause holds although the owner allowed everything, and nobody runs the command for a token
+/// meanwhile. The list before "Go on" says what the changed account will not start.
+#[test]
+fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    let done =
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    place.script("implement", done);
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    let account = format!("/api/accounts/{}", text(&work["id"]));
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    host.tap(&format!("{account}/budget"), &no_limit);
+    let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
+    host.tap(&format!("{account}/starts"), &yes);
+    let project = host.add_project(&place);
+    let lead = json!({ "accountId": work["id"], "startsItself": true });
+    host.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let (path, approve) = beforehand(&host, &task, text(&work["id"]));
+    host.tap(&path, &approve);
+    place.script(
+        "implement",
+        r#"
+wait 3
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    let alarms = host.add_task(&project, "Alarms");
+    host.start_phase(&alarms, "Implement");
+    let pause = format!("/api/projects/{project}/pause");
+    host.tap(&pause, &json!({ "newest": 0 }));
+    host.accept(&task, "Implement", true);
+    host.until_status(&alarms, "Implement", "asks");
+    let question = host.task(&alarms)["requests"][0].clone();
+    assert_eq!(question["with"], "owner", "{question:#}");
+    let first = |host: &Orchard| host.get(&pause)["starts"][0].clone();
+    assert_eq!(first(&host)["name"], "Verify");
+    assert_eq!(first(&host)["detail"], Value::Null);
+    host.stop();
+
+    let command = format!("{}; true", counts(&place));
+    keep(&place, "claude", &gateway.address, &command);
+    let host = Orchard::start(&place);
+    ready(&host);
+    let next = first(&host);
+    let why = "Work was changed since you approved this, so it asks you again.";
+    assert_eq!(next["detail"], why);
+    thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!place.path("token-runs").exists(), "nobody needed a token");
+    let starts = json!([{ "phaseId": next["phaseId"], "approval": next["approval"] }]);
+    let on = json!({ "pause": 1, "starts": starts });
+    host.tap(&format!("/api/projects/{project}/go-on"), &on);
+    wait_for(|| host.task(&task)["startsItself"]["holds"] == false);
+    assert_eq!(phase(&host.task(&task), "Verify")["run"], Value::Null);
+    assert!(!place.path("token-runs").exists());
+    assert_eq!(gateway.asked().len(), 0);
+    host.stop();
+}
+
 /// The owner allows the account again after it came back. What they approved for the one before
 /// still starts nothing.
 #[test]
@@ -894,15 +972,8 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let task = host.add_task(&project, "Quiet hours");
     host.start_phase(&task, "Implement");
     host.until_status(&task, "Implement", "result");
-    let shown = host.task(&task);
-    let approval = approval(&shown);
-    let approve = json!({
-        "accountId": id, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
-        "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(id),
-        "publication": approval["publication"], "newest": approval["newest"],
-        "plan": approval["plan"],
-    });
-    let shown = host.tap(&format!("/api/tasks/{task}/start-by-itself"), &approve);
+    let (path, approve) = beforehand(&host, &task, id);
+    let shown = host.tap(&path, &approve);
     assert_eq!(shown["startsItself"]["holds"], true);
     host.stop();
     let host = Orchard::start(&place);

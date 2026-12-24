@@ -1,0 +1,392 @@
+//! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
+
+use std::collections::BTreeSet;
+
+use orchard_core::{Pace, lead::Skip};
+use serde::Serialize;
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store, ToStart, Worker,
+    beforehand::ready,
+    board::tick,
+    commands::{Refusal, Tap, Tapped, Touches},
+    leads::{Which, hand_up, hand_up_held},
+    runs::cut_off,
+    tasks::project_of,
+    values::json,
+};
+
+/// How a project stands with its pauses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PauseView {
+    /// The newest pause, also if it ended, or 0. It only goes up.
+    pub number: i64,
+    /// That pause, if it has not ended.
+    pub now: Option<Paused>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paused {
+    /// In Unix milliseconds.
+    pub at: i64,
+    pub by: String,
+    /// The tasks that go on meanwhile, because the owner chose or started them.
+    pub goes_on: Vec<String>,
+}
+
+impl PauseView {
+    /// The pause that counts now, or 0.
+    pub fn open(&self) -> i64 {
+        self.now.as_ref().map_or(0, |_| self.number)
+    }
+}
+
+/// What was on screen about the pause when the owner tapped, for a tap that lets something go on or
+/// starts it. While the project is paused both have to be those of now, and otherwise only the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PauseShown {
+    /// The pause that counted, or 0. See [`PauseView::open`].
+    pub number: i64,
+    /// That of the task, see [`crate::PlanView::pace`]. A project's Lead has none.
+    pub pace: i64,
+}
+
+/// What becomes of the workers that run, with the tap that pauses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Running<'a> {
+    MayFinish,
+    /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
+    Stop(&'a [(String, i64)]),
+}
+
+/// See [`Store::running_in`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InProject {
+    pub phase: String,
+    pub generation: i64,
+    /// `None` for the project's Lead.
+    pub task: Option<String>,
+    /// That of the phase.
+    pub name: String,
+}
+
+/// What something starts for, so that the pause of its project counts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum For<'a> {
+    /// Work on the phase of a task, or its question.
+    Phase(&'a str),
+    /// The project's own Lead, for no task in particular.
+    Lead(&'a str),
+    /// Nothing starts with this answer. It is about what the owner saves for later, or what a
+    /// Lead that runs already may keep.
+    Nothing,
+}
+
+impl Store {
+    /// Pause a project. Nothing in it starts by itself from here on, also in the next Host. `newest`
+    /// is [`PauseView::number`] as it was on screen. The Host must stop the workers this gives.
+    pub async fn pause(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        newest: i64,
+        running: Running<'_>,
+    ) -> Result<Tapped<Vec<Worker>>> {
+        let space = tap.space;
+        let shown: Option<BTreeSet<_>> = match running {
+            Running::MayFinish => None,
+            Running::Stop(shown) => Some(shown.iter().map(|(id, g)| (&**id, *g)).collect()),
+        };
+        let what = json(&("pause", project, newest, &shown));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !known {
+            return Ok(Refusal::Missing.into());
+        }
+        let before = read(&mut tx, space, project).await?;
+        if before.now.is_some() || before.number != newest {
+            return Ok(Refusal::Outdated.into());
+        }
+        let at = tick(&mut tx).await?;
+        sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES (?,?,?,?)")
+            .bind(space)
+            .bind(project)
+            .bind(at)
+            .bind(tap.owner)
+            .execute(&mut *tx)
+            .await?;
+        let mut stopped = Vec::new();
+        if let Some(shown) = shown {
+            stopped = cut_off(&mut tx, space, None, Some(project)).await?;
+            let seen = |one: &Worker| shown.contains(&(&*one.phase, one.generation));
+            if !stopped.iter().all(seen) {
+                return Ok(Refusal::Outdated.into());
+            }
+            hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
+        }
+        hand_up_held(&mut tx, space, project).await?;
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(stopped))
+    }
+
+    /// Every worker that runs in this project now, its Lead last, also one whose agent the Host still
+    /// prepares. The page shows them before the tap that pauses, and [`Running::Stop`] takes them.
+    pub async fn running_in(&self, space: &str, project: &str) -> Result<Vec<InProject>> {
+        let found: Vec<(String, i64, Option<String>, String)> = sqlx::query_as(
+            "SELECT w.phase, w.generation, p.task, p.name FROM workers w
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND p.project=? AND w.state='active' ORDER BY p.task IS NULL, w.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await?;
+        let found = found.into_iter();
+        let found = found.map(|(phase, generation, task, name)| InProject {
+            phase,
+            generation,
+            task,
+            name,
+        });
+        Ok(found.collect())
+    }
+
+    /// What starts as soon as the project goes on, because the owner approved it beforehand and it
+    /// got ready meanwhile. The page shows it before the tap.
+    pub async fn starts_when_it_goes_on(&self, space: &str, project: &str) -> Result<Vec<ToStart>> {
+        ready(&mut *self.0.begin().await?, space, Some(project)).await
+    }
+
+    /// End the pause with this number. `starts` is what [`Store::starts_when_it_goes_on`] gave, each
+    /// phase with its [`ToStart::approval`]. If anything else would start by now, nothing changes,
+    /// and the owner looks again. This starts nothing itself. The Host starts each of these with
+    /// [`Store::start_approved`], which looks at everything as it always does.
+    pub async fn go_on(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        pause: i64,
+        starts: &[(String, i64)],
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let shown: BTreeSet<_> = starts.iter().map(|(id, n)| (&**id, *n)).collect();
+        let what = json(&("go on", project, pause, &shown));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let now = ready(&mut tx, space, Some(project)).await?;
+        let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
+        if now != shown {
+            return Ok(Refusal::Outdated.into());
+        }
+        let at = tick(&mut tx).await?;
+        let ended = sqlx::query(
+            "UPDATE pauses SET ended_at=?, ended_by=?
+            WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
+        )
+        .bind(at)
+        .bind(tap.owner)
+        .bind(space)
+        .bind(project)
+        .bind(pause)
+        .execute(&mut *tx)
+        .await?;
+        if ended.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// One task goes on while the rest of its project stays paused. For it everything is as if
+    /// nobody had paused, until the owner holds it again or pauses the next time.
+    pub async fn choose_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: PauseShown,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("choose", task, shown));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, tap.space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        if shown.number == 0 || !goes_on(&mut tx, tap.space, &project, task, shown).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The pause counts for this task again. Whatever runs in it goes on, and the owner stops it
+    /// there.
+    pub async fn hold_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: PauseShown,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&("hold", task, shown));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let open = read(&mut tx, space, &project).await?.open();
+        let (pace, held) = stands(&mut tx, space, task).await?;
+        if open == 0 || held || shown != (PauseShown { number: open, pace }) {
+            return Ok(Refusal::Outdated.into());
+        }
+        say(&mut tx, space, task, open, false).await?;
+        hand_up_held(&mut tx, space, &project).await?;
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+}
+
+/// The only place that says whether a pause counts for something. Read in the transaction that acts
+/// on it, so that no tap of the owner lands in between.
+pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>) -> Result<Pace> {
+    let (held, id) = match start {
+        For::Nothing => return Ok(Pace::Runs),
+        For::Phase(id) => (
+            "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phases p USING(space,task)
+                WHERE p.space=? AND p.id=?)",
+            id,
+        ),
+        For::Lead(id) => (
+            "SELECT EXISTS (SELECT 1 FROM pauses
+                WHERE space=? AND project=? AND ended_at IS NULL)",
+            id,
+        ),
+    };
+    let held = sqlx::query_scalar(held).bind(space).bind(id);
+    Ok(match held.fetch_one(tx).await? {
+        true => Pace::Paused,
+        false => Pace::Runs,
+    })
+}
+
+/// The projects that are paused now, the oldest pause first.
+pub(crate) async fn paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT project FROM pauses WHERE space=? AND ended_at IS NULL ORDER BY number",
+    )
+    .bind(space)
+    .fetch_all(tx)
+    .await
+}
+
+pub(crate) async fn read(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<PauseView> {
+    let newest: Option<(i64, i64, String, bool)> = sqlx::query_as(
+        "SELECT number, at, by, ended_at IS NOT NULL FROM pauses
+        WHERE space=? AND project=? ORDER BY number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((number, at, by, ended)) = newest else {
+        return Ok(PauseView::default());
+    };
+    if ended {
+        return Ok(PauseView { number, now: None });
+    }
+    let goes_on = sqlx::query_scalar(
+        "SELECT task FROM pause_words w WHERE pause=? AND goes_on=1 AND NOT EXISTS (
+            SELECT 1 FROM pause_words n WHERE n.space=w.space AND n.task=w.task
+            AND n.pause=w.pause AND n.number>w.number) ORDER BY task",
+    )
+    .bind(number)
+    .fetch_all(tx)
+    .await?;
+    let now = Some(Paused { at, by, goes_on });
+    Ok(PauseView { number, now })
+}
+
+/// Whether the pause that counts for this project now is the one with this number, or 0 for none.
+pub(crate) async fn is_same(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    shown: i64,
+) -> Result<bool> {
+    Ok(read(tx, space, project).await?.open() == shown)
+}
+
+/// The number of a task, see [`crate::PlanView::pace`], and whether a pause holds it.
+async fn stands(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<(i64, bool)> {
+    sqlx::query_as(
+        "SELECT pace, EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=t.space AND h.task=t.task)
+        FROM task_paces t WHERE t.space=? AND t.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
+async fn say(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    pause: i64,
+    goes_on: bool,
+) -> Result<()> {
+    sqlx::query("INSERT INTO pause_words(pause,space,task,goes_on) VALUES (?,?,?,?)")
+        .bind(pause)
+        .bind(space)
+        .bind(task)
+        .bind(goes_on)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// The owner wants this task to go on. False if they did not know what stays paused, or what they
+/// said about this task since: that it is held again, or that something of it starts by itself.
+/// Ask this before the tap changes anything.
+pub(crate) async fn goes_on(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    task: &str,
+    shown: PauseShown,
+) -> Result<bool> {
+    let open = read(tx, space, project).await?.open();
+    if open == 0 || open != shown.number {
+        return Ok(open == shown.number);
+    }
+    let (pace, held) = stands(tx, space, task).await?;
+    if pace != shown.pace {
+        return Ok(false);
+    }
+    if held {
+        say(tx, space, task, open, true).await?;
+    }
+    Ok(true)
+}

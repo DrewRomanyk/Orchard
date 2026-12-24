@@ -35,12 +35,12 @@ export interface World {
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
 
-/** A task that waits for no other one. The story has none that do yet. */
 /** Where the Host keeps the downloads for the checks of a project. */
 export const preparedAt = (project: string) => `/Users/drew/Library/Application Support/Orchard/prepared/${project}`;
 
+/** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", pace: 0, waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -91,7 +91,7 @@ export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins
 
 /** T3 Code as the owner attached it, before they looked at it. */
 export const attached = (): Plugin => ({
-  id: "t3-code", name: "t3-code", version: "0.1.0", description: "Starts agents in T3 Code",
+  id: "t3-code", name: "t3-code", version: "0.2.0", description: "Starts agents in T3 Code",
   reach: "This program runs as you, outside of any sandbox. It can read and change everything that you can.",
   folder: "/Users/drew/orchard/runners/t3-code", data: "/Users/drew/.orchard/private/plugins/t3-code",
   command: "/usr/local/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs", environment: ["HOME"],
@@ -420,7 +420,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Package skills without drafts\n\n## Outcome\n\nThe package holds only finished skills.\n\n## Scope\n\n- In: the build script and its check\n- Out: publishing the package\n\n## Acceptance\n\n1. Given a skill marked as a draft, when the package is built, then it is left out and named in the output.\n2. Given the same files, when it is built twice, then both files are equal.\n"],
     phases: [
       phase("t-drafts", "Build", "stopped", {
-        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, needsReview: true,
+        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST, needsReview: true,
         run: run(1, "acc-codex", 80, {
           endedAt: ago(31), ending: "failed", detail: "Usage limit reached. It resets at 23:40.",
           setAside: { ref: "refs/orchard/aside/t-drafts-build/1", files: 2 },

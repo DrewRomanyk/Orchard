@@ -2,7 +2,7 @@
 
 Orchard runs each check of a project in a fresh copy, without a network and without your files. A check that wants to download something fails, often with words such as "could not resolve", "offline" or "not found in cache". Then prepare its downloads once, and again whenever the project's lock file changes.
 
-Orchard copies the folder `prepared/<project>` of its data folder for every check. The project's settings show its whole path, ready to copy, under "If a check wants to download something". `<project>` is the ID in the address of the project's page, such as `j1`. Run these in your own copy of the project. They use the network and are code of that project, so do it only with code you trust.
+Orchard copies the folder `prepared/<project>` of its data folder for every check. The project's settings show its whole path, ready to copy, under "If a check wants to download something". `<project>` is the ID in the address of the project's page, such as `j1`. The settings also have the finished command for each lock file that Orchard finds on the project's base branch, with the real paths. These are the same ones. Run them in your own copy of the project. They use the network and are code of that project, so do it only with code you trust.
 
 ```sh
 prepared="$HOME/Library/Application Support/Orchard/prepared/<project>"
@@ -13,7 +13,7 @@ On Linux the data folder is `${XDG_DATA_HOME:-$HOME/.local/share}/orchard`.
 
 | Tool | Prepare | The check |
 |---|---|---|
-| Bun | `BUN_INSTALL_CACHE_DIR="$prepared/bun" bun install --frozen-lockfile` | `sh -c 'bun install --frozen-lockfile && bun run test'` |
+| Bun | `BUN_INSTALL_CACHE_DIR="$prepared/bun" bun install --frozen-lockfile` | `sh -c 'bun install --frozen-lockfile && bun test'`. Write out what a script does: `bun run <script>` lists the folders above the project, which are closed to a check (Bun 1.3). |
 | Go | `GOMODCACHE="$prepared/go/mod" go mod download` | `go test ./...` |
 | .NET | `NUGET_PACKAGES="$prepared/nuget" dotnet restore` | `dotnet build -m:1 -nodeReuse:false -p:UseSharedCompilation=false -p:NuGetAudit=false`. `dotnet test <project>` with the same options also needs this computer's own network on a Mac, see below. |
 | pnpm, uv | See [Orchard's own checks](first-tasks/README.md#prepare-the-downloads-once) | The same |

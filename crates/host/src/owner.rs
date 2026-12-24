@@ -70,6 +70,12 @@ struct Of {
 }
 
 #[derive(Deserialize)]
+struct Newer {
+    of: String,
+    save: i64,
+}
+
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -86,8 +92,10 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
         show!("/api/projects/{id}/feedback", feedback, id),
         show!("/api/projects/{id}/trials", trials, id),
+        show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
+        show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/pull-request", pull_request, id),
@@ -146,6 +154,14 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.changes(&id, &edits.of).await.map(Json)
             },
         ),
+        read(
+            "/api/phases/{id}/newer-base",
+            async |State(app): Host<D>,
+                   Path(id): Given,
+                   Query(Newer { of, save }): Query<Newer>| {
+                app.desk.newer_base(&id, &of, save).await.map(Json)
+            },
+        ),
         change(
             "/api/projects",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
@@ -161,6 +177,10 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
+        tap!("/api/projects/{id}/pause", pause),
+        tap!("/api/projects/{id}/go-on", go_on),
+        tap!("/api/tasks/{id}/go-on", choose_task),
+        tap!("/api/tasks/{id}/hold", hold_task),
         tap!("/api/projects/{id}/trials", try_check),
         tap!("/api/projects/{id}/trials/stop", stop_trial),
         tap!("/api/projects/{id}/proposals/accept", accept_proposal),

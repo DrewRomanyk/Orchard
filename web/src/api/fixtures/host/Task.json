@@ -17,6 +17,7 @@
     },
     "id": "t-1",
     "outcome": "People sleep.",
+    "pace": 2,
     "phaseDetails": [],
     "phases": [
       {
@@ -134,6 +135,7 @@
       "sent": true
     },
     "outcome": "People sleep.",
+    "pace": 2,
     "phaseDetails": [
       {
         "baseMoved": false,
@@ -263,6 +265,7 @@
         "id": "p-1",
         "name": "Build",
         "needsReview": false,
+        "newerBase": "c9",
         "proof": "The cases",
         "purpose": "Make it work",
         "readOnly": false,

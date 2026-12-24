@@ -10,6 +10,7 @@ mod host;
 mod initiatives;
 mod leads;
 mod left_out;
+mod pauses;
 mod plugins;
 mod projects;
 mod proposals;
@@ -41,6 +42,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
 pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -53,7 +55,9 @@ pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
-pub use sendings::{Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There};
+pub use sendings::{
+    Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There,
+};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
@@ -61,7 +65,7 @@ pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
-    Asks, Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
+    Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
 };
 
 use std::{path::Path, time::Duration};
@@ -114,7 +118,11 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 20;
+const VERSION: i64 = 22;
+
+/// The version that brought the start of the work that can move. Whoever is merged takes the next
+/// free number, because data with a higher one would skip this step.
+const JOINED: i64 = 20;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -178,7 +186,7 @@ impl Store {
             // It moved a task up whenever its merge was read again.
             tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
         }
-        if (13..17).contains(&version) {
+        if (13..JOINED).contains(&version) {
             // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
             // of these, because they came one after the other.
             let there: Vec<String> =
@@ -197,6 +205,7 @@ impl Store {
                 ),
                 ("onto", "INTEGER"),
                 ("later", "TEXT"),
+                ("joined", "TEXT"),
             ];
             for (name, is) in columns {
                 if !there.iter().any(|known| known == name) {
@@ -233,8 +242,8 @@ impl Store {
                 tx.execute(&*add).await?;
             }
         }
-        if version < 16 {
-            // It also says which phases were left out since then.
+        if version < JOINED {
+            // Since then the start of the work can move.
             tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.

@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[],"proposals":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -565,7 +565,7 @@ async fn no_credential_works_on_the_other_side() {
         let path = path
             .replace("{revision}", "1")
             .replace("{tool}", "get_brief");
-        let path = path.replace("{id}", "x") + "?of=c1";
+        let path = path.replace("{id}", "x") + "?of=c1&save=2";
         let ask = async |headers: &[(&'static str, String)]| {
             host.ask(method.as_str(), &path, headers, "{}").await
         };
@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 76] = [
+const DOES: [(&str, &str); 83] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -641,6 +641,11 @@ const DOES: [(&str, &str); 76] = [
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
+    ("GET /api/projects/:id/pause", "pausing x"),
+    ("POST /api/projects/:id/pause", "Drew pause x 1"),
+    ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
+    ("POST /api/tasks/:id/go-on", "Drew choose_task x 1"),
+    ("POST /api/tasks/:id/hold", "Drew hold_task x 1"),
     (
         "POST /api/projects/:id/proposals/accept",
         "Drew accept_proposal x 1",
@@ -664,8 +669,10 @@ const DOES: [(&str, &str); 76] = [
         "phase_log x LogPart { after: None, before: None }",
     ),
     ("GET /api/phases/:id/changes", "changes x c1"),
+    ("GET /api/phases/:id/newer-base", "newer_base x c1 7"),
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
+    ("GET /api/projects/:id/downloads", "downloads x"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     (
@@ -774,8 +781,10 @@ fn body_of(route: &str, about: &str) -> String {
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
-            json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
+            json!({"items": [], "asks": [], "plugins": 0, "leads": [],
+                "proposals": [], "paused": []})
         }
+        "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
@@ -788,6 +797,7 @@ fn sample_of(answer: &str) -> Value {
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),
+        "WouldBring" => json!(samples::would_bring()),
         "PullRequest" => json!(samples::pull_request()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
@@ -799,6 +809,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
+        "Downloads" => json!(samples::downloads()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
@@ -956,6 +967,7 @@ async fn unknown_addresses_and_methods_are_refused_plainly() {
         "/api/tasks/x/design/none",
         "/api/phases/x/log?after=x",
         "/api/phases/x/changes",
+        "/api/phases/x/newer-base?of=c1",
         "/api/tasks/%ff",
     ] {
         let answer = host.ask("GET", path, &signed, "").await;

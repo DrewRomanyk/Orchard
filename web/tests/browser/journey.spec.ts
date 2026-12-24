@@ -253,6 +253,38 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(page.getByRole("button", { name: /Review Ready to continue/ })).toBeVisible();
 });
 
+test("a title or a design that is too long says so before the tap", async ({ page, orchard }) => {
+  const long = (what: string, has: number, most: number) => `${what} has ${has} characters. At most ${most} are possible.`;
+  await orchard.open("projects/prj-orchard/new");
+  await page.getByRole("radio", { name: /Build and review/ }).check();
+  const title = page.getByLabel("Title");
+  const create = page.getByRole("button", { name: "Create task" });
+  // Spaces around it are not sent, and a browser and the Host count this sign as two.
+  await title.fill(` ${"x".repeat(200)} `);
+  await expect(create).not.toHaveAttribute("aria-disabled", "true");
+  await title.fill(`${"x".repeat(199)}😀`);
+  await expect(create).toHaveAccessibleDescription(long("The title", 201, 200));
+  await expect(create).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await title.fill("Bells");
+  await page.getByLabel("Design", { exact: true }).fill("x".repeat(100_001));
+  await expect(create).toHaveAccessibleDescription(long("The design", 100_001, 100_000));
+
+  // An older design that is longer can be corrected, but not grow.
+  const { latest } = orchard.mock.task("t-pays").design;
+  latest.text = "x".repeat(100_002);
+  await orchard.open("tasks/t-pays?show=design");
+  const inspector = page.getByRole("tabpanel");
+  await inspector.getByRole("button", { name: "Edit the design" }).click();
+  const text = inspector.getByRole("textbox", { name: "Design" });
+  const save = inspector.getByRole("button", { name: "Save as a new revision" });
+  await text.fill("y".repeat(100_003));
+  await expect(save).toHaveAccessibleDescription(long("The design", 100_003, 100_002));
+  await text.fill("y".repeat(100_002));
+  await expect(save).not.toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toHaveLength(0);
+});
+
 test("start shows who pays first, sends one request, and can be stopped", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });

@@ -18,9 +18,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Approve, Asked, Asking, ByItself, Decide, Dropping, Finished, Handed, Impossible, NewPhase,
-    NewProject, NewTask, NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown,
-    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording,
-    Worker,
+    NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, Reach, Report, Saving, Says,
+    Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict,
+    Wording, Worker,
 };
 use sqlx::Result;
 
@@ -54,6 +54,7 @@ pub fn order() -> Order<'static> {
         account: "codex",
         publication: 1,
         plan: 0,
+        pause: PauseShown::default(),
         policy: RoutePolicy {
             route: AccountKind::Codex.route(),
             source_allowed: true,
@@ -271,6 +272,7 @@ impl Desk {
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
+            pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()
         };
@@ -290,6 +292,8 @@ impl Desk {
             reviewed: false,
             earlier: &[],
             waiting: &waiting,
+            newer: None,
+            joins: None,
         };
         self.store.resume(tap(), phase, shown, order).await
     }
@@ -301,6 +305,10 @@ impl Desk {
 
     pub async fn ask_in(&self, task: &str, position: usize) -> Result<String> {
         let worker = done(self.start(task, position).await?).worker;
+        self.asks(&worker).await
+    }
+
+    pub async fn asks(&self, worker: &Worker) -> Result<String> {
         let asking = Asking {
             kind: Kind::Clarification,
             blocking: true,
@@ -318,11 +326,11 @@ impl Desk {
             note: "",
             handled: &[],
         };
-        let asked = self.store.ask(&worker, saving, &asking, order().policy);
+        let asked = self.store.ask(worker, saving, &asking, order().policy);
         let Asked::New(question) = asked.await? else {
             panic!("no question")
         };
-        self.store.confirm_stopped(&worker).await?;
+        self.store.confirm_stopped(worker).await?;
         Ok(question)
     }
 
@@ -392,6 +400,16 @@ impl Desk {
         let reopened = self.store.reopen(tap(), &result, undoes, "Again");
         done(reopened.await?);
         Ok(())
+    }
+
+    /// What the page of this task shows about a pause now.
+    pub async fn sees(&self, task: &str) -> Result<PauseShown> {
+        let mut projects = self.store.projects("home").await?.into_iter();
+        let project = projects.find(|one| one.id == self.project);
+        Ok(PauseShown {
+            number: project.map_or(0, |one| one.pause.open()),
+            pace: self.plan(task).await?.pace,
+        })
     }
 
     pub async fn plan(&self, task: &str) -> Result<PlanView> {
