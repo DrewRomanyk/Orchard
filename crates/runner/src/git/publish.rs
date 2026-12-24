@@ -69,9 +69,18 @@ impl Got {
     };
 }
 
+/// How a pull request stood when it was found. Nobody follows it yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stood {
+    Open,
+    Closed,
+    Merged,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opened {
     pub number: u64,
+    pub stood: Stood,
     /// `false` if somebody went on with the branch, so that it has something else too.
     pub as_sent: bool,
 }
@@ -96,6 +105,12 @@ pub struct Half {
     pub why: String,
 }
 
+struct NotOpened {
+    error: crate::Error,
+    /// GitHub said no, so there is none. Otherwise nobody knows.
+    refused: bool,
+}
+
 /// What the branch has.
 enum At {
     Nothing,
@@ -106,6 +121,8 @@ enum At {
 #[derive(Deserialize)]
 struct Listed {
     number: u64,
+    state: String,
+    merged_at: Option<String>,
     head: Head,
     base: Base,
 }
@@ -114,6 +131,21 @@ struct Listed {
 struct Base {
     #[serde(rename = "ref")]
     name: String,
+}
+
+impl Listed {
+    fn opened(&self, sent: &Commit) -> Opened {
+        Opened {
+            number: self.number,
+            stood: match (&self.merged_at, &*self.state) {
+                (Some(_), _) => Stood::Merged,
+                (None, "closed") => Stood::Closed,
+                _ => Stood::Open,
+            },
+            // Somebody can change the branch at any time.
+            as_sent: self.head.sha == sent.as_str(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -178,7 +210,6 @@ impl Project {
         match one.find(again).map_err(|error| half(got, error))? {
             Found::Ours(opened) => return Ok(opened),
             Found::Elsewhere { number, base } => {
-                got.request = Known::No;
                 let why = format!(
                     "Pull request #{number} at {} has this commit, but it is for {base} and not \
                      for {}. Change that there, or send it again under another name.",
@@ -186,33 +217,42 @@ impl Project {
                 );
                 return Err(Half { got, why });
             }
-            Found::Nothing => got.request = Known::No,
+            // Of one whose answer was lost, this proves nothing yet. See [`Project::look`].
+            Found::Nothing => {}
         }
         self.push(one, &mut got).map_err(|error| half(got, error))?;
         match one.open() {
             Ok(opened) => Ok(opened),
-            // Only the answer can be lost. By then somebody can have gone on with the branch.
-            Err(error) => match one.find(true) {
-                Ok(Found::Ours(opened)) => Ok(opened),
-                Ok(_) => Err(half(got, error)),
-                Err(_) => {
-                    got.request = Known::Maybe;
-                    Err(half(got, error))
+            Err(NotOpened { error, refused }) => {
+                if refused {
+                    return Err(half(got, error));
                 }
-            },
+                // Only the answer was lost. By then somebody can have gone on with the branch.
+                if let Ok(Found::Ours(opened)) = one.find(true) {
+                    return Ok(opened);
+                }
+                got.request = Known::Maybe;
+                Err(half(got, error))
+            }
         }
     }
 
-    /// What is there now of an earlier try. It sends nothing.
-    pub fn look(&self, one: &Request) -> Result<(Found, Got)> {
+    /// What is there now of an earlier try, which left `got`. It sends nothing. What was sent can
+    /// arrive after this looked. So something that may be there is only missing if `settled`: the
+    /// caller waited long enough.
+    pub fn look(&self, one: &Request, got: Got, settled: bool) -> Result<(Found, Got)> {
         let found = one.find(true)?;
+        let missing = |before| match before {
+            Known::Maybe if !settled => Known::Maybe,
+            _ => Known::No,
+        };
         let branch = match self.branch_at(one)? {
             At::Ours => Known::Yes,
-            At::Nothing | At::Other => Known::No,
+            At::Nothing | At::Other => missing(got.branch),
         };
         let request = match found {
             Found::Ours(_) => Known::Yes,
-            _ => Known::No,
+            _ => missing(got.request),
         };
         Ok((found, Got { branch, request }))
     }
@@ -225,7 +265,9 @@ impl Project {
                 return Ok(());
             }
             At::Other => return Err(one.has_something_else()),
-            At::Nothing => got.branch = Known::No,
+            // Somebody removed it. One that may still arrive is not missing yet.
+            At::Nothing if got.branch == Known::Yes => got.branch = Known::No,
+            At::Nothing => {}
         }
         let branch = format!("refs/heads/{}", one.branch);
         let sent = self
@@ -249,7 +291,8 @@ impl Project {
             }
             Ok(At::Other) => Err(one.has_something_else()),
             looked => {
-                if looked.is_err() {
+                // Without a clear no, it can still arrive.
+                if looked.is_err() || !error.to_string().contains("rejected]") {
                     got.branch = Known::Maybe;
                 }
                 refused(format!(
@@ -328,11 +371,10 @@ impl Request {
     fn for_our_base<'a>(&self, all: impl Iterator<Item = &'a Listed>) -> Found {
         let mut elsewhere = Found::Nothing;
         for one in all {
-            let number = one.number;
             if one.base.name == self.place.branch {
-                let as_sent = one.head.sha == self.commit.as_str();
-                return Found::Ours(Opened { number, as_sent });
+                return Found::Ours(one.opened(&self.commit));
             }
+            let number = one.number;
             let base = plain(one.base.name.as_bytes(), 200);
             elsewhere = Found::Elsewhere { number, base };
         }
@@ -371,7 +413,7 @@ impl Request {
         Ok(self.for_our_base(all.iter().filter(ours)))
     }
 
-    fn open(&self) -> Result<Opened> {
+    fn open(&self) -> std::result::Result<Opened, NotOpened> {
         let what = json!({
             "title": self.title,
             "body": self.text,
@@ -379,21 +421,28 @@ impl Request {
             "base": self.place.branch,
         });
         let path = format!("repos/{}/pulls", self.place.repository);
-        let answer = self.sign_in.api(
-            &self.place,
-            &["--method", "POST", &path, "--input", "-"],
-            what.to_string().as_bytes(),
-        );
-        let opened = serde_json::from_slice::<Listed>(&answer?);
-        opened.map_or_else(
-            |_| failed("The answer about the pull request has an unknown form"),
-            |one| {
-                Ok(Opened {
-                    number: one.number,
-                    // Somebody can change the branch between the push and this.
-                    as_sent: one.head.sha == self.commit.as_str(),
-                })
-            },
-        )
+        let args = ["--method", "POST", &path, "--input", "-"];
+        let lost = |error| NotOpened {
+            error,
+            refused: false,
+        };
+        let answer = self
+            .sign_in
+            .ask(&self.place, &args, what.to_string().as_bytes())
+            .map_err(lost)?;
+        if !answer.status.success() {
+            // It never asked without a sign-in, and it names every refusal by its number.
+            let refused = answer.status.code() == Some(4)
+                || String::from_utf8_lossy(&answer.stderr).contains("(HTTP 4");
+            return Err(NotOpened {
+                error: crate::Error::Refused(no_answer(&self.place, &answer)),
+                refused,
+            });
+        }
+        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
+            let why = "The answer about the pull request has an unknown form";
+            return Err(lost(crate::Error::Failed(why.into())));
+        };
+        Ok(one.opened(&self.commit))
     }
 }

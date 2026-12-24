@@ -12,7 +12,7 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Opened, Project, Reason,
-    Repository, Request, SignIn, Upstream, author, park, remove,
+    Repository, Request, SignIn, Stood, Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1890,7 +1890,7 @@ impl There {
     /// Lists what is in `all`, and opens number 7. `then` is what it does after that.
     fn gh(&self, then: &str) {
         let opened = format!(
-            r#"{{"number":7,"head":{{"sha":"{}"}},"base":{{"ref":"main"}}}}"#,
+            r#"{{"number":7,"state":"open","merged_at":null,"head":{{"sha":"{}"}},"base":{{"ref":"main"}}}}"#,
             self.one.commit
         );
         let script = format!(
@@ -1981,8 +1981,13 @@ fn a_lost_answer_is_looked_for() {
     let there = There::new();
     there.gh("echo '[]' > all; echo 'gh: Bad (HTTP 502)' >&2; exit 1");
     let half = there.send().unwrap_err();
-    assert_eq!(half.got, got(Known::Yes, Known::No));
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe));
     assert!(half.why.contains("HTTP 502"), "{half:?}");
+    // It can still arrive, so an empty look says nothing before some time has passed.
+    let look = |settled| there.desk.project.look(&there.one, half.got, settled);
+    assert_eq!(look(false).unwrap(), (Found::Nothing, half.got));
+    let none = got(Known::Yes, Known::No);
+    assert_eq!(look(true).unwrap(), (Found::Nothing, none));
     let before = there.branches();
     there.gh("");
     assert_eq!(there.send_after(half.got), Ok(ours(7)));
@@ -2024,14 +2029,15 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     gone["repo"] = serde_json::Value::Null;
     // They added a commit, merged and removed the branch before Orchard knew the number.
     let all = serde_json::json!([
-        { "number": 5, "head": head("theirs", "tide/timer"), "base": base },
-        { "number": 6, "head": head("orchard/t1-alarms", "kim/timer"), "base": base },
-        { "number": 8, "head": gone, "base": base },
-        { "number": 9, "head": head("orchard/t1-alarms", "Tide/timer"), "base": base },
+        { "number": 5, "state": "open", "head": head("theirs", "tide/timer"), "base": base },
+        { "number": 6, "state": "open", "head": head("orchard/t1-alarms", "kim/timer"), "base": base },
+        { "number": 8, "state": "open", "head": gone, "base": base },
+        { "number": 9, "state": "open", "head": head("orchard/t1-alarms", "Tide/timer"), "base": base },
     ]);
     fs::write(there.path("by-commit"), all.to_string()).unwrap();
     let found = Opened {
         number: 9,
+        stood: Stood::Open,
         as_sent: false,
     };
     assert_eq!(there.send_after(Got::UNKNOWN), Ok(found));
@@ -2044,6 +2050,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
 fn ours(number: u64) -> Opened {
     Opened {
         number,
+        stood: Stood::Open,
         as_sent: true,
     }
 }
@@ -2085,9 +2092,9 @@ fn a_branch_that_was_merged_and_removed_does_not_come_back() {
     let commit = there.one.commit.as_str();
     // The older one is from another commit of a branch with the same name.
     let all = serde_json::json!([
-        { "number": 3, "head": { "sha": "1".repeat(40) }, "base": { "ref": "main" } },
-        { "number": 4, "head": { "sha": commit }, "base": { "ref": "other" } },
-        { "number": 5, "head": { "sha": commit }, "base": { "ref": "main" } },
+        { "number": 3, "state": "open", "head": { "sha": "1".repeat(40) }, "base": { "ref": "main" } },
+        { "number": 4, "state": "open", "head": { "sha": commit }, "base": { "ref": "other" } },
+        { "number": 5, "state": "open", "head": { "sha": commit }, "base": { "ref": "main" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
     assert_eq!(there.send(), Ok(ours(5)));
@@ -2114,6 +2121,7 @@ fn what_somebody_changed_in_between_is_said() {
     .unwrap();
     let opened = Opened {
         number: 7,
+        stood: Stood::Open,
         as_sent: false,
     };
     assert_eq!(there.send(), Ok(opened));
@@ -2122,7 +2130,7 @@ fn what_somebody_changed_in_between_is_said() {
     let there = There::new();
     let commit = there.one.commit.as_str();
     let all = serde_json::json!([
-        { "number": 4, "head": { "sha": commit }, "base": { "ref": "other" } },
+        { "number": 4, "state": "open", "head": { "sha": commit }, "base": { "ref": "other" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
     let main = there.branches();
@@ -2137,16 +2145,31 @@ fn what_somebody_changed_in_between_is_said() {
 #[test]
 fn a_look_says_what_is_there_and_sends_nothing() {
     let there = There::new();
-    let look = || there.desk.project.look(&there.one).unwrap();
+    let look = || {
+        (there.desk.project)
+            .look(&there.one, Got::NOTHING, false)
+            .unwrap()
+    };
     assert_eq!(look(), (Found::Nothing, Got::NOTHING));
     assert_eq!(there.posts(), 0);
-    there.gh("echo '[]' > all; exit 1");
-    there.send().unwrap_err();
+    // A clear no.
+    there.gh("echo '[]' > all; echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1");
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::No));
     assert_eq!(look(), (Found::Nothing, got(Known::Yes, Known::No)));
     there.gh("");
     there.send().unwrap();
     let all = got(Known::Yes, Known::Yes);
     assert_eq!(look(), (Found::Ours(ours(7)), all));
+    // Somebody merged it before Orchard saw it.
+    let listed = fs::read_to_string(there.path("all")).unwrap();
+    let merged = listed.replace("null", "\"2026-01-01T00:00:00Z\"");
+    fs::write(there.path("all"), merged.replace("open", "closed")).unwrap();
+    let merged = Opened {
+        stood: Stood::Merged,
+        ..ours(7)
+    };
+    assert_eq!(look(), (Found::Ours(merged), all));
 }
 
 #[test]
