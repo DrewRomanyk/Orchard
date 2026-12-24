@@ -43,6 +43,12 @@ Open the link it prints. The link works once. A made-up project fills with work 
 4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
+### Like an app
+
+Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
+
+It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
+
 A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ### What to expect from each account
@@ -58,7 +64,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in. 
 ### Not built yet
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
-- An installer, updates, and moving the data of an older version. If the format changes, start with a new data folder.
+- An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
 - GitHub, pull requests, comments and deploys
 - More than one person, or accounts with an API key
 - Starting a next worker by itself after a usage limit or a failure

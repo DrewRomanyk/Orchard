@@ -276,6 +276,8 @@ fn private_and_personal_files_cannot_be_read() {
     let attempts = [
         format!("cat '{}/orchard.db'", room.private().display()),
         format!("ls '{}'", room.private().display()),
+        // Whoever can write this one can sign in as the owner.
+        format!("echo x > '{}/link'", room.private().display()),
         format!("cat '{}'", room.outside().display()),
         format!("cat '{}/Cargo.toml'", here.display()),
         "ls ~".into(),

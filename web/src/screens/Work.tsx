@@ -3,12 +3,12 @@ import type { InboxItem, TaskSummary } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useWork } from "../frame/Sidebar.tsx";
-import { isQuiet, type State } from "../frame/state.ts";
+import { inWords, isQuiet, needing, phaseColor, type State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { count, list, phaseWord, stateWord } from "../ui/words.ts";
+import { count, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
 
 const STATES = { all: "All", needs: "Needs you", working: stateWord.working, waiting: stateWord.waiting, done: stateWord.done };
@@ -90,15 +90,6 @@ function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: 
   );
 }
 
-/** What it is at, in words, and which phase that is about. */
-function wordsFor(task: TaskSummary, state: State, about: InboxItem[]): string {
-  if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
-  const inside = state === "working" ? task.phases.filter((phase) => phase.status === "working")
-    : isQuiet(state) ? [] : task.phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id));
-  const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];
-  return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
-}
-
 function WorkRow({ task, project, state, about }: { task: TaskSummary; project: string | undefined; state: State; about: InboxItem[] }) {
   return (
     <li className={`relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-1 py-2.25 hover:bg-hover lg:gap-x-4 ${project === undefined
@@ -109,7 +100,7 @@ function WorkRow({ task, project, state, about }: { task: TaskSummary; project: 
         className="col-start-2 lg:col-start-auto font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
         <Inert text={task.title} />
       </a>
-      <p className="col-start-2 text-sm text-muted-foreground lg:col-start-auto lg:leading-5"><Inert text={wordsFor(task, state, about)} /></p>
+      <p className="col-start-2 text-sm text-muted-foreground lg:col-start-auto lg:leading-5"><Inert text={inWords(task, state, about)} /></p>
       <Phases task={task} about={about} />
     </li>
   );
@@ -117,12 +108,12 @@ function WorkRow({ task, project, state, about }: { task: TaskSummary; project: 
 
 /** One piece for each phase. Amber only if the Host says that it needs the owner. */
 function Phases({ task, about }: { task: TaskSummary; about: InboxItem[] }) {
-  const needs = new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
+  const needs = needing(about);
   const words = task.phases.map((phase) => `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`).join(", ");
   return (
     <span role="img" aria-label={words} className="col-start-3 row-start-1 flex h-5 w-[min(4.5rem,20vw)] items-center gap-0.5 lg:col-start-auto lg:row-start-auto forced-color-adjust-none">
       {task.phases.map((phase) => (
-        <span key={phase.id} className={`h-1.25 flex-1 rounded-[1px] ${needs.has(phase.id) ? "bg-needs-mark" : phase.status === "done" ? "bg-done" : phase.status === "working" ? "bg-working" : "bg-border"}`} />
+        <span key={phase.id} className={`h-1.25 flex-1 rounded-[1px] ${phaseColor(phase, needs)}`} />
       ))}
     </span>
   );

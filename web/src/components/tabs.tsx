@@ -14,7 +14,7 @@ export function TabsTrigger({ className, ...props }: Styled<TabsPrimitive.Tab.Pr
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent pt-1 pb-1.5 text-base font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 select-none hover:text-foreground focus-visible:-outline-offset-2 data-active:border-primary data-active:text-foreground data-disabled:cursor-not-allowed data-disabled:opacity-60 touch:min-h-touch",
+        "flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent pt-1 pb-1.5 text-base font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 select-none hover:text-foreground focus-visible:-outline-offset-2 data-active:border-primary data-active:text-foreground forced-colors:not-data-active:border-[Canvas] data-disabled:cursor-not-allowed data-disabled:opacity-60 touch:min-h-touch",
         className,
       )}
       {...props}
@@ -22,6 +22,7 @@ export function TabsTrigger({ className, ...props }: Styled<TabsPrimitive.Tab.Pr
   );
 }
 
+/** The one that was left is inert at once, but would stay in sight until the next frame. */
 export function TabsContent({ className, ...props }: Styled<TabsPrimitive.Panel.Props>) {
-  return <TabsPrimitive.Panel data-slot="tabs-content" className={cn("pt-3.5", className)} {...props} />;
+  return <TabsPrimitive.Panel data-slot="tabs-content" className={cn("pt-3.5 inert:hidden", className)} {...props} />;
 }

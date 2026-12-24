@@ -66,14 +66,23 @@ export async function sidebar(page: Page): Promise<Locator> {
   return nav;
 }
 
+/** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
+export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
+
+/** Goes back to the overview of a task, if another tab took its place. */
+export async function overview(page: Page): Promise<void> {
+  const tab = page.getByRole("tab", { name: "Overview" });
+  if (await tab.getAttribute("aria-selected") !== "true") await tab.click();
+  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+}
+
 /** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
 export async function readWorkerLog(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open its log" }).click();
-  const log = page.getByRole("complementary");
+  const log = opened(page);
   await log.getByRole("button", { name: "Go to the end" }).click();
   await expect(log.getByText(/The log of worker \d+ ends here/)).toBeInViewport();
-  const back = page.getByRole("button", { name: "Back to the task" });
-  if (await back.isVisible()) await back.click();
+  await overview(page);
 }
 
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
@@ -85,7 +94,7 @@ export async function audit(page: Page): Promise<void> {
       el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[inert]") && !el.closest(".unseen, .skip");
 
     if (document.documentElement.scrollWidth > innerWidth) problems.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}`);
-    for (const el of document.querySelectorAll(".inspector-body, .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
+    for (const el of document.querySelectorAll("[role=tabpanel], .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
 
     const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
     for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`the ID ${id} is used twice`);
@@ -96,7 +105,7 @@ export async function audit(page: Page): Promise<void> {
     }
 
     const headings = [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((h) => !h.closest("[inert]") && h.checkVisibility());
-    if (!document.querySelector(".covers") && headings.filter((h) => h.tagName === "H1").length !== 1) problems.push("needs one h1");
+    if (headings.filter((h) => h.tagName === "H1").length !== 1) problems.push("needs one h1");
     headings.forEach((h, i) => {
       const before = headings[i - 1];
       if (before && Number(h.tagName[1]) > Number(before.tagName[1]) + 1) say(`a heading level is skipped after ${before.tagName}`, h);

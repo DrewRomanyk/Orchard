@@ -257,6 +257,8 @@ fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
         assert!(!visible.contains("whole task"), "{:?}", tool.kind());
         let input = fs::read_to_string(launch.stdin.unwrap()).unwrap();
         assert!(input.contains("whole task"));
+        let warned = tool.kind() == orchard_runner::Kind::Codex && cfg!(target_os = "linux");
+        assert_eq!(input.contains("report EPERM"), warned, "{input}");
         // Keys would change who pays. Nothing outside this list may pass by accident.
         let allowed = [
             "HOME",
@@ -889,6 +891,9 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     let claude = Claude::installed("");
     let launch = claude.prepare(&assignment).unwrap();
     let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let written = String::from_utf8_lossy(&settings).into_owned();
+    let closed = format!(r#""denyWrite":["{}/private","#, root.display());
+    assert!(written.contains(&closed), "{written}");
     let settings: Value = serde_json::from_slice(&settings).unwrap();
     let has = |list: &Value, text: String| list.as_array().unwrap().contains(&Value::from(text));
     let work = root.join("work");
@@ -1177,6 +1182,13 @@ fn a_tool_says_whether_its_answer_is_definite() {
 
     let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
     assert_eq!(claude(plan), None);
+    let who = |said: &str| {
+        let program = program(&dir, &format!("echo '{said}'"));
+        Claude { program }.available().who
+    };
+    let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
+    assert_eq!(who(known).as_deref(), Some("a@b.c 7"));
+    assert_eq!(who(&known.replace("orgId", "org")), None, "half is nobody");
     let out = "Claude Code is signed out. Run claude auth login";
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";

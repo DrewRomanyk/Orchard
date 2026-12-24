@@ -1324,6 +1324,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             wrong
         }
+        Value::Object(shown) if shown.contains_key("holds") => {
+            let (number, holds) = (shown["number"].as_i64().unwrap(), &shown["holds"]);
+            vec![
+                Value::Null,
+                json!({ "number": number + 1, "holds": holds }),
+                json!({ "number": number, "holds": holds == false }),
+            ]
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1564,6 +1572,7 @@ finish
     let shown = approval(&task);
     let starts = json!({
         "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
+        "before": { "number": 0, "holds": false },
         "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
     });
     let path = format!("/api/tasks/{id}/start-by-itself");
@@ -1837,8 +1846,11 @@ fn a_message_that_a_dead_host_left_starts_the_lead_or_tells_the_owner() {
         let orchard = Orchard::start(&place);
         let project = orchard.add_project_with(&place, &json!([]));
         orchard.add_lead(&project);
-        let lead = json!({ "accountId": STAND_IN, "startsItself": allowed });
-        orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+        if !allowed {
+            let was = json!({ "accountId": STAND_IN, "startsItself": true });
+            let lead = json!({ "accountId": STAND_IN, "startsItself": false, "was": was });
+            orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+        }
         assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
         orchard.stop();
         place.sql(

@@ -114,5 +114,29 @@
     "reach": "Its worktree",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
+  },
+  {
+    "asking": true,
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Orchard is still asking this tool whether it is ready."
+  },
+  {
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "needsRestart": true,
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Codex was not found."
   }
 ]

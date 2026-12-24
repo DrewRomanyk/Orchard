@@ -29,8 +29,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed` |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself` |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` | `accountId` `phaseIds` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself`, which also carries what the page knew about it |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` | `accountId` `phaseIds` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
 | `POST /api/phases/:id/start` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |

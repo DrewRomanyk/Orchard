@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useSeenEnd, useWords } from "../ui/use.ts";
-import { accountName, count, howItEnded, requestWord } from "../ui/words.ts";
-import { instructions, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { accountName, askedWord, count, howItEnded, requestWord } from "../ui/words.ts";
+import { accountsChanged, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { askingFirst, Kept } from "./AskAgain.tsx";
+import { Limit } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
+import { cn } from "cn";
 
 const NONE = -1;
 
@@ -32,9 +39,9 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
   const own = r.original ?? r;
 
   return (
-    <article className={r.state === "open" && r.with === "owner" ? "card question" : "card question calm"} aria-labelledby={`q-${r.id}`}>
-      <p className="src">
-        <b>{requestWord[r.kind]}</b>
+    <article className={cardVariants({ tone: r.state === "open" && r.with === "owner" ? "needs" : "calm" })} aria-labelledby={`q-${r.id}`}>
+      <p className="flex flex-wrap items-baseline gap-x-3.5 text-sm text-muted-foreground">
+        <b className="text-base font-semibold text-foreground">{(r.state === "open" ? requestWord : askedWord)[r.kind]}</b>
         <span><Inert text={accountName(view.accounts, r.account)} /></span>
         <span>
           About design <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>
@@ -48,12 +55,12 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
         </p>
       )}
       <Said by={reworded ? "The Lead asks" : "The worker asks"}>
-        <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1}><Inert text={r.ask} /></h4>
+        <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1} className="text-lg font-semibold"><Inert text={r.ask} /></h4>
         <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && r.state === "open" && <p className="quiet"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {r.ownerBecause && r.state === "open" && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
       {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open"} />}
       {r.original && <Original own={r.original} open={r.state === "open"} />}
       <More title="Goal and tries">{() => (
@@ -70,8 +77,8 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       {r.state === "open" && r.with === "lead" && <WithLead request={r} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}
-      {final ? <p className="quiet"><Inert text={final} /></p>
-        : byLead && !correcting && r.state === "answered" && <button type="button" className="btn plain" onClick={() => setCorrecting(true)}>Correct this</button>}
+      {final ? <p className="text-muted-foreground"><Inert text={final} /></p>
+        : byLead && !correcting && r.state === "answered" && <Button variant="outline" className="justify-self-start" onClick={() => setCorrecting(true)}>Correct this</Button>}
     </article>
   );
 }
@@ -95,12 +102,14 @@ function Reading({ asked, byLead, open }: { asked: Asked; byLead: boolean; open:
   return (
     <>
       {asked.options.length > 0 && (
-        <ul className="plain options">
-          {asked.options.map((o) => <li key={o.responseId}><b><Inert text={o.label} /></b><small><Inert text={o.consequence} /></small></li>)}
+        <ul className="w-full list-none divide-y divide-border rounded-md border border-border pl-0!">
+          {asked.options.map((o) => (
+            <li key={o.responseId} className="px-3 py-2"><b className="block font-semibold"><Inert text={o.label} /></b><span className="block text-sm text-muted-foreground"><Inert text={o.consequence} /></span></li>
+          ))}
         </ul>
       )}
-      {asked.recommendation && <p className="quiet"><b>{suggests(byLead)}</b> <Quote text={asked.recommendation} /></p>}
-      {open && <p className="quiet"><b>If nobody answers:</b> <Quote text={asked.safeDefault} /></p>}
+      {asked.recommendation && <p className="text-muted-foreground"><b>{suggests(byLead)}</b> <Quote text={asked.recommendation} /></p>}
+      {open && <p className="text-muted-foreground"><b>If nobody answers:</b> <Quote text={asked.safeDefault} /></p>}
     </>
   );
 }
@@ -110,7 +119,7 @@ export function Chosen({ answer: a, none = false }: { answer: NonNullable<HelpRe
   return (
     <>
       <p>{none && a.responseId === undefined && <><b>None of the options.</b> </>}<Quote text={a.label} /></p>
-      {a.consequence && <p className="quiet"><b>What that means:</b> <Quote text={a.consequence} /></p>}
+      {a.consequence && <p className="text-muted-foreground"><b>What that means:</b> <Quote text={a.consequence} /></p>}
     </>
   );
 }
@@ -119,18 +128,18 @@ function Answered({ request: r }: { request: HelpRequest }) {
   const a = r.answer!;
   const lead = a.kind === "interpretation";
   return (
-    <div className={lead ? "answered lead" : "answered"} id={`a-${r.id}`} tabIndex={-1}>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3" id={`a-${r.id}`} tabIndex={-1}>
       <p>
         <b>{lead ? "The Lead answered" : `Your decision for r${r.revision}`}</b>{" "}
-        <span className="quiet"><When at={a.at} /></span>
+        <span className="text-muted-foreground"><When at={a.at} /></span>
       </p>
-      {r.original && <p className="quiet">{a.wording === 1 ? "This answers what the worker asked in its own words." : "This answers the Lead’s wording."}</p>}
+      {r.original && <p className="text-muted-foreground">{a.wording === 1 ? "This answers what the worker asked in its own words." : "This answers the Lead’s wording."}</p>}
       <Chosen answer={a} none={(a.wording === 1 ? (r.original ?? r) : r).options.length > 0} />
       {a.note && <p>{lead ? "Its note: " : "Your note: "}<Quote text={a.note} /></p>}
-      {lead && <p className="quiet"><b>Based on:</b> {a.basis ? <Quote text={a.basis} /> : "It did not say."}</p>}
-      {lead && <p className="quiet">This is the Lead’s reading of what you approved. You did not decide it.</p>}
+      {lead && <p className="text-muted-foreground"><b>Based on:</b> {a.basis ? <Quote text={a.basis} /> : "It did not say."}</p>}
+      {lead && <p className="text-muted-foreground">This is the Lead’s reading of what you approved. You did not decide it.</p>}
       {r.corrected && (
-        <p className="quiet">
+        <p className="text-muted-foreground">
           <b>Replaced the Lead’s answer:</b> <s><Quote text={r.corrected.label} /></s>{r.corrected.note && <> <s><Quote text={r.corrected.note} /></s></>} <When at={r.corrected.at} />
         </p>
       )}
@@ -157,7 +166,7 @@ export function questionChanged(was: Wording, now: Wording): string {
 
 function WithLead({ request: r }: { request: HelpRequest }) {
   return (
-    <div className="with-lead">
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p><b>The Lead is looking at it.</b> It answers, or passes it to you.</p>
       <TakeOver request={r} focus={`q-${r.id}`} />
     </div>
@@ -198,43 +207,34 @@ function Form({ request: r, phase, view, replaces, cancel }: {
     : undefined;
   const text = (label: string, rows: number) => (
     <Field label={label}>
-      {(ids) => <textarea {...ids} rows={rows} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+      {(ids) => <Textarea {...ids} rows={rows} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
     </Field>
   );
   return (
     <>
       {r.original && (
         <fieldset>
-          <legend>Which one you answer</legend>
-          <ul className="plain options">
+          <legend className="font-semibold">Which one you answer</legend>
+          <Choices>
             {([[false, "What the Lead made of it", r.ask], [true, "What the worker asked", r.original.ask]] as const).map(([which, name, ask]) => (
-              <li key={name}><label>
-                <input type="radio" name={`${r.id} wording`} checked={own === which} onChange={() => setOwn(which)} />
-                <span><b>{name}</b><small><Quote text={ask} /></small></span>
-              </label></li>
+              <Choice key={name} group={`${r.id} wording`} checked={own === which} onChoose={() => setOwn(which)} title={name}><Quote text={ask} /></Choice>
             ))}
-          </ul>
+          </Choices>
         </fieldset>
       )}
       {!free && (
         <fieldset>
-          <legend>{replaces ? "Your answer instead" : "Your answer"}</legend>
-          <ul className="plain options">
+          <legend className="font-semibold">{replaces ? "Your answer instead" : "Your answer"}</legend>
+          <Choices>
             {asked.options.map((o, i) => (
-              <li key={i}><label>
-                <input type="radio" name={r.id} checked={words.choice === i} onChange={() => set({ choice: i })} />
-                <span><b><Inert text={o.label} /></b><small><Inert text={o.consequence} /></small></span>
-              </label></li>
+              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<Inert text={o.label} />}><Inert text={o.consequence} /></Choice>
             ))}
-            <li><label>
-              <input type="radio" name={r.id} checked={words.choice === NONE} onChange={() => set({ choice: NONE })} />
-              <span><b>None of these</b><small>Say what you want instead.</small></span>
-            </label></li>
-          </ul>
+            <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="None of these">Say what you want instead.</Choice>
+          </Choices>
         </fieldset>
       )}
-      {asked.recommendation && <p className="quiet"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
-      {!replaces && <p className="quiet"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
+      {asked.recommendation && <p className="text-muted-foreground"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
+      {!replaces && <p className="text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
       <OldWords words={words} set={set} />
       {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
       <div className="btns">
@@ -252,11 +252,11 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           });
         }}>{replaces ? `Record my answer for r${r.revision}` : `Record for r${r.revision}`}</Act>
         {replaces
-          ? <button type="button" className="btn plain" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</button>
-          : <a className="btn plain" href={NEEDS_YOU} onClick={(e) => { e.preventDefault(); returnTo(NEEDS_YOU); }}>Not now</a>}
+          ? <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>
+          : <a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline")} href={NEEDS_YOU} onClick={(e) => { e.preventDefault(); returnTo(NEEDS_YOU); }}>Not now</a>}
       </div>
       {outdates && <Outdates />}
-      <p className="quiet">Recording starts nothing. The next worker gets your answer.</p>
+      <p className="text-muted-foreground">Recording starts nothing. The next worker gets your answer.</p>
       {canAskLead && <AskLead request={r} view={view} lead={lead} />}
     </>
   );
@@ -271,6 +271,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const change = useChange(`question ${r.id}`);
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
+  const starts = lead.status !== "working";
   const log = paths.read.leadLog(view.task.projectId);
   const seen = useSeenEnd(run && logOf(log, run));
   const shown = useShown(account && {
@@ -278,27 +279,27 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     run: run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail },
   }, {
     question: questionChanged,
-    lead: (was, now) => (was.id === now.id ? `what ${now.name} costs or may do` : `the Lead’s account, from ${was.name} to ${now.name}`),
+    lead: (was, now) => (was.id === now.id ? accountsChanged([was], [now]) : `the Lead’s account, from ${was.name} to ${now.name}`),
     needsReview: "whether you have to look at the Lead’s log",
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
   const off =
-    account && !account.available ? "This account is not available."
+    account && notReady(account) ? notReady(account)
     : lead.needsReview && !reviewed ? "First confirm that you looked at the Lead’s log."
     : undefined;
   return (
-    <div className="with-lead">
-      <p className="quiet">
-        Or ask the project’s Lead{!lead.startsItself && ", which waits for your tap"}. {lead.status === "working"
-          ? "It is at work now and gets this question too. Nothing else starts."
-          : <>Asking starts it on <Inert text={account?.name ?? lead.accountId} />.</>} {account && <>Who pays: <Inert text={account.pays} /></>}
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
+      <p className="text-muted-foreground">
+        Or ask the project’s Lead{!lead.startsItself && ", which waits for your tap"}. {starts
+          ? <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>
+          : "It is at work now and gets this question too. Nothing else starts."} {account && <>Who pays: <Inert text={account.pays} /></>}
       </p>
       {lead.waiting.length > 0 && (
         <>
-          <p className="quiet">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>
-          <ul>{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
+          <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>
+          <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
       {lead.needsReview && (
@@ -308,20 +309,19 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
             It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
           </p>
           <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
-          <label className="tick">
-            <input type="checkbox" checked={reviewed} disabled={!seen || shown.changed.length > 0} onChange={(e) => setReviewed(e.target.checked)} />
-            <span>I looked at what the Lead did</span>
-          </label>
-          {!seen && <p className="hint">Open its log and go to the end first.</p>}
+          <Tick checked={reviewed} disabled={!seen || shown.changed.length > 0} onTick={setReviewed}>I looked at what the Lead did</Tick>
+          {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
         </>
       )}
-      <Act change={change} shown={shown} off={off} onAct={(was) =>
+      {starts && account && <Limit account={account} />}
+      {starts && account && <Kept account={account} />}
+      <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
-        })}>Ask the Lead</Act>
+        })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>
     </div>
   );
 }

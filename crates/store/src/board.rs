@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    beforehand::Ended,
     point::{self, News, Point, Reading, Source, Stage, Word},
     wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
@@ -11,7 +12,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, StartsView},
+    beforehand::{self, Beforehand, StartsShown, StartsView},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -37,6 +38,8 @@ pub struct PlanView {
     pub waited_for_by: Vec<String>,
     /// What the owner approved to start by itself, as long as something of it did not start.
     pub starts: Option<StartsView>,
+    /// The newest such approval, also if all of it has started.
+    pub starts_shown: StartsShown,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -626,10 +629,16 @@ impl<'a> Look<'a> {
         let position = one.phases.first()?.1;
         let place = position as usize - 1;
         let says = match one.ended {
-            Some(why) => format!(
-                "It does not start by itself any more, because {}.",
-                why.words()
-            ),
+            Some(why) => {
+                let mut says = format!(
+                    "It does not start by itself any more, because {}.",
+                    why.words()
+                );
+                if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
+                    says += &format!(" {phase} has already started. Stop it there.");
+                }
+                says
+            }
             None => {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
@@ -642,7 +651,14 @@ impl<'a> Look<'a> {
                 let step = steps.next()?;
                 let later: Vec<_> = steps.collect();
                 let title = |id: &String| self.title(id);
-                let says = wait::starts(step, &one.name, before, &holding, &later, title);
+                let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
+                if one.signed_in.is_none() {
+                    says += &format!(
+                        " Orchard cannot tell who is signed in to {}, so it runs as whoever that \
+                         is then.",
+                        one.name
+                    );
+                }
                 match one.may_spend {
                     true => says,
                     false => format!(
@@ -696,6 +712,8 @@ impl<'a> Look<'a> {
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
             starts: self.starts(known),
+            starts_shown: (known.beforehand.as_ref())
+                .map_or_else(StartsShown::default, Beforehand::shown),
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self

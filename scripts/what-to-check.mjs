@@ -1,8 +1,8 @@
 // Says which checks a list of changed files needs. Whatever it does not know needs all of them.
 // The rows are tried in order, and the first that fits a file counts.
 
-export const EVERY_SPEC = ["components", "decisions", "journey", "large", "packs", "reads", "routes", "search",
-  "settings", "sidebar", "told", "work", "host"];
+export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large", "packs", "reads", "routes", "search",
+  "settings", "sidebar", "task", "told", "work", "host"];
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
@@ -36,7 +36,7 @@ const TABLE = [
   [/^web\/src\/api\//, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
   // So does a test of the packs with the list of hidden characters.
   [/^web\/src\/text\//, { web: true, rust: ["orchard-packs"], browser: EVERY_SPEC }],
-  [/^web\/(components|mock|src|tests)\//, { web: true, browser: EVERY_SPEC }],
+  [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
 ];
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */

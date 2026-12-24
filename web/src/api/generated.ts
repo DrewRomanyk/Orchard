@@ -25,6 +25,8 @@ export type Account = {
    */
   starts: Starts,
   why?: string,
+  /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
+  asking?: boolean,
   /**
    * Present if the tool was slow or failed when Orchard asked it again. `available` is then
    * from an older answer, and a start asks the tool once more.
@@ -32,6 +34,11 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * True if asking the tool again cannot help before Orchard was started again. `why` says
+   * what to do.
+   */
+  needsRestart?: boolean,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -159,6 +166,8 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
 };
 
 /** All of it replaces what was there. */
@@ -458,6 +467,11 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
    */
   initiatives: number,
+  /**
+   * The projects in which a message to the Lead waits for a tap of the owner, because
+   * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+   */
+  leads: Array<string>,
 };
 
 export type InboxItem = {
@@ -1080,6 +1094,8 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
   publication: number,
   /** The newest revision on screen. */
   newest: number,
@@ -1107,6 +1123,12 @@ export type StartsItself = {
   says: string,
   /** It should have started and could not, in a sentence. Orchard tries again. */
   stuck?: string,
+};
+
+/** The newest approval of a task to start by itself: its number, and whether it still held. */
+export type StartsShown = {
+  number: number,
+  holds: boolean,
 };
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
@@ -1158,6 +1180,11 @@ export type Task = {
   plan: TaskPlan,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
+  /**
+   * The newest such approval, also once all of it has started. Send it back as `before` when
+   * the owner approves another one. Absent if there never was one.
+   */
+  startsBefore?: StartsShown,
   id: string,
   projectId: string,
   title: string,
@@ -1211,6 +1238,14 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** What came of asking a tool now. */
+export type ToolAnswer = {
+  account: Account,
+  at: string,
+  /** If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before. */
+  answered: boolean,
 };
 
 /** A command that the owner tried before making it a check. Orchard forgets it when it stops. */

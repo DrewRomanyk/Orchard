@@ -60,6 +60,15 @@ const SETTINGS: &[&str] = &[
     "default_permissions=\"orchard\"",
 ];
 
+/// Said to every agent there. <https://github.com/openai/codex/issues/41175> is open, and 0.180.0
+/// still does this. After an update of Codex, run the test
+/// `the_usual_programs_run_in_the_sandbox_of_codex` by hand on Linux. It fails once this can go.
+const ON_LINUX: &str = "\n\nIn the sandbox of your commands, Node's spawnSync, execSync and \
+    execFileSync report EPERM even if the program they started ran to its end. Look at `status` in \
+    the result or the thrown error before you run it again: 0 means that it worked, another number \
+    is a real failure, and null means that it never started or was killed. Orchard's checks run \
+    outside of that sandbox and do not have this problem.";
+
 impl Codex {
     pub fn installed(path: &str) -> Self {
         let program = installed("codex", path);
@@ -162,6 +171,7 @@ impl Adapter for Codex {
             return Availability {
                 version: None,
                 why_not: Some(WhyNot::no_version(&self.program, "Codex")),
+                who: None,
             };
         };
         let limit = Duration::from_secs(10);
@@ -179,6 +189,7 @@ impl Adapter for Codex {
         Availability {
             version: Some(version),
             why_not,
+            who: None,
         }
     }
 
@@ -226,12 +237,16 @@ impl Adapter for Codex {
         }
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
+        let mut task = assignment.task.clone();
+        if cfg!(target_os = "linux") {
+            task.push_str(ON_LINUX);
+        }
         Ok(Launch {
             program,
             args,
             env: environment(assignment, OWN),
             folder: assignment.folder.clone(),
-            stdin: Some(assignment.run.write("task", assignment.task.as_bytes())?),
+            stdin: Some(assignment.run.write("task", task.as_bytes())?),
         })
     }
 

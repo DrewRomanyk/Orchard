@@ -19,7 +19,8 @@ use orchard_core::{
 use orchard_store::{
     Approve, Asked, Asking, ByItself, Decide, Dropping, Finished, Handed, Impossible, NewPhase,
     NewProject, NewTask, NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown,
-    StartsByItself, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
+    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording,
+    Worker,
 };
 use sqlx::Result;
 
@@ -174,6 +175,39 @@ impl Desk {
 
     /// The owner approves that these phases of an approved task start by themselves.
     pub async fn by_itself(&self, task: &str, phases: &[usize]) -> Result<Tapped<i64>> {
+        let before = self.plan(task).await?.starts_shown;
+        self.by_itself_after(task, phases, before).await
+    }
+
+    /// The same from a page that showed `before`.
+    pub async fn by_itself_after(
+        &self,
+        task: &str,
+        phases: &[usize],
+        before: StartsShown,
+    ) -> Result<Tapped<i64>> {
+        let who = Some("drew");
+        self.approve_start(task, phases, before, who).await
+    }
+
+    /// The same as [`Self::by_itself`] while the tool says that `who` is signed in.
+    pub async fn by_itself_as(
+        &self,
+        task: &str,
+        phases: &[usize],
+        who: Option<&str>,
+    ) -> Result<Tapped<i64>> {
+        let before = self.plan(task).await?.starts_shown;
+        self.approve_start(task, phases, before, who).await
+    }
+
+    async fn approve_start(
+        &self,
+        task: &str,
+        phases: &[usize],
+        before: StartsShown,
+        signed_in: Option<&str>,
+    ) -> Result<Tapped<i64>> {
         let all = self.phases(task).await?;
         let phases: Vec<_> = phases.iter().map(|at| all[*at].0.clone()).collect();
         let starts = StartsByItself {
@@ -181,6 +215,8 @@ impl Desk {
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,
+                signed_in,
+                before,
             },
             publication: 1,
             newest: 1,
@@ -198,7 +234,8 @@ impl Desk {
                 plan: self.plan(&one.task).await?.version,
                 ..order()
             };
-            let handed = self.store.start_approved("home", &one.phase, "base", order);
+            let who = Some("drew");
+            let handed = (self.store).start_approved("home", &one.phase, "base", order, who);
             let handed = handed.await?.expect("it may start");
             let phases = self.phases(&one.task).await?;
             let at = phases
