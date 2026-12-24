@@ -14,6 +14,7 @@ mod files;
 mod guard;
 pub mod link;
 pub mod orchard;
+pub mod own_parts;
 mod owner;
 mod proof;
 mod run_file;
