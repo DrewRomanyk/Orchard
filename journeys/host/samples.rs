@@ -520,6 +520,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        unseen_checks: lead.as_ref().map(|_| vec![s("test")]),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),

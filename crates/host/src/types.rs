@@ -200,6 +200,9 @@ sent! {
         /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
+        /// The names of the checks that never passed or failed, neither for a task nor when the
+        /// owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+        unseen_checks: Vec<String>,
     }
 
     struct OlderChecks {

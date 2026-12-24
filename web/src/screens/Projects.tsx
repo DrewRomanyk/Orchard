@@ -8,7 +8,7 @@ import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from 
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
-import { count, initiativeWord, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
@@ -59,6 +59,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
+            {project.unseenChecks && <Unseen project={id} names={project.unseenChecks} />}
             {placed && !none && <Initiatives project={id} />}
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
@@ -101,6 +102,14 @@ export function ProjectPage({ id }: { id: string }) {
     </WaitPage>
   );
 }
+
+/** Before the first task, because a check that cannot pass there otherwise shows only after a worker has finished. */
+const Unseen = ({ project, names }: { project: string; names: string[] }) => (
+  <p>
+    Orchard has not seen yet whether <Inert text={names.length > 3 ? `${names.length} checks` : list(names)} /> can pass here. Checks run in a closed
+    room without the internet, so <a href={href(["projects", project, "settings"])}>try {names.length === 1 ? "it" : "them"} in the settings</a> before a worker’s result needs {names.length === 1 ? "it" : "them"}.
+  </p>
+);
 
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 

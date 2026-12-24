@@ -73,6 +73,9 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",
@@ -156,6 +159,9 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",
@@ -222,6 +228,9 @@
     "openTasks": 1,
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",

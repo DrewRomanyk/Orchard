@@ -1209,6 +1209,11 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+  /**
+   * The names of the checks that never passed or failed, neither for a task nor when the
+   * owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+   */
+  unseenChecks?: Array<string>,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
