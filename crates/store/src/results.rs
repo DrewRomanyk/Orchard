@@ -242,44 +242,22 @@ impl Store {
         if accepted && !passed && !despite_checks {
             return Ok(Refusal::ChecksNotPassed.into());
         }
-        sqlx::query(
-            "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?,
-            decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE space=? AND id=?",
-        )
-        .bind(decision)
-        .bind(tap.owner)
-        .bind(note)
-        .bind(accepted && !passed)
-        .bind(space)
-        .bind(decide.result)
-        .execute(&mut *tx)
-        .await?;
-        let rested_on = checks
-            .iter()
-            .map(|(name, state, run)| (name, state.name(), run));
-        sqlx::query(
-            "INSERT INTO result_decisions(space,result,role,permission,setting,checks,reviews)
-            SELECT r.space, r.id, 'owner', 'own_tap', ?, ?,
-                (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
-                    FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
-                    AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
-            FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND r.id=?",
-        )
-        .bind(
-            in_force(&mut tx, space, &found.phase)
-                .await?
-                .map(|one| one.number),
-        )
-        .bind(json(&rested_on.collect::<Vec<_>>()))
-        .bind(space)
-        .bind(decide.result)
-        .execute(&mut *tx)
-        .await?;
-        if accepted {
-            settle(&mut tx, space, &[found.task()], New::default()).await?;
-        } else {
+        let setting = in_force(&mut tx, space, &found.phase).await?;
+        let decided = Decided {
+            verdict: decision,
+            by: tap.owner,
+            note,
+            despite_checks: accepted && !passed,
+            role: "owner",
+            permission: "own_tap",
+            setting: setting.map(|one| one.number),
+            generation: None,
+            reason: "",
+        };
+        found
+            .decide(&mut tx, space, decide.result, &decided)
+            .await?;
+        if !accepted {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         }
         tap.record(&mut tx, &what, decide.result, Some(&facts.project))
@@ -561,31 +539,100 @@ impl Store {
 }
 
 /// A result with the phase it is for.
-struct Proposal {
-    phase: String,
-    files: String,
-    publication: i64,
+pub(crate) struct Proposal {
+    pub phase: String,
+    pub files: String,
+    pub publication: i64,
     /// Nobody decided it and nothing superseded it.
     is_open: bool,
     is_accepted: bool,
-    facts: PhaseFacts,
+    pub facts: PhaseFacts,
+}
+
+/// Who decided what about a result, and by which right. See the table `result_decisions`.
+pub(crate) struct Decided<'a> {
+    pub verdict: &'a str,
+    pub by: &'a str,
+    pub note: &'a str,
+    pub despite_checks: bool,
+    pub role: &'a str,
+    pub permission: &'a str,
+    pub setting: Option<i64>,
+    pub generation: Option<i64>,
+    pub reason: &'a str,
 }
 
 impl Proposal {
-    fn task(&self) -> &str {
+    /// Store the decision with what it rests on, and what follows from it for the other tasks. The
+    /// caller has made sure in this transaction that it may be taken.
+    pub async fn decide(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        result: &str,
+        decided: &Decided<'_>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?,
+            decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE space=? AND id=?",
+        )
+        .bind(decided.verdict)
+        .bind(decided.by)
+        .bind(decided.note)
+        .bind(decided.despite_checks)
+        .bind(space)
+        .bind(result)
+        .execute(&mut *tx)
+        .await?;
+        let checks = required_checks(tx, space, &self.phase, &self.files).await?;
+        let rested_on = checks
+            .iter()
+            .map(|(name, state, run)| (name, state.name(), run));
+        sqlx::query(
+            "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
+                checks,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?,
+                (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
+                    FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
+                    WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
+                    AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
+            FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.id=?",
+        )
+        .bind(decided.role)
+        .bind(decided.permission)
+        .bind(decided.setting)
+        .bind(decided.generation)
+        .bind(decided.reason)
+        .bind(json(&rested_on.collect::<Vec<_>>()))
+        .bind(space)
+        .bind(result)
+        .execute(&mut *tx)
+        .await?;
+        if decided.verdict == "accepted" {
+            settle(tx, space, &[self.task()], New::default()).await?;
+        }
+        Ok(())
+    }
+
+    pub fn task(&self) -> &str {
         let task = self.facts.task.as_deref();
         task.expect("a result belongs to a task")
     }
 
     /// It is for the approval that holds now, and nobody decided it.
-    fn waits(&self, commit: &str) -> bool {
+    pub fn waits(&self, commit: &str) -> bool {
         matches!(self.facts.status, Status::Result | Status::Asks)
             && self.is_open
             && self.files == commit
             && self.publication == self.facts.publication
     }
 
-    async fn read(tx: &mut SqliteConnection, space: &str, result: &str) -> Result<Option<Self>> {
+    pub async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        result: &str,
+    ) -> Result<Option<Self>> {
         let row = sqlx::query(
             "SELECT phase, files, publication, superseded=0 AND decision IS NULL AS open,
             superseded=0 AND decision IS 'accepted' AS accepted

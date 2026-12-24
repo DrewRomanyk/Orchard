@@ -1,4 +1,4 @@
-//! Who accepts each phase of a workflow in a project, as the owner set it. Nothing acts on it yet.
+//! Who accepts each phase of a workflow in a project, as the owner set it.
 
 use std::collections::BTreeSet;
 

@@ -1,0 +1,656 @@
+//! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
+//! Each way around the owner that decision 012 names is tried here in the store.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+
+use desk::{Desk, done, order, tap};
+use orchard_core::{
+    AccountKind, Budget,
+    accept::{Need, Who},
+    delivery::RESULT,
+    phase::Status,
+    question::Kind,
+    review::Word,
+    touched::Touched,
+};
+use orchard_store::{
+    Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
+    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, Receiver, Refusal, Running,
+    Saving, SetNow, SetPhase, SetWhoAccepts, Shown, Tapped, Verdict, Wording, Worker,
+};
+use sqlx::Result;
+
+const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
+const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
+const YES: &str = "It does what the design says.";
+
+struct Trial {
+    desk: Desk,
+    project: String,
+}
+
+fn nothing() -> Touched {
+    Touched::default()
+}
+
+fn saving(after: i64, files: &str) -> Saving<'_> {
+    Saving {
+        after,
+        files,
+        note: "",
+        handled: &[],
+    }
+}
+
+impl Trial {
+    /// A project with one check and a Lead on "codex", which may accept both phases of each task.
+    async fn open() -> Result<Self> {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        let project = NewProject {
+            name: "Radio",
+            repo: "/radio",
+            git: "/radio/.git",
+            base: "main",
+            checks: &[("tests".into(), vec!["sh".into(), "check.sh".into()]).into()],
+        };
+        let project = done(store.create_project(tap(), project).await?);
+        let other = store.save_account("home", "other", "Other", AccountKind::Codex);
+        other.await?;
+        let budget = store.set_budget(tap(), "other", Budget::NoLimit, Budget::NotSet);
+        done(budget.await?);
+        for account in ["codex", "other"] {
+            done(store.set_balanced(tap(), account, true, false).await?);
+        }
+        let trial = Self { desk, project };
+        trial.lead_on(Some("codex"), None).await?;
+        assert_eq!(trial.allow(None).await?, 1);
+        Ok(trial)
+    }
+
+    async fn lead_on(&self, account: Option<&str>, was: Option<&str>) -> Result<()> {
+        let was = was.map(|account| (account, true));
+        let lead = (self.desk.store).set_lead(tap(), &self.project, account, true, was, None);
+        done(lead.await?);
+        Ok(())
+    }
+
+    /// The owner lets the Lead accept both phases. `was` is the setting before.
+    async fn allow(&self, was: Option<i64>) -> Result<i64> {
+        let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
+            read_only: is_review,
+            is_review,
+            accepts: Accepts {
+                phase: name.into(),
+                who: Who::LeadWhenSure,
+                needs: needs.to_vec(),
+            },
+        };
+        let phases = [
+            phase("Build", false, &[Need::ChecksPassed]),
+            phase("Review", true, &Need::ALL),
+        ];
+        let set = SetWhoAccepts {
+            workflow: "engineering/build-a-change",
+            snapshot: "{}",
+            phases: &phases,
+            lead: Some("codex"),
+        };
+        let set = (self.desk.store).set_who_accepts(tap(), &self.project, set, was);
+        match done(set.await?) {
+            SetNow::Set(number) => Ok(number),
+            misfit => panic!("{misfit:?}"),
+        }
+    }
+
+    async fn task(&self, design: &str) -> Result<String> {
+        let phase = |name, review| NewPhase {
+            name,
+            purpose: "",
+            proof: "",
+            read_only: review,
+            review,
+            skills: &[],
+        };
+        let task = NewTask {
+            project: &self.project,
+            title: "Louder",
+            outcome: "",
+            design,
+            workflow: "feature",
+            snapshot: "{}",
+            phases: &[phase("Build", false), phase("Review", true)],
+        };
+        let task = done(self.desk.store.create_task(tap(), task).await?);
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 0,
+            plan: self.desk.plan(&task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: None,
+            starts: None,
+        };
+        done(self.desk.store.approve(tap(), &task, shown).await?);
+        Ok(task)
+    }
+
+    async fn phase(&self, task: &str, at: usize) -> Result<(String, Status)> {
+        let (id, status, ..) = self.desk.phases(task).await?.remove(at);
+        Ok((id, status))
+    }
+
+    /// The owner starts the phase.
+    async fn start(&self, task: &str, at: usize) -> Result<Worker> {
+        let built = self.desk.phases(task).await?.remove(0).3;
+        let builds_on: Vec<_> = built.into_iter().filter(|_| at == 1).collect();
+        let base = ["start", task][at];
+        let phase = self.phase(task, at).await?.0;
+        let order = Order {
+            pause: self.sees(task).await?,
+            plan: self.desk.plan(task).await?.version,
+            ..order()
+        };
+        let start = (self.desk.store).start(tap(), &phase, base, &builds_on, &[], order);
+        Ok(done(start.await?).worker)
+    }
+
+    /// The owner lets the phase go on after its last worker.
+    async fn again(&self, task: &str, at: usize) -> Result<Worker> {
+        let view = self.desk.store.task("home", task).await?.unwrap();
+        let view = &view.phases[at];
+        let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
+        let shown = Shown {
+            generation: self.desk.phases(task).await?[at].2,
+            base: ["start", task][at],
+            save: view.save.as_ref().map_or(0, |save| save.number),
+            set_aside: None,
+            reviewed: false,
+            earlier: &[],
+            waiting: &waiting,
+            newer: None,
+            joins: None,
+        };
+        let order = Order {
+            pause: self.sees(task).await?,
+            plan: self.desk.plan(task).await?.version,
+            ..order()
+        };
+        let phase = self.phase(task, at).await?.0;
+        let next = self.desk.store.resume(tap(), &phase, shown, order);
+        Ok(done(next.await?).worker)
+    }
+
+    async fn sees(&self, task: &str) -> Result<orchard_store::PauseShown> {
+        let mut projects = self.desk.store.projects("home").await?.into_iter();
+        let project = projects.find(|one| one.id == self.project).unwrap();
+        Ok(orchard_store::PauseShown {
+            number: project.pause.open(),
+            pace: self.desk.plan(task).await?.pace,
+        })
+    }
+
+    /// The worker ends with a result. Each task has one commit, with its own ID as the name.
+    async fn end(&self, worker: &Worker, task: &str, gaps: &[&str], word: Word) -> Result<String> {
+        let gaps: Vec<_> = gaps.iter().map(|gap| (*gap).to_owned()).collect();
+        let review: bool = sqlx::query_scalar("SELECT review FROM phases WHERE id=?")
+            .bind(&worker.phase)
+            .fetch_one(&self.desk.raw)
+            .await?;
+        let store = &self.desk.store;
+        store.lease(worker, order().policy).await?;
+        let after = store.latest_save("home", &worker.phase).await?;
+        let saving = saving(after.map_or(0, |(number, _)| number), task);
+        let finished = store.finish(worker, saving, "Done", &gaps, review.then_some(word));
+        let Finished::Proposed(result) = finished.await? else {
+            panic!("no result")
+        };
+        store.confirm_stopped(worker).await?;
+        Ok(result)
+    }
+
+    /// Each check that waits ends like this.
+    async fn check(&self, state: CheckState) -> Result<()> {
+        let store = &self.desk.store;
+        while let Some(next) = store.next_check("home", &self.project).await? {
+            let on = CheckOn {
+                space: "home",
+                project: &self.project,
+                commit: &next.commit,
+                name: &next.name,
+            };
+            let attempt = store.start_check(on).await?.unwrap();
+            store.end_check(on, attempt, state, "").await?;
+        }
+        Ok(())
+    }
+
+    /// The first phase of a new task leaves a result with a passed check.
+    async fn built(&self) -> Result<(String, String)> {
+        let task = self.task(DESIGN).await?;
+        let worker = self.start(&task, 0).await?;
+        let result = self.end(&worker, &task, &[], Word::Clear).await?;
+        self.check(CheckState::Pass).await?;
+        Ok((task, result))
+    }
+
+    async fn offer(&self, result: &str, touched: &Touched) -> Result<bool> {
+        let store = &self.desk.store;
+        let new = store.results_to_offer("home").await?;
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].result, result);
+        let given = store.offer_result("home", result, touched, order().policy);
+        let given = given.await?;
+        assert_eq!(store.results_to_offer("home").await?, [], "once");
+        assert_eq!(self.view(result).await?.with_lead, given);
+        Ok(given)
+    }
+
+    async fn view(&self, result: &str) -> Result<OfferView> {
+        Ok((self.desk.store.result_offer("home", result).await?).expect("it was offered"))
+    }
+
+    async fn start_lead(&self) -> Result<LeadStarted> {
+        let Order { policy, reach, .. } = order();
+        let start = (self.desk.store).start_lead("home", &self.project, "notes", policy, reach);
+        start.await
+    }
+
+    /// The results that this Lead has read by now.
+    async fn read(&self, lead: &Worker) -> Result<Vec<String>> {
+        let batch = self.desk.store.lease(lead, order().policy).await?;
+        let lines = batch.into_iter().flat_map(|batch| batch.digest);
+        let results = lines.filter(|line| line.kind == RESULT);
+        Ok(results.map(|line| line.artifact).collect())
+    }
+
+    /// A Lead that was started for this result and has read it.
+    async fn lead_with(&self, result: &str) -> Result<Worker> {
+        assert!(self.offer(result, &nothing()).await?);
+        let LeadStarted::New(lead) = self.start_lead().await? else {
+            panic!("no Lead")
+        };
+        assert_eq!(self.read(&lead.worker).await?, [result]);
+        Ok(lead.worker)
+    }
+
+    async fn yes(&self, lead: &Worker, result: &str) -> Result<LeadAnswer> {
+        let yes = (self.desk.store).accept_as_lead(lead, result, YES, order().policy);
+        yes.await
+    }
+
+    /// The Lead ends, so that the next one starts anew.
+    async fn end_lead(&self, lead: &Worker) -> Result<()> {
+        let store = &self.desk.store;
+        let after = store.latest_save("home", &lead.phase).await?;
+        let after = after.map_or(0, |(number, _)| number);
+        store.finish_lead(lead, saving(after, "notes")).await?;
+        store.confirm_stopped(lead).await?;
+        Ok(())
+    }
+
+    async fn decide(&self, result: &str, task: &str, verdict: Verdict) -> Result<Tapped<()>> {
+        let decide = Decide {
+            result,
+            commit: task,
+            publication: 1,
+            checks: &[("tests".into(), CheckState::Pass, 1)],
+            verdict,
+            note: "Because",
+        };
+        self.desk.store.decide(tap(), decide).await
+    }
+
+    /// Who decided about a result, or `None`.
+    async fn decided(&self, result: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT role FROM result_decisions WHERE result=?")
+            .bind(result)
+            .fetch_optional(&self.desk.raw)
+            .await
+    }
+
+    /// The worker asks, and the Lead answers.
+    async fn asked(&self, worker: &Worker) -> Result<()> {
+        let store = &self.desk.store;
+        store.lease(worker, order().policy).await?;
+        let asking = Asking {
+            kind: Kind::Clarification,
+            blocking: true,
+            requested_scope: None,
+            section: None,
+            wording: Wording {
+                ask: "Where?".into(),
+                options: vec![],
+                ..Wording::default()
+            },
+        };
+        let asked = store.ask(worker, saving(0, "start"), &asking, order().policy);
+        let Asked::New(request) = asked.await? else {
+            panic!("no question")
+        };
+        store.confirm_stopped(worker).await?;
+        let LeadStarted::New(lead) = self.start_lead().await? else {
+            panic!("no Lead")
+        };
+        self.read(&lead.worker).await?;
+        let choice = Choice {
+            request: &request,
+            version: 1,
+            publication: 1,
+            wording: 1,
+            response: None,
+            note: "Here",
+        };
+        let said = store.interpret(&lead.worker, choice, "The design", order().policy);
+        said.await?;
+        self.end_lead(&lead.worker).await
+    }
+}
+
+fn owner_has(why: &str) -> LeadAnswer {
+    LeadAnswer::OwnerHasIt(why.into())
+}
+
+#[tokio::test]
+async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
+    let mut trial = Trial::open().await?;
+    let task = trial.task(DESIGN).await?;
+    let worker = trial.start(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    let new = trial.desk.store.results_to_offer("home").await?;
+    assert_eq!(new, [], "its check still has to run");
+    trial.check(CheckState::Pass).await?;
+    let new = trial.desk.store.results_to_offer("home").await?.remove(0);
+    assert_eq!((&*new.base, &*new.commit), ("start", &*task));
+    assert_eq!(new.commands, [["sh", "check.sh"]]);
+
+    assert!(trial.offer(&result, &nothing()).await?);
+    trial.desk.restart().await?;
+    let LeadStarted::New(lead) = trial.start_lead().await? else {
+        panic!("no Lead")
+    };
+    let lead = lead.worker;
+    let early = trial.yes(&lead, &result).await?;
+    assert_eq!(early, LeadAnswer::Missing, "it has not read it");
+    assert_eq!(trial.read(&lead).await?, [&*result]);
+    let empty = (trial.desk.store).accept_as_lead(&lead, &result, " ", order().policy);
+    assert_eq!(empty.await?, LeadAnswer::NoReason);
+    assert_eq!(trial.yes(&worker, &result).await?, LeadAnswer::Fenced);
+    for _ in 0..2 {
+        assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
+    }
+    assert_eq!(trial.phase(&task, 0).await?.1, Status::Done);
+    // The next phase is ready, and nobody started it.
+    assert_eq!(trial.phase(&task, 1).await?.1, Status::Ready);
+    assert_eq!(trial.desk.store.to_start("home").await?, []);
+    // The owner's screen from before is late. They can still reopen it.
+    let late = trial.decide(&result, &task, Verdict::SendBack).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+
+    // The Lead still runs and gets the review too.
+    let worker = trial.start(&task, 1).await?;
+    let review = trial.end(&worker, &task, &[], Word::Clear).await?;
+    assert!(trial.offer(&review, &nothing()).await?);
+    assert_eq!(trial.start_lead().await?, LeadStarted::Busy);
+    let read = trial.read(&lead).await?;
+    assert_eq!(read, [&*result, &*review]);
+    assert_eq!(trial.yes(&lead, &review).await?, LeadAnswer::Done);
+    assert_eq!(trial.phase(&task, 1).await?.1, Status::Done);
+
+    type Kept = (
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+        String,
+    );
+    let kept: Vec<Kept> = sqlx::query_as(
+        "SELECT role, permission, setting, generation, reason, checks, reviews
+        FROM result_decisions ORDER BY rowid",
+    )
+    .fetch_all(&trial.desk.raw)
+    .await?;
+    let by_lead = |reviews: &str| -> Kept {
+        (
+            "lead".into(),
+            "setting".into(),
+            Some(1),
+            Some(1),
+            YES.into(),
+            r#"[["tests","pass",1]]"#.into(),
+            reviews.into(),
+        )
+    };
+    let reviews = format!(r#"[["{review}","clear"]]"#);
+    assert_eq!(kept, [by_lead("[]"), by_lead(&reviews)]);
+    Ok(())
+}
+
+/// Each sign alone gives the result to the owner, and no Lead starts for it.
+#[tokio::test]
+async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let to_owner = async |result: &str, touched: &Touched, why: &str| -> Result<()> {
+        assert!(!trial.offer(result, touched).await?, "{why}");
+        let view = trial.view(result).await?;
+        assert_eq!((&*view.because, &view.touched), (why, touched));
+        assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+        Ok(())
+    };
+
+    let steering = Touched {
+        steering: vec!["AGENTS.md".into()],
+        checks: vec!["check.sh".into()],
+        others: vec!["tests/loud.rs".into()],
+    };
+    let (_, result) = trial.built().await?;
+    let why = "The change touches files that agents follow: AGENTS.md. The change touches what a \
+               check runs: check.sh.";
+    to_owner(&result, &steering, why).await?;
+
+    for (design, gaps, state, why) in [
+        (
+            DESIGN,
+            &["Not tried"][..],
+            CheckState::Pass,
+            "The result names a gap.",
+        ),
+        (DESIGN, &[], CheckState::Fail, "Not every check passed."),
+        (
+            PAID,
+            &[],
+            CheckState::Pass,
+            "The design says something under Money.",
+        ),
+    ] {
+        let task = trial.task(design).await?;
+        let worker = trial.start(&task, 0).await?;
+        let result = trial.end(&worker, &task, gaps, Word::Clear).await?;
+        trial.check(state).await?;
+        to_owner(&result, &nothing(), why).await?;
+    }
+
+    // The review found something. A second one of the same commit that finds nothing changes that
+    // for nobody but the owner.
+    let (task, result) = trial.built().await?;
+    assert!(trial.offer(&result, &nothing()).await?);
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    done(trial.decide(&result, &task, accept).await?);
+    let worker = trial.start(&task, 1).await?;
+    let found = trial.end(&worker, &task, &["Too loud"], Word::Findings);
+    let found = found.await?;
+    let why = "The result names a gap.";
+    let review = "A review of this commit found something.";
+    to_owner(&found, &nothing(), &format!("{review} {why}")).await?;
+    done(trial.decide(&found, &task, Verdict::SendBack).await?);
+    let next = trial.again(&task, 1).await?;
+    let clear = trial.end(&next, &task, &[], Word::Clear).await?;
+    to_owner(&clear, &nothing(), review).await?;
+
+    // The Lead answered a question of the phase, or of the review.
+    let task = trial.task(DESIGN).await?;
+    trial.asked(&trial.start(&task, 0).await?).await?;
+    let worker = trial.again(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    let own = "The Lead answered a question of this phase, so it would accept its own reading.";
+    to_owner(&result, &nothing(), own).await?;
+    done(trial.decide(&result, &task, accept).await?);
+    trial.asked(&trial.start(&task, 1).await?).await?;
+    let worker = trial.again(&task, 1).await?;
+    let review = trial.end(&worker, &task, &[], Word::Clear).await?;
+    let steered = "The Lead answered a question of the review or wrote to it, so the review is not \
+                   independent of it.";
+    to_owner(&review, &nothing(), &format!("{steered} {own}")).await?;
+
+    // Another account judges, and at last nobody.
+    trial.lead_on(Some("other"), Some("codex")).await?;
+    let (_, result) = trial.built().await?;
+    let why = "The Lead works on another account than when you allowed this.";
+    to_owner(&result, &nothing(), why).await?;
+    trial.lead_on(None, Some("other")).await?;
+    let (_, result) = trial.built().await?;
+    to_owner(&result, &nothing(), "The project has no Lead.").await
+}
+
+/// What the owner or Orchard does after the Lead read a result, and before it answers.
+#[tokio::test]
+async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let paused = async |on: bool| -> Result<()> {
+        let mut projects = store.projects("home").await?.into_iter();
+        let pause = projects.find(|one| one.id == trial.project).unwrap().pause;
+        if on {
+            let now = store.pause(tap(), &trial.project, pause.number, Running::MayFinish);
+            done(now.await?);
+        } else {
+            done((store.go_on(tap(), &trial.project, pause.open(), &[])).await?);
+        }
+        Ok(())
+    };
+    // The Lead's answer comes twice, so nothing is kept for later.
+    let refused = async |lead: &Worker, result: &str, expected: LeadAnswer| -> Result<()> {
+        for _ in 0..2 {
+            assert_eq!(trial.yes(lead, result).await?, expected);
+        }
+        assert!(!trial.view(result).await?.with_lead);
+        assert_ne!(trial.decided(result).await?.as_deref(), Some("lead"));
+        trial.end_lead(lead).await
+    };
+
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    done(store.take_result(tap(), &result).await?);
+    let twice = store.take_result(tap(), &result).await?;
+    assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
+    let why = owner_has("You took it over from the Lead.");
+    refused(&lead, &result, why).await?;
+
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    done(trial.decide(&result, &task, Verdict::SendBack).await?);
+    refused(&lead, &result, owner_has("")).await?;
+
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let receiver = Receiver {
+        generation: 1,
+        working: false,
+        outdates: Some(&result),
+    };
+    let phase = trial.phase(&task, 0).await?.0;
+    done((store.note(tap(), &phase, "Quieter", 1, receiver)).await?);
+    refused(&lead, &result, owner_has("")).await?;
+
+    // The right is taken back, and given again. That is another right.
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let back = store.take_back_who_accepts(tap(), &trial.project, &[1]);
+    done(back.await?);
+    assert_eq!(trial.yes(&lead, &result).await?, owner_has(""));
+    assert_eq!(trial.allow(Some(1)).await?, 2);
+    refused(&lead, &result, owner_has("")).await?;
+    assert_eq!(
+        store.results_to_offer("home").await?,
+        [],
+        "it is from before"
+    );
+
+    // Orchard sees a doubt that was not there when the Lead read it.
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    sqlx::query("UPDATE checks SET state='fail' WHERE files=?")
+        .bind(&task)
+        .execute(&trial.desk.raw)
+        .await?;
+    refused(&lead, &result, owner_has("Not every check passed.")).await?;
+
+    let task = trial.task(DESIGN).await?;
+    let worker = trial.start(&task, 0).await?;
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    paused(true).await?;
+    refused(&lead, &result, owner_has("The project is paused.")).await?;
+    // Nor does it get one that comes during the pause, or that one afterwards.
+    let other = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(!trial.offer(&other, &nothing()).await?);
+    paused(false).await?;
+    assert!(!trial.view(&result).await?.with_lead);
+    assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+    Ok(())
+}
+
+/// An idle, late or ended Lead is never a yes.
+#[tokio::test]
+async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let up = async |note| (store.hand_up_result(&lead, &result, note, order().policy)).await;
+    assert_eq!(up("").await?, LeadAnswer::NoReason);
+    assert_eq!(up("I would send it back.").await?, LeadAnswer::Done);
+    assert_eq!(up("I would send it back.").await?, LeadAnswer::Done);
+    let view = trial.view(&result).await?;
+    assert_eq!(view.because, "The Lead leaves it to you.");
+    assert_eq!(view.note, "I would send it back.");
+    let after = trial.yes(&lead, &result).await?;
+    assert_eq!(after, owner_has("The Lead leaves it to you."));
+    trial.end_lead(&lead).await?;
+
+    // It ends without a word. The next one cannot answer for it.
+    let (_, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    trial.end_lead(&lead).await?;
+    let view = trial.view(&result).await?;
+    assert_eq!(view.because, "The Lead ended without handling it.");
+    let (_, next) = trial.built().await?;
+    let second = trial.lead_with(&next).await?;
+    assert_eq!(trial.yes(&lead, &next).await?, LeadAnswer::Fenced);
+    assert_eq!(trial.yes(&second, &result).await?, LeadAnswer::Missing);
+
+    // Its time is up.
+    sqlx::query("UPDATE result_offers SET deadline=unixepoch() WHERE result=?")
+        .bind(&next)
+        .execute(&trial.desk.raw)
+        .await?;
+    assert_eq!(trial.yes(&second, &next).await?, LeadAnswer::Fenced);
+    assert_eq!(store.hand_up_overdue("home").await?, [second]);
+    let view = trial.view(&next).await?;
+    assert_eq!(
+        view.because,
+        "The Lead did not handle it within 15 minutes."
+    );
+    assert_eq!(trial.decided(&next).await?, None);
+    Ok(())
+}

@@ -8,6 +8,7 @@ mod drops;
 mod events;
 mod host;
 mod initiatives;
+mod lead_accepts;
 mod leads;
 mod left_out;
 mod pauses;
@@ -41,6 +42,7 @@ pub use host::{
     Standing, Worked,
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use lead_accepts::{LeadAnswer, OfferView, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
@@ -120,7 +122,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = WHO_ACCEPTS;
+const VERSION: i64 = OFFERED;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -130,6 +132,9 @@ const REVIEWED: i64 = 23;
 
 /// The version that brought who accepts what, and what a decision rested on.
 const WHO_ACCEPTS: i64 = REVIEWED + 1;
+
+/// The version that lets the Lead have results.
+const OFFERED: i64 = WHO_ACCEPTS + 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -185,8 +190,8 @@ impl Store {
                        was changed. Start the newer Orchard instead.";
             return Err(Error::Configuration(why.into()));
         }
-        if version < 2 {
-            // It leaves out dropped tasks since then. A view holds no data.
+        if version < OFFERED {
+            // It has results since then, not only questions. A view holds no data.
             tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
         }
         if version < 4 {
