@@ -91,6 +91,8 @@ export class Host {
   #tabs: Options["tabs"];
   #renew: Options["renew"];
 
+  /** How far the Host's clock is ahead of this device's, in milliseconds. Known from its last answer. */
+  #ahead: number | undefined;
   #status: Status = { phase: { kind: "opening" }, online: false };
   #csrf: string | undefined;
   #entries = new Map<string, Entry>();
@@ -327,6 +329,17 @@ export class Host {
     if (entry && entry.users > 0 && this.#status.online) void this.#load(path, entry);
   }
 
+  /**
+   * The time by the Host's clock, in Unix milliseconds. This device's own may be wrong. Undefined when nobody knows
+   * whether the Host is still there: after this device slept, the page notices a lost connection only later.
+   */
+  time(): number | undefined {
+    const { online, heardAt } = this.#status;
+    const now = this.#now().getTime();
+    if (!online || !heardAt || this.#ahead === undefined || Math.abs(now - heardAt.getTime()) > this.#silence) return undefined;
+    return now + this.#ahead;
+  }
+
   /** The owner moved on, so the next tap at this address is a new one. */
   forget(path: string): void {
     if (this.#unsure.delete(path)) this.#tell();
@@ -336,11 +349,11 @@ export class Host {
     return this.#busy.has(path);
   }
 
-  #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
+  async #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
     const headers: Record<string, string> = { accept: "application/json", ...more };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (method !== "GET" && this.#csrf !== undefined) headers["x-orchard-csrf"] = this.#csrf;
-    return this.#fetch(path, {
+    const answer = await this.#fetch(path, {
       method,
       headers,
       cache: "no-store",
@@ -349,6 +362,9 @@ export class Host {
       signal: signal ?? this.#life.signal,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    const said = Date.parse(answer.headers.get("date") ?? "");
+    if (!Number.isNaN(said)) this.#ahead = said - this.#now().getTime();
+    return answer;
   }
 
   #entry(path: string): Entry {
