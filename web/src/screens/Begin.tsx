@@ -117,12 +117,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : undefined;
 
   // It waits for the owner only if they can do something about it here.
-  const tone = task.design.publication && !phase.handoffBlocked ? "needs" : "calm";
+  const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
+  const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) ? "needs" : "calm";
 
   return (
     <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 className="text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+      {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : "You need not tap."}</p>}
       {last && (
         <>
           <p>
