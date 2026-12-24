@@ -231,6 +231,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Changes", vec![json(&changes())]);
     let fine = PullRequest {
         title_problem: None,
+        programs_unsure: None,
         ..pull_request()
     };
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);

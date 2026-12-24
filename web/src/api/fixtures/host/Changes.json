@@ -3,6 +3,7 @@
     "files": [
       {
         "added": 1,
+        "becomes": "program",
         "path": "src/lib.rs",
         "removed": 0
       },

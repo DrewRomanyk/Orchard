@@ -20,6 +20,33 @@ pub struct FileChange {
     pub removed: usize,
     /// Unified. `None` when the file is binary, or too large to show.
     pub patch: Option<String>,
+    /// What kind of file it is from now on, if that is news. A binary file has no other place that
+    /// says it.
+    pub becomes: Option<Becomes>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Becomes {
+    /// It can be run.
+    Program,
+    Ordinary,
+    Link,
+}
+
+impl Becomes {
+    /// From how git lists a change: `:100644 100755 …`, with zeros for a file that is not there.
+    fn of(kind: &[u8]) -> Option<Self> {
+        let kind = String::from_utf8_lossy(kind);
+        let (old, rest) = kind.strip_prefix(':')?.split_once(' ')?;
+        let new = rest.split(' ').next()?;
+        match new {
+            _ if new == old => None,
+            "100755" => Some(Self::Program),
+            "120000" => Some(Self::Link),
+            "100644" if old != "000000" => Some(Self::Ordinary),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +61,7 @@ struct Listed {
     /// `None` for a binary file.
     counts: Option<(usize, usize)>,
     parts: usize,
+    becomes: Option<Becomes>,
 }
 
 impl Project {
@@ -62,6 +90,7 @@ impl Project {
                 counts: count(added).zip(count(removed)),
                 // A file that became a link, or the reverse, is shown as removed and added.
                 parts: if kind[0].ends_with(b" T") { 2 } else { 1 },
+                becomes: Becomes::of(kind[0]),
             });
         }
         let more = counted.len() - files.len();
@@ -75,6 +104,7 @@ impl Project {
                 added,
                 removed,
                 patch: parts.filter(|_| file.counts.is_some()).map(|p| p.concat()),
+                becomes: file.becomes,
             }
         });
         Ok(Changes {

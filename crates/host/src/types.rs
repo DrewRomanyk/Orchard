@@ -140,6 +140,8 @@ words! {
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
+    /// `program` can be run, and `ordinary` cannot be run any more.
+    enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
@@ -980,6 +982,8 @@ sent! {
         ;
         /// Unified diff. Absent when the file is binary or too large.
         patch: String,
+        /// What kind of file it is from now on, if that is news.
+        becomes: FileKind,
     }
 
     /// All that a pull request for a finished task would send, before anything is sent. If
@@ -1015,6 +1019,9 @@ sent! {
         ;
         /// Why this title cannot be sent as it is.
         title_problem: String,
+        /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
+        /// from this one. If not, sending fails.
+        programs_unsure: bool,
     }
 
     struct NotPassed { name: String, state: CheckState, }

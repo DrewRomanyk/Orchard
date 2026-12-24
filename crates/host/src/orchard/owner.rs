@@ -6,7 +6,7 @@
 use std::{collections::BTreeSet, time::Instant};
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
-use orchard_runner::Commit;
+use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
     ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself, TakingUp,
@@ -372,6 +372,11 @@ impl Orchard {
             added: count(file.added),
             removed: count(file.removed),
             patch: file.patch,
+            becomes: file.becomes.map(|kind| match kind {
+                Becomes::Program => FileKind::Program,
+                Becomes::Ordinary => FileKind::Ordinary,
+                Becomes::Link => FileKind::Link,
+            }),
         });
         Ok(Changes {
             of,
