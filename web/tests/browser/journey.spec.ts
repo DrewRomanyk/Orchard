@@ -616,6 +616,7 @@ test("the outcome stays the same in a design that was edited, until the owner wr
   const edit = async (from: string, to: string) => design.fill((await design.inputValue()).replace(from, to));
   // Edited while there is no outcome yet. Then other workflows are looked at: one has another hint, one has no such section.
   await page.getByRole("radio", { name: /Build and review/ }).check();
+  await expect(design).toHaveAccessibleDescription(/write under Acceptance what only you can try/);
   const before = await design.inputValue();
   await edit("## Acceptance", "## Acceptance\n\nMine.");
   await page.getByRole("radio", { name: /Look back at an incident/ }).check();

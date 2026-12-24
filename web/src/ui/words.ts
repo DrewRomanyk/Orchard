@@ -240,3 +240,6 @@ export function joinCommand(words: string[]): string {
     : `'${word.split("'").join(`'"'"'`)}'`
   )).join(" ");
 }
+
+/** For whoever writes a design. A check that passes says nothing about these, so somebody has to try them. */
+export const ONLY_YOU = "Checks run in a closed room. They reach neither the internet nor programs that run outside it. So write under Acceptance what only you can try, for example what needs a browser and a server, a device or an account.";

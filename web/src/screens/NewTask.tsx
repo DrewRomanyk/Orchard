@@ -7,6 +7,7 @@ import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useRead, useUnsure } from "../ui/use.ts";
+import { ONLY_YOU } from "../ui/words.ts";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Draft {
@@ -140,7 +141,7 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
       </fieldset>
       {chosen && (
         <>
-          <Field label="Design" hint="Starts from the workflow’s template, with your outcome in it. Changes to sections such as Acceptance and Scope are pointed out later.">
+          <Field label="Design" hint={`Starts from the workflow’s template, with your outcome in it. Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
             {(ids) => <textarea {...ids} className="design-text" rows={18} value={design} onChange={(e) => write(e.target.value)} />}
           </Field>
           {draft.design !== undefined && draft.design !== untouched && (
