@@ -82,7 +82,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           <span>Commit <code>{short(result.commit)}</code></span>
           <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
           <When at={result.at} />
-          {!overtaken && phase.run?.models && <span><Inert text={modelWord(phase.run)!} /></span>}
+          {!overtaken && phase.run && modelWord(phase.run) && <span><Inert text={modelWord(phase.run)!} /></span>}
         </p>
       </div>
       <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>

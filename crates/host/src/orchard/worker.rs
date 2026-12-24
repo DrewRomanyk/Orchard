@@ -844,6 +844,8 @@ impl WorkerDesk for Orchard {
         }
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
+        self.is_solved(&worker.phase, &written.standing.project, &written.commit)
+            .await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
         if let Some(made) = begun.await? {

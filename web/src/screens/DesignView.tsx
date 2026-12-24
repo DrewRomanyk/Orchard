@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
+import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Approval, CheckCommand, NewRevision, Project, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -10,7 +11,7 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, list, ONLY_YOU } from "../ui/words.ts";
+import { accountName, count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingFacts, startingNames, useStartingAsks, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
@@ -263,6 +264,8 @@ function Editor({ task, draft, setDraft, saved, heading }: {
   const before = useRead(behind ? paths.read.revision(task.id, draft.after) : undefined);
   const start = behind ? before.value?.text : latest.text;
   const same = draft.text === start;
+  // One from before there was an end can still be corrected, but not grow.
+  const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   return (
     <div className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <p className="text-lg font-semibold">Editing r{draft.after}</p>
@@ -277,7 +280,7 @@ function Editor({ task, draft, setDraft, saved, heading }: {
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind && "First look at the newer revision above."}
+        <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind ? "First look at the newer revision above." : long}
           onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.after }, {
             say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: heading,
             // Whatever the owner typed meanwhile goes on from the revision that was just saved.

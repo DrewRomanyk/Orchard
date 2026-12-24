@@ -219,8 +219,11 @@ def ask(token, model):
         print(json.dumps({"type": "assistant", "message": {"content": [
             {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
         return said
+asked = args[args.index("--model") + 1]
+print(json.dumps({"type": "system", "subtype": "init", "model": asked,
+                  "mcp_servers": [{"name": "orchard", "status": "connected"}]}))
 token = fresh()
-for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
+for model in [asked, env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
     if ask(token, model) != 200:
         token = fresh()
         said = ask(token, model)
@@ -228,6 +231,9 @@ for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODE
             print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                               "result": "Failed to authenticate. API Error: 401 " + said}))
             sys.exit(1)
+# This gateway has another one for the small name.
+answered = "tiny.v2" if asked == "main.models.small" else asked
+print(json.dumps({"type": "assistant", "message": {"model": answered, "content": []}}))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Done"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -291,6 +297,9 @@ for _ in range(4):
             print(json.dumps({"type": "turn.failed", "error": {"message":
                 "unexpected status 401 Unauthorized: " + said}}))
             sys.exit(1)
+if args[args.index("--model") + 1] == "main.models.small":
+    print(json.dumps({"type": "item.completed", "item": {"type": "error",
+        "message": "model rerouted: main.models.small -> tiny.v2"}}))
 print(json.dumps({"type": "turn.completed"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -520,6 +529,9 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         assert_eq!(first["run"]["asks"], asks);
         let before = json!([{ "accountId": account, "asks": asks }]);
         assert_eq!(first["chosenBefore"], before);
+        let other = json!([{ "name": "main.models.small", "answered": false },
+            { "name": "tiny.v2", "answered": true }]);
+        assert_eq!(first["run"]["models"], other);
         let sent = || -> Vec<String> {
             let asked = gateway.asked().into_iter();
             asked
@@ -551,6 +563,15 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         assert_eq!(after["run"]["generation"], 2);
         assert_eq!(after["run"].get("asks"), None);
         assert_eq!(after["history"][0]["asks"], asks);
+        assert_eq!(after["history"][0]["models"], other);
+        // Codex says nothing as long as it is the one that it asked for.
+        let same = json!([{ "name": "main.models.opus", "answered": true }]);
+        let same = if program == "claude" {
+            same
+        } else {
+            Value::Null
+        };
+        assert_eq!(after["run"]["models"], same);
         assert_eq!(after["chosenBefore"], before, "it is still offered");
         assert_eq!(sent()[4..], ["main.models.opus"; 4]);
         assert!(!args().windows(2).any(|two| two == flag), "{:?}", args());

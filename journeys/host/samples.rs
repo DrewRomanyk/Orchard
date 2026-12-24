@@ -164,6 +164,7 @@ pub fn phase() -> Phase {
         branch: None,
         base_commit: None,
         base_problem: None,
+        newer_base: None,
         run: None,
         save: None,
         result: None,
@@ -229,6 +230,7 @@ pub fn full_phase() -> Phase {
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
+        newer_base: Some(s("c9")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -1012,7 +1014,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
             "asks": {"model": "big", "effort": "high"}}),
         ),
         (
@@ -1198,6 +1200,15 @@ pub fn changes() -> Changes {
     }
 }
 
+pub fn would_bring() -> WouldBring {
+    WouldBring {
+        branch: s("next"),
+        commits: 3,
+        conflicts: vec![s("src/lib.rs")],
+        taken_back: vec![s("src/bell.rs")],
+    }
+}
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         sends: Sends {
@@ -1217,6 +1228,7 @@ pub fn pull_request() -> PullRequest {
                 state: CheckState::Fail,
             }],
             onto: None,
+            joined: None,
         },
         base_commit: s("c0"),
         base_read_at: s(AT),

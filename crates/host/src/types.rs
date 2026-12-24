@@ -665,6 +665,10 @@ sent! {
         base_commit: String,
         /// Why nobody knows what it would start from, and what to do.
         base_problem: String,
+        /// The newest commit of the base branch, if Continue can bring it into the work first. Never
+        /// do that without asking. Absent for a phase that builds on another one, that only reads or
+        /// that cannot be continued now.
+        newer_base: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -703,14 +707,14 @@ sent! {
         /// True while something of an ended one may still run. Its log can still grow until then, so
         /// nobody has read all of it yet.
         closing: bool,
-        /// Those that a plugin named, in that order. None if it named none. Absent for a run that
-        /// Orchard looked after itself.
+        /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
+        /// if Orchard looked after the run itself, and the tool named none.
         models: Vec<Model>,
     }
 
     struct Model {
         name: String,
-        /// It worked. Otherwise the tool was only asked for it, and did not say which one worked.
+        /// It worked. Otherwise the tool was only asked for it.
         answered: bool,
     }
 
@@ -1263,6 +1267,19 @@ sent! {
         more: Vec<ChangedName>,
     }
 
+    /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
+    struct WouldBring {
+        /// The branch as the owner knows it.
+        branch: String,
+        /// How many commits the work does not have yet. With 0 there is nothing to bring in.
+        commits: i64,
+        /// The files that would not fit. The next worker would get both sides and solve that.
+        conflicts: Vec<String>,
+        /// Files with work of this task that was merged there and taken out again. The work would
+        /// lose it too.
+        taken_back: Vec<String>,
+    }
+
     /// The same as in a `FileChange`.
     struct ChangedName {
         path: String,
@@ -1368,6 +1385,10 @@ pub struct Sends {
     /// commit gets the title. Absent if this opens a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onto: Option<i64>,
+    /// The commit of the base branch that came into the work after `parent`. It becomes the second
+    /// parent, so the commit is a merge, and `changes` compares with this one instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1721,6 +1742,10 @@ received! {
         save: i64,
         set_aside: Option<String>,
         asks: Option<Asks>,
+        /// `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+        /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+        /// `baseCommit` is this one.
+        newer_base: Option<String>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }

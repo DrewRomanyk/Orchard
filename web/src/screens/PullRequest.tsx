@@ -70,7 +70,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
 
@@ -178,6 +178,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           ["Author", <><Inert text={sends.author} /> <span className="text-muted-foreground">as your git says{sends.public ? ", for everybody to read" : ""}</span></>],
           ["Last line", <Inert text={sends.credit} />],
           [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+          ...(sends.joined ? [["Brings in", <><Name of={sends.base} /> up to <code>{short(sends.joined)}</code>. The files below are all that this task changes on top of that.</>] as [string, ReactNode]] : []),
         ]} />
         <Files changes={changes} closed />
       </section>
