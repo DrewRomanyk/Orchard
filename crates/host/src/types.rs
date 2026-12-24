@@ -92,7 +92,7 @@ words! {
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, }
+    enum FolderKind { Bundle, Pack, Runner, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: not every phase is accepted.
@@ -245,6 +245,31 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        ;
+        /// What the owner approved to start by itself. Absent once all of it has started.
+        starts_itself: StartsItself,
+        /// The newest such approval, also once all of it has started. Send it back as `before` when
+        /// the owner approves another one. Absent if there never was one.
+        starts_before: StartsShown,
+    }
+
+    /// Phases that start without another tap, once each. It ends if the design, the flag, the
+    /// waits or the account change, or if the task is dropped.
+    struct StartsItself {
+        /// Send it back with Ask me first.
+        number: i64,
+        account_id: Id,
+        /// Those that had no worker yet.
+        phase_ids: Vec<Id>,
+        by: String,
+        at: String,
+        /// False once it ended. `says` then has the reason.
+        holds: bool,
+        /// When the next of them starts, in a sentence.
+        says: String,
+        ;
+        /// It should have started and could not, in a sentence. Orchard tries again.
+        stuck: String,
     }
 
     /// What the plan says beside the design, and what is known about the task's own points.
@@ -632,14 +657,15 @@ sent! {
         name: String,
         kind: AccountKind,
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
-        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+        /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
-        /// "ask" means this account never starts by itself, not even as a Lead.
+        /// "ask" means that only what the owner approved beforehand starts by itself on this account.
+        /// No Lead does. On an account of a plugin nothing does.
         starts: Starts,
         ;
         why: String,
@@ -650,6 +676,17 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// True if asking the tool again cannot help before Orchard was started again. `why` says
+        /// what to do.
+        needs_restart: bool,
+    }
+
+    /// What came of asking a tool now.
+    struct ToolAnswer {
+        account: Account,
+        at: String,
+        /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
+        answered: bool,
     }
 
     struct KeptAnswer {
@@ -710,6 +747,75 @@ sent! {
         name: String,
         version: String,
         description: String,
+    }
+
+    struct Plugins {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        attached: Vec<Plugin>,
+    }
+
+    /// A program that starts agents, which the owner attached when they started Orchard. It runs only
+    /// after the owner saw all of this and agreed. If its version, a file in its folder, the command
+    /// or the environment changes, it stops and they are asked again.
+    struct Plugin {
+        id: Id,
+        name: String,
+        version: String,
+        /// Its own words, like every `about` below.
+        description: String,
+        /// Show this before the owner agrees, and not as a small note.
+        reach: String,
+        /// Absolute real path.
+        folder: String,
+        /// Where it keeps its sign-in. An update leaves this alone.
+        data: String,
+        /// What Orchard runs for each call to it.
+        command: String,
+        /// The names of the owner's variables that it gets. It inherits nothing else.
+        environment: Vec<String>,
+        /// Stands for all of it. `AgreeToPlugin` sends it back.
+        needs: String,
+        /// What is different from what the owner agreed to before, one sentence each.
+        changed: Vec<String>,
+        /// Only it can end an agent that may still be working, and Orchard cannot start it. The
+        /// owner has to agree to it, or to do what `why` says. Show it under "Needs you".
+        holds_agent: bool,
+        accounts: Vec<PluginAccount>,
+        ;
+        agreed_at: String,
+        /// The whole command that the owner runs in a terminal to sign it in.
+        sign_in: String,
+        /// Why nobody knows its accounts now.
+        why: String,
+    }
+
+    /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+    /// `GET /api/accounts` has it too. It never starts by itself.
+    struct PluginAccount {
+        /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
+        theirs: Id,
+        name: String,
+        /// What the plugin works through, with its version.
+        product: String,
+        pays: String,
+        /// Show this where the owner confirms and again at the first start, and not as a small note.
+        reach: String,
+        about: String,
+        /// What else to know before confirming it, in Orchard's words.
+        notes: Vec<String>,
+        /// Stands for all of the above but the versions. `ConfirmAccount` sends it back.
+        shown: String,
+        ;
+        /// The version of the tool that is the agent.
+        tool: String,
+        /// Why it cannot be confirmed or used now.
+        why: String,
+        /// Set once it is confirmed: its ID among all accounts.
+        account: Id,
+        confirmed_at: String,
+        /// What is different from what the owner confirmed. They can confirm it again.
+        changed: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
@@ -812,6 +918,15 @@ pub struct CheckCommand {
     /// there. If it listens on all addresses itself, other computers can reach it on a Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loopback: Option<bool>,
+}
+
+/// The newest approval of a task to start by itself: its number, and whether it still held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct StartsShown {
+    pub number: i64,
+    pub holds: bool,
 }
 
 /// Made by the client for one tap, or by the bridge for one tool call.
@@ -930,6 +1045,37 @@ received! {
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
         outdates: Vec<Id>,
+        /// With the same tap: these phases start by themselves from now on.
+        starts_itself: Option<ByItself>,
+    }
+
+    /// Phases without a worker so far, and the account that they start on.
+    struct ByItself {
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+    }
+
+    /// The same for a design that is approved already. It takes the place of an earlier one.
+    struct StartByItself {
+        request_id: RequestId,
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+        publication: i64,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
+    }
+
+    /// Nothing of the task starts by itself any more.
+    struct AskFirst {
+        request_id: RequestId,
+        /// `StartsItself.number` on screen.
+        number: i64,
     }
 
     /// A question exactly as it was on screen.
@@ -1178,6 +1324,19 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+    }
+
+    struct AgreeToPlugin {
+        request_id: RequestId,
+        /// From the plugin on screen, so it gets nothing that the owner did not see.
+        needs: String,
+    }
+
+    struct ConfirmAccount {
+        request_id: RequestId,
+        theirs: Id,
+        /// From the account on screen, so nothing else is confirmed.
+        shown: String,
     }
 
     struct SetBudget {

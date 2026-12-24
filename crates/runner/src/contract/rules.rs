@@ -18,6 +18,8 @@ pub const MOST_ASKED: usize = 1_000_000;
 pub const EACH_ASKED: usize = 100;
 const MOST_ACCOUNTS: usize = 1000;
 
+const WAS_OVER: &str = "It was over";
+const NOTHING_WAS_LEFT: &str = "Nothing was left of it";
 pub(super) const ANOTHER_CALL: NoAnswer =
     NoAnswer::Contradiction("The answer belongs to another call");
 
@@ -65,6 +67,13 @@ struct Shown {
     /// It was shown while its turn had no name.
     unnamed: bool,
     settled: bool,
+}
+
+impl NoAnswer {
+    /// A run that had ended is at work again, says this line. Nobody may count on the end any more.
+    pub fn takes_the_end_back(&self) -> bool {
+        matches!(self, Self::Contradiction(why) if [WAS_OVER, NOTHING_WAS_LEFT].contains(why))
+    }
 }
 
 fn ensure(fits: bool, why: &'static str) -> Fits {
@@ -246,8 +255,8 @@ impl Told {
         };
         let over = end.is_some();
         let runs = !over && seen.state != State::Prepared;
-        ensure(over || !knew(self.over), "It was over")?;
-        ensure(!runs || !knew(self.closed), "Nothing was left of it")?;
+        ensure(over || !knew(self.over), WAS_OVER)?;
+        ensure(!runs || !knew(self.closed), NOTHING_WAS_LEFT)?;
         ensure(over || !seen.last, "Its last line came before its end")?;
         ensure(
             !lines || Some(&seen.next) != ask.after.as_ref(),

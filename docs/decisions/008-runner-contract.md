@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). Nothing uses it yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
+Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-agents.md). The contract is in [contracts/runner](../../contracts/runner/README.md). The Host ends runs through it, and starts none yet. Tracked in [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3). Different models reviewed it, and then its types in Rust. [The last part](#what-the-reviews-changed) says what each addition buys.
 
 ## What changed from the sketch
 
@@ -31,7 +31,7 @@ Proposed, not accepted. It fills in the sketch in [decision 006](006-who-runs-ag
 | It dies | The next one knows | What it does |
 |---|---|---|
 | Before it stored that it calls `go` | That no agent can have started | It calls `stop` to clear up, and settles the run as lost without waiting for `nothing` |
-| Around `go`, or while the agent works | The run, and its notes in `files` | It looks for the last lines, then stops |
+| Around `go`, or while the agent works | The run, and its notes in `files` | It stops first, so that no agent works on without Orchard. Then it asks for the last lines for up to 30 seconds. The runner keeps what was `sent` until then. |
 | While it stops | The same, with what the runner found so far | It calls `stop` until the answer lets it go on |
 | After that | The store's own record | Edits and folder, as today |
 
@@ -47,7 +47,7 @@ So one process at a time owns a run, from reading the notes to the effect. A loc
 
 An account ID stands for who is signed in, who pays and where the data goes, in one installation. A gateway that sends the same sign-in to another provider is another account with another ID. The runner looks at it again at `go`. We chose this over a revision beside the ID, because it needs no new field and an old yes cannot be read as a new one.
 
-The budget belongs to whoever really pays. So a new ID that pays the same way goes on with the budget of the old one, until the owner says that it is another bill.
+The budget belongs to whoever really pays. Orchard cannot tell from a new ID whether it is the same bill. So for now each new account starts without a budget, and the owner sets one. The first idea was to go on with the old budget.
 
 ### When the product itself asks something
 
@@ -66,7 +66,7 @@ A runner can say `over` while the agent's last call to `finish_phase` is still o
 2. Three waits begin, each with a limit of its own:
    - **Calls on their way** get about 5 seconds to arrive. Then the token takes no new ones.
    - **Calls that arrived** are finished, however long the save is. The bridge gives an answer 5 minutes today, and that stays.
-   - **The last lines** get about 30 seconds. After that the Host records that lines are missing, keeps what it has, and lets the runner keep the rest.
+   - **The last lines** get about 30 seconds and 4 MB. After either the Host records that lines are missing, keeps what it has, and lets the runner keep the rest. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
 3. Then it records the end in one transaction. The first lasting end counts: a result, a request for help, a stop by the owner, or the runner's word. Whatever comes later is refused and logged.
 
 If the Host cannot store lines, it does not move `after` on. The 30 seconds in which an agent may go on talking after it handed in stay as they are.
@@ -103,7 +103,7 @@ Nowhere does this undo what a tool started on another computer.
 - **The bridge starts one process for each call.** One that lives on would answer faster. But then a `stop` could wait behind a `look`, a crash would hit all runs, and a plugin could get used to a memory that is gone after a restart.
 - When a call is over, for whatever reason, the bridge ends its process group. The built-in runner ends its own work or lets it keep the lock. Only the Host's own death leaves a call running. It then still owns the run's notes, so the next Host hears `unknown` and asks again.
 - An answer counts only if the program then ends well. A crash after its line is no answer.
-- **Each plugin has one folder for good,** for its sign-in and a list of what it made in its product. The bridge names it in `ORCHARD_PLUGIN_DATA`, and starts nothing if it is missing, a link or open to others. The Host will make it as `private/plugins/<id>` in Orchard's data folder. It has to be inside `private`, because that is what the sandboxes of workers and checks keep closed. The ID belongs to the plugin as the owner attached it, not to the name it gives itself. So another plugin with the same name never gets this sign-in. Removing a plugin removes the folder, after the owner's tap.
+- **Each plugin has one folder for good,** for its sign-in and a list of what it made in its product. The bridge names it in `ORCHARD_PLUGIN_DATA`, and starts nothing if it is missing, a link or open to others. The Host makes it as `private/plugins/<id>` in Orchard's data folder. It has to be inside `private`, because that is what the sandboxes of workers and checks keep closed. The ID belongs to the plugin as the owner attached it, not to the name it gives itself. So another plugin with the same name never gets this sign-in. Removing a plugin removes the folder, after the owner's tap.
 - A call can end with `NoAnswer`: time up, died, unreadable or a contradiction. That is a fault to show, and never an honest `unknown`. In the table of the contract both lead to the same careful step.
 
 **Answers that overlap.** Because a `stop` gets past other calls, an answer can be older than what Orchard knows by then. The rules compare it with what was known when its request was sent. A `started` that arrives after `nothing` is fine if its `go` was sent before the `stop` was answered. After that it is a contradiction.
@@ -162,11 +162,27 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 |---|---|---|
 | a | The bridge, the manifest and its loader, with the fake as the first plugin. **Done.** | |
 | b | The store has a table for runs of a plugin: identity, plugin, "`go` was recorded" and the last confirmed line. A run without a row is one of the built-in runner, so no old row changes. **Done.** | |
-| c | The Host ends, stops and repairs such a run through the contract | b |
-| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. It asks the folder with the program again before each call, and keeps workers from writing there. It still starts no run. | a |
+| c | The Host ends, stops and repairs such a run through the contract. Nobody accepts `detached` yet, so such a run keeps its place until f. **Done.** | |
+| d | The Host loads plugins and offers their accounts, which the owner confirms. It makes each plugin's folder for good, and the owner can start its sign-in from the page. Nothing of a plugin runs before the owner [agreed to it](#what-the-owner-agrees-to). It still starts no run. **Done in the Host,** and the page comes next. | a |
 | e | The Host starts such a run and follows it, with the time limit of a built-in one. A product may wait for good for something that the agent left running, and the owner sees what it waits for. First whole run, with the fake. | c, d |
-| f | The owner accepts `detached` once, on the Accounts page | c |
+| f | The owner accepts `detached` once, on the Accounts page | |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
+
+#### What the owner agrees to
+
+A plugin's program runs as the owner, without a sandbox. So a yes holds for exactly what they saw, and one function looks before each start whether that is still there:
+
+- the real path of its folder, which must not be a link by now and not overlap with Orchard's data, where workers write,
+- its name and version, the full path of its program, its arguments and the names of its variables,
+- a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top and the `.DS_Store` that the Finder writes are left out, and a manifest that names one of them is refused.
+
+If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
+
+This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
+
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. If somebody else pays, its budget is gone too. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
+
+#### Two ways for a while
 
 For a while there are two ways to follow a run. But each question has one place that answers it for both:
 

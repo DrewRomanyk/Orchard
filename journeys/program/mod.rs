@@ -247,7 +247,7 @@ pub fn git(folder: &Path, args: &[&str]) -> String {
 }
 
 /// Only what checks need, so that no real agent tool is found.
-fn path() -> String {
+pub fn path() -> String {
     let all = env::var("PATH").unwrap();
     let node = env::split_paths(&all).find(|folder| folder.join("node").is_file());
     let node = node.expect("run-checks needs node");
@@ -272,6 +272,96 @@ impl Drop for Orchard {
     }
 }
 
+/// Holds the program at its points. The next one that comes to one of them waits.
+pub struct Hold {
+    file: PathBuf,
+    here: PathBuf,
+}
+
+impl Hold {
+    pub fn on(&self) {
+        fs::write(&self.file, "").unwrap();
+    }
+
+    pub fn until_there(&self) {
+        let began = Instant::now();
+        while !self.is_there() {
+            assert!(began.elapsed().as_secs() < 30, "nobody came to the point");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.here.exists()
+    }
+
+    pub fn go_on(&self) {
+        fs::remove_file(&self.here).unwrap();
+    }
+}
+
+/// A made-up `codex` that is signed in, and what changes how it answers.
+pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
+    let says = made_up(place, "codex");
+    says("echo Logged in using ChatGPT");
+    says
+}
+
+/// A made-up tool that tells its version, and what changes how it answers everything else.
+pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
+    let tools = place.path("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let tool = tools.join(name);
+    let script = format!(
+        "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n\
+         [ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
+         . \"$(dirname \"$0\")/{name}-says\"\n"
+    );
+    fs::write(&tool, script).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let line = tools.join(format!("{name}-says"));
+    move |says: &str| fs::write(&line, says).unwrap()
+}
+
+/// The contract's fake as the owner would attach it, with a sign-in of its own.
+pub fn attach_the_fake(place: &Place) {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
+    let folder = place.path("runners/fake");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(place.path("product")).unwrap();
+    for script in ["runner.py", "product.py"] {
+        fs::copy(fake.join(script), folder.join(script)).unwrap();
+    }
+    let product = place.path("product");
+    let starts = format!(
+        "import runpy, sys\nsys.argv.append({product:?})\n\
+         runpy.run_path('runner.py', run_name='__main__')\n"
+    );
+    fs::write(folder.join("fake.py"), starts).unwrap();
+    let sign_in = "import os, pathlib\n\
+        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
+    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
+    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
+    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
+    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+}
+
+/// The one plugin, once it is like this.
+pub fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+    let began = Instant::now();
+    loop {
+        let plugins = host.get("/api/plugins");
+        let plugin = &plugins["attached"][0];
+        if is(plugin) {
+            return plugin.clone();
+        }
+        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
 pub fn new_id() -> String {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let own = std::process::id();
@@ -291,6 +381,15 @@ impl Orchard {
     /// What a tool said about itself is old at once.
     pub fn start_with_old_answers(place: &Place) -> Self {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
+    }
+
+    /// Waits at one of these points, with `|` between them, once [`Hold::on`] says so.
+    pub fn start_and_hold_at(place: &Place, points: &str) -> (Self, Hold) {
+        let file = place.path("hold");
+        let at = format!("{points}={}", file.display());
+        let here = place.path("hold.here");
+        let started = Self::start_as(place, Some(("ORCHARD_HOLD_AT", &at)));
+        (started, Hold { file, here })
     }
 
     /// With one more variable.
@@ -313,6 +412,12 @@ impl Orchard {
         bundles.sort();
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
+        }
+        // And plugins, which start agents.
+        let runners = fs::read_dir(place.path("runners")).into_iter().flatten();
+        let runners: Vec<_> = runners.map(|entry| entry.unwrap().path()).collect();
+        for runner in &runners {
+            own.extend(["--runner".as_ref(), runner.as_os_str()]);
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
@@ -344,11 +449,28 @@ impl Orchard {
         command.envs(variable);
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
+        let mut before = Vec::new();
         let link = lines.find_map(|line| {
             let line = line.unwrap();
-            line.strip_prefix("Sign in: http://").map(str::to_owned)
+            let link = line.strip_prefix("Sign in: http://").map(str::to_owned);
+            before.push(line);
+            link
         });
-        let link = link.expect("Orchard shows a link");
+        // What it said on standard error is among the output of the tests.
+        let link = link.unwrap_or_else(|| {
+            let end = Instant::now() + Duration::from_secs(5);
+            let ended = loop {
+                match program.try_wait().unwrap() {
+                    Some(ended) => break ended.to_string(),
+                    None if Instant::now() < end => sleep(Duration::from_millis(50)),
+                    None => {
+                        program.kill().unwrap();
+                        break "not by itself, it only said nothing more".into();
+                    }
+                }
+            };
+            panic!("Orchard ended without a link: {ended}. It had said: {before:?}")
+        });
         let (name, code) = link.split_once("/#code=").unwrap();
         std::thread::spawn(move || lines.for_each(drop));
         let mut orchard = Self {

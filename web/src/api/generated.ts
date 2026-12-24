@@ -11,7 +11,7 @@ export type Account = {
   kind: AccountKind,
   /**
    * False with `why` when the tool is missing, signed out or at its usage limit. The
-   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+   * Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
    */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
@@ -19,7 +19,10 @@ export type Account = {
   pays: string,
   /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: Budget,
-  /** "ask" means this account never starts by itself, not even as a Lead. */
+  /**
+   * "ask" means that only what the owner approved beforehand starts by itself on this account.
+   * No Lead does. On an account of a plugin nothing does.
+   */
   starts: Starts,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
@@ -31,6 +34,11 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * True if asking the tool again cannot help before Orchard was started again. `why` says
+   * what to do.
+   */
+  needsRestart?: boolean,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -41,6 +49,12 @@ export type AddBranch = {
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+export type AgreeToPlugin = {
+  requestId: string,
+  /** From the plugin on screen, so it gets nothing that the owner did not see. */
+  needs: string,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -95,6 +109,15 @@ export type Approval = {
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
   outdates: Array<string>,
+  /** With the same tap: these phases start by themselves from now on. */
+  startsItself?: ByItself,
+};
+
+/** Nothing of the task starts by itself any more. */
+export type AskFirst = {
+  requestId: string,
+  /** `StartsItself.number` on screen. */
+  number: number,
 };
 
 export type AskLead = {
@@ -143,6 +166,14 @@ export type Bundles = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
   attached: Array<Bundle>,
+};
+
+/** Phases without a worker so far, and the account that they start on. */
+export type ByItself = {
+  accountId: string,
+  phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
 };
 
 /** All of it replaces what was there. */
@@ -231,6 +262,13 @@ export type CompletionWarning = {
   unchecked: Array<WarnedTask>,
   /** The tasks elsewhere that wait for one of the open ones. */
   waitedForBy: Array<string>,
+};
+
+export type ConfirmAccount = {
+  requestId: string,
+  theirs: string,
+  /** From the account on screen, so nothing else is confirmed. */
+  shown: string,
 };
 
 export type Continue = {
@@ -372,7 +410,7 @@ export type FileChange = {
   patch?: string,
 };
 
-export type FolderKind = "bundle" | "pack";
+export type FolderKind = "bundle" | "pack" | "runner";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -757,6 +795,79 @@ export type PhaseResult = {
  */
 export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
 
+/**
+ * A program that starts agents, which the owner attached when they started Orchard. It runs only
+ * after the owner saw all of this and agreed. If its version, a file in its folder, the command
+ * or the environment changes, it stops and they are asked again.
+ */
+export type Plugin = {
+  id: string,
+  name: string,
+  version: string,
+  /** Its own words, like every `about` below. */
+  description: string,
+  /** Show this before the owner agrees, and not as a small note. */
+  reach: string,
+  /** Absolute real path. */
+  folder: string,
+  /** Where it keeps its sign-in. An update leaves this alone. */
+  data: string,
+  /** What Orchard runs for each call to it. */
+  command: string,
+  /** The names of the owner's variables that it gets. It inherits nothing else. */
+  environment: Array<string>,
+  /** Stands for all of it. `AgreeToPlugin` sends it back. */
+  needs: string,
+  /** What is different from what the owner agreed to before, one sentence each. */
+  changed: Array<string>,
+  /**
+   * Only it can end an agent that may still be working, and Orchard cannot start it. The
+   * owner has to agree to it, or to do what `why` says. Show it under "Needs you".
+   */
+  holdsAgent: boolean,
+  accounts: Array<PluginAccount>,
+  agreedAt?: string,
+  /** The whole command that the owner runs in a terminal to sign it in. */
+  signIn?: string,
+  /** Why nobody knows its accounts now. */
+  why?: string,
+};
+
+/**
+ * An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+ * `GET /api/accounts` has it too. It never starts by itself.
+ */
+export type PluginAccount = {
+  /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
+  theirs: string,
+  name: string,
+  /** What the plugin works through, with its version. */
+  product: string,
+  pays: string,
+  /** Show this where the owner confirms and again at the first start, and not as a small note. */
+  reach: string,
+  about: string,
+  /** What else to know before confirming it, in Orchard's words. */
+  notes: Array<string>,
+  /** Stands for all of the above but the versions. `ConfirmAccount` sends it back. */
+  shown: string,
+  /** The version of the tool that is the agent. */
+  tool?: string,
+  /** Why it cannot be confirmed or used now. */
+  why?: string,
+  /** Set once it is confirmed: its ID among all accounts. */
+  account?: string,
+  confirmedAt?: string,
+  /** What is different from what the owner confirmed. They can confirm it again. */
+  changed?: string,
+};
+
+export type Plugins = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  attached: Array<Plugin>,
+};
+
 /** In the order in which a task reaches them. */
 export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "flag_everyone" | "done";
 
@@ -1049,7 +1160,47 @@ export type Start = {
   waiting: Array<string>,
 };
 
+/** The same for a design that is approved already. It takes the place of an earlier one. */
+export type StartByItself = {
+  requestId: string,
+  accountId: string,
+  phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
+  publication: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+};
+
 export type Starts = "ask" | "balanced";
+
+/**
+ * Phases that start without another tap, once each. It ends if the design, the flag, the
+ * waits or the account change, or if the task is dropped.
+ */
+export type StartsItself = {
+  /** Send it back with Ask me first. */
+  number: number,
+  accountId: string,
+  /** Those that had no worker yet. */
+  phaseIds: Array<string>,
+  by: string,
+  at: string,
+  /** False once it ended. `says` then has the reason. */
+  holds: boolean,
+  /** When the next of them starts, in a sentence. */
+  says: string,
+  /** It should have started and could not, in a sentence. Orchard tries again. */
+  stuck?: string,
+};
+
+/** The newest approval of a task to start by itself: its number, and whether it still held. */
+export type StartsShown = {
+  number: number,
+  holds: boolean,
+};
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
@@ -1092,6 +1243,13 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   plan: TaskPlan,
+  /** What the owner approved to start by itself. Absent once all of it has started. */
+  startsItself?: StartsItself,
+  /**
+   * The newest such approval, also once all of it has started. Send it back as `before` when
+   * the owner approves another one. Absent if there never was one.
+   */
+  startsBefore?: StartsShown,
   id: string,
   projectId: string,
   title: string,
@@ -1145,6 +1303,14 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** What came of asking a tool now. */
+export type ToolAnswer = {
+  account: Account,
+  at: string,
+  /** If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before. */
+  answered: boolean,
 };
 
 /** A command that the owner tried before making it a check. Orchard forgets it when it stops. */

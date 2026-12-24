@@ -19,7 +19,7 @@ use orchard_runner::{
     LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
     stop_guarded,
 };
-use orchard_store::{Ending, LogKind, NO_RESET, Process, SetAside, Standing, Worker};
+use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -90,8 +90,13 @@ impl Why {
 }
 
 pub type Key = (String, i64);
-/// A run's process group, and what was seen of it when it could not be stopped.
-pub type Remains = (Recorded, Vec<Seen>);
+/// What has to be gone before anyone takes a run's place.
+pub enum Remains {
+    /// Its process group, and what was seen of it when it could not be stopped.
+    Process(Recorded, Vec<Seen>),
+    /// Only its plugin can say.
+    Plugin(PluginRun),
+}
 
 /// The runs this process looks after.
 #[derive(Default)]
@@ -217,15 +222,16 @@ impl End {
 }
 
 impl Orchard {
-    /// Runs a worker that the store has just made. Returns at once.
-    pub(super) fn launch(&self, worker: Worker, account: String) {
+    /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
+    /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
+    pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
         fault::point("start recorded");
         let told = self.live.add(&worker);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
         self.changed();
-        self.spawn(|orchard| orchard.look_after_run(worker, account, told));
+        self.spawn(|orchard| orchard.look_after_run(worker, account, who, told));
     }
 
     /// Ends a run that the store has fenced. What is left to do happens in the background.
@@ -244,14 +250,16 @@ impl Orchard {
         self,
         worker: Worker,
         account: String,
+        who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let ended = self.run(&worker, &account, &mut told).await;
+        let ended = self.run(&worker, &account, who, &mut told).await;
         let why = *told.borrow();
-        let (end, process) = match ended {
+        let (end, remains) = match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
             Ok(Some((ended, process))) => {
-                let left = (!ended.stopped.confirmed).then_some((process, ended.stopped.known));
+                let left = (!ended.stopped.confirmed)
+                    .then_some(Remains::Process(process, ended.stopped.known));
                 (self.meaning(&worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
@@ -259,11 +267,8 @@ impl Orchard {
                 (End::new(Ending::Failed, detail), None)
             }
         };
-        if let Err(refusal) = self.settle(&worker, end, process).await {
-            // The owner sees why no new worker can start here. Another try follows by itself.
-            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
-            let line = [(LogKind::Problem, &*line)];
-            self.write_down(&worker, &line).await;
+        if let Err(refusal) = self.settle(&worker, end, remains).await {
+            self.not_finished(&worker, &refusal).await;
         }
         self.live.remove(&worker);
         self.programs.forget(&worker);
@@ -276,6 +281,7 @@ impl Orchard {
         &self,
         worker: &Worker,
         account: &str,
+        who: Option<String>,
         told: &mut watch::Receiver<Option<Why>>,
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
@@ -283,7 +289,7 @@ impl Orchard {
         let (task, phase, answer) = self.names(&standing, worker).await?;
         let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
         let adapter = adapter.ok_or_else(|| {
-            let why = self.tools.why_not(account).unwrap_or_default();
+            let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
         })?;
         let mut assignment = self.assignment(worker, &standing).await?;
@@ -331,10 +337,36 @@ impl Orchard {
             return Ok(None);
         }
         fault::point("process recorded");
-        let (run, events) = runner(move || waiting.go(&launch, reader)).await?;
+        // Preparing can take minutes, and the owner may be signed in another way by now.
+        tokio::select! {
+            biased;
+            _ = told.wait_for(Option::is_some) => return Ok(None),
+            same = self.is_still_signed_in(account, who) => same?,
+        }
+        fault::point("asked again");
+        let last = told.clone();
+        let go = move || {
+            // A stop can come together with the answer of the tool, or since.
+            let stopped = last.borrow().is_some();
+            (!stopped).then(|| waiting.go(&launch, reader)).transpose()
+        };
+        let Some((run, events)) = runner(go).await? else {
+            return Ok(None);
+        };
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
+    }
+
+    /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
+    async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
+        self.ask_right_now(account).await?;
+        let name = self.usable(account).await?.name;
+        if self.tools.who(account) == who {
+            return Ok(());
+        }
+        let why = format!("Somebody else is signed in to {name} now.");
+        Err(Refusal::new(Problem::Blocked, why))
     }
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where
@@ -379,6 +411,7 @@ impl Orchard {
                 run: RunFolder::open(&runs, &name)?,
                 generation,
                 readable: read,
+                files: tools.files,
                 task: if lead { LEAD } else { WORKER }.into(),
                 mcp,
                 model: None,
@@ -496,6 +529,20 @@ impl Orchard {
         self.changed();
     }
 
+    /// The owner sees why no new worker can start here. Another try follows by itself, so each
+    /// reason is said once.
+    pub(super) async fn not_finished(&self, worker: &Worker, refusal: &Refusal) {
+        // Each run that ends then ends with this, and the next Host takes it up.
+        if self.is_closing() {
+            return;
+        }
+        let said = (worker.clone(), refusal.message.clone());
+        if lock(&self.not_finished).insert(said) {
+            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
+            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        }
+    }
+
     /// What the end of a process says about the run.
     async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
         match why {
@@ -574,8 +621,12 @@ impl Orchard {
         }
         fault::point("run ended");
         self.changed();
-        if let Some((process, known)) = remains {
-            self.make_sure(worker, process, known).await?;
+        match remains {
+            Some(Remains::Process(process, known)) => {
+                self.make_sure(worker, process, known).await?;
+            }
+            Some(Remains::Plugin(run)) => self.end_through_plugin(worker, &run).await?,
+            None => {}
         }
         self.store.confirm_stopped(worker).await?;
         fault::point("run stopped");
@@ -764,10 +815,11 @@ impl Orchard {
             .await?;
         }
         self.note_kept(worker).await?;
-        let used: [PathBuf; 3] = [
+        let used: [PathBuf; 4] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
+            self.places.plugin_notes().join(places::run_name(worker)),
         ];
         blocking(move || {
             used.iter()
@@ -860,7 +912,7 @@ fn files(count: i64) -> String {
     }
 }
 
-fn log_kind(kind: LineKind) -> LogKind {
+pub(super) fn log_kind(kind: LineKind) -> LogKind {
     match kind {
         LineKind::Said => LogKind::Said,
         LineKind::Ran => LogKind::Ran,
@@ -944,6 +996,7 @@ async fn a_refused_call_still_reached_orchard() {
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
+        runners: vec![],
         own_pack: PathBuf::new(),
         run_checks: PathBuf::new(),
         path: String::new(),

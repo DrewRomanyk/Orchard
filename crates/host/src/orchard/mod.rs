@@ -5,16 +5,20 @@
 //! right after it is done, always in an order that [`repair`] can finish after a crash.
 
 mod accounts;
+mod attached;
+mod beforehand;
 mod brief;
 mod bundles;
 mod checks;
 mod demo;
 mod fault;
+mod first;
 mod lead;
 mod merges;
 mod owner;
 mod places;
 mod plans;
+mod plugins;
 mod programs;
 mod projects;
 mod repair;
@@ -24,7 +28,7 @@ mod trials;
 mod worker;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     ops::Deref,
     path::PathBuf,
@@ -32,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, ProjectView, Store};
+use orchard_store::{AccountView, PluginAccount, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -70,6 +74,8 @@ pub struct Options {
     pub packs: Vec<PathBuf>,
     /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
     pub bundles: Vec<PathBuf>,
+    /// Plugins that start agents. None of their accounts is used before the owner confirms it.
+    pub runners: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -92,10 +98,16 @@ pub struct Parts {
     options: Options,
     tools: Tools,
     programs: programs::Programs,
+    plugins: plugins::Plugins,
+    attached: Vec<Arc<attached::Attached>>,
+    refused_plugins: Vec<orchard_packs::Invalid>,
+    confirmed: Mutex<Vec<PluginAccount>>,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
     live: runs::Live,
+    /// Why a run could not be finished, as its log says already.
+    not_finished: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -105,6 +117,10 @@ pub struct Parts {
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A tap and the sweep take turns, so that one result gets one branch.
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Why a phase that should start by itself does not, by phase, with its task.
+    stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Something changed, so a phase may start by itself now.
+    maybe_free: Notify,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -197,14 +213,20 @@ impl Orchard {
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
         }
-        Ok(Self(Arc::new(Parts {
+        let (attached, refused_plugins) = attached::load(&options, &places, &store).await?;
+        let orchard = Self(Arc::new(Parts {
             store,
             places,
             options,
             tools,
             programs: programs::Programs::default(),
+            plugins: plugins::Plugins::default(),
+            attached,
+            refused_plugins,
+            confirmed: Mutex::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
+            not_finished: Mutex::default(),
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             heads: Mutex::default(),
@@ -212,11 +234,19 @@ impl Orchard {
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),
+            stuck: Mutex::default(),
+            maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
-        })))
+        }));
+        for one in &orchard.attached {
+            let started = one.clone();
+            orchard.attach(&one.id, move || started.start());
+        }
+        orchard.read_confirmed().await?;
+        Ok(orchard)
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
@@ -228,6 +258,7 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
+        self.spawn(Self::start_what_is_approved);
         self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
@@ -285,6 +316,7 @@ impl Orchard {
                 continue;
             }
             cursor = changes.cursor;
+            self.maybe_free.notify_one();
             let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
             // Two empty lists mean everything, so an empty change must not be sent.
             if changes.everything {
@@ -343,6 +375,9 @@ impl Orchard {
     }
 
     fn ask_tools(&self, when: Ask) {
+        if when == Ask::Often {
+            self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        }
         for id in self.tools.to_ask(when) {
             self.begin_to_ask(id, when);
         }
@@ -368,6 +403,8 @@ impl Orchard {
         // Whether an account can be used is not in the store.
         if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
             self.everything_changed();
+            // The owner may have signed in again.
+            self.maybe_free.notify_one();
         }
         Ok(())
     }
@@ -381,9 +418,15 @@ impl Orchard {
     /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
-        if self.tools.is_fresh(id) {
+        // A plugin looks itself who is signed in and who pays, before it starts anything.
+        if self.of_plugin(id).is_some() || self.tools.is_fresh(id) {
             return Ok(());
         }
+        self.ask_right_now(id).await
+    }
+
+    /// The same, but an answer from a moment ago is not enough.
+    async fn ask_right_now(&self, id: &str) -> Reply<()> {
         let called = Instant::now();
         self.ask_in_time(id).await;
         match self.tools.why_still_unsure(id, called) {

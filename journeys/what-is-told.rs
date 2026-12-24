@@ -118,7 +118,7 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
     orchard.died();
     place.sql(
         "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
-        SELECT space, phase, generation, 't3', 'run-1', started_at FROM runs",
+        SELECT space, phase, generation, 't3', 'journey-run-0001', started_at FROM runs",
     );
     place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
 
@@ -130,9 +130,19 @@ fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
         place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
         ["0"]
     );
+    let began = Instant::now();
+    let log = loop {
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        if log.contains("it is not attached") {
+            break log;
+        }
+        assert!(began.elapsed().as_secs() < 20, "{log}");
+        sleep(Duration::from_millis(40));
+    };
+    assert_eq!(log.matches("it is not attached").count(), 1, "{log}");
     let (path, tap) = resume(&orchard.task(&task), BUILD);
-    let (status, _) = orchard.refused(&path, &tap);
-    assert_eq!(status, 409);
+    let (_, why) = orchard.refused(&path, &tap);
+    assert!(why.contains("not confirmed"), "{why}");
     orchard.stop();
 }
 
@@ -1324,6 +1334,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             wrong
         }
+        Value::Object(shown) if shown.contains_key("holds") => {
+            let (number, holds) = (shown["number"].as_i64().unwrap(), &shown["holds"]);
+            vec![
+                Value::Null,
+                json!({ "number": number + 1, "holds": holds }),
+                json!({ "number": number, "holds": holds == false }),
+            ]
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1387,6 +1405,26 @@ impl Taps<'_> {
 
 const QUICK: &str = "call take_messages {}\n\
      call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+/// The owner agrees to a plugin and then to an account that it offers.
+fn tap_a_plugin(taps: &mut Taps, place: &Place) {
+    let orchard = taps.orchard;
+    let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
+    let agree = json!({ "needs": plugin["needs"] });
+    let path = "/api/plugins/fake/agree";
+    taps.tap("POST /api/plugins/:id/agree", path, &agree);
+    let signed_in = place.data().join("private/plugins/fake/sign-in");
+    fs::write(signed_in, "s3cret").unwrap();
+    let is_ready = |plugin: &Value| {
+        let account = &plugin["accounts"][0];
+        !account.is_null() && account["why"].is_null()
+    };
+    let offered = plugin_when(orchard, "described", is_ready)["accounts"][0].clone();
+    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
+    let path = "/api/plugins/fake/accounts";
+    let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
+    assert!(confirmed["accounts"][0]["account"].is_string());
+}
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
 fn end_work(taps: &mut Taps, project: &str, task: &str) {
@@ -1502,11 +1540,13 @@ finish
 "#,
     );
     place.script("lead", "call get_brief {}\nhang\n");
+    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
     };
+    tap_a_plugin(&mut taps, &place);
     let new = json!({
         "name": "Bells", "repo": place.repo(), "git": place.repo().join(".git"), "base": "main",
         "checks": [{ "name": "Has a README", "command": ["test", "-s", "README.md"] }],
@@ -1559,7 +1599,19 @@ finish
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
-    taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let task = taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    // A later phase, so nothing starts yet.
+    let shown = approval(&task);
+    let starts = json!({
+        "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
+        "before": { "number": 0, "holds": false },
+        "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
+    });
+    let path = format!("/api/tasks/{id}/start-by-itself");
+    let task = taps.tap("POST /api/tasks/:id/start-by-itself", &path, &starts);
+    let ask = json!({ "number": task["startsItself"]["number"] });
+    let path = format!("/api/tasks/{id}/ask-first");
+    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
     let path = format!("{project}/settings");
     taps.tap("POST /api/projects/:id/settings", &path, &settings);
     let path = format!("/api/tasks/{id}/checks");

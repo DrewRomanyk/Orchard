@@ -41,7 +41,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's.
 
 1. **Start T3 Code** and sign in to Codex, Antigravity or Claude there.
-2. **Start the sign-in.** `<folder>` is the plugin's own folder. Orchard makes it and will show its path.
+2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. Look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. `GET /api/plugins` has the whole command as `signIn`, and the page will show it.
 
    ```sh
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs
@@ -95,7 +95,7 @@ mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/ans
 mise exec -- node --disable-warning=ExperimentalWarning --test runners/t3-code/trial/log.test.mjs
 ```
 
-The full check of this repository does not run them, because most need T3 Code. Five cases of the contract are skipped:
+The full check of this repository runs the last two, and so does `--changed` after a change here. The others need T3 Code. Five cases of the contract are skipped:
 
 | Case | Why |
 |---|---|

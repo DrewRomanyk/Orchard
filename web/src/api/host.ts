@@ -22,7 +22,8 @@ export type Outcome<T> =
 export type Phase =
   | { kind: "opening" }
   | { kind: "unreachable" }
-  | { kind: "signed_out"; ended: boolean }
+  /** `ended` says that it did not end here: by itself, or because the owner signed out in another tab. */
+  | { kind: "signed_out"; ended?: "itself" | "elsewhere" }
   /** `session` tells one session from the next, so nothing on screen can outlive its own. */
   | { kind: "signed_in"; owner: string; session: number; demo: boolean };
 
@@ -35,6 +36,8 @@ export interface Status {
   online: boolean;
   /** When the Host last answered. */
   heardAt?: Date;
+  /** This page is older than its session, and waits with loading again because the owner is writing something. */
+  old?: boolean;
 }
 
 interface Entry {
@@ -57,6 +60,8 @@ interface Options {
   silence?: number;
   /** Reaches the other tabs. It carries only that a session began or ended. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
+  /** Loads the page again, from the Host that runs now. */
+  renew?: () => void;
 }
 
 const NOTHING: Loaded<never> = {};
@@ -84,12 +89,20 @@ export class Host {
   #now: () => Date;
   #silence: number;
   #tabs: Options["tabs"];
+  #renew: Options["renew"];
 
   #status: Status = { phase: { kind: "opening" }, online: false };
   #csrf: string | undefined;
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
+  /** Whose drafts these are. */
+  #owner: string | undefined;
+  /**
+   * Whether the page was here before the next session. Orchard may have been updated meanwhile, because
+   * that ends every session. So the page is loaded again instead of going on with its old script.
+   */
+  #old = false;
   /** Runs whose log the owner has had on screen up to its last line. */
   #ends = new Set<string>();
   /** Changes on their way, by address. */
@@ -109,12 +122,19 @@ export class Host {
     this.#now = options.now ?? (() => new Date());
     this.#silence = options.silence ?? 40_000;
     this.#tabs = options.tabs;
+    this.#renew = options.renew;
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
-        if (data === "ended" && kind === "signed_in") this.#end(true);
+        if (data === "ended") {
+          this.#drafts.clear();
+          if (kind === "signed_in") this.#end("elsewhere");
+        }
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
-        if (data === "began" && kind === "signed_out") void this.open();
+        if (data === "began" && kind === "signed_out") {
+          this.#old = true;
+          void this.open();
+        }
       };
     }
   }
@@ -137,7 +157,10 @@ export class Host {
     return () => void entry.users--;
   }
 
-  /** Text the owner is still writing. It survives reloads and refusals, but not the session. */
+  /**
+   * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself.
+   * It goes when the owner signs out, or when somebody else signs in.
+   */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
   }
@@ -145,6 +168,14 @@ export class Host {
   setDraft(key: string, value: unknown): void {
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
+    this.#tell();
+  }
+
+  /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
+  renew<T>(path: Read<T>, next: (was: T) => T): void {
+    const entry = this.#entries.get(path);
+    if (entry?.loaded.value === undefined) return;
+    entry.loaded = { ...entry.loaded, value: next(entry.loaded.value as T) };
     this.#tell();
   }
 
@@ -183,9 +214,10 @@ export class Host {
         } else if (answer.status !== 401) {
           throw new Error("No session answer");
         }
-        this.#set({ phase: { kind: "signed_out", ended: false }, online: true });
-        return code ? await this.signIn(code) : { kind: "ignored" };
+        this.#set({ phase: { kind: "signed_out" }, online: true });
+        return code ? await this.#signIn(code) : { kind: "ignored" };
       } catch {
+        this.#old = true;
         this.#set({ phase: { kind: "unreachable" }, online: false });
         await this.#wait(pause(tries));
       }
@@ -197,7 +229,13 @@ export class Host {
     await this.#ask("POST", "/api/session", { code }).catch(() => undefined);
   }
 
+  /** On a page that was there already, perhaps for days. */
   async signIn(code: string): Promise<Outcome<Session>> {
+    this.#old = true;
+    return this.#signIn(code);
+  }
+
+  async #signIn(code: string): Promise<Outcome<Session>> {
     if (this.#busy.has("sign-in")) return { kind: "ignored" };
     this.#busy.add("sign-in");
     try {
@@ -226,7 +264,8 @@ export class Host {
       this.#lost();
       return { kind: "unknown" };
     }
-    this.#end(false);
+    this.#drafts.clear();
+    this.#end();
     this.#tabs?.postMessage("ended");
     return { kind: "done", value: undefined };
   }
@@ -255,7 +294,7 @@ export class Host {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
         this.#unsure.delete(path);
-        if (refusal.error === "signed_out") this.#end(true);
+        if (refusal.error === "signed_out") this.#end("itself");
         else void this.#reload(true);
         return { kind: "refused", refusal };
       }
@@ -343,7 +382,7 @@ export class Host {
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") {
-          this.#end(true);
+          this.#end("itself");
           return false;
         }
         if (next && round === entry.round) {
@@ -389,7 +428,7 @@ export class Host {
     try {
       const next = await this.#read(asked, this.#line.signal);
       if (life !== this.#life) return;
-      if (next === "signed_out") return this.#end(true);
+      if (next === "signed_out") return this.#end("itself");
       const now = entry.loaded.value as LogLine[] | undefined;
       if (next.value && now?.[0]?.n === first) entry.loaded = { ...entry.loaded, value: [...(next.value as LogLine[]), ...now] };
     } catch {
@@ -423,12 +462,17 @@ export class Host {
     return (await Promise.all(loads)).every(Boolean);
   }
 
-  /** Starts a session from nothing. Whatever an earlier one left is gone. */
+  /** Starts a session from nothing. Of an earlier one only the same owner's drafts are left. */
   #enter(session: Session): void {
+    const owner = session.owner ?? "You";
+    if (this.#owner !== owner) this.#drafts.clear();
+    this.#owner = owner;
+    const old = this.#old || this.#status.phase.kind === "signed_in";
     this.#clear();
+    if (old && this.#renew && !this.hasDrafts()) return this.#renew();
     this.#csrf = session.csrf;
     void this.#listen(this.#life); // First, so that whatever the page asks for belongs to this stream.
-    this.#set({ phase: { kind: "signed_in", owner: session.owner ?? "You", session: ++this.#sessions, demo: session.demo === true }, online: false });
+    this.#set({ phase: { kind: "signed_in", owner, session: ++this.#sessions, demo: session.demo === true }, online: false, ...(old && { old }) });
   }
 
   /** Follows the event stream for as long as this session lasts. */
@@ -455,7 +499,7 @@ export class Host {
         const answer = await this.#ask("GET", "/api/events", undefined, line.signal, headers);
         if (life !== this.#life) return;
         if (!answer.ok || !answer.body) {
-          if ((await refusalOf(answer)).error === "signed_out") return this.#end(true);
+          if ((await refusalOf(answer)).error === "signed_out") return this.#end("itself");
           cursor = undefined; // The Host may no longer know it. Starting over loads everything.
           throw new Error("No event stream");
         }
@@ -495,7 +539,7 @@ export class Host {
     if (life !== this.#life) return false;
     if (session.signedIn && session.csrf === this.#csrf) return true;
     if (session.signedIn) this.#enter(session);
-    else this.#end(true);
+    else this.#end("itself");
     return false;
   }
 
@@ -510,19 +554,19 @@ export class Host {
     this.#status = { ...this.#status, heardAt: this.#now() };
   }
 
-  #end(ended: boolean): void {
+  #end(ended?: "itself" | "elsewhere"): void {
     this.#clear();
-    this.#set({ phase: { kind: "signed_out", ended }, online: true });
+    this.#old = true;
+    this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
   }
 
-  /** Forgets everything that belongs to a session, and stops whatever is on its way. */
+  /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */
   #clear(): void {
     const [life, line] = [this.#life, this.#line];
     this.#life = new AbortController();
     this.#line = new AbortController();
     this.#csrf = undefined;
     this.#entries.clear();
-    this.#drafts.clear();
     this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();

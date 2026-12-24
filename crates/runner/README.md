@@ -107,7 +107,7 @@ So the Host should keep treating all three as able to use the owner's logins. Ke
 
 ### Programs for the commands
 
-`Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables and folders to every `Assignment` and `CheckRoom`. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
+`Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables, folders and files to every `Assignment` and `CheckRoom`. One of the `files` that is gone by then is left out, because a tool may delete a file of its cache at any time. A folder that is gone is refused with its name, so that nobody takes a missing tool for a failure of the code. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
 
 | What failed | Cause | Now |
 |---|---|---|
@@ -135,6 +135,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 - `--ignore-user-config` leaves out the owner's config with its MCP servers. Sign-in still works.
 - The permission profile starts from nothing readable. Commands get system tools, the folder, the temporary folder and `readable`.
 - Codex starts its own program again inside the sandbox to read and change files, so the profile makes that one file readable. Without it, no run starts. Codex from npm or pnpm is a script that starts a program from a second package, so there these two packages are readable as well.
+- **On Linux, Node's `execSync` and `execFileSync` throw `EPERM`** in Codex's sandbox, and `spawnSync` reports it, although the program they started ran to its end. `status` is still right: 0 if it worked, another number if it failed, and `null` if it never started or was killed. Tested with 0.180.0 on Ubuntu 24.04. It does not happen with `stdin` set to `ignore` or `inherit`, with `execFile`, on a Mac, or in Orchard's sandbox for checks. With the network allowed it is gone too, but Orchard does not open the network for that. The adapter tells the worker to look at `status` before it runs such a program again. This and the sentence can go when Codex has repaired [its open report](https://github.com/openai/codex/issues/41175). After an update of Codex, run the test `the_usual_programs_run_in_the_sandbox_of_codex` by hand on Linux. It fails once this can go.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot silently drop a limit.
 
 ### Antigravity
