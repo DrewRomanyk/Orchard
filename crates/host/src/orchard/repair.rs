@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use orchard_runner::{Attempt, Recorded};
+use orchard_runner::{Attempt, CheckRoom, Recorded};
 use orchard_store::{Ending, LogKind, Loose};
 use tokio::{task::JoinHandle, time::timeout};
 
@@ -66,12 +66,20 @@ impl Orchard {
             for attempt in Attempt::left(&folder)? {
                 match checks::end(attempt) {
                     Ok(true) => {}
-                    Ok(false) => eprintln!(
-                        "Something of a check that ran when Orchard was killed may still be \
-                         running. Its folders are removed. If that check was allowed to use this \
-                         computer's own network, it can still reach programs that listen there. \
-                         Restart your computer to end it."
-                    ),
+                    Ok(false) => {
+                        let reach = match CheckRoom::LOOPBACK_OPENS {
+                            true => {
+                                " If that check was allowed to use this computer's own network, it \
+                                 can still reach programs that listen there."
+                            }
+                            false => "",
+                        };
+                        eprintln!(
+                            "Something of a check that ran when Orchard was killed may still be \
+                             running. Its folders are removed.{reach} Restart your computer to end \
+                             it."
+                        );
+                    }
                     // No other check ever uses it.
                     Err(error) => eprintln!("A folder of an old check is still there: {error}"),
                 }

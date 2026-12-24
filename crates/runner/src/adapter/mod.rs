@@ -6,6 +6,7 @@ mod stand_in;
 
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -93,6 +94,11 @@ impl WhyNot {
     }
 }
 
+/// For how many seconds an agent waits for the answer to one call. `orchard mcp` has to answer
+/// earlier in every case, also with "not yet". Otherwise the agent takes a call for lost that still
+/// happens. By itself Codex waits for 1 minute, Antigravity for 3 and Claude Code for hours.
+pub const LONGEST_CALL: u64 = 15 * 60;
+
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
 /// Its arguments can be read by other programs, so the token itself must not be in them.
 #[derive(Debug, Clone)]
@@ -169,15 +175,35 @@ pub enum LineKind {
 pub struct LogLine {
     pub kind: LineKind,
     pub text: String,
+    /// The file or folder that the text is about. It is shown after it.
+    pub path: Option<String>,
     /// Kept even when the log is full, because it says what left this computer.
     pub always: bool,
 }
 
 impl LogLine {
     pub fn new(kind: LineKind, text: impl Into<String>) -> Self {
-        let text = text.into();
-        let always = false;
-        Self { kind, text, always }
+        Self {
+            kind,
+            text: text.into(),
+            path: None,
+            always: false,
+        }
+    }
+
+    /// As people read it. Paths in `folder`, the worker's own, are short. Nothing else changes, so
+    /// a command or a search is shown as it was.
+    pub(crate) fn shown(&self, folder: &Path) -> String {
+        let short = |path: &str| match Path::new(path).strip_prefix(folder) {
+            Ok(own) if own.as_os_str().is_empty() => ".".into(),
+            Ok(own) => own.to_string_lossy().into_owned(),
+            Err(_) => path.to_owned(),
+        };
+        match &self.path {
+            Some(path) => format!("{} {}", self.text, short(path)),
+            None if self.kind == LineKind::Edited => short(&self.text),
+            None => self.text.clone(),
+        }
     }
 
     pub fn must_see(text: impl Into<String>) -> Self {
@@ -487,6 +513,14 @@ fn reached_out(what: &str, given: &serde_json::Value) -> Vec<LogLine> {
         .collect()
 }
 
+/// Whether the disk takes `.GIT` for `.git` in a folder. A fresh copy has no `.GIT` of its own. If
+/// nobody can tell, the answer is yes, because that closes more.
+fn takes_any_case(folder: &Path) -> bool {
+    let file = |name| fs::symlink_metadata(folder.join(name));
+    let not_there = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    file(".git").is_err() || !file(".GIT").is_err_and(not_there)
+}
+
 /// Every way to write a name that the disk takes for the same one.
 fn spellings(name: &str) -> Vec<String> {
     name.chars().fold(vec![String::new()], |all, c| {
@@ -509,6 +543,15 @@ fn installed(name: &str, path: &str) -> PathBuf {
         .map(|dir| dir.join(name))
         .find(|program| program.is_file())
         .unwrap_or_else(|| name.into())
+}
+
+/// pnpm makes no link but a small script, and its last line names what it starts.
+fn started_by(program: &Path) -> Option<PathBuf> {
+    let mut text = String::new();
+    let file = fs::File::open(program).ok()?;
+    file.take(64 * 1024).read_to_string(&mut text).ok()?;
+    let target = text.lines().last()?.strip_prefix("# cmd-shim-target=")?;
+    fs::canonicalize(target).ok()
 }
 
 /// Text at a path inside a JSON value, or nothing.

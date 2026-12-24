@@ -28,6 +28,7 @@ Give Orchard's own project these checks.
 |---|---|
 | `sandbox` | To start a sandbox. macOS allows none inside another, and ours on Linux neither. |
 | `sandbox_linux` | The same. On macOS it is empty. |
+| `second_mount` | The same |
 | `programs` | The same |
 | `checks` | The same, and `ps` |
 | `process` | `ps`, which needs rights that no program in a sandbox gets |

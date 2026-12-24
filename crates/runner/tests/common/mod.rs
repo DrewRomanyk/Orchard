@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+#[cfg(target_os = "linux")]
+pub mod alone;
 pub mod room;
 
 use std::{

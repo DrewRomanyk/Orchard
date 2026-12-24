@@ -35,12 +35,13 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
   const current = view.task.design.publication?.number === r.publication;
   const byLead = r.answer?.kind === "interpretation";
   const final = r.state === "answered" && byLead ? whyFinal(r, phase, view.task) : undefined;
-  const canAnswer = current && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting && !final));
+  const dropped = view.task.stage === "dropped";
+  const canAnswer = current && !dropped && ((r.state === "open" && r.with === "owner") || (r.state === "answered" && byLead && correcting && !final));
   const reworded = r.original !== undefined;
   const own = r.original ?? r;
 
   return (
-    <article className={cardVariants({ tone: r.state === "open" && r.with === "owner" ? "needs" : "calm" })} aria-labelledby={`q-${r.id}`}>
+    <article className={cardVariants({ tone: r.state === "open" && r.with === "owner" && !dropped ? "needs" : "calm" })} aria-labelledby={`q-${r.id}`}>
       <p className="flex flex-wrap items-baseline gap-x-3.5 text-sm text-muted-foreground">
         <b className="text-base font-semibold text-foreground">{(r.state === "open" ? requestWord : askedWord)[r.kind]}</b>
         <span><Inert text={accountName(view.accounts, r.account)} /></span>
@@ -61,9 +62,9 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && r.state === "open" && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
-      {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open"} />}
-      {r.original && <Original own={r.original} open={r.state === "open"} />}
+      {r.ownerBecause && r.state === "open" && !dropped && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open" && !dropped} />}
+      {r.original && <Original own={r.original} open={r.state === "open" && !dropped} />}
       <More title="Goal and tries">{() => (
         <>
           <Said by="The worker’s goal"><p><Inert text={own.goal} /></p></Said>
@@ -74,8 +75,9 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       <Place id={`question ${r.id}`} />
       {canAnswer && <Form request={r} phase={phase} view={view} replaces={byLead} cancel={() => setCorrecting(false)} />}
 
-      {r.state === "open" && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
-      {r.state === "open" && r.with === "lead" && <WithLead request={r} />}
+      {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
+      {r.state === "open" && !dropped && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
+      {r.state === "open" && r.with === "lead" && !dropped && <WithLead request={r} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}
       {final ? <p className="text-muted-foreground"><Inert text={final} /></p>

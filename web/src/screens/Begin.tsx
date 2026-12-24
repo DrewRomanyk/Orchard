@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -8,8 +8,8 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
+import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
+import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
@@ -199,6 +199,29 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
+/**
+ * That a tool wrote nothing for minutes. No event says so, because nothing happens, so this looks at the clock by
+ * itself. While nobody knows whether Orchard is still there, it says nothing and looks again soon.
+ */
+function Silence({ of, lastSign }: { of: string; lastSign: string }) {
+  const host = useHost();
+  const { online } = useStatus();
+  const [, look] = useReducer((times: number) => times + 1, 0);
+  const now = host.time();
+  const sure = now === undefined ? undefined : sureSilence(lastSign, now);
+  useEffect(() => {
+    if (!online) return undefined;
+    const timer = setTimeout(look, sure === undefined ? 2000 : sure < 0 ? -sure : 60_050 - (sure % 60_000));
+    return () => clearTimeout(timer);
+  });
+  const minutes = sure !== undefined && silence(sure);
+  return minutes && (
+    <p className="text-muted-foreground">
+      No sign of <Inert text={of} /> for {minutes}. That can be normal, because a long command gives none.
+    </p>
+  );
+}
+
 export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const [asked, setAsked] = useState(false);
   const { task, accounts } = view;
@@ -207,6 +230,7 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
+      {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
       <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />
       {asked

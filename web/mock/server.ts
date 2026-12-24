@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, Changed, ChangeProject, Changes, Check, CheckCommand, ConfirmAccount, Continue, HelpRequest, InboxItem,
-  InitiativeSummary, LogLine, Message, NewProject, NewRevision, NewTask, Note, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck,
-  SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, ConfirmAccount, Continue, DropTask,
+  HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, NewTask, Note, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository,
+  ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
-  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
+  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
 class Refused extends Error {
@@ -38,6 +38,8 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
+  ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
   silent = false;
   /** What a later build changes in the page. */
@@ -167,7 +169,7 @@ export class Mock {
 
   inbox(): InboxItem[] {
     const items: InboxItem[] = [];
-    for (const task of this.world.tasks) {
+    for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
       const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
@@ -220,7 +222,7 @@ export class Mock {
     if (!this.up) return void req.socket.destroy();
     const url = new URL(req.url ?? "/", "http://orchard");
     const reply = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
-      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", date: this.#date(), ...headers });
       res.end(body === undefined ? "" : JSON.stringify(body));
     };
     try {
@@ -264,7 +266,7 @@ export class Mock {
   #open(req: IncomingMessage, res: ServerResponse): void {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
     res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[]}\n\n` : ": hello\n\n");
     this.#streams.add(res);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
@@ -289,7 +291,10 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "plugins") return w.plugins;
-    if (kind === "initiatives" && !id) return this.initiatives;
+    if (kind === "initiatives") {
+      const nothing = { results: [], open: [], unchecked: [], waitedForBy: [] };
+      return id ? { ...found(this.initiatives.find((one) => one.id === id)), warning: nothing } satisfies Initiative : this.initiatives;
+    }
     if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
@@ -373,8 +378,8 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body)
-        : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
+      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+        : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -385,6 +390,7 @@ export class Mock {
       act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
+      if (task.stage === "dropped" && part !== "take-up" && !(part === "checks" && more === "stop")) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       act();
       const lead = this.project(task.projectId).lead;
       if (lead) lead.left = 10;
@@ -408,11 +414,49 @@ export class Mock {
     const id = `plugin-${plugin.id}`;
     delete one.changed;
     Object.assign(one, { account: id, confirmedAt: iso() });
-    if (this.world.accounts.some((account) => account.id === id)) return;
+    const known = this.world.accounts.find((account) => account.id === id);
+    if (known) {
+      const { says, number } = found(known.risk);
+      known.risk = { says, number: number + 1 };
+      return;
+    }
     this.world.accounts.push({
       id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id,
       risk: { number: 0, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     });
+  }
+
+  #date = () => new Date(Date.now() + this.ahead).toUTCString();
+
+  /** The last accepted result, once every phase has one. */
+  #delivered = (task: Task) => (task.phaseDetails.every((p) => p.status === "done") ? task.phaseDetails.at(-1)?.result?.id : undefined);
+
+  #drop(task: Task, { publication, stops, waitedForBy, note, resultId }: DropTask): void {
+    const working = task.phaseDetails.filter((p) => p.status === "working");
+    const now = [task.design.publication?.number ?? 0, working.map((p) => ({ phaseId: p.id, generation: p.run!.generation })), task.waitedForBy, this.#delivered(task)];
+    if (JSON.stringify(now) !== JSON.stringify([publication, stops, waitedForBy, resultId])) throw outdated("This task has changed.");
+    for (const phase of working) {
+      phase.status = "stopped";
+      Object.assign(phase.run!, { ending: "stopped", endedAt: iso(), detail: "Stopped because you dropped its task." });
+    }
+    this.#endStarts(task, "it was dropped");
+    task.stage = "dropped";
+    task.plan.dropped = { at: iso(), by: this.world.owner, ...(note && { note }) };
+    this.project(task.projectId).openTasks--;
+  }
+
+  #takeUp(task: Task, { publication, resultId, opens }: TakeUpTask): void {
+    if (task.stage !== "dropped" || publication !== (task.design.publication?.number ?? 0) || resultId !== this.#delivered(task)) throw outdated("This task has changed.");
+    const group = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
+    if (opens?.id !== group?.id || opens?.version !== group?.version) throw outdated("Its initiative has changed.");
+    if (group) {
+      Object.assign(group, { state: "open_again", version: group.version + 1 });
+      delete group.confirmedAt;
+      delete group.confirmedBy;
+    }
+    task.stage = resultId ? "on_its_way" : "open";
+    delete task.plan.dropped;
+    this.project(task.projectId).openTasks++;
   }
 
   #repository(folder: string): Repository {
@@ -436,7 +480,7 @@ export class Mock {
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     const id = `t-${randomUUID()}`;
     const task: Task = {
-      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...alone,
+      id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false, wentAhead: false,
@@ -794,6 +838,7 @@ export class Mock {
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
       Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "You stopped it." });
+      delete phase.run!.lastSign;
       phase.status = "stopped";
       phase.needsReview = true;
       this.#log(phase.id, "orchard", "You stopped the worker.");
@@ -932,6 +977,7 @@ export class Mock {
     steps.forEach(([kind, text], i) => this.#later(3 * (i + 1), () => {
       if (phase.status !== "working" || phase.run?.generation !== generation) return;
       this.#log(phase.id, kind, text);
+      phase.run.lastSign = iso();
       if (i === steps.length - 1) this.finish(phase, task);
       this.changed([task.id]);
     }));
@@ -940,6 +986,7 @@ export class Mock {
   finish(phase: Phase, task: Task): void {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
+    delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };

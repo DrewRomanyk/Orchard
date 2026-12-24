@@ -147,6 +147,17 @@ test("an accepted risk that somebody changes meanwhile turns no button round uns
   await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ accept: false, number: 1 });
 });
 
+test("an account that is confirmed again asks again about the risk", async ({ page, orchard }) => {
+  const { plugin, account } = confirmed(orchard);
+  Object.assign(plugin.accounts[0]!, { changed: "Since you confirmed this account, this has changed: who pays.", shown: "f2" });
+  Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
+  await orchard.open("accounts");
+  await expect(page.getByRole("button", { name: "Take that back for Codex through t3-code" })).toBeVisible();
+  await page.getByRole("button", { name: "Go on using Codex through t3-code" }).click();
+  await page.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
+});
+
 test("a start notices that the owner took a risk back", async ({ page, orchard }) => {
   const { account } = confirmed(orchard);
   Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });

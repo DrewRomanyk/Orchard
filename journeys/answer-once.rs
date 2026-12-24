@@ -2791,7 +2791,14 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     assert_eq!(next, "plugin-t3-code-2");
 
     // The plugin says something else about the first one, and the owner confirms that too. Their
-    // budget stays as long as the same one pays.
+    // budget stays as long as the same one pays. What they accepted about the risk does not, and a
+    // screen from before accepts nothing for what is there now.
+    let risk = async || -> Result<(i64, bool)> {
+        let one = team.two.plugin_accounts("home").await?.remove(0);
+        Ok((one.risk, one.risk_accepted_at.is_some()))
+    };
+    assert_eq!(risk().await?, (0, false));
+    done(team.one.accept_risk(tap(), &id, true, 0).await?);
     set_budget(&team.one, &id, Budget::NoLimit).await?;
     let changed = Offered {
         shown: "a bit different",
@@ -2804,6 +2811,7 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         Ok(all.iter().find(|account| account.id == id).unwrap().budget)
     };
     assert_eq!(budget().await?, Budget::NoLimit);
+    assert_eq!(risk().await?, (2, false));
     let changed = Offered {
         kind: AccountKind::Claude,
         pays: "claude_plan",
@@ -2813,6 +2821,9 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let same = done(team.one.confirm_account(tap(), changed).await?);
     assert_eq!(same, id);
     assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
+    let old = team.two.accept_risk(tap(), &id, true, 2).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(risk().await?, (3, false));
 
     let known = team.two.plugin_accounts("home").await?;
     assert_eq!(
@@ -3483,18 +3494,18 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
             verdict: ACCEPT,
             note: "",
         };
-        let decide = team.one.decide(tap(), decide);
+        // Whoever wrote last is not ready again at once, so each of them is that one in turn.
+        let (decides, notes) = match round % 2 {
+            0 => (&team.one, &team.two),
+            _ => (&team.two, &team.one),
+        };
+        let decide = decides.decide(tap(), decide);
         let receiver = Receiver {
             outdates: Some(&result),
             ..ENDED
         };
-        let note = team.two.note(tap(), phase, "Hold off", 1, receiver);
-        let (decided, told) = if round % 2 == 0 {
-            tokio::try_join!(decide, note)?
-        } else {
-            let (told, decided) = tokio::try_join!(note, decide)?;
-            (decided, told)
-        };
+        let note = notes.note(tap(), phase, "Hold off", 1, receiver);
+        let (decided, told) = tokio::try_join!(decide, note)?;
         match (decided, told) {
             (Tapped::Done(()), Tapped::Refused(Refusal::PhaseDone)) => accepted += 1,
             (Tapped::Refused(Refusal::Outdated), Tapped::Done(())) => noted += 1,

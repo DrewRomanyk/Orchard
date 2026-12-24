@@ -180,12 +180,14 @@ If one of these is different, nothing runs, and the page says what changed. An u
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. If somebody else pays, its budget is gone too. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
 
 #### When a start or a look goes wrong
 
 - **`prepare` without an answer** is asked up to three times, because twice is fine. Then the run ends, and nothing was started.
 - **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. A sign of it is that the plugin sees it work, or its first call to Orchard. After two minutes without any, the run ends and is closed through `stop`.
+- **A stop that comes after `go` was recorded** can be there before the plugin hears of `go`. The agent then still starts. Orchard waits for the answer and stops it at once.
+- **What a plugin said about an account** may be five seconds old at the tap. If somebody else is signed in or pays by then, only the plugin notices, and it has to refuse `go`. A case of the contract checks that.
 - **A plugin that cannot see the agent** ends nothing. After three looks in a row the log says so, and what the agent hands in still counts.
 - **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
 - **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.

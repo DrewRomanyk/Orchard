@@ -188,7 +188,8 @@ CREATE TABLE IF NOT EXISTS plugin_accounts (
 ) STRICT;
 
 -- Each time the owner accepted that nobody can prove that everything of a run on this account has
--- ended, or took that back. The one with the highest number holds, whatever the clock says.
+-- ended, or took that back. Confirming the account again after a change takes it back too. The one
+-- with the highest number holds, whatever the clock says.
 CREATE TABLE IF NOT EXISTS accepted_risks (
     space TEXT NOT NULL,
     account TEXT NOT NULL,
