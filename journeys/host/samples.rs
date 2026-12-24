@@ -524,6 +524,8 @@ pub fn project(lead: Option<Lead>) -> Project {
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         paused: lead.as_ref().map(|_| paused()),
+        unseen_checks: lead.as_ref().map(|_| vec![s("test")]),
+        running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
@@ -592,6 +594,15 @@ pub fn upstream() -> Upstream {
         read_at: Some(s(AT)),
         problem: Some(s("The branch could not be read.")),
         problem_since: Some(s(AT)),
+    }
+}
+
+pub fn running_check() -> RunningCheck {
+    RunningCheck {
+        name: s("test"),
+        task_id: s("t-1"),
+        title: s("Bells"),
+        started_at: s(AT),
     }
 }
 

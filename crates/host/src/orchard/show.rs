@@ -1044,6 +1044,8 @@ pub fn project(
     needs_review: bool,
     asked: &Asked,
     prepared: &Path,
+    unseen: Vec<String>,
+    running: Option<Now>,
 ) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
@@ -1069,6 +1071,13 @@ pub fn project(
             at: moment(now.at),
             by: now.by.clone(),
             goes_on: now.goes_on.clone(),
+        }),
+        unseen_checks: Some(unseen).filter(|unseen| !unseen.is_empty()),
+        running_check: running.map(|now| RunningCheck {
+            name: now.name,
+            task_id: now.task.0,
+            title: now.task.1,
+            started_at: now.since,
         }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),

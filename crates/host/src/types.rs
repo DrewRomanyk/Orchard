@@ -203,6 +203,12 @@ sent! {
         older_checks: Vec<OlderChecks>,
         /// Absent if it is not paused.
         paused: Paused,
+        /// The names of the checks that never passed or failed, neither for a task nor when the
+        /// owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+        unseen_checks: Vec<String>,
+        /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
+        /// if none runs.
+        running_check: RunningCheck,
     }
 
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
@@ -250,6 +256,14 @@ sent! {
         ;
         /// Why it does not start at once.
         detail: String,
+    }
+
+    /// Two tasks can have the same commit. Then it counts for both, and this names the first.
+    struct RunningCheck {
+        name: String,
+        task_id: Id,
+        title: String,
+        started_at: String,
     }
 
     struct OlderChecks {

@@ -588,7 +588,7 @@ export class Mock {
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
     if (kind === "projects") {
-      if (!id) return w.projects;
+      if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
       if (part === "pause") return this.#pausing(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
@@ -1628,6 +1628,15 @@ export class Mock {
     this.project(id);
     if (!this.#trials.has(id)) this.#trials.set(id, []);
     return this.#trials.get(id)!;
+  }
+
+  /** Like the Host, with the checks that never passed or failed, for a task or when they were tried. */
+  #withUnseen(project: Project): Project {
+    const ended = ({ state }: { state: Check["state"] }) => state === "pass" || state === "fail";
+    const known = this.world.tasks.filter((t) => t.projectId === project.id).flatMap((t) => t.phaseDetails).flatMap((p) => p.checks).filter(ended).map(({ name }) => name);
+    const tried = this.trials(project.id).filter(ended).map(({ check }) => JSON.stringify([check.command, check.loopback ?? false]));
+    const unseen = project.checks.filter((c) => !known.includes(c.name) && !tried.includes(JSON.stringify([c.command, c.loopback ?? false]))).map(({ name }) => name);
+    return unseen.length ? { ...project, unseenChecks: unseen } : project;
   }
 
   #tryCheck(id: string, { requestId, check, base, newest }: TryCheck): void {
