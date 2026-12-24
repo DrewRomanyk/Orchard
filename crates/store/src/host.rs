@@ -69,6 +69,8 @@ pub struct Standing {
     pub files: String,
     /// This worker saved something itself.
     pub has_saved: bool,
+    /// Orchard started it by itself, see [`crate::RunView::automatic`].
+    pub automatic: bool,
     pub asks: Asks,
 }
 
@@ -355,14 +357,16 @@ impl Store {
             i64,
             String,
             Option<String>,
+            bool,
             Option<String>,
             Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, r.asked_model, r.asked_effort
+            r.base, s.files, w.automatic, r.asked_model, r.asked_effort
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
                 (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
                     AND o.generation=r.generation)
@@ -383,6 +387,7 @@ impl Store {
                 after,
                 base,
                 files,
+                automatic,
                 model,
                 effort,
             )| Standing {
@@ -393,6 +398,7 @@ impl Store {
                 publication,
                 after,
                 has_saved: files.is_some(),
+                automatic,
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
             },
