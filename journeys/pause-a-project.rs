@@ -539,6 +539,60 @@ async fn a_question_of_a_paused_task_wakes_no_lead() -> Result<()> {
     Ok(())
 }
 
+/// An account that is paid by use needs the owner's two yeses and no pause. Without the account, an
+/// approval that waits for the end of the pause is gone for good.
+#[tokio::test]
+async fn a_yes_for_an_account_that_is_paid_by_use_ends_no_pause() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let codex = AccountKind::Codex;
+    let know = async || {
+        let known = store.know_account("home", "codex", "Codex", codex, false, Some("a"));
+        known.await
+    };
+    let allow = async || {
+        let all = store.accounts("home").await?;
+        let shown = all
+            .into_iter()
+            .find(|one| one.id == "codex")
+            .unwrap()
+            .by_use
+            .unwrap();
+        let allow = store.set_starts(tap(), "codex", true, &shown);
+        done(allow.await?);
+        Ok::<_, sqlx::Error>(())
+    };
+    know().await?;
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let asking = desk.ready("Asks").await?;
+    let worker = done(desk.start(&asking, 0).await?).worker;
+    let approved = desk.ready("Approved").await?;
+    done(desk.by_itself(&approved, &[0]).await?);
+    done(desk.pause(Running::MayFinish).await?);
+    allow().await?;
+    let question = desk.asks(&worker).await?;
+    assert_eq!(desk.with(&question).await?, held_back());
+    assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
+    assert_eq!(desk.starts(&approved, 0).await?, Some(PAUSED));
+
+    let seen = list(&desk.held().await?);
+    assert_eq!(seen.len(), 1);
+    store.forget_by_use("home", "by-use-", &[]).await?;
+    know().await?;
+    allow().await?;
+    let budget = store.set_budget(tap(), "codex", Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    let old = store.go_on(tap(), &desk.project, 1, &seen);
+    assert_eq!(old.await?, OLD, "the page still showed it");
+    assert!(desk.held().await?.is_empty());
+    done(desk.go_on().await?);
+    assert!(store.to_start("home").await?.is_empty());
+    let ask = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(desk.starts(&approved, 0).await?, Some(ask));
+    Ok(())
+}
+
 /// A Lead at work may finish what it took. The rest is the owner's, except what they gave it.
 #[tokio::test]
 async fn a_lead_that_works_answers_what_it_took_before_the_pause() -> Result<()> {
@@ -794,6 +848,8 @@ async fn a_comment_of_a_chosen_person_waits() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let policy = order().policy;
+    // Without that no comment sends itself on the account, pause or not.
+    done(store.set_balanced(tap(), "codex", true, false).await?);
     let task = desk.ready("Commented").await?;
     let worker = done(desk.start(&task, 0).await?).worker;
     let choose = store.choose("home", "github", Who::Account("sam"));
@@ -815,7 +871,11 @@ async fn a_comment_of_a_chosen_person_waits() -> Result<()> {
         SELECT 'home', ?, max(seq), 'held' FROM events";
     let held = sqlx::query(held).bind(&worker.phase);
     held.execute(&desk.raw).await?;
-    let ready = async || store.sends_itself("home", &worker.phase, policy).await;
+    let ready = async || {
+        store
+            .sends_itself("home", &worker.phase, "codex", policy)
+            .await
+    };
     assert_eq!(ready().await?.len(), 1);
     done(desk.pause(Running::MayFinish).await?);
     assert!(ready().await?.is_empty());

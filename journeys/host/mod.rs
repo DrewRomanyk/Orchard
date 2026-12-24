@@ -205,6 +205,7 @@ impl OwnerDesk for Desk {
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
 
+        tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();

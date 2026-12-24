@@ -86,6 +86,8 @@ pub struct ToStart {
     /// The number of that approval, and when it was given in Unix milliseconds.
     pub approval: i64,
     pub at: i64,
+    /// Whom it was given for, see [`ByItself::signed_in`].
+    pub signed_in: Option<String>,
 }
 
 /// The newest one of a task.
@@ -291,6 +293,7 @@ pub(crate) async fn ready(
                 asks: one.asks,
                 approval: one.number,
                 at: one.at,
+                signed_in: one.signed_in,
             });
         }
     }

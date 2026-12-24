@@ -96,6 +96,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
+ * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText

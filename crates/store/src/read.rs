@@ -48,7 +48,18 @@ pub struct AccountView {
     pub budget: Budget,
     /// The owner lets it start by itself where policy allows that.
     pub balanced: bool,
+    /// `None` for every other account.
+    pub by_use: Option<PaidByUse>,
     pub limit: Option<AtLimit>,
+}
+
+/// What a tap on such an account rests on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaidByUse {
+    /// Another one as soon as any setting of the account is another.
+    pub mark: String,
+    /// Goes up whenever the owner's choice or the mark changes.
+    pub number: i64,
 }
 
 /// A run ended at the account's usage limit, and nothing says that this is over: not the time, and
@@ -626,24 +637,27 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
-        type Row = (String, String, String, String, bool);
+        type Row = (String, String, String, String, bool, Option<String>, i64);
         let mut limits = limits(&self.0, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id,name,kind,budget,balanced FROM accounts WHERE space=? ORDER BY id",
+            "SELECT id,name,kind,budget,balanced,by_use,choice FROM accounts WHERE space=? ORDER BY id",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
         let rows = rows.into_iter();
         Ok(rows
-            .map(|(id, name, kind, budget, balanced)| AccountView {
-                limit: limits.remove(&id),
-                id,
-                name,
-                kind: kind_named(&kind),
-                budget: budget_named(&budget),
-                balanced,
-            })
+            .map(
+                |(id, name, kind, budget, balanced, by_use, number)| AccountView {
+                    limit: limits.remove(&id),
+                    id,
+                    name,
+                    kind: kind_named(&kind),
+                    budget: budget_named(&budget),
+                    balanced,
+                    by_use: by_use.map(|mark| PaidByUse { mark, number }),
+                },
+            )
             .collect())
     }
 
