@@ -143,6 +143,14 @@ struct Told {
     answer: Option<Result<Answer, String>>,
 }
 
+impl Told {
+    /// Whether it was asked for its answer after somebody `called` for one. What it says to an older
+    /// question can be old, also if it comes later.
+    fn answers(&self, called: Instant) -> bool {
+        self.asked.is_some_and(|(began, _)| called <= began)
+    }
+}
+
 /// What it says about itself, and the closed rooms of its accounts as they are now.
 #[derive(Clone, PartialEq)]
 struct Answer {
@@ -409,11 +417,11 @@ impl Attached {
     /// Whether its last answer is too old. Somebody who wants to know it anew takes only one to a
     /// question from after they `called`.
     fn is_due(&self, called: Option<Instant>) -> bool {
-        let asked = lock(&self.told).asked;
-        asked.is_none_or(|(began, ended)| match called {
-            Some(called) => began < called,
-            None => ended.elapsed() >= FRESH,
-        })
+        let told = lock(&self.told);
+        match called {
+            Some(called) => !told.answers(called),
+            None => told.asked.is_none_or(|(_, ended)| ended.elapsed() >= FRESH),
+        }
     }
 
     /// Returns whether that is news.
@@ -526,15 +534,14 @@ impl Orchard {
     }
 
     /// Asks one plugin now, also if that was done a moment ago, and waits as long as a page does.
-    /// Returns whether it said anything since `called`.
+    /// Returns whether it answered a question from after `called`.
     pub(super) async fn ask_plugin_in_time(&self, id: &str, called: Instant) -> bool {
         let Ok(one) = self.plugin_called(id).cloned() else {
             return false;
         };
         let asked = self.ask_plugin(one.clone(), Some(called));
         let _ = tokio::time::timeout(super::PATIENCE, asked).await;
-        let asked = lock(&one.told).asked;
-        asked.is_some_and(|(_, ended)| called <= ended)
+        lock(&one.told).answers(called)
     }
 
     /// `None` if Orchard closes.
@@ -1218,6 +1225,19 @@ pub(super) fn tell(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_to_an_older_question_is_none_for_who_called_since() {
+        let mut told = Told::default();
+        let called = Instant::now();
+        let later = |n| called + Duration::from_secs(n);
+        assert!(!told.answers(called));
+        // It ended after the call, and began before.
+        told.asked = Some((called, later(2)));
+        assert!(!told.answers(later(1)));
+        told.asked = Some((later(1), later(2)));
+        assert!(told.answers(later(1)) && told.answers(called));
+    }
 
     #[test]
     fn a_room_counts_when_it_comes_and_when_it_goes_and_another_call_does_not() {

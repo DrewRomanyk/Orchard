@@ -153,6 +153,8 @@ The price: a run that outlasts the sign-in fails, and a plugin has to see to it 
 
 **What stays open:** whoever runs a confirmed server can steer the program in the room. The owner reads that before they confirm, below the names of the servers. A contract cannot say which path holds a sign-in, because a plugin could leave that out. So the Host names those of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in in them can be read too. A sign-in that Orchard finds there later is a change, and the owner is asked again.
 
+**Nothing but printable ASCII in a room.** The owner agrees to what they read, so two rooms must not look the same. Some characters look like others, and some like nothing. A list of them always misses some, and spelled out as `\u{…}` one would look like an argument that really holds these signs. So Orchard refuses every argument and path with another character. The price: a folder with an umlaut in its name cannot be in a room, and the page says why.
+
 **Orchard compares the paths, not what is in them.** So a program or a file in a confirmed place can become another one, and the yes still stands. To compare the content, Orchard would have to read whole folders before each start, and an agent's own history changes with each run. A socket in such a folder can be connected to, although the folder is only there to read. The plugin fills the home folder in the room, and nobody checks that. The owner reads all three before they confirm.
 
 ## 4. What each runner has today
