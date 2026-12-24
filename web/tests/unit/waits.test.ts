@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { circle, holding, MERGING, placed, reads, sentence, type Known, type Waits } from "../../mock/waits.ts";
+import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, stepOf, type Known, type Waits } from "../../mock/waits.ts";
 import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
 
 interface Listed { on: string; step?: StepKind; phase?: string; until?: Point }
@@ -27,7 +27,25 @@ test("the mock reads what was said about a task as the Host does", () => {
       })),
     };
     for (const [point, now] of Object.entries(expected)) assert.equal(reads(known, point as Point), now, `${name}: ${point}`);
+    // What was merged stays behind it, also while the repository cannot be read, as after a restart.
+    if (known.words.some((w) => w.point === "merged") && stands(known, "merged")) assert.equal(stepOf(known, cases.phases.length), undefined, name);
   }
+  const words = [{ number: 1, by: "repository" as const, point: "merged" as const, reached: true, resultId: "r1", fresh: false }];
+  assert.equal(reads({ approved: true, result: "r1", dropped: false, words }, "merged"), "unknown");
+  assert.equal(stepOf({ approved: true, result: "r1", dropped: false, words }, 2), undefined);
+  assert.equal(stepOf({ approved: true, result: "r1", dropped: false, words: [] }, 2), MERGING);
+});
+
+test("the mock refuses a list with the words of the Host before it compares anything", () => {
+  const build = { on: "a", step: "phase", phase: "Build", until: "merged" } as const;
+  assert.equal(invalid(["Build"], "new-charts", [build, { on: "a", step: "merging", until: "done" }]), undefined);
+  assert.equal(invalid(["Build"], "-new", []), "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
+  assert.equal(invalid(["Build"], "a b", []), "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, step: "designing" }]), "Name the phase that waits, and only for a phase.");
+  assert.equal(invalid(["Build"], undefined, [{ on: "a", step: "phase", until: "merged" }]), "Name the phase that waits, and only for a phase.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, phase: "Ship" }]), "This task has no phase with the name Ship.");
+  assert.equal(invalid(["Build"], undefined, [{ ...build, why: "x".repeat(301) }]), "The reason is longer than 300 characters.");
+  assert.equal(invalid(["Build"], undefined, Array.from({ length: 21 }, () => build)), "A task has at most 20 waits.");
 });
 
 test("a step that waits says so in the Host's words", () => {

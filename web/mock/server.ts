@@ -7,7 +7,7 @@ import type {
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import { holding, impossible, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -665,16 +665,13 @@ export class Mock {
 
   /** The checks and the limits of the Host, in `plans.rs`. */
   #setPlan(task: Task, { version, flag, waits }: SetPlan): void {
+    const names = task.phaseDetails.map((p) => p.name);
+    const bad = invalid(names, flag, waits);
+    if (bad) throw new Refused("invalid", bad);
     const now = task.plan.waits.map(({ on, step, phase, until, why }) => [on, step, phase, until, why]);
     if (flag === task.plan.flag && JSON.stringify(now) === JSON.stringify(waits.map(({ on, step, phase, until, why = "" }) => [on, step, phase, until, why.trim()]))) return;
     if (version !== task.plan.version) throw outdated("What this task waits for has changed.");
-    if (waits.length > 20) throw new Refused("invalid", "A task has at most 20 waits.");
-    if (waits.some(({ why = "" }) => [...why.trim()].length > 300)) throw new Refused("invalid", "The reason is longer than 300 characters.");
-    const names = task.phaseDetails.map((p) => p.name);
-    for (const { on, step, phase } of waits) {
-      if (step === "phase" && !names.includes(phase!)) throw new Refused("invalid", `This task has no phase with the name ${phase}.`);
-      if (!this.world.tasks.some(({ id }) => id === on)) throw new Refused("not_found", "Orchard has no such task to wait for.");
-    }
+    if (waits.some(({ on }) => !this.world.tasks.some(({ id }) => id === on))) throw new Refused("not_found", "Orchard has no such task to wait for.");
     const all = new Map(this.world.tasks.map((one) => [one.id, this.#listed(one)]));
     const why = impossible(task, waits.map((wait) => placed(names, wait)), flag, all, this.world.tasks);
     if (why) throw new Refused("blocked", why);
