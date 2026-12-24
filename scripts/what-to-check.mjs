@@ -1,8 +1,15 @@
 // Says which checks a list of changed files needs. Whatever it does not know needs all of them.
 // The rows are tried in order, and the first that fits a file counts.
 
-export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large", "left-out", "notices", "packs", "plugins", "project", "proposal", "pull-request", "question-lead-refresh", "reads", "routes", "search",
-  "settings", "sidebar", "task", "told", "try", "waits", "work", "host"];
+import { readdirSync } from "node:fs";
+
+/** Each file with browser tests, by its name, and the tests against a real Host. */
+export const EVERY_SPEC = [
+  ...readdirSync(new URL("../web/tests/browser", import.meta.url))
+    .filter(name => name.endsWith(".spec.ts")).map(name => name.slice(0, -".spec.ts".length)),
+  "host",
+];
+
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
