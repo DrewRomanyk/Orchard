@@ -265,6 +265,7 @@ impl Orchard {
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
             chosen: Vec::new(),
+            by_lead: BTreeMap::new(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
             copied: project.map(|project| Copied {
@@ -300,6 +301,7 @@ impl Orchard {
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;
         around.chosen = self.store.chosen_before(SPACE, task).await?;
+        around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         Ok(show::task(&view, &around))
     }

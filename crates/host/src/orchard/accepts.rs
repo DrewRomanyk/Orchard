@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use super::{
     Orchard, Reply, SPACE, brief, nothing_here,
     owner::{Did, did, outdated, tap},
+    show::accept_need,
 };
 use crate::types::{
     AcceptBy, AcceptNeed, AcceptSetting, AcceptWho, OnlyByTap, Problem, Refusal, SetAccepts,
@@ -151,12 +152,7 @@ fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
             Who::Owner => AcceptWho::Owner,
             Who::LeadWhenSure => AcceptWho::LeadWhenSure,
         },
-        needs: (one.needs.into_iter())
-            .map(|need| match need {
-                Need::ChecksPassed => AcceptNeed::ChecksPassed,
-                Need::IndependentReview => AcceptNeed::IndependentReview,
-            })
-            .collect(),
+        needs: one.needs.into_iter().map(accept_need).collect(),
     });
     AcceptSetting {
         number: one.number,

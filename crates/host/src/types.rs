@@ -809,6 +809,9 @@ sent! {
         /// they chose anything.
         chosen_before: Vec<ChosenBefore>,
         blocked_by: String,
+        /// Present if the project's Lead may accept its result, as the owner set it and as the Lead
+        /// can start now. These have to hold first. Every other result is only the owner's.
+        lead_accepts_if: Vec<AcceptNeed>,
         /// Set if the next worker would start without a merge that this phase waited for, or if
         /// nobody can tell. Say it beside Start and Continue.
         starts_without: WithoutMerge,

@@ -1,9 +1,10 @@
 //! The project's Lead: one long-lived phase that answers routine questions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Disposition, RoutePolicy, Trigger,
+    accept::{Need, Who},
     delivery::{QUESTION, RESULT},
     handoff::Blocked,
     lead::{
@@ -25,6 +26,7 @@ use crate::{
     runs::{Ending, close_run},
     talk::owes_answer,
     values::{PhaseFacts, json},
+    who_accepts::in_force,
     workers::{
         Asks, Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active,
         review, save_in, with_pause,
@@ -453,6 +455,41 @@ impl Store {
         };
         let policy = stored_policy(&mut tx, space, &lead.account).await?;
         Ok(policy.and_then(|policy| only_by_tap(lead.allowed, policy)))
+    }
+
+    /// The phases of this task whose results the Lead may accept, as the owner set it and as the Lead
+    /// can start by itself now, with what has to hold first.
+    pub async fn lead_may_accept(&self, space: &str, task: &str) -> Result<BTreeMap<String, Vec<Need>>> {
+        let mut tx = self.0.begin().await?;
+        let mut all = BTreeMap::new();
+        let phases: Vec<(String, String)> = sqlx::query_as(
+            "SELECT p.id, p.project FROM phases p JOIN counting_settings c
+                ON c.space=p.space AND c.task=p.task WHERE p.space=? AND p.task=?",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let Some((_, project)) = phases.first() else {
+            return Ok(all);
+        };
+        let Some(lead) = Lead::read(&mut tx, space, project).await? else {
+            return Ok(all);
+        };
+        let policy = stored_policy(&mut tx, space, &lead.account).await?;
+        if policy.is_none_or(|policy| only_by_tap(lead.allowed, policy).is_some()) {
+            return Ok(all);
+        }
+        for (phase, _) in phases {
+            let setting = in_force(&mut tx, space, &phase).await?;
+            let setting = setting.filter(|one| {
+                one.accepts.who == Who::LeadWhenSure && one.lead.as_ref() == Some(&lead.account)
+            });
+            if let Some(setting) = setting {
+                all.insert(phase, setting.accepts.needs);
+            }
+        }
+        Ok(all)
     }
 
     /// Give the owner every question that was with a Lead for too long, and end each Lead whose
