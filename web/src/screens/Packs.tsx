@@ -1,13 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptNeed, Bundle, BundlePart, Bundles, Pack, Refused, Skill, SuggestedAccept, Workflow } from "../api/types.ts";
+import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, SuggestedAccept, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Quote, Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, list, packFrom } from "../ui/words.ts";
+import { count, list, needWord, packFrom } from "../ui/words.ts";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksPage({ params }: { params: URLSearchParams }) {
@@ -27,7 +27,7 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
         <p className="text-muted-foreground">
           A pack brings workflows for new tasks and skills. A skill is a text for agents: a worker gets those of its phase, and always Orchard’s own “work-on-orchard” first. Here you see them word for word. They change on disk, not on this page.
         </p>
-        <p className="text-muted-foreground">You accept the result of every phase. A workflow can suggest the Lead for it, and Orchard does nothing with that yet.</p>
+        <p className="text-muted-foreground">You accept the result of every phase, unless you let the Lead of a project do it. A workflow can only suggest that.</p>
       </div>
       <Wait of={all} what="packs and bundles">
         {({ packs, bundles }) => (
@@ -167,8 +167,6 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
     </li>
   );
 }
-
-const needWord: Record<AcceptNeed, string> = { checks_passed: "every check passed", independent_review: "the independent review says clear" };
 
 function suggestion({ by, needs }: SuggestedAccept): string {
   const who = by === "lead" ? "the Lead accepts" : "the Lead accepts, and you when it is unsure";

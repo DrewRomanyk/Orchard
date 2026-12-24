@@ -5,6 +5,7 @@ import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
+import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
@@ -601,6 +602,7 @@ export class Mock {
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
       if (part === "proposals") return this.proposals(id);
+      if (part === "accepts") return this.#accepts(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
@@ -673,6 +675,10 @@ export class Mock {
     if (kind === "projects" && part === "proposals") {
       if (!repeat) more === "accept" ? this.#acceptList(id, body) : this.#declineList(id, body);
       return this.proposals(id);
+    }
+    if (kind === "projects" && part === "accepts") {
+      if (!repeat) more === "take-back" ? this.#takeBackAccepts(id, body) : this.#setAccepts(id, body);
+      return this.#accepts(id);
     }
     if (kind === "projects" && part === "lead" && more === "messages") {
       if (!repeat) this.#writeToLead(id, body);
@@ -1691,6 +1697,29 @@ export class Mock {
     const trial = this.trials(id).find((t) => t.state === "running" && t.id === (only ?? t.id));
     if (!trial) return;
     Object.assign(trial, how);
+    this.changed([], [id]);
+  }
+
+  /** What the owner set, by project. */
+  readonly accepts = new Map<string, T.AcceptSetting[]>();
+
+  #accepts(id: string): T.WhoAccepts {
+    const why = onlyByTap(this.project(id), this.world.accounts);
+    return { settings: this.accepts.get(id) ?? [], ...(why && { onlyByTap: why }) };
+  }
+
+  #setAccepts(id: string, body: T.SetAccepts): void {
+    const flow = found(this.world.packs.flatMap((pack) => pack.workflows).find((one) => one.id === body.workflow));
+    const next = setAccepts(this.accepts.get(id) ?? [], flow, this.project(id), body, iso());
+    if (typeof next === "string") throw outdated(next);
+    this.accepts.set(id, next);
+    this.changed([], [id]);
+  }
+
+  #takeBackAccepts(id: string, { numbers }: T.TakeBackAccepts): void {
+    const those = numbers.map((number) => this.accepts.get(id)?.find((one) => one.number === number && one.endedAt === undefined));
+    if (those.includes(undefined)) throw outdated("This has changed since the page showed it.");
+    for (const one of those) one!.endedAt = iso();
     this.changed([], [id]);
   }
 

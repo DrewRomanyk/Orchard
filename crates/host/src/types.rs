@@ -1444,8 +1444,8 @@ sent! {
         ;
         /// Present if it is the independent review, which ends with a word.
         review: bool,
-        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
-        /// acts on it: the owner accepts every result.
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
+        /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
     }
 

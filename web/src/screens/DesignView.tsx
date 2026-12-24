@@ -235,7 +235,8 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
   );
 }
 
-function Compared({ rows }: { rows: Row[] }) {
+/** What was taken out and what came, line by line. */
+export function Compared({ rows }: { rows: Row[] }) {
   return (
     <div className="compared overflow-clip rounded-lg border border-border py-1">
       {rows.map((row, i) => {

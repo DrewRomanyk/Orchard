@@ -53,6 +53,8 @@ export const read = {
   changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
   newerBase: (id: T.Id, of: string, save: number) => `${phase(id)}/newer-base?of=${encodeURIComponent(of)}&save=${save}` as Read<T.WouldBring>,
+  /** Who accepts the results of each workflow. The Host reads the packs for it each time. */
+  accepts: (id: T.Id) => `${project(id)}/accepts` as Read<T.WhoAccepts>,
   leadLog: (id: T.Id) => `${project(id)}/lead/log` as Read<T.LogLine[]>,
   /** Newest first. */
   feedback: (id: T.Id) => `${project(id)}/feedback` as Read<T.Feedback[]>,

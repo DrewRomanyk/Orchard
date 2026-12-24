@@ -24,11 +24,12 @@ export function withoutOf(phases: { name: string; status: PhaseStatus }[]): stri
   return left.length ? `, without ${list(left.map(({ name }) => name))}` : "";
 }
 
-const NEEDED: Record<AcceptNeed, string> = { checks_passed: "every check passed", independent_review: "an independent review says that it is clear" };
+/** What has to hold before the Lead can accept a result. */
+export const needWord: Record<AcceptNeed, string> = { checks_passed: "every check passed", independent_review: "an independent review says that it is clear" };
 
 /** What the owner let the Lead do with the result of a phase, where somebody starts it. */
 export const leadAccepts = (needs: AcceptNeed[]): string =>
-  `You let the Lead accept the result${needs.length ? ` if ${list(needs.map((need) => NEEDED[need]))}` : ", also if nothing was tried"}. If Orchard or the Lead has a doubt, it comes to you.`;
+  `You let the Lead accept the result${needs.length ? ` if ${list(needs.map((need) => needWord[need]))}` : ", also if nothing was tried"}. If Orchard or the Lead has a doubt, it comes to you.`;
 
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {

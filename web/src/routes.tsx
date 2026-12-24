@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
@@ -39,6 +40,7 @@ const ROUTES = [
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
   route("projects/:project/proposal", ({ project }) => <ProposalPage key={project} id={project} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
+  route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),

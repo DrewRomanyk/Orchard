@@ -6,6 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, modelWord, runWord } from "../ui/words.ts";
+import { counts, standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -43,10 +44,12 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
   const run = lead.run;
   const account = accounts?.find((a) => a.id === lead.accountId);
   const asksFirst = account?.byUse !== undefined && account.starts === "ask";
+  const accepts = useRead(paths.read.accepts(project.id)).value;
+  const inFlows = accepts && !accepts.onlyByTap ? standing(accepts.settings).filter((one) => counts(one, lead)).length : 0;
   const proposes = useRead(paths.read.inbox).value?.proposals.includes(project.id);
   return (
     <>
-      <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design, give permission or accept a result.</p>
+      <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design or give permission. It accepts results only where you let it.</p>
       <Facts rows={[
         ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
         ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
@@ -56,6 +59,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         ["Before it needs you", lead.left > 0
           ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
           : "It has used its questions. The next ones come to you."],
+        ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : "None. ")}<a href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
         ...(run ? [["Last run", <>
           {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
           {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}

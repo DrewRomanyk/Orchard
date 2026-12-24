@@ -63,10 +63,10 @@ test("the text of a skill is shown word for word, as text, with whose words it i
   await expect(own).toContainText("Done when: Every acceptance case has evidence");
 });
 
-test("the owner accepts everything, whatever a workflow suggests", async ({ page, orchard }) => {
+test("a workflow only suggests who accepts, and the page says so first", async ({ page, orchard }) => {
   await orchard.open("packs?open=example-tools-incidents/look-back+flow-build");
   // Orchard says it above the packs, so no pack can say it differently in Orchard's place.
-  await expect(page.getByText("You accept the result of every phase.")).toContainText("Orchard does nothing with that yet.");
+  await expect(page.getByText("You accept the result of every phase")).toContainText("unless you let the Lead of a project do it");
   const words = page.getByRole("group", { name: "Words of the bundle example-tools" });
   await expect(words.getByText("Suggests:")).toHaveText("Suggests: the Lead accepts, and you when it is unsure, only if every check passed.");
   const own = page.getByRole("region", { name: /^engineering/ });
