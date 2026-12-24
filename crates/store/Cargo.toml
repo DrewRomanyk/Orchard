@@ -48,6 +48,10 @@ name = "wait-for-others"
 path = "../../journeys/wait-for-others.rs"
 
 [[test]]
+name = "who-accepts"
+path = "../../journeys/who-accepts.rs"
+
+[[test]]
 name = "accept-a-list"
 path = "../../journeys/accept-a-list.rs"
 

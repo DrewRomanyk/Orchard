@@ -227,6 +227,17 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let implement = phase(&task, "Implement");
     assert_eq!(implement["status"], "done");
     assert_eq!(implement["evidence"][0]["current"], false);
+    let then = implement["result"]["decision"]["checks"].as_array();
+    let then = then.unwrap().iter();
+    let then: Vec<_> = then.map(|one| (&one["name"], &one["state"])).collect();
+    let mut now = implement["checks"].as_array().unwrap().clone();
+    now.sort_by_key(|check| text(&check["name"]).to_owned());
+    let now: Vec<_> = now
+        .iter()
+        .map(|one| (&one["name"], &one["state"]))
+        .collect();
+    assert_eq!(then, now, "the decision keeps them");
+    assert!(then.iter().any(|(_, state)| *state == "fail"));
     let branch = text(&implement["branch"]).to_owned();
     let accepted = text(&implement["result"]["commit"]).to_owned();
     assert_eq!(place.git(&["rev-parse", &branch]), accepted);

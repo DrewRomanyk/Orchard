@@ -187,6 +187,11 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             by: s("Drew"),
             at: s(AT),
             note: Some(s("Again, please.")),
+            checks: Some(vec![CheckThen {
+                name: s("test"),
+                state: CheckState::Pass,
+                attempt: 1,
+            }]),
         }),
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
@@ -950,6 +955,11 @@ pub fn pack() -> Pack {
                 proof: s("The cases"),
                 read_only: false,
                 skills: vec![s("review")],
+                review: Some(true),
+                accept: Some(SuggestedAccept {
+                    by: SuggestedWho::LeadWhenSure,
+                    needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
+                }),
             }],
         }],
     }

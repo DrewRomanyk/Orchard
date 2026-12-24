@@ -26,6 +26,7 @@ mod talk;
 mod tasks;
 mod values;
 mod waits;
+mod who_accepts;
 mod words;
 mod workers;
 
@@ -66,6 +67,7 @@ pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use who_accepts::{Accepts, InForce, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -123,7 +125,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 25;
+const VERSION: i64 = 26;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

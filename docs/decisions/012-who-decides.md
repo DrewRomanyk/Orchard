@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase) and [the word of a review](#the-word-of-a-review).** Nothing acts on a suggestion or on that word, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase), [the word of a review](#the-word-of-a-review), and in the store [the setting and what a decision rested on](#the-first-version).** Nothing acts on any of it, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -43,9 +43,9 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 1. **A workflow only suggests,** also one of Orchard's own. Otherwise attaching a folder would give away the right to decide.
 2. **The owner confirms it for a project.** The page shows each checkpoint with the suggestion, its conditions and what the project says now. The owner can change each one, stricter or looser, and then confirms all of it with one tap. That list is the only one that counts. It overrules the workflow in both directions, because the owner set it.
-3. **It is for exactly what was on screen:** the project, the folder the pack comes from, the phases with all their words, the suggestions, the text that a design starts from, the skills that the phases name, and the pack's own skill for the Lead if it brings one. If any of these changes, new tasks ask the owner again, with before and after. So nobody gets a softer review by editing a file, or by a second pack of the same name. Orchard's own skill for the Lead comes with the program and does not ask again.
+3. **It is for exactly what was on screen:** the project, the account of its Lead, and the whole text of the workflow: the phases with all their words, the suggestions, the text that a design starts from, and the skills that the phases name. If any of the text changes, new tasks ask the owner again. The page says that the workflow has changed since and what changed, and one tap gives the right again. So nobody gets a softer review by editing a file. The folder of the pack does not count: if it moved, or a second one has the same text, nothing about what was confirmed is different. If the Lead gets another account, the owner decides until they give the right again, because another tool may judge worse and sees other data. Orchard's own skill for the Lead comes with the program and does not ask again.
 4. **What a task keeps and what is confirmed are two things.** The task keeps its workflow for good. What is confirmed is looked up at each decision. So taking it back reaches a task with an old workflow too.
-5. **Only the owner changes it.** No agent has a tool for it, and a new choice of account for the Lead shows what that account could then decide.
+5. **Only the owner changes it.** No agent has a tool for it, and a new account for the Lead gets nothing until the owner gives it the right.
 6. **The first tap of a task shows it,** for example "The Lead accepts Implement if all checks passed. You accept Review."
 
 **Taking it back** is one tap for a workflow or for the whole project. It counts at once: every open decision goes to the owner, and a yes that is on its way is refused. It stays refused if the owner gives the right again, because each setting has a new number. What the Lead accepted before stays and can be reopened as usual. Giving more counts from the next result on.
@@ -135,6 +135,8 @@ If something changed, nothing happens and the Lead reads again. What the Lead is
 - the commit, the approval, each check with its attempt, each review with its run and its word, and the gaps,
 - the reason of the Lead in its own words, or why it went to the owner.
 
+Today each decision of the owner keeps the number of the setting that counted, each check with its attempt, and each review of the same commit with its word. The result itself has the commit, the approval and the gaps.
+
 The page then says "Accepted by the Lead", with this below it. Such decisions are news and not under "Needs you".
 
 ## Ready, merge and deploy
@@ -158,8 +160,8 @@ They fit in as a list after the last phase, each with its own choice and conditi
 Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choice yet. Four pull requests, in this order:
 
 1. **The word of a review.** Built.
-2. **The setting of a project, and the record of each decision.** Still nobody but the owner decides. The page shows who accepts each phase, with the suggestion of the workflow beside it.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation.
+2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs). Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |
@@ -171,7 +173,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 **"The checks" means that Orchard accepts a result by itself** if every check passed and the result names no gap. Accepting before the review only says "good enough to be reviewed", and this costs no run of a model. It is off everywhere until the owner sets it for one phase of one workflow in one project, and nothing recommends it by a tick that is already there. It is never offered for a phase marked as the review or for the last phase of a task, because what is accepted there can be sent. It never holds if the project has no check, if nobody has seen one of them run, or if one was skipped.
 
-**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. What each decision keeps is [above](#the-host-enforces-it).
+**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. It keeps the account of the Lead and the whole text of the workflow with its skills, and a task falls under it only if it keeps the same text. So an edited workflow asks again without comparing versions. A tap from a screen that is older than the newest setting is refused, also if that was taken back since. The text also holds Orchard's own skill for workers, so an update that changes that skill asks again too. The Lead's own skill of a pack is not in it. What each decision keeps is [above](#the-host-enforces-it).
 
 ## Open, for Drew
 
