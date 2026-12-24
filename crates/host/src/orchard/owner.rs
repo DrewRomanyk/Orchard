@@ -774,6 +774,23 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn who_accepts(&self, project: &str) -> Reply<WhoAccepts> {
+        self.show_accepts(project).await
+    }
+
+    async fn set_accepts(&self, owner: &str, project: &str, set: SetAccepts) -> Reply<WhoAccepts> {
+        self.set_who_accepts(owner, project, set).await
+    }
+
+    async fn take_back_accepts(
+        &self,
+        owner: &str,
+        project: &str,
+        back: TakeBackAccepts,
+    ) -> Reply<WhoAccepts> {
+        self.take_back_who_accepts(owner, project, back).await
+    }
+
     async fn set_upstream(&self, owner: &str, project: &str, set: SetUpstream) -> Reply<Project> {
         let tap = tap(owner, &set.request_id);
         let stored = |at: UpstreamAt| store::UpstreamView {
@@ -1393,6 +1410,20 @@ impl OwnerDesk for Orchard {
         did(done.await?)?;
         self.changed();
         self.full_task(&task).await
+    }
+
+    async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &take.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        let result = view.summary.phases[position].result.as_ref();
+        let own = result.is_some_and(|result| result.id == take.result_id);
+        if !own && !self.store.was_made(tap).await? {
+            return Err(outdated("This phase has another result now."));
+        }
+        did(self.store.take_result(tap, &take.result_id).await?)?;
+        self.changed();
+        self.full_task(&view.summary.id).await
     }
 
     async fn decide_result(

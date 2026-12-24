@@ -6,7 +6,9 @@ use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::{QUESTION, RESULT},
     handoff::Blocked,
-    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
+    lead::{
+        LastRun, MINUTES, OnlyByTap, RUN_MINUTES, Skip, may_start_for_owner, may_take, only_by_tap,
+    },
     question::{Speaker, State},
 };
 use sqlx::{Result, SqliteConnection};
@@ -17,7 +19,7 @@ use crate::{
     events::HostEvent,
     lead_accepts::{self, to_owner},
     pauses::{For, PauseShown, is_same, pace},
-    projects::dispatch,
+    projects::{dispatch, stored_policy},
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
@@ -440,6 +442,17 @@ impl Store {
             tx.commit().await?;
         }
         Ok(progress)
+    }
+
+    /// Why no question and no result ever reaches this project's Lead by itself, as the owner has set
+    /// it and its account now. `None` if one can, or if there is no Lead.
+    pub async fn lead_only_by_tap(&self, space: &str, project: &str) -> Result<Option<OnlyByTap>> {
+        let mut tx = self.0.begin().await?;
+        let Some(lead) = Lead::read(&mut tx, space, project).await? else {
+            return Ok(None);
+        };
+        let policy = stored_policy(&mut tx, space, &lead.account).await?;
+        Ok(policy.and_then(|policy| only_by_tap(lead.allowed, policy)))
     }
 
     /// Give the owner every question that was with a Lead for too long, and end each Lead whose

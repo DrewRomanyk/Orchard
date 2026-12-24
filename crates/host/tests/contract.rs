@@ -66,6 +66,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..how_to_try()
     };
     add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
+    let nothing_set = WhoAccepts {
+        settings: vec![],
+        only_by_tap: None,
+    };
+    let reasons = all(OnlyByTap::ALL, |why| json(&who_accepts(why)));
+    add("WhoAccepts", [vec![json(&nothing_set)], reasons].concat());
+    let settings = SinceSet::ALL.iter();
+    let settings = settings.map(|since| json(&accept_setting(*since)));
+    add("AcceptSetting", settings.collect());
     let previews = all(PreviewState::ALL, |state| json(&preview(state)));
     add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
@@ -388,6 +397,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
+    "AcceptBy",
     "Answered",
     "CheckThen",
     "Preparing",
@@ -397,6 +407,7 @@ const PARTS: &[&str] = &[
     "Corrected",
     "Decided",
     "HelpOption",
+    "LeadOffer",
     "LeadShown",
     "NotPassed",
     "Reviewed",
@@ -414,6 +425,7 @@ const PARTS: &[&str] = &[
     "SettingsShown",
     "Skill",
     "SuggestedAccept",
+    "WorkflowChange",
     "WorkflowPhase",
     "SignIn",
     "Stop",
@@ -482,6 +494,9 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "SetAccepts" => reads::<SetAccepts>(name, &body, required),
+            "TakeBackAccepts" => reads::<TakeBackAccepts>(name, &body, required),
+            "TakeResult" => reads::<TakeResult>(name, &body, required),
             "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),

@@ -757,6 +757,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             by: decision.by.clone(),
             at: decision.at.clone(),
             note: some(&decision.note),
+            lead_said: decision.lead_said.clone(),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -766,6 +767,14 @@ fn result(result: &store::ResultView) -> PhaseResult {
                 });
                 checks.collect()
             }),
+        }),
+        offer: result.offer.as_ref().map(|offer| LeadOffer {
+            with: match offer.with_lead {
+                true => With::Lead,
+                false => With::Owner,
+            },
+            because: some(&offer.because),
+            note: some(&offer.note),
         }),
         test_it: None,
         review: result.review.map(|word| Reviewed {

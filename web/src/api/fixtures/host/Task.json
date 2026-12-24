@@ -276,6 +276,9 @@
             "Windows"
           ],
           "id": "r-1",
+          "offer": {
+            "with": "lead"
+          },
           "publication": 3,
           "revision": 1,
           "summary": "Done.",

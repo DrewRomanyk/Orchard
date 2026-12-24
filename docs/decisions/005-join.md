@@ -24,6 +24,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
+| `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
+| `POST /api/projects/:id/accepts/take-back` | `numbers` | |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
@@ -46,6 +48,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |
 | `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` `opens` `leftOut` | `note` |

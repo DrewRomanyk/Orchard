@@ -94,6 +94,8 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// Who accepts what, as the owner set it.
+        who_accepts(project: &str) -> WhoAccepts;
         /// Reads the pull request behind a link, now. It keeps its commit in Orchard's copy, and
         /// nothing else.
         incoming(project: &str, link: &str) -> Incoming;
@@ -104,6 +106,9 @@ desk! {
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
         set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
+        /// Lets the Lead accept results of a workflow, or changes for which phases and when.
+        set_accepts(owner: &str, project: &str, set: SetAccepts) -> WhoAccepts;
+        take_back_accepts(owner: &str, project: &str, back: TakeBackAccepts) -> WhoAccepts;
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
@@ -134,6 +139,7 @@ desk! {
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
+        take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
         add_branch(owner: &str, phase: &str, add: AddBranch) -> Task;
         run_checks(owner: &str, phase: &str, checks: RunChecks) -> Task;
         stop_check(owner: &str, phase: &str, stop: StopCheck) -> Task;
