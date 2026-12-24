@@ -46,6 +46,8 @@ struct Stage {
     /// `None` in the process that plays the Host.
     _dir: Option<TempDir>,
     helper: GuardCommand,
+    /// A folder of the run that is another one.
+    instead: Option<(&'static str, PathBuf)>,
 }
 
 impl Stage {
@@ -68,6 +70,7 @@ impl Stage {
             root,
             _dir: None,
             helper: helper(),
+            instead: None,
         }
     }
 
@@ -99,6 +102,10 @@ impl Stage {
         let private = self.path("private");
         let run = self.run();
         let token = run.write_token("a token")?;
+        let own = |name| match &self.instead {
+            Some((which, path)) if *which == name => path.clone(),
+            _ => self.path(name),
+        };
         let room = AgentRoom::try_out(&private)?;
         fs::write(self.path("begins"), "").unwrap();
         room.start(
@@ -107,9 +114,9 @@ impl Stage {
                 confirmed,
                 closed: &[&private, &self.path("other")],
                 run: &run,
-                folder: &self.path("work"),
-                scratch: &self.path("scratch"),
-                home: &self.path("private/notes/home"),
+                folder: &own("work"),
+                scratch: &own("scratch"),
+                home: &own("private/notes/home"),
                 readable: &[token],
             },
             &guard(),
@@ -200,12 +207,13 @@ print(json.dumps({{
     "owner's": [name for name in {names} if os.path.exists({owner:?} + "/" + name)],
     "processes": len([name for name in os.listdir("/proc") if name.isdigit()]),
     "copy of its memory": resource.getrlimit(resource.RLIMIT_CORE)[1] > 1,
-    "terminals": sorted(os.listdir("/dev/pts")), "temporary": [name for name in os.listdir("/tmp") if "/tmp/" + name not in root],
+    "terminals": sorted(os.listdir("/dev/pts")), "temporary": [name for name in os.listdir("/tmp") if not any(path.startswith("/tmp/" + name + "/") for path in (root + "/", {helper:?}))],
     "network": [tried(lambda: socket.create_connection(to, 3)) for to in
         (("127.0.0.1", {port}), ("1.1.1.1", 443))],
 }}), flush=True)
 "#,
         root = stage.root,
+        helper = helper().program,
         names = serde_json::to_string(
             &fs::read_dir(&owner)
                 .unwrap()
@@ -473,6 +481,11 @@ def opens(kind, protocol=0):
     try: socket.socket(kind, socket.SOCK_RAW if kind == 16 else socket.SOCK_STREAM, protocol).close()
     except OSError as error: return error.errno
     return 0
+def sets(kind, level, option):
+    with socket.socket(kind) as one:
+        try: one.setsockopt(level, option, 1)
+        except OSError as error: return error.errno
+    return 0
 status = dict(line.split(":\t") for line in open("/proc/self/status").read().splitlines() if ":\t" in line)
 print(json.dumps({
     "keyrings": [call(250 if intel else 219, 0, -3, 0),
@@ -482,6 +495,8 @@ print(json.dumps({
         call(323 if intel else 282, 0), call(425, 1, None)],
     "machines around, ciphers, the firewall": [opens(40), opens(38), opens(16, 12)],
     "sockets": [opens(kind) for kind in (1, 2, 10, 16)],
+    "the old firewalls": [sets(*one) for one in [*[(2, 0, one) for one in (64, 65, 96, 97, 128, 129)], (10, 41, 64), (10, 41, 65)]],
+    "an ordinary option": sets(10, 41, 67),
     "rights": [int(status[name], 16) for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")],
     "no new ones": status["NoNewPrivs"], "session": os.getsid(0) > 0,
     "files": [one for one in os.listdir("/proc/self/fd") if int(one) > 2 and os.path.exists("/proc/self/fd/" + one)],
@@ -494,6 +509,7 @@ print(json.dumps({
     let expected = json!({
         "keyrings": [1, 1, 1], "parts of the kernel": [1, 1, 1, 1],
         "machines around, ciphers, the firewall": [97, 97, 97], "sockets": [0, 0, 0, 0],
+        "the old firewalls": [1, 1, 1, 1, 1, 1, 1, 1], "an ordinary option": 0,
         "rights": [0, 0, 0, 0, 0], "no new ones": "1", "session": true, "files": [],
     });
     assert_eq!(said, expected);
@@ -684,6 +700,87 @@ fn nothing_starts_that_is_not_what_was_confirmed() {
     let why = stage.start(&stage.plan()).err().unwrap().to_string();
     assert!(why.contains("It goes through a link"), "{why}");
     assert!(!stage.path("private/runs/p1-1/room.json").exists());
+}
+
+/// What a room may write to is held to the same rules as what it may read.
+#[test]
+fn no_folder_of_the_run_is_the_owners() {
+    let home = env::home_dir().unwrap().canonicalize().unwrap();
+    let above = home.parent().unwrap().to_owned();
+    for name in ["work", "scratch", "private/notes/home"] {
+        for (path, because) in [
+            (home.clone(), "It is the home folder"),
+            (above.clone(), "It is the home folder"),
+            ("/tmp".into(), "Every room has its own there"),
+            ("/etc".into(), "Every room has its own there"),
+            ("/run".into(), "It reaches into the running system"),
+        ] {
+            let mut stage = Stage::new();
+            fs::write(stage.path("tool/program.py"), "").unwrap();
+            stage.instead = Some((name, path.clone()));
+            let why = stage.start(&stage.plan()).err().unwrap().to_string();
+            assert!(why.contains(because), "{name} {}: {why}", path.display());
+            assert!(!stage.path("private/runs/p1-1/room.json").exists());
+        }
+    }
+}
+
+const MOUNTED: &str = "ORCHARD_TEST_MOUNTED";
+
+/// Runs once more where the folders are mounted a second time.
+#[test]
+fn a_second_mount_is_no_other_folder() {
+    if let Some(root) = env::var_os(MOUNTED) {
+        let root = PathBuf::from(root);
+        let at = |name: &str| root.join(name);
+        let told = |name: &str| {
+            let line = json!({
+                "program": "/usr/bin/env", "args": [], "readable": [at(name)], "servers": [],
+            });
+            let plan: RoomPlan = serde_json::from_value(line).unwrap();
+            let told = plan.check_disk(&at("users/ann"), &[&at("data/private")]);
+            told.err().map(|why| format!("{why:?}"))
+        };
+        for (name, because) in [
+            ("again/home", "the home folder"),
+            ("again/users", "the home folder"),
+            ("again/private", "a folder of Orchard"),
+            ("again/private/run", "a folder of Orchard"),
+            ("again/data", "a folder of Orchard"),
+        ] {
+            let why = told(name).unwrap_or_default();
+            assert!(why.contains(because), "{name}: {why}");
+        }
+        assert_eq!(told("again/tool"), None);
+        assert_eq!(told("again/home/tool"), None);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut inside = Command::new("/usr/bin/bwrap");
+    inside.args(["--unshare-user", "--dev-bind", "/", "/"]);
+    fs::create_dir_all(root.join("users/ann/tool")).unwrap();
+    for (name, again) in [
+        ("users/ann", "home"),
+        ("users", "users"),
+        ("data/private", "private"),
+        ("data", "data"),
+        ("tool", "tool"),
+    ] {
+        let again = root.join("again").join(again);
+        fs::create_dir_all(&again).unwrap();
+        fs::create_dir_all(root.join(name)).unwrap();
+        inside.arg("--bind").arg(root.join(name)).arg(again);
+    }
+    fs::create_dir(root.join("data/private/run")).unwrap();
+    let output = inside
+        .arg(env::current_exe().unwrap())
+        .args(["--exact", "a_second_mount_is_no_other_folder"])
+        .env(MOUNTED, &root)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("1 passed"), "{said}");
 }
 
 /// Between the last look and the moment in which the room is there.

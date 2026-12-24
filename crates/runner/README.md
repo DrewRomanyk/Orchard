@@ -179,16 +179,17 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
 - **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
 - **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
-- **The end has a grace.** Everything in the room is told to end, and the room stays until its program has ended or the time is over.
+- **The end has a grace.** When the Host stops a run or is gone itself, the guard tells everything in the room to end, and the room stays until its program has ended or the time is over. `end_room` does not ask. If another Host still holds the room, it waits for the grace and then ends it by force.
 - **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes.
 - **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without a note there never was a room, and now none can start. With a note of another run, or evidence that cannot be read, it fails, and then nobody may take the place. Whatever is from before the computer started has ended.
 - **Only the Host calls these two,** for a run that it holds. Nothing here checks who asks. Once the run's folder is removed, nothing remembers that the run had a room.
 
-**The kernel refuses an agent the same as a check:** the keyrings, which the room would inherit from the Host, all sockets but Unix, IP and the list of networks, and `bpf`, `io_uring`, `perf` and `userfaultfd`. Two things are open that a check does not get, because Codex 0.180.0 needs them for its own sandbox: it may make namespaces, and set its limit for copies of memory. On a processor whose filter Orchard does not know there is no room.
+**The kernel refuses an agent the same as a check:** the keyrings, which the room would inherit from the Host, all sockets but Unix, IP and the list of networks, and `bpf`, `io_uring`, `perf` and `userfaultfd`. An agent also cannot change a firewall the old way, through an option of a socket. Two things are open that a check does not get, because Codex 0.180.0 needs them for its own sandbox: it may make namespaces, and set its limit for copies of memory. On a processor whose filter Orchard does not know there is no room.
 
 What stays open:
 
-- `/proc` can be written to as far as the system lets an ordinary user.
+- `/proc` can be written to as far as the system lets an ordinary user, and `/proc/keys` shows the names of the owner's keys, not what is in them. An agent mounts it again for its own commands, so covering it here would not help.
+- A closed folder that is mounted a second time is recognized, and so is the home folder. A folder from inside a closed one, mounted elsewhere, is not. The owner confirms each path.
 - In namespaces of its own, an agent reaches more of the kernel than a check does.
 - A program that sets its limit for copies of memory to 0 and then crashes can be collected by the system outside.
 - `/tmp` is memory and has no limit of its own. Bubblewrap can set one only from 0.7.0 on, and the rest works with older ones.

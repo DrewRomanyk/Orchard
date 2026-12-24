@@ -60,14 +60,20 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    fn write(&self, path: &Path) -> io::Result<()> {
+    /// `lasting` is for after a power failure. A slow disk can take many seconds for that.
+    fn write(&self, path: &Path, lasting: bool) -> io::Result<()> {
         let new = path.with_extension("new");
         let mut file = fs::File::create(&new)?;
         file.write_all(&serde_json::to_vec(self)?)?;
-        // Or a power failure could leave the name with nothing in it.
-        file.sync_all()?;
+        if lasting {
+            // Or the name could be there with nothing in it.
+            file.sync_all()?;
+        }
         fs::rename(new, path)?;
-        sync_folder_of(path)
+        if lasting {
+            sync_folder_of(path)?;
+        }
+        Ok(())
     }
 
     /// `None` if nothing was started, or nothing is left.
@@ -93,7 +99,7 @@ pub(crate) fn run(
         above: Table::read()?.above(std::process::id()),
         agent: None,
     };
-    record.write(path)?;
+    record.write(path, true)?;
     let started = command(launch).and_then(|mut command| {
         // Bubblewrap ends with this guard only if it had got far enough to ask for that.
         let held = holds.then(|| hold(&mut command)).transpose()?;
@@ -102,8 +108,9 @@ pub(crate) fn run(
     let code = started.map(|(agent, _held)| {
         let ended = |code| {
             record.agent = Some(code);
-            // Without it the Host only learns later that the agent has ended.
-            let _ = record.write(path);
+            // Without it the Host only learns later that the agent has ended. Nothing waits here, or
+            // what the agent left would go on meanwhile.
+            let _ = record.write(path, false);
         };
         ExitCode::from(watch(Pid::from_child(&agent), stdin, ended))
     });

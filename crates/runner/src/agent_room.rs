@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
-    contract::{NoAnswer, RoomPlan},
+    contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped},
     guard::{HOLDS, stop_guarded},
@@ -112,7 +112,12 @@ impl AgentRoom {
         };
         plan.check(&home, needs.closed, Some(needs.confirmed))
             .map_err(why)?;
-        plan.check_disk().map_err(why)?;
+        plan.check_disk(&home, needs.closed).map_err(why)?;
+        // These may be written to, so they matter even more. That they are no links is seen below.
+        for own in [needs.folder, needs.scratch, needs.home] {
+            stays_out(own, &home).map_err(why)?;
+            is_not_home(own, &home).map_err(why)?;
+        }
 
         if !plan.servers.is_empty() {
             return refused("Orchard cannot let a room reach a server yet");
@@ -157,6 +162,8 @@ impl AgentRoom {
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
 /// none can start any more. An error means that nobody knows, and then nobody may take its place.
+/// It asks nothing in the room to end: a guard without its Host has done that, and only the Host that
+/// started it can say so earlier. After `grace` it ends what is left.
 /// `known` is what an earlier try returned.
 pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stopped> {
     let mut note = Note::read(run)?;

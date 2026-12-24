@@ -322,9 +322,9 @@ signal.alarm(LONGEST)
 # This process takes in what loses its parent, and ends it whenever this script ends.
 ctypes.CDLL(None).prctl(36, 1)
 atexit.register(end_all)
-arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit = {
-    "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302),
-    "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261),
+arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit, setsockopt = {
+    "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302, 54),
+    "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261, 208),
 }.get(os.uname().machine) or sys.exit("Orchard does not know this kind of processor yet.")
 
 
@@ -345,6 +345,9 @@ def steps(for_agent):
         yield from [(equal, 0, 2, 16), (load, 0, 0, 32), (equal, 1, 0, 0)]
         yield from [(answer, 0, 0, 0x50061), (load, 0, 0, 0)]
     if for_agent:
+        for level, option in [*[(0, one) for one in (64, 65, 96, 97, 128, 129)], (41, 64), (41, 65)]:
+            yield from [(equal, 0, 6, setsockopt), (load, 0, 0, 24), (equal, 0, 3, level), (load, 0, 0, 32)]
+            yield from [(equal, 0, 1, option), (answer, 0, 0, refuse), (load, 0, 0, 0)]
         yield (answer, 0, 0, allow)
         return
     yield from [(equal, 0, 4, setrlimit), (load, 0, 0, 16), (equal, 0, 1, 4), (answer, 0, 0, refuse), (load, 0, 0, 0)]

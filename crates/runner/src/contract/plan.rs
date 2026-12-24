@@ -3,7 +3,7 @@
 //! They catch a plugin that names too much. They hold back no plugin that means harm, because its
 //! program runs as the owner already.
 
-use std::{fs, path::Path};
+use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 use super::{FullPath, NoAnswer, RoomPlan};
 
@@ -36,6 +36,38 @@ fn sorted<T: Ord>(all: &[T]) -> Vec<&T> {
     all
 }
 
+const HOME: &str = "It is the home folder, or that is in it";
+const CLOSED: &str = "It reaches into a folder of Orchard or of another plugin";
+
+/// What nothing in a room may be, by its name, also not what Orchard itself puts there.
+pub(crate) fn stays_out(path: &Path, home: &Path) -> Fits {
+    ensure(!home.starts_with(path), HOME)?;
+    ensure(
+        !RUNNING.iter().any(|one| touches(path, Path::new(one))),
+        "It reaches into the running system",
+    )?;
+    ensure(
+        !OWN.iter().any(|one| Path::new(one).starts_with(path)),
+        "Every room has its own there",
+    )
+}
+
+/// The same folder can be mounted with another name, so this asks for the disk and the number on it.
+pub(crate) fn is_not_home(path: &Path, home: &Path) -> Fits {
+    ensure(!is_or_holds(path, home), HOME)
+}
+
+/// Whether `path` is `other`, or a folder above it.
+fn is_or_holds(path: &Path, other: &Path) -> bool {
+    let id = |path: &Path| {
+        fs::metadata(path)
+            .ok()
+            .map(|facts| (facts.dev(), facts.ino()))
+    };
+    let own = id(path);
+    own.is_some() && other.ancestors().any(|above| id(above) == own)
+}
+
 impl RoomPlan {
     fn paths(&self) -> impl Iterator<Item = &FullPath> {
         std::iter::once(&self.program).chain(self.readable.iter())
@@ -47,22 +79,8 @@ impl RoomPlan {
     pub fn check(&self, home: &Path, closed: &[&Path], confirmed: Option<&Self>) -> Fits {
         for path in self.paths() {
             let path = Path::new(&**path);
-            ensure(
-                !home.starts_with(path),
-                "It is the home folder, or that is in it",
-            )?;
-            ensure(
-                !closed.iter().any(|one| touches(path, one)),
-                "It reaches into a folder of Orchard or of another plugin",
-            )?;
-            ensure(
-                !RUNNING.iter().any(|one| touches(path, Path::new(one))),
-                "It reaches into the running system",
-            )?;
-            ensure(
-                !OWN.iter().any(|one| Path::new(one).starts_with(path)),
-                "Every room has its own there",
-            )?;
+            stays_out(path, home)?;
+            ensure(!closed.iter().any(|one| touches(path, one)), CLOSED)?;
         }
         ensure(
             confirmed.is_none_or(|before| self.is_same(before)),
@@ -78,9 +96,9 @@ impl RoomPlan {
             && sorted(&self.servers) == sorted(&other.servers)
     }
 
-    /// Whether the same names lead there, and to something that a room can hold. Look again before
-    /// each start.
-    pub fn check_disk(&self) -> Fits {
+    /// Whether the same names lead there, to something that a room can hold, and not to a closed
+    /// folder with another name. Look again before each start.
+    pub fn check_disk(&self, home: &Path, closed: &[&Path]) -> Fits {
         for path in self.paths() {
             let place = Path::new(&**path);
             let real = fs::canonicalize(place);
@@ -92,6 +110,9 @@ impl RoomPlan {
             let holds = fs::metadata(place)
                 .is_ok_and(|kind| kind.is_file() || kind.is_dir() && *path != self.program);
             ensure(holds, "It is another kind of file")?;
+            is_not_home(place, home)?;
+            let reaches = |one: &&Path| is_or_holds(place, one) || is_or_holds(one, place);
+            ensure(!closed.iter().any(reaches), CLOSED)?;
         }
         Ok(())
     }

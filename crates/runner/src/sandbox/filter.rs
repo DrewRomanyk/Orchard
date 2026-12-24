@@ -33,6 +33,21 @@ const SOCKETS: [libc::c_int; 3] = [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6]
 /// of the kernel, such as its firewall and its modules.
 const NETWORKS: (libc::c_int, libc::c_int) = (libc::AF_NETLINK, libc::NETLINK_ROUTE);
 
+/// The old ways to change the firewall, by level and option: for IP version 4, for addresses in the
+/// local network, for bridges, and for IP version 6. An agent has the rights for that in a network
+/// that it makes itself, and this is much of the kernel that nobody there needs. The numbers are
+/// from `linux/netfilter*`. Close to them, 66 and 67 for version 6 are ordinary ones.
+const FIREWALLS: [(libc::c_int, u32); 8] = [
+    (libc::SOL_IP, 64),
+    (libc::SOL_IP, 65),
+    (libc::SOL_IP, 96),
+    (libc::SOL_IP, 97),
+    (libc::SOL_IP, 128),
+    (libc::SOL_IP, 129),
+    (libc::SOL_IPV6, 64),
+    (libc::SOL_IPV6, 65),
+];
+
 const CALL: u32 = 0;
 const KIND: u32 = 4;
 /// Where an argument starts. Its lower half comes first on both kinds of processor.
@@ -101,6 +116,15 @@ pub(super) fn filter(whose: Whose) -> Option<Vec<u8>> {
         step(LOAD, 0, 0, CALL);
     }
     if whose == Whose::Agent {
+        for (level, option) in FIREWALLS {
+            step(IF_EQUAL, 0, 6, number(libc::SYS_setsockopt));
+            step(LOAD, 0, 0, ARGUMENT[1]);
+            step(IF_EQUAL, 0, 3, level.unsigned_abs());
+            step(LOAD, 0, 0, ARGUMENT[2]);
+            step(IF_EQUAL, 0, 1, option);
+            step(ANSWER, 0, 0, refuse);
+            step(LOAD, 0, 0, CALL);
+        }
         step(ANSWER, 0, 0, libc::SECCOMP_RET_ALLOW);
         return Some(code);
     }
@@ -266,6 +290,26 @@ mod tests {
             let clone = libc::SYS_clone.try_into().unwrap();
             let said = answer_to(Whose::Agent, PROCESSOR.unwrap(), clone, [flags, 0, 0]);
             assert_eq!(said, ALLOWED);
+        }
+    }
+
+    #[test]
+    fn an_agent_changes_no_firewall_the_old_way() {
+        for level in 0..256 {
+            for option in 0..256 {
+                let call = libc::SYS_setsockopt.try_into().unwrap();
+                let said = answer_to(Whose::Agent, PROCESSOR.unwrap(), call, [3, level, option]);
+                let closed = match level {
+                    0 => [64, 65, 96, 97, 128, 129].contains(&option),
+                    41 => [64, 65].contains(&option),
+                    _ => false,
+                };
+                assert_eq!(
+                    said,
+                    if closed { REFUSED } else { ALLOWED },
+                    "{level} {option}"
+                );
+            }
         }
     }
 
