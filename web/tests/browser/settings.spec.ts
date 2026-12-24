@@ -6,7 +6,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the settings can be read, named and touched, ${colorScheme}`, async ({ page, orchard }) => {
     await page.emulateMedia({ colorScheme });
     await orchard.open("settings");
-    await expect(page.getByRole("radiogroup")).toHaveCount(3);
+    await expect(page.getByRole("radiogroup")).toHaveCount(4);
     await audit(page);
   });
 }
