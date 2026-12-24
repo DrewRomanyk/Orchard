@@ -116,7 +116,7 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
             command
                 .args(["-c", OPEN_FILTER, "sh"])
                 .args([&written.filter, bwrap])
-                .args(FLAGS)
+                .args(flags())
                 .args(system(way, &written.hosts))
                 .args(ending(way))
                 .args(["--", "/usr/bin/true"])
@@ -254,8 +254,8 @@ pub(super) fn command(
     };
     let mut all: Vec<PathBuf> = ["-c", script, "sh"].map(Into::into).into();
     all.extend([written.filter.clone(), bwrap.clone()]);
-    all.extend(FLAGS.map(Into::into));
-    all.push("--die-with-parent".into());
+    all.extend(flags().map(Into::into));
+    all.push(WITH_PARENT.into());
     if leashed {
         all.push("--as-pid-1".into());
     }
@@ -276,16 +276,13 @@ pub(super) fn command(
     Ok((SHELL.into(), all))
 }
 
-/// The first is also part of the second, but there it is skipped where it does not work.
-const FLAGS: [&str; 7] = [
-    "--unshare-user",
-    "--unshare-all",
-    "--cap-drop",
-    "ALL",
-    "--new-session",
-    "--seccomp",
-    "9",
-];
+fn flags() -> impl Iterator<Item = &'static str> {
+    // The first is also part of the second, but there it is skipped where it does not work.
+    "--unshare-user --unshare-all --cap-drop ALL --new-session --seccomp 9".split(' ')
+}
+
+/// For everything that does not end by itself at once.
+const WITH_PARENT: &str = "--die-with-parent";
 
 /// What is the same for every check.
 fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
@@ -535,7 +532,10 @@ mod tests {
             .collect();
         let same = SYSTEM.iter().chain(&SETTINGS).chain(&SERVERS);
         let same = same.chain(&DEVICES).copied();
-        for word in same.chain(flags().filter(|word| *word != "9")) {
+        for word in same
+            .chain([WITH_PARENT])
+            .chain(flags().filter(|word| *word != "9"))
+        {
             assert!(words.contains(&word), "{word} is missing");
         }
         let paths =
