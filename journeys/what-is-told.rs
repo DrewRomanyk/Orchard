@@ -90,6 +90,73 @@ finish
     assert!(!heard.contains("home counts"), "{heard}");
 }
 
+/// A worker marks a note as handled when it read it. If it then asks, the next one gets the answer,
+/// and must still be able to read the note.
+#[test]
+fn a_note_that_a_worker_took_up_stays_readable_until_a_result_is_accepted() {
+    let (_place, orchard, _, task) = a_task(
+        r#"
+call finish_phase {"summary": "Done", "gaps": []}
+finish
+
+== run 2
+call take_messages {}
+call save_progress {"note": "Point 1 of the note goes against the design.", "handled": "$ids"}
+call request_help {"kind": "decision", "goal": "Choose", "situation": "The note says so.", "ask": "Which counts?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "The note", "consequence": "The bell rings."}, {"label": "The design", "consequence": "It stays quiet."}], "recommendation": "The note", "safeDefault": "Wait."}
+finish
+
+== run 3
+call get_brief {}
+call take_messages {}
+call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
+finish
+"#,
+    );
+    let said = |view: &Value, list: &str| -> Vec<(String, String)> {
+        let messages = phase(view, BUILD)[list].as_array().unwrap().iter();
+        let of = |one: &Value, name: &str| text(&one[name]).to_owned();
+        messages.map(|m| (of(m, "kind"), of(m, "text"))).collect()
+    };
+    let note = "1. Ring the bell.\n2. Only once.";
+    let noted = ("note".to_owned(), note.to_owned());
+    orchard.start_phase(&task, BUILD);
+    let done = orchard.until_checked(&task, BUILD);
+    let (path, mut back) = decide(&done, BUILD, "send_back");
+    back["note"] = note.into();
+    let sent = orchard.tap(&path, &back);
+    assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
+    assert!(said(&sent, "takenUp").is_empty());
+
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let (path, mut chosen) = answer(&asks, open_question(&asks));
+    chosen["responseId"] = open_question(&asks)["options"][0]["responseId"].clone();
+    let answered = orchard.tap(&path, &chosen);
+    let waits = said(&answered, "waiting");
+    assert!(waits.len() == 1 && waits[0].0 == "decision", "{waits:?}");
+    assert_eq!(said(&answered, "takenUp"), std::slice::from_ref(&noted));
+
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    let done = orchard.until_status(&task, BUILD, "result");
+    let heard = orchard.log_text(phase(&done, BUILD));
+    let last = heard.rsplit("orchard get_brief: ").next().unwrap();
+    assert_eq!(last.matches("Only once.").count(), 1, "{heard}");
+    let brief = last.split("orchard take_messages: ").next().unwrap();
+    assert!(
+        brief.contains("takenUp") && brief.contains("Only once."),
+        "{heard}"
+    );
+
+    // The answer stays readable too, and an accepted result settles both.
+    let taken = said(&done, "takenUp");
+    assert_eq!(taken[0], noted);
+    assert_eq!((taken.len(), &*taken[1].0), (2, "decision"), "{taken:?}");
+    let accepted = orchard.accept(&task, BUILD, false);
+    assert!(said(&accepted, "takenUp").is_empty());
+}
+
 #[test]
 fn edits_that_were_set_aside_can_be_opened_by_their_name() {
     let (_place, orchard, _, task) =

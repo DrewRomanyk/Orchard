@@ -333,6 +333,7 @@ impl Orchard {
                 base_commit: None,
                 newer_base: None,
                 earlier: vec![],
+                taken_up: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
                 skills: skill.into_iter().collect(),
@@ -368,6 +369,7 @@ impl Orchard {
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
             earlier: earlier(&view, position, &snapshot, &accounts),
+            taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
             project_files: None,
             skills: skills.collect(),

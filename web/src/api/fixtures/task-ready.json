@@ -55,6 +55,7 @@
       "earlier": [],
       "waiting": [],
       "baseCommit": "a4576e12c3d4",
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -73,6 +74,7 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],

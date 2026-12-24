@@ -463,7 +463,13 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
             }
             orchard.until_status(task, name, "result");
             orchard.until_checked(task, name);
-            orchard.accept(task, name, true);
+            // What the owner tested themselves goes with it.
+            let (path, mut yes) = decide(&orchard.task(task), name, "accept");
+            yes["despiteChecks"] = true.into();
+            if task == alarms && name == "Implement" {
+                yes["note"] = " Rang it on my phone, fixes #5 ".into();
+            }
+            orchard.tap(&path, &yes);
         }
     };
     accept_all(&alarms);
@@ -534,7 +540,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
                   @ kim (skip ci)\n\n**What is missing**\n";
     assert!(about.starts_with(begins), "{about}");
     assert!(
-        about.contains("- No sound\n- Not tried on a phone\n"),
+        about.contains(
+            "- No sound\n- Not tried on a phone\n\n**What the owner tested**\n\nRang it on my phone, \
+             fixes issue #5\n\n**Checks"
+        ),
         "{about}"
     );
     let asked = std::fs::read_to_string(&asked).unwrap();
