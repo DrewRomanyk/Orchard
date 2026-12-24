@@ -14,6 +14,8 @@ use crate::{
 };
 
 const SENDING: Duration = Duration::from_secs(300);
+/// GitHub gives no longer ones. A full one can have left something out.
+const PAGE: usize = 100;
 
 /// Everything that goes into the commit. The same makes the same commit, with the same ID.
 #[derive(Debug, Clone)]
@@ -397,28 +399,60 @@ impl Request {
         let owner = repository.split('/').next().unwrap_or_default();
         let head = format!("head={owner}:{}", self.branch);
         let all: Vec<Listed> = self.list("pulls", &["state=all", &head])?;
-        let ours = |one: &&Listed| one.head.sha == self.commit.as_str();
-        let found = self.for_our_base(all.iter().filter(ours));
-        if !sent || found != Found::Nothing {
-            return Ok(found);
-        }
         // The same owner can have a copy of the repository, with a branch of the same name.
         let is_here = |whose: &Whose| whose.full_name.eq_ignore_ascii_case(repository);
-        let here = |one: &&Listed| one.head.repo.as_ref().is_some_and(is_here);
-        let (mut ours, mut another) = (Vec::new(), Found::Nothing);
-        for one in all.iter().filter(here) {
-            // Also of one that was merged as something else and whose branch was removed.
-            let parts: Vec<Part> = self.list(&format!("pulls/{}/commits", one.number), &[])?;
-            if parts.iter().any(|part| part.sha == self.commit.as_str()) {
-                ours.push(one);
-            } else if another == Found::Nothing {
-                another = Found::Another { number: one.number };
+        let here = all.iter();
+        let here = here.filter(|one| one.head.repo.as_ref().is_some_and(is_here));
+        let here: Vec<_> = here.collect();
+        let exactly = here.iter().copied();
+        let exactly = exactly.filter(|one| one.head.sha == self.commit.as_str());
+        let mut found = self.for_our_base(exactly);
+        if sent && found == Found::Nothing {
+            found = self.by_its_commits(&here)?;
+        }
+        if !matches!(found, Found::Ours(_)) && all.len() >= PAGE {
+            return refused(format!(
+                "{repository} has too many pull requests from {} to look through, so nobody knows \
+                 whether one of them is yours.",
+                self.branch
+            ));
+        }
+        Ok(found)
+    }
+
+    /// Also one that was merged as something else and whose branch was removed.
+    fn by_its_commits(&self, all: &[&Listed]) -> Result<Found> {
+        let (mut ours, mut another, mut unknown) = (Vec::new(), Found::Nothing, None);
+        for one in all {
+            match self.has_ours(one.number) {
+                Ok(true) => ours.push(*one),
+                Ok(false) if another == Found::Nothing => {
+                    another = Found::Another { number: one.number };
+                }
+                Ok(false) => {}
+                Err(error) => unknown = Some(error),
             }
         }
-        Ok(match self.for_our_base(ours.into_iter()) {
-            Found::Nothing => another,
-            found => found,
-        })
+        match (self.for_our_base(ours.into_iter()), unknown) {
+            (Found::Ours(found), _) => Ok(Found::Ours(found)),
+            (_, Some(error)) => Err(error),
+            (Found::Nothing, None) => Ok(another),
+            (found, None) => Ok(found),
+        }
+    }
+
+    /// Whether our commit is one of those of a pull request.
+    fn has_ours(&self, number: u64) -> Result<bool> {
+        let parts: Vec<Part> = self.list(&format!("pulls/{number}/commits"), &[])?;
+        let has = parts.iter().any(|part| part.sha == self.commit.as_str());
+        if !has && parts.len() >= PAGE {
+            return refused(format!(
+                "Pull request #{number} at {} has too many commits to look through, so nobody \
+                 knows whether yours is one of them.",
+                self.place.repository
+            ));
+        }
+        Ok(has)
     }
 
     /// A list about the repository.

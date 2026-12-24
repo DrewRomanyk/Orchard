@@ -1916,7 +1916,7 @@ impl There {
     /// number 7. `then` is what it does after that. `parts-9` has the commits of number 9.
     fn gh(&self, then: &str) {
         let opened = format!(
-            r#"{{"number":7,"state":"open","merged_at":null,"head":{{"sha":"{}"}},"base":{{"ref":"main"}}}}"#,
+            r#"{{"number":7,"state":"open","merged_at":null,"head":{{"sha":"{}","repo":{{"full_name":"tide/timer"}}}},"base":{{"ref":"main"}}}}"#,
             self.one.commit
         );
         let script = format!(
@@ -2152,6 +2152,10 @@ fn ours(number: u64) -> Opened {
     }
 }
 
+fn head(sha: &str) -> serde_json::Value {
+    serde_json::json!({ "sha": sha, "repo": { "full_name": "Tide/timer" } })
+}
+
 fn got(branch: Known, request: Known) -> Got {
     Got { branch, request }
 }
@@ -2189,9 +2193,9 @@ fn a_branch_that_was_merged_and_removed_does_not_come_back() {
     let commit = there.one.commit.as_str();
     // The older one is from another commit of a branch with the same name.
     let all = serde_json::json!([
-        { "number": 3, "state": "open", "head": { "sha": "1".repeat(40) }, "base": { "ref": "main" } },
-        { "number": 4, "state": "open", "head": { "sha": commit }, "base": { "ref": "other" } },
-        { "number": 5, "state": "open", "head": { "sha": commit }, "base": { "ref": "main" } },
+        { "number": 3, "state": "open", "head": head(&"1".repeat(40)), "base": { "ref": "main" } },
+        { "number": 4, "state": "open", "head": head(commit), "base": { "ref": "other" } },
+        { "number": 5, "state": "open", "head": head(commit), "base": { "ref": "main" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
     assert_eq!(there.send(), Ok(ours(5)));
@@ -2202,6 +2206,29 @@ fn a_branch_that_was_merged_and_removed_does_not_come_back() {
         all.to_string().replace(commit, &"2".repeat(40)),
     )
     .unwrap();
+    assert_eq!(there.send(), Ok(ours(7)));
+}
+
+#[test]
+fn one_from_a_copy_of_the_repository_or_behind_a_full_list_is_never_taken_for_ours() {
+    let there = There::new();
+    let list = |all: Vec<serde_json::Value>| {
+        fs::write(there.path("all"), serde_json::json!(all).to_string()).unwrap();
+    };
+    let one = |sha: &str, whose: &str| {
+        serde_json::json!({
+            "number": 5, "state": "open", "base": { "ref": "main" },
+            "head": { "sha": sha, "repo": { "full_name": whose } },
+        })
+    };
+    // GitHub gives no more than 100, so ours can be behind them.
+    list(vec![one(&"1".repeat(40), "tide/timer"); 100]);
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("too many pull requests"), "{half:?}");
+    assert_eq!(there.posts(), 0);
+    // The same owner has a copy with a branch of the same name and the same commit.
+    list(vec![one(there.one.commit.as_str(), "tide/copy")]);
     assert_eq!(there.send(), Ok(ours(7)));
 }
 
@@ -2227,7 +2254,7 @@ fn what_somebody_changed_in_between_is_said() {
     let there = There::new();
     let commit = there.one.commit.as_str();
     let all = serde_json::json!([
-        { "number": 4, "state": "open", "head": { "sha": commit }, "base": { "ref": "other" } },
+        { "number": 4, "state": "open", "head": head(commit), "base": { "ref": "other" } },
     ]);
     fs::write(there.path("all"), all.to_string()).unwrap();
     let main = there.branches();

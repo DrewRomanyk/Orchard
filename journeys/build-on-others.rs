@@ -452,7 +452,7 @@ case "$*" in
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
-    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}"
+    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\"}}"
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;

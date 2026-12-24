@@ -55,6 +55,8 @@ The tap is written down before anything is sent, with everything that goes into 
 | It did not get to the end | It stands under "Needs you", with what happened. An answer that was lost gets ten minutes first, because Orchard looks for it by itself. If GitHub still cannot be asked then, it stands there too, with the reason. A finished task that nobody sent asks for nothing. |
 | A branch of this name has something else, also if somebody made it a moment before the push | Changes nothing there, and offers another name |
 | A pull request from our branch, but of another commit | Before our branch arrived there, it is an older one and does not count. Afterwards Orchard reads the list of its commits. If ours is one of them, it is ours, also if it was merged as a squash and its branch is gone. If not, Orchard names it and opens nothing. |
+| The same owner has a copy of the repository, with the same branch | A pull request from there is not ours, also with the same commit. |
+| GitHub's list of pull requests or of commits is full, at 100 | What is not in it can be behind it. So nobody knows, and Orchard opens nothing. |
 | Our branch arrived, and is gone now | It is never sent a second time. Orchard says it, and a new tap can send it anew. |
 | More people can read the repository than at the tap, because it became public or internal | "Finish" is refused. The owner looks again and sends it anew. |
 | A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
