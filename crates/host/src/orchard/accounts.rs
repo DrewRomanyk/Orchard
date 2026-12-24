@@ -8,16 +8,20 @@ use std::{
 };
 
 use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy, beforehand::runs_as};
-use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
+use orchard_runner::{
+    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reach as Where,
+    Reader, RunFolder, StandIn, WhyNot,
+};
 use orchard_store::{AccountView, Reach};
 
-use super::{fault, sentence, show};
+use super::{Reply, fault, sentence, show};
 use crate::{
     by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
     types::{
-        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Starts, UsageLimit,
+        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Problem, Refusal,
+        Starts, UsageLimit,
     },
 };
 
@@ -46,6 +50,8 @@ pub const STAND_IN: &str = "stand-in";
 
 pub struct Tools {
     known: Vec<Tool>,
+    /// `None` where this system cannot do it.
+    holder: Option<Holder>,
 }
 
 /// When a tool is asked about itself.
@@ -143,6 +149,72 @@ struct Bill {
     token: Vec<String>,
     /// Another one as soon as anything about the account is another.
     mark: String,
+    /// The only one that a run needs, with its port.
+    server: String,
+    /// Where the owner confirmed that it is.
+    place: Option<Where>,
+}
+
+/// How to hold a tool to one server, on a system that can.
+#[derive(Clone)]
+struct Holder {
+    private: PathBuf,
+    helper: GuardCommand,
+}
+
+/// One run that is held to the gateway of its account.
+pub struct Held {
+    holder: Holder,
+    server: String,
+    place: Where,
+}
+
+impl Held {
+    /// The same program in a network with nothing but its gateway and these tools. Blocks.
+    pub fn around(
+        self,
+        launch: Launch,
+        reader: Box<dyn Reader>,
+        tools: orchard_runner::Tools,
+        run: &RunFolder,
+    ) -> orchard_runner::Result<(Launch, Box<dyn Reader>)> {
+        let Holder { private, helper } = &self.holder;
+        let goal = Goal {
+            server: &self.server,
+            reach: self.place,
+            tools,
+            run,
+        };
+        OnlyGateway::try_out(private, helper)?.around(launch, reader, helper, goal)
+    }
+}
+
+impl Bill {
+    /// Why nothing can start on this account, whatever its tool says.
+    fn why_not(&self, holder: Option<&Holder>) -> Option<WhyNot> {
+        let text = match (self.place, holder) {
+            (None, _) => no_place(&self.server),
+            (Some(_), None) => return None,
+            (Some(_), Some(Holder { private, helper })) => {
+                let why = OnlyGateway::try_out(private, helper).err()?;
+                format!(
+                    "Nothing starts on this account, because Orchard has to keep its tool to {}. {why}",
+                    self.server
+                )
+            }
+        };
+        Some(WhyNot {
+            text,
+            passing: false,
+        })
+    }
+}
+
+fn no_place(server: &str) -> String {
+    format!(
+        "You have not confirmed yet where {server} is. Add this account once more in a terminal, with \
+         the same `orchard account add`, and restart Orchard"
+    )
 }
 
 /// What the store has to know about a tool.
@@ -185,16 +257,20 @@ const CLAUDE: &str = "Its own copy of the project. By its documentation, command
 impl Tools {
     /// Only the stand-in, so that nothing here costs anything or leaves this computer.
     pub fn of_demo(program: &Path, scripts: &Path) -> Self {
-        Self::with(vec![Tool::stand_in(program, scripts)])
+        Self {
+            known: vec![Tool::stand_in(program, scripts)],
+            holder: None,
+        }
     }
 
     /// `path` is where to look for them, and `data` is Orchard's own folder. `stand_in` adds that
     /// one, with its program and scripts.
-    /// `by_use` are the accounts that the owner added.
+    /// `own` is the `orchard` program, and `by_use` are the accounts that the owner added.
     pub fn new(
         path: &str,
         data: &Path,
         stand_in: Option<(&Path, &Path)>,
+        own: &Path,
         by_use: &[ByUse],
     ) -> Self {
         let temporary = temporary_around(data);
@@ -269,11 +345,32 @@ impl Tools {
             Tool::by_use(one, installed(program, adapter))
         }));
         known.extend(stand_in.map(|(program, scripts)| Tool::stand_in(program, scripts)));
-        Self::with(known)
+        let holder = Holder {
+            private: data.join("private"),
+            helper: GuardCommand {
+                program: own.into(),
+                args: vec!["room".into()],
+            },
+        };
+        Self {
+            known,
+            holder: OnlyGateway::EXISTS.then_some(holder),
+        }
     }
 
-    fn with(known: Vec<Tool>) -> Self {
-        Self { known }
+    /// What holds a run to the gateway of its account. `None` for a plan, and where this system
+    /// cannot do it.
+    pub fn held(&self, id: &str) -> Reply<Option<Held>> {
+        let bill = self.find(id).and_then(|tool| tool.by_use.as_ref());
+        let Some((bill, holder)) = bill.zip(self.holder.as_ref()) else {
+            return Ok(None);
+        };
+        let nowhere = || Refusal::new(Problem::Blocked, no_place(&bill.server));
+        Ok(Some(Held {
+            holder: holder.clone(),
+            server: bill.server.clone(),
+            place: bill.place.ok_or_else(nowhere)?,
+        }))
     }
 
     pub fn all(&self) -> impl Iterator<Item = ToKnow<'_>> {
@@ -312,7 +409,8 @@ impl Tools {
     /// Asks one tool about itself. Makes no model call. Returns whether the page has to hear about
     /// the answer. `at` is this moment. Blocks.
     pub fn ask(&self, id: &str, when: Ask, at: &str) -> bool {
-        self.find(id).is_some_and(|tool| tool.ask(when, at))
+        self.find(id)
+            .is_some_and(|tool| tool.ask(when, at, self.holder.as_ref()))
     }
 
     /// Why this account cannot be used now, in plain words. A good answer counts until there is
@@ -669,7 +767,14 @@ impl Tool {
             kind,
             reach: format!(
                 "{sandbox}{name} itself runs as you and sends what it reads to {address}. It gets \
-                 a token of this account and not your sign-in."
+                 a token of this account and not your sign-in. {}",
+                match OnlyGateway::EXISTS {
+                    true => "Orchard keeps it from every other address.",
+                    false => {
+                        "Not enforced here: on this system Orchard cannot keep it from other \
+                         addresses."
+                    }
+                }
             ),
             pays: format!(
                 "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \
@@ -679,6 +784,8 @@ impl Tool {
             by_use: Some(Bill {
                 token: account.command.clone(),
                 mark: hash(&account.for_runs().id),
+                server: account.server(),
+                place: account.place,
             }),
             named: account.models.clone(),
             asking: Mutex::default(),
@@ -725,7 +832,7 @@ impl Tool {
         }
     }
 
-    fn ask(&self, when: Ask, at: &str) -> bool {
+    fn ask(&self, when: Ask, at: &str, holder: Option<&Holder>) -> bool {
         let called = Instant::now();
         let _asking = if when == Ask::Now {
             lock(&self.asking)
@@ -746,7 +853,8 @@ impl Tool {
                 let found = adapter.available();
                 version = found.version;
                 who = found.who.map(|who| hash(&who));
-                found.why_not
+                let held = || self.by_use.as_ref()?.why_not(holder);
+                found.why_not.or_else(held)
             }
             How::Missing { program, path } => Some(WhyNot {
                 text: not_found(&self.name, program, path),
@@ -843,19 +951,26 @@ mod tests {
         super::{Options, Orchard, Outside},
         *,
     };
+    use crate::RoomTools;
 
     const AT: &str = "2026-12-23T10:03:00.000Z";
+
+    fn plain() -> Tools {
+        let nowhere = Path::new("/nowhere");
+        Tools::new("/nowhere", nowhere, None, nowhere, &[])
+    }
 
     #[test]
     fn the_stand_in_exists_only_when_asked_for() {
         let ids = |tools: &Tools| tools.all().map(|t| t.id.to_owned()).collect::<Vec<_>>();
-        let plain = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
+        let plain = plain();
         assert_eq!(ids(&plain), ["codex", "antigravity", "claude"]);
         assert!(plain.why_not(STAND_IN).is_some());
         let demo = Tools::new(
             "/nowhere",
             Path::new("/nowhere"),
             Some((Path::new("/orchard"), Path::new("/s"))),
+            Path::new("/orchard"),
             &[],
         );
         assert_eq!(demo.why_not(STAND_IN), None);
@@ -867,7 +982,7 @@ mod tests {
 
     #[test]
     fn only_a_claude_plan_is_never_balanced() {
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
+        let tools = plain();
         let balanced = tools.all().filter(|tool| tool.itself).map(|tool| tool.id);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
     }
@@ -903,7 +1018,7 @@ mod tests {
             ("2026-12-27T09:30:00Z", true)
         );
         // Trying anyway cannot help against this, so nothing offers it.
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
+        let tools = plain();
         assert!(tools.ask("codex", Ask::Often, AT));
         let missing = shown(&tools, "codex");
         assert!(missing.why.unwrap().contains("was not found"));
@@ -916,7 +1031,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
+        let tools = plain();
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
         assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask("codex", Ask::Often, AT));
@@ -936,7 +1051,7 @@ mod tests {
         std::fs::write(open.path().join("agy"), "").unwrap();
         let path = open.path().to_str().unwrap();
         let script = Some((Path::new("/orchard"), Path::new("/scripts")));
-        let tools = Tools::new(path, open.path(), script, &[]);
+        let tools = Tools::new(path, open.path(), script, Path::new("/orchard"), &[]);
         assert!(tools.ask("antigravity", Ask::Often, AT));
         let why = tools.why_not("antigravity").unwrap();
         assert!(why.contains(path), "{why}");
@@ -944,7 +1059,13 @@ mod tests {
         assert_eq!(tools.why_not_start("antigravity"), Some(why));
         assert!(tools.adapter("antigravity", "t", "p", None).is_none());
         assert_eq!(tools.why_not(STAND_IN), None, "it only follows a script");
-        let tools = Tools::new(path, Path::new("/nowhere"), script, &[]);
+        let tools = Tools::new(
+            path,
+            Path::new("/nowhere"),
+            script,
+            Path::new("/orchard"),
+            &[],
+        );
         assert!(tools.adapter("antigravity", "t", "p", None).is_some());
     }
 
@@ -995,7 +1116,7 @@ mod tests {
 
     fn told() -> (Tools, Arc<Told>) {
         let told = Arc::new(Told::default());
-        let mut tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
+        let mut tools = plain();
         tools.known.truncate(1);
         tools.known[0].how = How::Installed(told.clone());
         (tools, told)
@@ -1167,6 +1288,30 @@ mod tests {
     }
 
     #[test]
+    fn nothing_starts_on_an_account_that_cannot_be_held_to_its_place() {
+        let bill = |place| Bill {
+            token: vec![],
+            mark: String::new(),
+            server: "gateway.example:443".into(),
+            place,
+        };
+        let why_not = |place, holder| bill(place).why_not(holder).map(|why| why.text);
+        let why = why_not(None, None).unwrap();
+        assert!(why.contains("where gateway.example:443 is"), "{why}");
+        assert_eq!(why_not(Some(Where::Outside), None), None);
+        // No Linux can do it without the program that hands over the ports.
+        let broken = Holder {
+            private: std::env::temp_dir(),
+            helper: GuardCommand {
+                program: "/nowhere/orchard".into(),
+                args: vec![],
+            },
+        };
+        let why = why_not(Some(Where::Outside), Some(&broken)).unwrap();
+        assert!(why.starts_with("Nothing starts on this account"), "{why}");
+    }
+
+    #[test]
     fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("codex"), "").unwrap();
@@ -1177,9 +1322,18 @@ mod tests {
             models: vec!["one".into(), "two".into()],
             headers: Default::default(),
             command: vec!["/bin/token".into()],
+            place: Some(Where::Outside),
         };
         let path = dir.path().to_str().unwrap();
-        let mut tools = Tools::new(path, Path::new("/nowhere"), None, &[account]);
+        let mut tools = Tools::new(
+            path,
+            Path::new("/nowhere"),
+            None,
+            Path::new("/orchard"),
+            &[account],
+        );
+        // Whether this computer can hold it is another question.
+        tools.holder = None;
         let tool = Arc::new(Told::default());
         let place = tools.known.len() - 1;
         tools.known[place].how = How::Installed(tool.clone());
@@ -1284,6 +1438,13 @@ mod tests {
             port,
             key,
             feed: feed.clone(),
+            tools: RoomTools {
+                router: axum::Router::new(),
+                limits: Arc::default(),
+                stopping: tokio::sync::watch::channel(false).1,
+                connections: tokio::sync::watch::channel(()).0,
+                runtime: tokio::runtime::Handle::current(),
+            },
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

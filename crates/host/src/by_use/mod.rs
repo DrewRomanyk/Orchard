@@ -17,6 +17,7 @@ use std::{
 };
 
 use axum::http::{HeaderName, Uri};
+use orchard_runner::Reach;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -68,6 +69,9 @@ pub struct ByUse {
     pub headers: BTreeMap<String, String>,
     /// A program with its arguments. No shell reads it.
     pub command: Vec<String>,
+    /// Where the address is, as the owner confirmed it. Nothing starts without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Reach>,
 }
 
 /// Words in the name of a header that carries a secret.
@@ -110,6 +114,18 @@ impl ByUse {
             model: self.models.first().cloned().unwrap_or_default(),
             id: serde_json::to_string(self).expect("an account is JSON"),
         }
+    }
+
+    /// The only server that a run of it needs, with its port.
+    pub fn server(&self) -> String {
+        let address = self.for_runs().address;
+        let uri = address.parse::<Uri>().unwrap_or_default();
+        let port = match uri.scheme_str() {
+            Some("http") => 80,
+            _ => 443,
+        };
+        let host = uri.host().unwrap_or_default().to_lowercase();
+        format!("{host}:{}", uri.port_u16().unwrap_or(port))
     }
 
     /// Why this cannot be an account, in one sentence.
@@ -229,7 +245,8 @@ fn wrong_address(address: &str) -> Option<String> {
     } else {
         match parsed.as_ref().and_then(Uri::scheme_str) {
             Some("https") => return None,
-            Some("http") if ["localhost", "127.0.0.1", "[::1]"].contains(&host) => return None,
+            Some("http") if ["localhost", "127.0.0.1"].contains(&host) => return None,
+            Some("http") if host == "[::1]" => "Write localhost instead of [::1] in the address.",
             _ => "The address has to begin with https://, because the token goes there.",
         }
     };
@@ -315,6 +332,29 @@ mod tests {
             models: vec!["main.models.opus".into()],
             headers: BTreeMap::from([("x-mode".into(), "coding".into())]),
             command: vec!["gateway-login".into(), "token".into()],
+            place: Some(Reach::Outside),
+        }
+    }
+
+    #[test]
+    fn a_run_needs_exactly_one_server() {
+        for (address, server) in [
+            (Some("https://Gateway.Example/v1"), "gateway.example:443"),
+            (Some("https://gateway.example:8443"), "gateway.example:8443"),
+            (Some("http://localhost:4000/v1"), "localhost:4000"),
+            (Some("http://127.0.0.1"), "127.0.0.1:80"),
+            (Some("https://[fd00::1]/v1"), "[fd00::1]:443"),
+            (None, "api.anthropic.com:443"),
+        ] {
+            let address = address.map(Into::into);
+            assert_eq!(
+                ByUse {
+                    address,
+                    ..account()
+                }
+                .server(),
+                server
+            );
         }
     }
 
@@ -386,10 +426,12 @@ mod tests {
             "https://gateway.example:8443/ai/v1/",
             "http://localhost:4000/v1",
             "http://127.0.0.1:4000",
-            "http://[::1]:4000",
         ] {
             assert_eq!(wrong_address(good), None, "{good}");
         }
+        // A run in a network of its own has it only by the other two names.
+        let why = wrong_address("http://[::1]:4000").unwrap();
+        assert!(why.contains("Write localhost"), "{why}");
         for bad in [
             "http://gateway.example",
             "http://localhost.example",

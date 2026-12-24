@@ -99,7 +99,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - Every tool sends what it reads to its provider. That is how it works.
 - The tool itself runs as the owner, outside its own sandbox, with its own sign-in. So does `orchard mcp`. The sandbox covers what the agent asks the tool to do.
 - If the owner's own setup sends Claude Code or Codex through a gateway, a run would go past it, because it leaves that setup out. So Orchard asks each tool where its requests go, starts nothing if that is not its maker, and names the gateway. For Claude Code a proxy counts too, from its settings or from the terminal that Orchard was started in. Limits: a proxy that this terminal sets for Codex is left out in silence. Settings that an organization manages do hold for a run of Claude Code, but it does not say where an address comes from, so nothing starts there either. The owner can add an account for the gateway instead, see [decision 003](../../docs/decisions/003-dispatch.md#an-account-that-is-paid-by-use).
-- On an account that is paid by use, the tool sends its requests where its settings say, but nothing stops it from another address. [A test with the real tools](../../journeys/paid-by-use.rs) saw none. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about that.
+- On an account that is paid by use, Linux [holds the tool to its gateway](#only-the-gateway). On a Mac nothing stops it from another address. [A test with the real tools](../../journeys/paid-by-use.rs) saw none.
 - A disk that the owner mounted a second time inside a folder that is open, such as below `/usr`, shows what is on it, to every tool and to checks.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
@@ -173,13 +173,13 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Only the gateway
 
-`OnlyGateway` holds the program of a run to one server. Linux only. The Host does not use it yet. It is for runs on an account that is paid by use.
+`OnlyGateway` holds the program of a run to one server. Linux only. The Host uses it for each run on an account that is paid by use.
 
 - **Only the network is another one.** Bubblewrap shows the same files, variables and processes. `orchard room` starts first, hands the ports to the Host and starts the tool, as in the [closed room](#a-closed-room-for-an-agent) below. The way out, its limits and its lines in the log are the same.
-- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. It refuses with the reason and the next step if that does not work, before anything starts.
+- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. The Host asks for that together with the tool, so an account says before a start that it does not work here. Nothing starts then.
 - **It also closes** sockets without a file, which belong to a network, and sockets to the computer around a virtual machine. A socket that is a file stays open.
 - **The guard sees everything below it,** because the process list stays the same. A stop gives the tool its time, as without this.
-- **Ubuntu 24.04 with its restriction for AppArmor was not tried.** The profile for bubblewrap there may forbid the second network. Then `try_out` refuses.
+- **Ubuntu 24.04 with its restriction for AppArmor was not tried.** The profile for bubblewrap there may forbid the second network. Then nothing starts on such an account.
 - **Not as root.** Linux gives root without its extra rights no second network inside the first, so it is refused there too.
 
 ## A closed room for an agent

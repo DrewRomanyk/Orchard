@@ -280,7 +280,8 @@ async fn host(
     // This process holds the folder, so nothing of an earlier Host can write there any more.
     orchard.repair().await?;
     let host = Host::bind(settings, Arc::new(orchard.clone())).await?;
-    orchard.begin(host.port(), key, host.feed()).await?;
+    let tools = host.tools_of_own_runs();
+    orchard.begin(host.port(), key, host.feed(), tools).await?;
     println!("Orchard runs at http://{}", own_name(host.port()));
     println!("{}", orchard.about_checks().await);
     match demo {
@@ -442,6 +443,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
+        orchard_runner::Reach::of,
         orchard_runner::told_to_stop,
         &mut answers,
         &mut out,

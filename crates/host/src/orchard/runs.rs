@@ -16,8 +16,8 @@ use std::{
 
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
-    TokenCommand, Waiting, park, stop_guarded,
+    LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset, Run, RunFolder,
+    Seen, TokenCommand, Waiting, park, stop_guarded,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -401,7 +401,7 @@ impl Orchard {
         let outside = self.outside.get().ok_or_else(|| {
             Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
         })?;
-        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let file = RunFile::new(outside.port, token.clone(), &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
         assignment.token = self.tools.token(account).map(|_| TokenCommand {
@@ -419,13 +419,21 @@ impl Orchard {
         };
         let (reader, kind) = (adapter.reader(), adapter.kind());
         let record = assignment.run.guard_record();
-        let start = move || {
-            Ok((
-                adapter.prepare(&assignment)?,
-                Waiting::start(&guard, &record)?,
-            ))
+        let held = self.tools.held(account)?;
+        let tools = orchard_runner::Tools {
+            port: outside.port,
+            take: outside.tools.of(&token),
         };
-        let (launch, waiting) = runner(start).await?;
+        let start = move || {
+            let launch = adapter.prepare(&assignment)?;
+            let Some(held) = held else {
+                return Ok((launch, reader, Waiting::start(&guard, &record)?));
+            };
+            let (launch, reader) = held.around(launch, reader, tools, &assignment.run)?;
+            let guard = OnlyGateway::guard(guard);
+            Ok((launch, reader, Waiting::start(&guard, &record)?))
+        };
+        let (launch, reader, waiting) = runner(start).await?;
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {

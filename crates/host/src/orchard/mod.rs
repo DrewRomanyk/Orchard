@@ -61,7 +61,7 @@ pub use previews::PREVIEW_PORTS;
 pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
-    Feed, HostKey,
+    Feed, HostKey, RoomTools,
     by_use::{BY_USE, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
@@ -167,6 +167,8 @@ struct Outside {
     port: u16,
     key: HostKey,
     feed: Arc<Feed>,
+    /// For runs whose own network leads only here and to their gateway.
+    tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -254,7 +256,13 @@ impl Orchard {
                     eprintln!("Orchard starts without the accounts that are paid by use. {error}");
                     Vec::new()
                 });
-                Tools::new(&options.path, &options.data, stand_in, &by_use)
+                Tools::new(
+                    &options.path,
+                    &options.data,
+                    stand_in,
+                    &options.program,
+                    &by_use,
+                )
             }
         };
         let by_use = tools.all().filter(|one| one.by_use.is_some());
@@ -313,8 +321,19 @@ impl Orchard {
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
-    pub async fn begin(&self, port: u16, key: HostKey, feed: Arc<Feed>) -> Reply<()> {
-        let outside = Outside { port, key, feed };
+    pub async fn begin(
+        &self,
+        port: u16,
+        key: HostKey,
+        feed: Arc<Feed>,
+        tools: RoomTools,
+    ) -> Reply<()> {
+        let outside = Outside {
+            port,
+            key,
+            feed,
+            tools,
+        };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }

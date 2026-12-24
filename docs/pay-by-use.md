@@ -22,6 +22,7 @@ Orchard shows the account and asks you. Then it runs the command once, and saves
 | `claude` or `codex` | The tool that does the work |
 | `--address` | What your company gives you as the base address for this tool. It has to begin with `https://`. For Claude Code it goes before `/v1/messages`, for Codex before `/responses`. `maker` means Anthropic or OpenAI itself. |
 | `--model` | A model as the gateway calls it. You can give more than one, each with its own `--model`. The first one does the work, unless you choose another where you start a worker. |
+| `--place` | Where the address is: `internet`, `own-network` for one at home, at work or behind a tunnel, or `this-computer`. Leave it out, and Orchard looks and shows what it found before you say yes. |
 | `--header name=value` | One that the gateway wants with each request, such as the name of a team. Orchard refuses one that sounds like a secret. |
 | After `--` | The command, a program with its arguments. It prints the token and nothing else. No shell reads it, so for a pipe write `-- sh -c 'gateway-login token --json \| jq -r .token'`. |
 
@@ -39,7 +40,11 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 ## What to know before
 
 - **Orchard does not count what it costs,** and cannot stop at an amount. Your gateway may be able to.
-- **Every request goes to the address.** Tests with the real tools show that, for Claude Code 2.1.357 and Codex 0.180.0 on Linux. Nothing enforces it yet, see [issue 258](https://github.com/DrewRomanyk/Orchard/issues/258).
+- **On Linux, a run reaches only the address.** Its tool gets a network of its own with one way out to the gateway and one to Orchard. If it asks for another server, the log names it. This needs bubblewrap, as [checks do](start-on-linux.md). If your computer cannot build it, nothing starts on such an account, and the account says why.
+- **On a Mac this is not enforced,** and the account says so. Tests with the real tools show that every request goes to the address, for Claude Code 2.1.357 and Codex 0.180.0 on Linux. Another version could do something else.
+- **The place counts too.** A gateway that is on the internet at home and in the own network at the office works only where you added it. Elsewhere the run fails, and the log says that the address leads somewhere else.
+- **An account from before this** has no place. Nothing starts on it until you add it once more with the same command.
+- **A gateway behind your company's proxy** does not work yet, see [issue 328](https://github.com/DrewRomanyk/Orchard/issues/328).
 - **No real gateway was tried so far,** only a stand-in.
 - **Codex says in each log** that it does not know the model of a gateway. It then uses its settings for an unknown one, and that can make its work worse.
 - **The token of a Claude plan does not count** as paid by use. Orchard refuses one from `claude setup-token`, whatever the tool and the address. It also refuses the workload tokens of the Claude API, because they begin in the same way. An API key works.
