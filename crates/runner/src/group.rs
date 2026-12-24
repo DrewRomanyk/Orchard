@@ -173,13 +173,13 @@ impl Recorded {
 /// could not stop. For an agent use [`crate::stop_guarded`]. Never signals a process it cannot
 /// recognize.
 pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io::Result<Stopped> {
-    let state = recorded.state()?;
     let mut tree = Tree {
-        group: (state == State::Running).then_some(recorded.group),
+        group: Some(recorded.group),
+        ours: Some(vec![recorded.guard()]),
         outside: known.iter().map(|p| (p.id, p.started.clone())).collect(),
     };
     let mut stopped = tree.stop(grace, &mut || {})?;
-    if state == State::Unsure {
+    if recorded.state()? == State::Unsure {
         let known: Vec<u32> = stopped.known.iter().map(|p| p.id).collect();
         let members = Table::read()?.members(recorded.group).into_iter();
         stopped
@@ -396,6 +396,15 @@ impl Table {
         children.next().is_none().then_some(*child)
     }
 
+    fn seen_in(&self, group: u32) -> Vec<Seen> {
+        let members = self.members(group).into_iter();
+        let seen = members.filter_map(|id| {
+            let started = self.started(id)?.to_owned();
+            Some(Seen { id, started })
+        });
+        seen.collect()
+    }
+
     fn members(&self, group: u32) -> Vec<u32> {
         let mut members: Vec<u32> = self
             .0
@@ -477,6 +486,10 @@ fn parse(line: &str) -> Option<(u32, Process)> {
 pub(crate) struct Tree {
     /// `None` if the group's number may belong to something else by now.
     group: Option<u32>,
+    /// Who was in the group at the last look, if nothing holds its number for us. As long as one of
+    /// them is still in it, the system gives the number to nobody else. `None` if this process leads
+    /// the group or has not collected its leader.
+    ours: Option<Vec<Seen>>,
     outside: HashMap<u32, String>,
 }
 
@@ -484,13 +497,27 @@ impl Tree {
     pub fn new(group: u32) -> Self {
         Self {
             group: Some(group),
+            ours: None,
             outside: HashMap::new(),
         }
     }
 
-    /// What is there now.
+    /// What is there now. Look again right before a signal, because the group's number can belong to
+    /// something else by then.
     pub fn look(&mut self) -> io::Result<Vec<Seen>> {
-        let table = Table::read()?;
+        Ok(self.look_in(&Table::read()?))
+    }
+
+    fn look_in(&mut self, table: &Table) -> Vec<Seen> {
+        let mut members = self.group.map_or(vec![], |group| table.seen_in(group));
+        if let Some(ours) = &mut self.ours {
+            if members.iter().any(|member| ours.contains(member)) {
+                ours.clone_from(&members);
+            } else {
+                self.group = None;
+                members.clear();
+            }
+        }
         self.outside
             .retain(|pid, started| table.started(*pid) == Some(started));
         loop {
@@ -512,12 +539,8 @@ impl Tree {
             }
             self.outside.extend(found);
         }
-        let members = self.group.map_or(vec![], |group| table.members(group));
-        let members = members.into_iter().filter_map(|id| {
-            let started = table.started(id)?.to_owned();
-            Some(Seen { id, started })
-        });
-        Ok(members.chain(self.outside()).collect())
+        members.extend(self.outside());
+        members
     }
 
     /// Those seen outside the group so far.
@@ -603,6 +626,79 @@ impl Tree {
             }
             thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+
+    /// A process, its parent, its group and when it began.
+    fn table(of: &[(u32, u32, u32, &str)]) -> Table {
+        let of = of.iter().map(|(id, parent, group, started)| {
+            let process = Process {
+                parent: *parent,
+                group: *group,
+                started: (*started).into(),
+                tasks: 1,
+            };
+            (*id, process)
+        });
+        Table(of.collect(), "one".into(), 0, false)
+    }
+
+    /// As after a restart of the Host, which nothing holds the number for.
+    fn tree() -> Tree {
+        let guard = Seen {
+            id: 5,
+            started: "a".into(),
+        };
+        Tree {
+            group: Some(5),
+            ours: Some(vec![guard]),
+            outside: HashMap::new(),
+        }
+    }
+
+    fn ids(seen: &[Seen]) -> Vec<u32> {
+        seen.iter().map(|one| one.id).collect()
+    }
+
+    #[test]
+    fn a_group_stays_ours_as_long_as_one_that_we_know_is_in_it() {
+        let mut tree = tree();
+        let all = table(&[(5, 1, 5, "a"), (6, 5, 5, "b"), (9, 1, 9, "a")]);
+        assert_eq!(ids(&tree.look_in(&all)), [5, 6]);
+        // Its leader ended. What it started goes on, and starts another one before it ends too.
+        let without = table(&[(6, 1, 5, "b"), (7, 6, 5, "c")]);
+        assert_eq!(ids(&tree.look_in(&without)), [6, 7]);
+        let last = table(&[(7, 1, 5, "c")]);
+        assert_eq!(ids(&tree.look_in(&last)), [7]);
+        assert_eq!(tree.group, Some(5));
+    }
+
+    #[test]
+    fn a_number_that_was_given_away_is_not_signalled_any_more() {
+        let strangers = [
+            table(&[(5, 1, 5, "later"), (8, 5, 5, "later")]),
+            // Its leader ended already. Nobody can tell whose these are.
+            table(&[(8, 1, 5, "later")]),
+            // The known one is in another group now.
+            table(&[(6, 1, 6, "b"), (8, 1, 5, "later")]),
+        ];
+        for stranger in strangers {
+            let mut tree = tree();
+            tree.look_in(&table(&[(5, 1, 5, "a"), (6, 5, 5, "b")]));
+            assert_eq!(ids(&tree.look_in(&stranger)), [0; 0]);
+            // Without a number, a signal to the group reaches nobody.
+            assert_eq!(tree.group, None);
+            // Not even if one of the first ones seems to be back.
+            let back = table(&[(5, 1, 5, "a")]);
+            assert_eq!(ids(&tree.look_in(&back)), [0; 0]);
+        }
+        let mut tree = tree();
+        let taken = table(&[(5, 1, 5, "later")]);
+        assert_eq!(ids(&tree.look_in(&taken)), [0; 0], "before the first look");
     }
 }
 
