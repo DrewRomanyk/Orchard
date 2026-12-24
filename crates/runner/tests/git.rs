@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 use common::{Desk, branch, fingerprint, git, phase};
@@ -1216,6 +1217,13 @@ fn a_history_that_is_cut_off_says_nothing_about_what_is_missing() {
     let old = desk.project.contained(&asked, &asked[1]).unwrap();
     assert_eq!(old, [no, yes, no]);
     assert_eq!(desk.project.contained(&[], &desk.base).unwrap(), []);
+    let at_once = desk
+        .project
+        .contained_within(Duration::ZERO, &asked, &asked[1]);
+    assert!(
+        at_once.is_err(),
+        "nobody waits for git longer than they said"
+    );
 
     let clone = desk.root().join("clone");
     let from = format!("file://{}", desk.owner.display());
