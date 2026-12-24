@@ -7,17 +7,17 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL,
-    LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure,
-    for_commands, gateway, installed, instructions_stay_inside, models, probe, ran, started_by,
-    steers, text,
+    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at,
+    check, environment, failure, for_commands, gateway, installed, instructions_stay_inside,
+    models, probe, ran, started_by, steers, text,
 };
 use crate::{
     error::{Result, refused},
     run::Launch,
 };
 
-/// OpenAI's Codex CLI. Checked with codex-cli 0.179.0.
+/// OpenAI's Codex CLI. Checked with codex-cli 0.179.0, the long answers also with 0.180.0.
 pub struct Codex {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
@@ -60,7 +60,14 @@ const SETTINGS: &[&str] = &[
     "skills.bundled.enabled=false",
     "skills.include_instructions=false",
     "default_permissions=\"orchard\"",
+    ORCHARD_DIRECTLY,
 ];
+
+/// Most models call every tool from a script, and Codex cuts what the script prints, whatever the
+/// limit of the tool is. So they get Orchard's tools beside that. Another name than this one has no
+/// effect, and Codex does not say so. `tests/long_answers.rs` does.
+const ORCHARD_DIRECTLY: &str =
+    "features.code_mode={direct_only_tool_namespaces=[\"mcp__orchard\"]}";
 
 /// Said to every agent there. <https://github.com/openai/codex/issues/41175> is open, and 0.180.0
 /// still does this. After an update of Codex, run the test
@@ -114,11 +121,17 @@ impl Codex {
             let items: Vec<String> = items.iter().map(|a| quoted(a)).collect();
             items.join(",")
         };
+        // It counts four bytes as a token, so this is enough for characters of every size.
+        let whole = assignment.mcp.tools.iter();
+        let whole: Vec<String> = whole
+            .map(|tool| format!("{}={{output_token_limit={LONGEST_ANSWER}}}", quoted(tool)))
+            .collect();
         format!(
-            "mcp_servers.orchard={{command={},args=[{}],enabled_tools=[{}],required=true,tool_timeout_sec={LONGEST_CALL},default_tools_approval_mode=\"approve\"}}",
+            "mcp_servers.orchard={{command={},args=[{}],enabled_tools=[{}],tools={{{}}},required=true,tool_timeout_sec={LONGEST_CALL},default_tools_approval_mode=\"approve\"}}",
             quoted(&text(&assignment.mcp.program)),
             list(&assignment.mcp.args),
             list(&assignment.mcp.tools),
+            whole.join(","),
         )
     }
 }
