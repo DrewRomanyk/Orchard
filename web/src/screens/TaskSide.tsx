@@ -1,18 +1,28 @@
 import type { ReactNode } from "react";
-import type { Phase, Project } from "../api/types.ts";
+import type { Phase, Project, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Quote, When } from "../ui/parts.tsx";
 import { short } from "../ui/words.ts";
+import { OthersWait } from "./Waits.tsx";
 
 /**
  * What one looks up about the task now and then: at the right on a wide screen, and below everything else
- * on a small one. Each part stands for itself, so that what the task waits for can come before these.
+ * on a small one. Each part stands for itself, and what waits for the task comes first.
  */
-export function TaskSide({ phase, project }: { phase: Phase; project: Project | undefined }) {
-  const { branch, baseCommit, baseMoved, save } = phase;
-  if (!branch) return null;
+export function TaskSide({ task, phase, project }: { task: Task; phase: Phase; project: Project | undefined }) {
+  const kept = phase.branch !== undefined && <Kept phase={phase} branch={phase.branch} project={project} />;
+  return (kept || task.waitedForBy.length > 0) && (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 font-sans text-base">
+      {task.waitedForBy.length > 0 && <Part title="Others wait for this"><OthersWait task={task} /></Part>}
+      {kept}
+    </div>
+  );
+}
+
+function Kept({ phase, branch, project }: { phase: Phase; branch: string; project: Project | undefined }) {
+  const { baseCommit, baseMoved, save } = phase;
   return (
-    <section aria-label={`Where ${phase.name} is kept`} className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
+    <section aria-label={`Where ${phase.name} is kept`} className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Part title="Branch">
         <p><code><Inert text={branch} /></code></p>
         {baseCommit && (

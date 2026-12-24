@@ -1,19 +1,40 @@
-//! What a pull request for a finished task would send, and everything that speaks against it.
-//! Nothing here sends anything. See decision 014.
+//! What a pull request for a finished task would send, everything that speaks against it, and the
+//! two taps that send it. The runner does the sending. See decision 014.
 
-use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf};
+use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Duration};
 
 use orchard_core::{
     loose_words::{Does, apart, in_title},
     point::{Point, Stage},
 };
-use orchard_runner::{Commit, author};
+use orchard_runner::{
+    Commit, Found, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author,
+};
 use orchard_store::{
-    CheckState, CheckView, PhaseView, ProjectView, ResultView, TaskView, UpstreamView,
+    CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
+    SendingView, Stood, TaskView, There as Has, UpstreamView, within,
+};
+use tokio::time::sleep;
+
+use super::{
+    Orchard, Reply, SPACE, fault,
+    owner::{Did, did, outdated, tap},
+    runner,
+    runs::now,
+    show,
+};
+use crate::types::{
+    FinishPullRequest, NotPassed, Problem, PullRequest, Refusal, SendPullRequest, Sends,
 };
 
-use super::{Orchard, Reply, SPACE, runner, show};
-use crate::types::{NotPassed, Problem, PullRequest, Refusal};
+/// How long something can still arrive after its answer was lost. GitHub ends its own work on a
+/// question after ten seconds. A `gh` or a push that an ended Host left behind can wait for a
+/// network much longer, so this is minutes and not seconds.
+const SETTLES: Duration = Duration::from_secs(600);
+
+/// GitHub takes no longer ones.
+const LONGEST_TITLE: usize = 256;
+const LONGEST_TEXT: usize = 65_536;
 
 /// Where the owner's git keeps its settings.
 const SETTINGS: [&str; 2] = ["HOME", "XDG_CONFIG_HOME"];
@@ -21,6 +42,11 @@ const SETTINGS: [&str; 2] = ["HOME", "XDG_CONFIG_HOME"];
 fn blocked(why: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
+
+const ALL: Has = Has {
+    branch: Some(true),
+    request: Some(true),
+};
 
 type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
 
@@ -144,16 +170,88 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     ))
 }
 
+/// How many milliseconds something can still arrive.
+fn left_to_settle(since: i64, now: i64) -> i64 {
+    let settles = i64::try_from(SETTLES.as_millis()).unwrap_or(i64::MAX);
+    // A clock that was set back must not make it longer.
+    (since.saturating_add(settles) - now).clamp(0, settles)
+}
+
+fn named(project: &ProjectView) -> Reply<&UpstreamView> {
+    (project.upstream.as_ref()).ok_or_else(|| {
+        blocked("This project has no place on GitHub yet. Name one in its settings.")
+    })
+}
+
+fn opened(one: orchard_runner::Opened) -> SendingState {
+    SendingState::Opened {
+        number: i64::try_from(one.number).unwrap_or(i64::MAX),
+        as_sent: one.as_sent,
+        stood: match one.stood {
+            orchard_runner::Stood::Open => Stood::Open,
+            orchard_runner::Stood::Closed => Stood::Closed,
+            orchard_runner::Stood::Merged => Stood::Merged,
+        },
+    }
+}
+
+fn half(why: String) -> SendingState {
+    let seen = String::new();
+    SendingState::Half { why, seen }
+}
+
+fn before(there: Has) -> Got {
+    let known = |known| match known {
+        Some(true) => Known::Yes,
+        Some(false) => Known::No,
+        None => Known::Maybe,
+    };
+    Got {
+        branch: known(there.branch),
+        request: known(there.request),
+    }
+}
+
+fn stored(got: Got) -> Has {
+    let known = |known| match known {
+        Known::Yes => Some(true),
+        Known::No => Some(false),
+        Known::Maybe => None,
+    };
+    Has {
+        branch: known(got.branch),
+        request: known(got.request),
+    }
+}
+
+/// A pull request that can be sent now.
+struct Ready {
+    shown: PullRequest,
+    files: Commit,
+}
+
+/// The place of a project, as it is now.
+struct There<'a> {
+    upstream: &'a UpstreamView,
+    place: Upstream,
+    sign_in: SignIn,
+    said: Place,
+    base: Commit,
+    programs: Vec<String>,
+}
+
 impl Orchard {
     pub(super) async fn would_send(&self, task: &str) -> Reply<PullRequest> {
-        let view = self.task_view(task).await?;
-        let project = self.project_view(&view.summary.project).await?;
-        let Some(upstream) = &project.upstream else {
-            return Err(blocked(
-                "This project has no place on GitHub yet. Name one in its settings.",
-            ));
-        };
-        let finished = Finished::of(&view)?;
+        Ok(self.ready_to_send(task).await?.shown)
+    }
+
+    /// Everything that has to be so before anything is sent, for the first tap and for Finish.
+    async fn there<'a>(
+        &self,
+        project: &'a ProjectView,
+        finished: &Finished<'_>,
+    ) -> Reply<There<'a>> {
+        let upstream = named(project)?;
         let place = self.place_of(upstream)?;
         let Some(sign_in) = self.sign_in_for(&upstream.host) else {
             return Err(blocked(
@@ -161,12 +259,78 @@ impl Orchard {
             ));
         };
         let (gh, of) = (sign_in.clone(), place.clone());
-        let public = runner(move || gh.look_at(&of)).await?.public;
-        let base = self.newest(&project, upstream).await?;
-
-        let copy = self.copy_of(&project.id).await?;
-        self.may_go_there(&project, upstream, &finished, &base)
+        let said = runner(move || gh.look_at(&of)).await?;
+        let base = self.newest(project, upstream).await?;
+        self.may_go_there(project, upstream, finished, &base)
             .await?;
+        let copy = self.copy_of(&project.id).await?;
+        let (from, to) = (finished.parent.clone(), finished.files.clone());
+        let programs = runner(move || copy.programs(&from, &to)).await?;
+        if !programs.is_empty() && said.takes_workflows == Some(false) {
+            return Err(blocked(format!(
+                "This task changed {}, and GitHub takes such files only from a sign-in that may \
+                 change workflows. Yours in gh may not. To allow it, run gh auth refresh \
+                 --hostname {} --scopes workflow in a terminal.",
+                programs.join(", "),
+                upstream.host
+            )));
+        }
+        Ok(There {
+            upstream,
+            place,
+            sign_in,
+            said,
+            base,
+            programs,
+        })
+    }
+
+    async fn ready_to_send(&self, task: &str) -> Reply<Ready> {
+        let mut view = self.task_view(task).await?;
+        if let Some(one) = &view.sending
+            && let SendingState::Half { .. } = one.state
+        {
+            // It can be there after all. Then nothing takes its place.
+            self.look_at_sending(&view.summary.project, one).await?;
+            view = self.task_view(task).await?;
+        }
+        let project = self.project_view(&view.summary.project).await?;
+        let instead = match &view.sending {
+            None => None,
+            Some(one) => match one.state {
+                SendingState::Half { .. } if one.there.request.is_none() => {
+                    let left = one
+                        .unsure_since
+                        .map_or(0, |since| left_to_settle(since, now()));
+                    let left = (left / 60_000 + i64::from(left % 60_000 > 0)).max(1);
+                    let minutes = if left == 1 { "minute" } else { "minutes" };
+                    return Err(blocked(format!(
+                        "The pull request from before can still arrive, and a new one would be a \
+                         second one. Finish it, or send it anew in {left} {minutes}."
+                    )));
+                }
+                SendingState::Half { .. } => Some(show::sending(one)),
+                SendingState::Sending => {
+                    return Err(blocked("Orchard is sending this task's work right now."));
+                }
+                SendingState::Opened { number, .. } => {
+                    return Err(blocked(format!(
+                        "Pull request #{number} was opened for this task already. Orchard cannot \
+                         send a later result to it yet."
+                    )));
+                }
+            },
+        };
+        named(&project)?;
+        let finished = Finished::of(&view)?;
+        let there = self.there(&project, &finished).await?;
+        let There {
+            upstream,
+            place,
+            sign_in,
+            ..
+        } = &there;
+        let copy = self.copy_of(&project.id).await?;
         let git = PathBuf::from(&project.git);
         let env = SETTINGS.iter();
         let env = env.filter_map(|name| Some(((*name).to_owned(), env::var(name).ok()?)));
@@ -176,7 +340,7 @@ impl Orchard {
         let own = show::task_branch(&view.summary);
         let other = show::other_name(&own, &finished.last.id);
         let names = [own.clone(), other.clone()];
-        let (at, asked) = (place.clone(), copy.clone());
+        let (at, asked, sign_in) = (place.clone(), copy.clone(), sign_in.clone());
         let taken = runner(move || {
             let names = names.each_ref().map(String::as_str);
             asked.taken(&at, Some(&sign_in), &names)
@@ -186,16 +350,16 @@ impl Orchard {
             [_, false] => other,
             _ => {
                 return Err(blocked(format!(
-                    "{} has branches that leave no room for {own} and for {other}, and Orchard \
-                     did not send them. Give one of them another name there.",
+                    "{} has branches that leave no room for {own} and for {other}. Remove one of \
+                     them there, or give it another name.",
                     upstream.repository
                 )));
             }
         };
 
-        let (from, to) = (finished.parent.clone(), finished.files.clone());
-        let looked = copy.clone();
-        let programs = runner(move || looked.programs(&from, &to)).await?;
+        let new = (&*upstream.host, &*upstream.repository, &*branch);
+        let leaves = view.sending.as_ref().map(|old| old.leaves(new));
+        let leaves = show::left(&leaves.unwrap_or_default());
         let to = finished.files.clone();
         let changes = self.compare(
             copy,
@@ -209,29 +373,323 @@ impl Orchard {
         let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
         let title = one_line(&view.summary.title);
         self.still_the_same(&view, &project).await?;
-        Ok(PullRequest {
-            result_id: finished.last.id.clone(),
-            host: upstream.host.clone(),
-            repository: upstream.repository.clone(),
-            public,
-            base: upstream.branch.clone(),
-            base_commit: base.as_str().into(),
-            branch,
-            parent: finished.parent.as_str().into(),
-            author,
+        let programs = there.programs.clone();
+        let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
+        let shown = PullRequest {
+            sends: Sends {
+                result_id: finished.last.id.clone(),
+                host: upstream.host.clone(),
+                repository: upstream.repository.clone(),
+                public: there.said.public,
+                base: upstream.branch.clone(),
+                branch,
+                parent: finished.parent.as_str().into(),
+                author,
+                programs,
+                not_passed: (checks.iter())
+                    .filter(|check| check.state != CheckState::Pass)
+                    .map(|check| NotPassed {
+                        name: check.name.clone(),
+                        state: show::check_state(check.state),
+                    })
+                    .collect(),
+                credit: credit.clone(),
+            },
+            base_commit: there.base.as_str().into(),
             changes,
-            programs,
-            not_passed: (checks.iter())
-                .filter(|check| check.state != CheckState::Pass)
-                .map(|check| NotPassed {
-                    name: check.name.clone(),
-                    state: show::check_state(check.state),
-                })
-                .collect(),
+            programs_unsure: unsure.then_some(true),
             text: finished.text(checks, &credit),
             title_problem: title_problem(&title),
             title,
-            credit,
+            instead,
+            leaves,
+        };
+        Ok(Ready {
+            shown,
+            files: finished.files,
+        })
+    }
+
+    /// The owner sends what was on screen. The answer comes before anything has left.
+    pub(super) async fn send(&self, owner: &str, task: &str, send: SendPullRequest) -> Reply<()> {
+        let tap = tap(owner, &send.request_id);
+        let instead = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+        let mut new = NewSending {
+            result: send.sends.result_id.clone(),
+            host: send.sends.host.clone(),
+            repository: send.sends.repository.clone(),
+            public: send.sends.public,
+            base: send.sends.base.clone(),
+            branch: send.sends.branch.clone(),
+            parent: send.sends.parent.clone(),
+            author: send.sends.author.clone(),
+            credit: send.sends.credit.clone(),
+            title: send.title.clone(),
+            text: send.text.clone(),
+            files: String::new(),
+            at: now() / 1000,
+            commit: String::new(),
+        };
+        if self.store.was_made(tap).await? {
+            // It only says whether that was the same one.
+            did(self.store.send(tap, task, &new, instead).await?)?;
+            return Ok(());
+        }
+        let long = |text: &str, most: usize| text.chars().count() > most;
+        let problem = title_problem(&send.title).or_else(|| {
+            let why = match (
+                long(&send.title, LONGEST_TITLE),
+                long(&send.text, LONGEST_TEXT),
+            ) {
+                (true, _) => format!("The title can have {LONGEST_TITLE} characters at most."),
+                (_, true) => format!("The text can have {LONGEST_TEXT} characters at most."),
+                _ => return None,
+            };
+            Some(why)
+        });
+        if let Some(why) = problem {
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        fault::point("send asked");
+        // All of this can take long, so no other tap waits for it. The store looks again.
+        let ready = self.ready_to_send(task).await.and_then(|ready| {
+            let same = ready.shown.sends == send.sends && ready.shown.instead == send.instead;
+            same.then_some(ready)
+                .ok_or_else(|| outdated("What would be sent has changed."))
+        });
+        let ready = match ready {
+            Ok(ready) => ready,
+            // The same tap can have come through on another way in the meantime.
+            Err(_) if self.store.was_made(tap).await? => {
+                did(self.store.send(tap, task, &new, instead).await?)?;
+                return Ok(());
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        let project = self.task_view(task).await?.summary.project;
+        new.files = ready.files.as_str().into();
+        new.commit = self.commit_of(&project, &new).await?.as_str().into();
+        let (owner, task) = (owner.to_owned(), task.to_owned());
+        self.to_the_end(|orchard| async move {
+            let tap = self::tap(&owner, &send.request_id);
+            let instead = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+            let sent = orchard.store.send(tap, &task, &new, instead).await?;
+            if let Did::Now(one) = did(sent)? {
+                fault::point("send recorded");
+                orchard.go_on_sending(project, one);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Goes on if the page that asked goes away. Between the record and the sending nothing may
+    /// get lost, or the record would say for ever that Orchard is at it.
+    async fn to_the_end<F>(&self, work: impl FnOnce(Self) -> F) -> Reply<()>
+    where
+        F: Future<Output = Reply<()>> + Send + 'static,
+    {
+        let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
+        let (held, work) = (self.work.subscribe(), work(self.clone()));
+        let work = tokio::spawn(async move {
+            let done = work.await;
+            drop(held);
+            done
+        });
+        work.await.map_err(failed)?
+    }
+
+    /// The owner lets the one go on that did not get to the end.
+    pub(super) async fn finish(
+        &self,
+        owner: &str,
+        task: &str,
+        finish: FinishPullRequest,
+    ) -> Reply<()> {
+        let tap = tap(owner, &finish.request_id);
+        let view = self.task_view(task).await?;
+        if !self.store.was_made(tap).await? {
+            let may = self.may_finish(&view, &finish.shown.id).await;
+            // The same tap can have come through on another way in the meantime.
+            if may.is_err() && !self.store.was_made(tap).await? {
+                return may;
+            }
+        }
+        let (owner, task) = (owner.to_owned(), task.to_owned());
+        let project = view.summary.project;
+        self.to_the_end(|orchard| async move {
+            let tap = self::tap(&owner, &finish.request_id);
+            let shown = (&*finish.shown.id, finish.shown.tries);
+            let sent = orchard.store.send_on(tap, &task, shown).await?;
+            if let Did::Now(one) = did(sent)? {
+                orchard.go_on_sending(project, one);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn may_finish(&self, view: &TaskView, shown: &str) -> Reply<()> {
+        let project = self.project_view(&view.summary.project).await?;
+        let Some(one) = view.sending.as_ref().filter(|one| one.id == shown) else {
+            return Err(outdated("This was replaced by another one."));
+        };
+        // Everything below is asked about the place that the project has now.
+        let to = (&one.what.host, &one.what.repository, &one.what.base);
+        let now = named(&project)?;
+        if (&now.host, &now.repository, &now.branch) != to {
+            return Err(outdated(
+                "This project's work goes somewhere else now than when you sent this.",
+            ));
+        }
+        let there = self.there(&project, &Finished::of(view)?).await?;
+        if there.said.public && !one.what.public {
+            return Err(blocked(format!(
+                "Everybody can read {} now, and that was not so when you sent this. Look at all \
+                 of it again and send it anew.",
+                one.what.repository
+            )));
+        }
+        Ok(())
+    }
+
+    /// Asks what is there of one that is half there, and writes it down. It sends nothing.
+    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
+        let SendingState::Half { why, seen } = &one.state else {
+            return Ok(());
+        };
+        let settled = (one.unsure_since).is_none_or(|since| left_to_settle(since, now()) == 0);
+        let got = before(one.there);
+        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+        let look = runner(move || copy.look(&request, got, settled)).await?;
+        let (found, got, says) = (look.found, look.got, look.says.unwrap_or_default());
+        // Also so that the time from when nobody knew stays what it was.
+        let same = got == before(one.there) && says == *seen;
+        if same && !matches!(found, Found::Ours(_)) {
+            return Ok(());
+        }
+        let state = match &found {
+            Found::Ours(one) => opened(*one),
+            _ => SendingState::Half {
+                why: why.clone(),
+                seen: says,
+            },
+        };
+        let about = (&*one.id, one.tries);
+        // GitHub can have taken all the time that this request has for its changes.
+        let written = self.store.sent(SPACE, about, &state, stored(got));
+        within(IN_LINE, written).await?;
+        self.changed();
+        Ok(())
+    }
+
+    /// After a stop or a lost answer nobody knows what is there. The page says it before the owner
+    /// taps Finish.
+    pub(super) async fn look_at_unsure_sendings(&self) {
+        for task in self.store.unsure_sendings(SPACE).await.unwrap_or_default() {
+            let Ok(view) = self.task_view(&task).await else {
+                continue;
+            };
+            if let Some(one) = &view.sending {
+                // Nobody waits for it. The next look asks again.
+                let _ = self.look_at_sending(&view.summary.project, one).await;
+            }
+        }
+    }
+
+    async fn commit_of(&self, project: &str, what: &NewSending) -> Reply<Commit> {
+        let one = OneCommit {
+            parent: Commit::parse(&what.parent)?,
+            files: Commit::parse(&what.files)?,
+            author: what.author.clone(),
+            at: what.at,
+            title: what.title.clone(),
+            credit: what.credit.clone(),
+        };
+        let copy = self.copy_of(project).await?;
+        runner(move || copy.commit_to_send(&one)).await
+    }
+
+    fn request(&self, one: &SendingView) -> Reply<Request> {
+        let what = &one.what;
+        let sign_in = self.sign_in_for(&what.host);
+        Ok(Request {
+            place: self.place_of(&UpstreamView {
+                host: what.host.clone(),
+                repository: what.repository.clone(),
+                branch: what.base.clone(),
+            })?,
+            sign_in: sign_in.ok_or_else(|| blocked("GitHub's program gh is not installed."))?,
+            branch: what.branch.clone(),
+            commit: Commit::parse(&what.commit)?,
+            title: what.title.clone(),
+            text: what.text.clone(),
+        })
+    }
+
+    /// Sends what is written down, after the tap was answered.
+    fn go_on_sending(&self, project: String, one: SendingView) {
+        self.changed();
+        self.spawn(|orchard| async move {
+            let (state, there) = match orchard.bring(&project, &one).await {
+                Ok(done) => done,
+                // Nothing of this try has left.
+                Err(refusal) => {
+                    let why = refusal.message;
+                    (half(why), one.there)
+                }
+            };
+            orchard.keep_how_far(&one, &state, there).await;
+            orchard.changed();
+        });
+    }
+
+    /// Without this it would look as if Orchard were still at it, so it tries until the Host ends.
+    async fn keep_how_far(&self, one: &SendingView, state: &SendingState, there: Has) -> bool {
+        let about = (&*one.id, one.tries);
+        while let Err(error) = self.store.sent(SPACE, about, state, there).await {
+            eprintln!("How far a pull request came could not be written down: {error}");
+            if self.is_closing() {
+                return false;
+            }
+            sleep(Duration::from_secs(2)).await;
+        }
+        true
+    }
+
+    async fn bring(&self, project: &str, one: &SendingView) -> Reply<(SendingState, Has)> {
+        // The one that was made at the tap can be gone after a power cut. It is the same again.
+        let commit = self.commit_of(project, &one.what).await?;
+        if commit.as_str() != one.what.commit {
+            return Err(Refusal::new(
+                Problem::Failed,
+                "Git made another commit than the one that you agreed to.",
+            ));
+        }
+        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+        let (asked, got) = (request.clone(), before(one.there));
+        match runner(move || Ok(copy.bring(&asked, got))).await? {
+            Ok(Some(found)) => return Ok((opened(found), ALL)),
+            Err(left) => return Ok((half(left.why), stored(left.got))),
+            Ok(None) => {}
+        }
+        // From here on there can be a pull request, whatever happens to Orchard.
+        let mut there = Has {
+            branch: Some(true),
+            ..one.there
+        };
+        if !self.keep_how_far(one, &SendingState::Sending, there).await {
+            return Ok((SendingState::Sending, there));
+        }
+        let got = before(there);
+        let opening = runner(move || Ok(request.open(got))).await;
+        Ok(match opening {
+            Ok(Ok(one)) => (opened(one), ALL),
+            Ok(Err(left)) => (half(left.why), stored(left.got)),
+            Err(refusal) => {
+                there.request = None;
+                (half(refusal.message), there)
+            }
         })
     }
 

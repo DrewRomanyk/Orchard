@@ -215,6 +215,7 @@ impl Orchard {
         let places = Places::open(&options.data)?;
         let store = Store::open(&places.database()).await?;
         store.forget_reads().await?;
+        store.stopped_sending().await?;
         let stand_in = options.stand_in.as_deref();
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {

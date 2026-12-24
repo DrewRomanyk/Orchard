@@ -15,6 +15,7 @@ import { accountName, count, isRunning, list, phaseTone, runWord, short } from "
 import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
+import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
@@ -24,6 +25,7 @@ import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
 import { TaskSide } from "./TaskSide.tsx";
 import { Result } from "./Result.tsx";
+import { WaitsFor } from "./Waits.tsx";
 
 export interface TaskView {
   task: Task;
@@ -123,6 +125,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
   const dropped = task.stage === "dropped";
+  const held = phase !== undefined && heldByOthers(phase, task);
   const needsApproval = !dropped && (!publication || edit !== undefined);
 
   return (
@@ -153,7 +156,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 <Button className="justify-self-start" onClick={() => { reading.current = undefined; open("design"); focusOn("shown"); }}>Read r{latest.number}</Button>
               </section>
             )}
+            {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
@@ -162,11 +167,12 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
+            {["open", "on_its_way"].includes(task.stage) && <ChangeWaits task={task} />}
             {!dropped && <Belongs task={task} />}
             {["open", "on_its_way"].includes(task.stage) && <More title="What dropping means">{() => <Drop task={task} />}</More>}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
-            {phase && <TaskSide phase={phase} project={project} />}
+            {phase && <TaskSide task={task} phase={phase} project={project} />}
           </TabsContent>
           {tab && <TabsContent key={tab} value={tab}><Shown id="shown" reading={reading} view={view} phase={phase} show={tab} revision={revision} of={of} /></TabsContent>}
         </Tabs>
@@ -198,6 +204,12 @@ function TaskTabs({ chosen }: { chosen: Show | undefined }) {
   );
 }
 
+/** The next step is to start a worker or to go on with another one. The card for that says what the plan says. */
+const begins = (phase: Phase) => ["ready", "stopped", "continue"].includes(phase.status);
+
+/** Other tasks hold this phase back. Then the list of them stands above it instead of one sentence. */
+const heldByOthers = (phase: Phase, task: Task) => phase.status === "blocked" && task.plan.waits.length > 0 && phase.blockedBy !== undefined && phase.blockedBy === task.plan.says;
+
 function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
   const { task, accounts } = view;
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
@@ -206,23 +218,22 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const open = mine.filter((r) => r.state === "open");
   const named = mine.find((r) => r.id === question && r.state !== "open");
   const older = mine.filter((r) => r.state !== "open" && r !== named).reverse();
-  const begins = !dropped && ["ready", "stopped", "continue"].includes(phase.status);
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
       <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {/* Before the first approval that is the only reason there is, and the card above says it. */}
-      {phase.status === "blocked" && task.design.publication && !dropped && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
+      {phase.status === "blocked" && task.design.publication && !dropped && !heldByOthers(phase, task) && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
       {open.map((r) => <Question key={r.id} request={r} phase={phase} view={view} focus={r.id === question} />)}
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}
       {phase.result && <Result result={phase.result} phase={phase} view={view} />}
 
-      {!begins && !dropped && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
+      {!dropped && !begins(phase) && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this" : "Waiting for the next worker"} />}
 
-      {begins && <Begin phase={phase} view={view} />}
+      {!dropped && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <Stop phase={phase} view={view} />}
 
       <More title={phase.run ? "What the worker was told" : "What the worker will be told"}>{() => (
