@@ -466,7 +466,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  const pages = [["", "Needs you"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, "[U+202E]evorppa"])];
+  const pages = [["", "need you"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, "[U+202E]evorppa"])];
   for (const [address, heading] of pages) {
     await orchard.open(address);
     // The sidebar has the text too, also while the page still loads.
