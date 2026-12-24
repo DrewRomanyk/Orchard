@@ -32,8 +32,8 @@ const LEAD_NEWS: i64 = 30;
 /// How much of its conversation with the owner a Lead gets beside what waits for an answer.
 const LEAD_TALK: i64 = 20;
 /// How many tasks of its project a Lead gets at once, those that are open and those that are finished.
-const PLAN_OPEN: usize = 100;
-const PLAN_FINISHED: usize = 30;
+pub(super) const PLAN_OPEN: usize = 100;
+pub(super) const PLAN_FINISHED: usize = 30;
 
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]

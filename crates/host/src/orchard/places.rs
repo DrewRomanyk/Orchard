@@ -32,6 +32,7 @@ impl Places {
         crate::data::private_folder(&places.private())?;
         crate::data::private_folder(&places.plugin_notes())?;
         crate::data::private_folder(&places.private().join("plugins"))?;
+        crate::data::private_folder(&places.readers())?;
         Ok(places)
     }
 
@@ -69,6 +70,11 @@ impl Places {
     /// So that one is for these notes alone, and is never removed.
     pub fn plugin_notes(&self) -> PathBuf {
         self.private().join("plugin-notes")
+    }
+
+    /// One file for each connected tool.
+    pub fn readers(&self) -> PathBuf {
+        self.private().join("readers")
     }
 
     /// The plugin's own folder for good, with its sign-in.
