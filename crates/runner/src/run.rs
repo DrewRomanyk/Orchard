@@ -269,6 +269,7 @@ impl Watcher {
             && stood_still < STARVED
         {
             pump(&mut out, &mut err, &mut self.log);
+            self.log.besides(false);
             if looked.elapsed() >= LOOK {
                 // Missing one look only delays noticing a process that left the group. On Linux the
                 // guard finds those itself, but if it is killed, only what was seen here before
@@ -302,6 +303,7 @@ impl Watcher {
         }
         out.finish(&mut self.log);
         err.finish(&mut self.log);
+        self.log.besides(true);
 
         let ending = match asked {
             _ if self.log.overrun => Ending::Failed {
@@ -502,6 +504,15 @@ impl Log {
         if let Some(answered) = self.reader.answered() {
             self.send(Event::Answered(answered));
         }
+        self.take(lines);
+    }
+
+    fn besides(&mut self, over: bool) {
+        let lines = self.reader.besides(over);
+        self.take(lines);
+    }
+
+    fn take(&mut self, lines: Vec<LogLine>) {
         for line in lines {
             if !line.always {
                 self.write(line.kind, &line.shown(&self.folder));
