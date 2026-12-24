@@ -777,3 +777,79 @@ test("older messages that arrive after the conversation moved far on are not sho
   await expect(page.getByText("Letter 101", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "You", exact: true })).toHaveCount(200);
 });
+
+const base = (page: Page) => page.getByLabel("Branch new work starts from");
+const add = (page: Page) => page.getByRole("button", { name: "Add project" });
+
+test("new work starts from the branch that the folder stands on, unless the owner says another one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.standsOn.set("/Users/drew/guide", "next");
+  mock.standsOn.set("/Users/drew/loose", undefined);
+  await orchard.open("projects/new");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
+  await expect(base(page)).toHaveValue("");
+  await expect(base(page)).toHaveAccessibleDescription("Once the folder is found, this is the branch it stands on.");
+  // That folder stands on no branch, and nothing is guessed.
+  await page.getByLabel("Repository folder").fill("/Users/drew/loose");
+  await expect(base(page)).toHaveAccessibleDescription("Orchard cannot tell which branch this folder stands on, so enter one.");
+  await expect(base(page)).toHaveValue("");
+  await add(page).click();
+  await expect(page.getByRole("alert")).toHaveText("Enter the branch new work starts from.");
+
+  await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await expect(base(page)).toHaveValue("next");
+  await expect(base(page)).toHaveAccessibleDescription("This folder stands on next.");
+  await expect(add(page)).toHaveAttribute("aria-disabled", "false");
+  await audit(page);
+  // Somebody checks out another branch before the tap, and the page reads the folder again.
+  mock.standsOn.set("/Users/drew/guide", "topic");
+  mock.changed([], []);
+  await expect(base(page)).toHaveValue("topic");
+  await expect(page.getByText("Changed while you were here: the branch the folder stands on")).toBeVisible();
+  await expect(add(page)).toHaveAttribute("aria-disabled", "true");
+  // What the owner types holds, whatever the folder does.
+  await base(page).fill("main");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  mock.standsOn.set("/Users/drew/guide", "next");
+  mock.changed([], []);
+  await expect(base(page)).toHaveAccessibleDescription("This folder stands on next.");
+  await expect(base(page)).toHaveValue("main");
+  await add(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  expect(orchard.sent()).toMatchObject([{ path: "/api/projects", body: { repo: "/Users/drew/guide", base: "main" } }]);
+});
+
+test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/new");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
+  await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await expect(base(page)).toHaveValue("main");
+  mock.loseAnswers = true;
+  await add(page).click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  mock.loseAnswers = false;
+  mock.standsOn.set("/Users/drew/guide", "topic");
+  await page.goto(`${orchard.url}#/accounts`);
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(base(page)).toHaveValue("main");
+  await add(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  const [first, again] = orchard.sent();
+  expect(again!.body).toEqual(first!.body);
+});
+
+for (const allowed of [true, false]) {
+  test(`the folder for downloads stands there whole, to copy ${allowed ? "with a tap" : "by hand if the browser wants that"}`, async ({ page, orchard, context }) => {
+    const path = "/Users/drew/Library/Application Support/Orchard/prepared/prj-orchard";
+    if (allowed) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    else await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    await orchard.open("projects/prj-orchard/settings");
+    await page.getByText("If a check wants to download something").click();
+    await expect(page.getByText(path, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Copy the path" }).click();
+    await expect(page.getByText(allowed ? "Copied." : "It is selected now, so you can copy it yourself.")).toBeVisible();
+    expect(await page.evaluate((read) => (read ? navigator.clipboard.readText() : getSelection()!.toString()), allowed)).toBe(path);
+    await audit(page);
+  });
+}

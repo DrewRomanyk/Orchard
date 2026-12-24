@@ -5,6 +5,7 @@ mod answers;
 mod bridge;
 mod limit;
 mod lines;
+mod plan;
 mod requests;
 mod rules;
 mod strict;
@@ -55,7 +56,7 @@ pub trait Runner: Send + Sync {
     /// Closes the run for good.
     fn stop(&self, ask: &Run, limit: &Limit) -> Result<Left, NoAnswer>;
 
-    /// This one and the next two are optional. Orchard calls them only for an account that lists
+    /// This one and the next three are optional. Orchard calls them only for an account that lists
     /// them. `Outdated` says that nothing happened.
     fn hint(&self, _: &Hint, _: &Limit) -> Result<Settled, NoAnswer> {
         Ok(Settled::Outdated)
@@ -65,6 +66,12 @@ pub trait Runner: Send + Sync {
     }
     fn answer(&self, _: &Reply, _: &Limit) -> Result<Settled, NoAnswer> {
         Ok(Settled::Outdated)
+    }
+    /// What has to be around an agent of this account. Starts nothing and is about no run.
+    fn room(&self, _: &RoomFor, _: &Limit) -> Result<Planned, NoAnswer> {
+        let why = String::from("It needs no room.");
+        let why = why.try_into().map_err(NoAnswer::Unreadable)?;
+        Ok(Planned::Refused { why })
     }
 }
 
@@ -79,6 +86,7 @@ pub fn ask(runner: &dyn Runner, request: &Request, limit: &Limit) -> Result<Answ
         Request::Hint(ask) => Answer::Hint(runner.hint(ask, limit)?),
         Request::Decide(ask) => Answer::Decide(runner.decide(ask, limit)?),
         Request::Answer(ask) => Answer::Answer(runner.answer(ask, limit)?),
+        Request::Room(ask) => Answer::Room(runner.room(ask, limit)?),
     })
 }
 
@@ -110,4 +118,5 @@ each_call! {
     hint(ask: Hint) Hint -> Settled,
     decide(ask: Decide) Decide -> Settled,
     answer(ask: Reply) Answer -> Settled,
+    room(ask: RoomFor) Room -> Planned,
 }

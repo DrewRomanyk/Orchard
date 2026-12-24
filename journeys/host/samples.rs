@@ -492,6 +492,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
+        prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         lead,
     }
 }
@@ -563,10 +564,11 @@ pub fn preview(state: PreviewState) -> Preview {
     }
 }
 
-pub fn repository() -> Repository {
+pub fn repository(branch: Option<&str>) -> Repository {
     Repository {
         git: s("/code/orchard/.git"),
         inside: true,
+        branch: branch.map(s),
     }
 }
 
@@ -1143,6 +1145,7 @@ pub fn pull_request() -> PullRequest {
                 name: s("Test"),
                 state: CheckState::Fail,
             }],
+            onto: None,
         },
         base_commit: s("c0"),
         base_read_at: s(AT),
@@ -1152,6 +1155,7 @@ pub fn pull_request() -> PullRequest {
         text: s("Alarms ring."),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
+        merged_unsure: Some(true),
         instead: Some(sending_shown()),
         leaves: vec![left_branch()],
     }
@@ -1189,6 +1193,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         let_be: state == SendingState::Half,
         left: vec![left_branch()],
         changed: false,
+        onto: false,
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),

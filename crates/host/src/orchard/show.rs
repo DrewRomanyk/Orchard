@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use orchard_core::{
@@ -59,19 +59,21 @@ impl Copied {
     /// installation. So it runs none from a folder of hooks. Hooks and filters that the owner's
     /// settings name by a command still run, as for every checkout, because without the filters the
     /// files could be different ones. Later commands inside that folder do run hooks, and with a
-    /// relative `core.hooksPath` those are the agent's.
+    /// relative `core.hooksPath` those are the agent's. Removing the folder looks for changes in it,
+    /// so it needs the same switches.
     fn test_it(&self, commit: &str) -> TestIt {
         let mut folder = self.repo.clone().into_os_string();
         folder.push(format!("-try-{}", commit.get(..7).unwrap_or(commit)));
         let git = format!("git -C {}", quoted(self.repo.as_os_str()));
+        let quiet = format!("{git} -c core.hooksPath=/dev/null -c core.fsmonitor=false");
         let (copy, new) = (quoted(self.copy.as_os_str()), quoted(&folder));
         TestIt {
             take: format!(
                 "{git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
-                 {copy} {commit} && {git} -c core.hooksPath=/dev/null worktree add --detach {new} \
+                 {copy} {commit} && {quiet} worktree add --detach {new} \
                  {commit} || echo '{NOT_TAKEN}'"
             ),
-            remove: format!("{git} worktree remove {new}"),
+            remove: format!("{quiet} worktree remove {new}"),
             folder: folder.to_string_lossy().into(),
         }
     }
@@ -467,6 +469,19 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
             let has = match (one.there.branch, one.there.request) {
+                (Some(false), _) if what.onto.is_some() => format!(
+                    "Nothing of it is at {there}. The pull request has only what you sent before."
+                ),
+                (Some(true), Some(_)) if what.onto.is_some() => format!(
+                    "The later commit was sent to {there}, and the pull request does not have it."
+                ),
+                (Some(true), None) if what.onto.is_some() => format!(
+                    "The later commit was sent to {there}. Nobody knows whether the pull request \
+                     has it."
+                ),
+                (None, _) if what.onto.is_some() => {
+                    format!("Nobody knows whether the later commit arrived at {there}.")
+                }
                 (Some(false), Some(_)) => format!("Nothing of it is at {there}."),
                 (Some(true), Some(_)) => format!(
                     "The branch was sent to {there}, and no pull request for {base} has this \
@@ -509,8 +524,11 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             _ => None,
         },
         // Put together here, so that no answer from outside leads the owner anywhere else.
-        address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
-        number,
+        address: number
+            .or(what.onto)
+            .map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        number: number.or(what.onto),
+        onto: what.onto.is_some(),
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),
@@ -988,7 +1006,12 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
     }
 }
 
-pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) -> Project {
+pub fn project(
+    project: &store::ProjectView,
+    needs_review: bool,
+    asked: &Asked,
+    prepared: &Path,
+) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
         task_id: older.task.clone(),
@@ -1005,6 +1028,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) 
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         how_to_try: project.how_to_try.as_ref().map(how_to_try),
+        prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {

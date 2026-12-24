@@ -11,7 +11,8 @@
     { "$ref": "#/$defs/stopped" },
     { "$ref": "#/$defs/settled" },
     { "$ref": "#/$defs/refused" },
-    { "$ref": "#/$defs/unknown" }
+    { "$ref": "#/$defs/unknown" },
+    { "$ref": "#/$defs/room" }
   ],
   "$defs": {
     "describe": {
@@ -273,12 +274,38 @@
         "is": { "description": "taken: the product took it for exactly this turn, permission or question. outdated: that is over or was another one, and nothing happened.", "enum": ["taken", "outdated"] }
       }
     },
+    "room": {
+      "description": "Everything that Orchard adds to an empty room besides the system's programs, the run's own folders and Orchard's tools. The owner confirms exactly this.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "program", "args", "readable", "servers"],
+      "properties": {
+        "call": { "const": "room" },
+        "is": { "const": "room" },
+        "program": { "description": "The first program in the room. All of the room ends with it.", "$ref": "#/$defs/path" },
+        "args": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 4000 } },
+        "readable": { "description": "Files and folders that are there to read, at the same place. Nothing of the owner's is there to write.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
+        "servers": { "description": "Every server that something in the room can reach, by its name and port. Orchard lets nothing else through.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/server" } }
+      }
+    },
+    "server": {
+      "description": "In small letters, and without a wildcard.",
+      "type": "string",
+      "maxLength": 260,
+      "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?![\\s\\S])"
+    },
+    "path": {
+      "description": "Absolute, and written in one way only: no dots, no empty parts, no slash at the end.",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "^(/(?!\\.{1,2}(/|(?![\\s\\S])))[^/\\u0000-\\u001f]+)+(?![\\s\\S])"
+    },
     "refused": {
       "description": "This call did nothing.",
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"enum": ["prepare", "go"]}, "is": {"const": "refused"}, "why": { "$ref": "#/$defs/why" }}
+      "properties": {"call": {"enum": ["prepare", "go", "room"]}, "is": {"const": "refused"}, "why": { "$ref": "#/$defs/why" }}
     },
     "unknown": {
       "description": "It may have happened, or another call for this run is still at work.",

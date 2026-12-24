@@ -98,7 +98,11 @@ impl Talk {
     pub fn exchange(&mut self, sent: Moment, request: &Request, answer: &Answer) -> Fits {
         let now = Moment(self.heard + 1);
         match (request.run(), answer) {
-            (None, Answer::Describe(told)) => self.describe(told)?,
+            (None, Answer::Describe(told)) if *request == Request::Describe => {
+                self.describe(told)?;
+            }
+            // `RoomPlan::check` knows the folders that it has to keep away from.
+            (None, Answer::Room(_)) if matches!(request, Request::Room(_)) => {}
             (None, _) => return Err(ANOTHER_CALL),
             (Some((run, files)), _) => {
                 let Some(told) = self.runs.get_mut(run) else {

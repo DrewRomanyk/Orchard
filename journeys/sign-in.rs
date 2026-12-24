@@ -775,7 +775,7 @@ fn sample_of(answer: &str) -> Value {
             json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
         }
         "Project" => json!(samples::project(None)),
-        "Repository" => json!(samples::repository()),
+        "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
         "InitiativeSummary" => json!(samples::an_initiative()),

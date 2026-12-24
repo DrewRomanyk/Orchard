@@ -271,6 +271,87 @@ test("another one takes the place of what stopped, once, and says what stays at 
   await expect(part.getByRole("button", { name: "Finish" })).toBeVisible();
 });
 
+test("a later result goes onto the open pull request, and opens another one after that is closed", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText("Merge it on GitHub, in whichever way you like.");
+  await expect(part.getByRole("button")).toHaveCount(0);
+  const { commit } = task.pullRequest!;
+
+  later(task);
+  mock.wouldSend = { conflicts: ["notes.txt"] };
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Send the later result…" }).click();
+  await expect(part.getByRole("heading", { name: "Pull request" })).toBeFocused();
+  await expect(part).toContainText("pull request #7, on top of what you sent before");
+  await expect(part).toContainText("adds the commit to the branch of #7, as you on GitHub.");
+  await expect(part).not.toContainText("did not get to the end");
+  // Its title and text are at GitHub. Only the commit gets a line.
+  await expect(part.getByRole("textbox")).toHaveCount(1);
+  const line = part.getByLabel("First line of the commit");
+  await expect(line).toHaveValue(`${task.title}: later changes`);
+  await expect(part).toContainText("The title and text of #7 stay as they are.");
+  await expect(part).toContainText("next has other changes that do not fit together with it, in this file:notes.txt");
+  await expect(part).toContainText("You can still send it, but nobody can merge #7 there until");
+  await audit(page);
+  await line.fill("Ring louder");
+  mock.github = "lost";
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  const { sends: sent, ...words } = orchard.sent().at(-1)!.body;
+  expect(sent).toMatchObject({ onto: 7, parent: commit });
+  expect(words).toMatchObject({ title: "Ring louder", text: "" });
+  mock.sent(task);
+  await expect(part).toContainText("It did not get to the end. It is a later commit for #7 at tide/timer.");
+  mock.github = "takes";
+  await part.getByRole("button", { name: "Finish" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText("Opened: #7 at tide/timer");
+  await expect(part).toContainText("Last commitRing louder");
+
+  // After the later commit, another pull request needs a whole text. Nobody has sent that before.
+  task.pullRequest!.stands = "closed";
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Open another pull request…" }).click();
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #7, which was closed\.\n\n\S/);
+  await expect(part).toContainText("Orchard took words apart");
+  await part.getByRole("button", { name: "Not now" }).click();
+  task.pullRequest!.stands = "open";
+
+  // Somebody goes on with it there. The Host says what to do, and what the owner sees goes along with it.
+  later(task, "res-even-later");
+  task.pullRequest!.changed = true;
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).toContainText("Close that on GitHub first.");
+  await part.getByRole("button", { name: "Send the later result…" }).click();
+  await expect(part).toContainText("so Orchard sends nothing there. Close pull request #7 at GitHub.");
+  task.pullRequest!.stands = "closed";
+  mock.changed([task.id], [task.projectId]);
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #7, which was closed\./);
+  await expect(part).toContainText("New branch");
+  await expect(part).toContainText("This may stay at GitHub from what you sent before.");
+  await part.getByRole("button", { name: "Not now" }).click();
+  await part.getByRole("button", { name: "Open another pull request…" }).click();
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText("Opened: #8 at tide/timer");
+
+  // The same result again. Orchard adds a line to the owner's words, and says so. Others changed what was merged.
+  task.pullRequest!.stands = "closed";
+  mock.wouldSend = { mergedUnsure: true };
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Open another pull request…" }).click();
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #8, which was closed\./);
+  await expect(part).toContainText("It is what you sent before, and the first line names the pull request that it comes after.");
+  await expect(part).toContainText("Orchard cannot tell whether everything that was merged before is still in next.");
+});
+
 test("other words about a failure do not ask GitHub again", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
@@ -299,7 +380,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false,
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false,
   };
   mock.sent(task);
   await expect(page).toHaveURL(/send=1/);
@@ -358,7 +439,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);

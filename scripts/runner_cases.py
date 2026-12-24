@@ -19,7 +19,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from runner_rules import ANSWER, CONTRACT, Talk, read
+from runner_rules import ANSWER, CONTRACT, Talk, check_disk, check_room, read
 
 FAKE = CONTRACT / "fake/bench.py"
 
@@ -42,7 +42,8 @@ class Bench:
     def __getattr__(self, name):
         """starts() counts agents ever started, running() all their programs that live now.
         sent() has the exact lines that must arrive, confirmed() those it may forget by now.
-        secret() is what the runner signs in with.
+        secret() is what the runner signs in with. For a runner that needs a room, home() is the
+        owner's folder, other_plugins() are those of others, and open_room() starts it.
         restart_product() cuts off what runs, and lets the product go on as it does by itself."""
         def not_offered(*_):
             raise unittest.SkipTest(f"This bench has no {name}")
@@ -135,6 +136,7 @@ class World:
         (account,) = [one for one in accounts if one["id"] == self.bench.account]
         case.assertEqual((account["ready"], account["can"]["ownTools"]), ({"is": "yes"}, "yes"))
         self.can, self.calls = account["can"], account["calls"]
+        self.has_rooms = True
         self.demands = {
             "title": "A case", "account": account["id"],
             "pays": account["pays"], "reach": account["reach"],
@@ -156,6 +158,8 @@ class World:
         return "".join(process.told for process in self.processes)
 
     def send(self, call, run=True, **fields):
+        if call == "go" and self.has_rooms:
+            self.open_room()
         request = {"call": call, **(self.run if run else {}), **fields}
         process = Call(self.bench, request)
         self.processes.append(process)
@@ -195,6 +199,23 @@ class World:
         self.case.assertEqual(self.prepare()["is"], "prepared")
         self.case.assertEqual(self.ask("go")["is"], "started")
         return self
+
+    def open_room(self):
+        if "room" in self.calls:
+            self.bench.open_room(self.files)
+
+    def room(self, confirmed=None):
+        """Asks as Orchard does before the owner confirms the account, and before each start."""
+        request, process = self.send("room", run=False, account=self.demands["account"])
+        answer = read(process.answer(self.bench.patience))
+        self.case.assertTrue(ANSWER.is_valid(answer), f"This is no room: {answer}")
+        self.talk.exchange(request, answer)
+        self.case.assertEqual(answer["is"], "room")
+        place, others = self.demands["place"], self.bench.other_plugins()
+        ours = (place["private"], place["folder"], place["scratch"], self.bench.data, *others)
+        check_room(answer, str(self.bench.home()), [str(one) for one in ours], confirmed)
+        check_disk(answer)
+        return answer
 
     def look(self, after=None, wait=0):
         return self.ask("look", after=after, wait=wait)
@@ -257,6 +278,49 @@ class RunnerCases(unittest.TestCase):
         for demand in [*wrong, *others]:
             with self.subTest(demand=demand):
                 self.assertEqual(world.prepare(**demand)["is"], "refused")
+        self.assertEqual(world.bench.starts(), 0)
+
+    def test_a_room_holds_only_what_it_may_and_stays_the_one_that_was_confirmed(self):
+        world = self.world()
+        self.needs(world, "room")
+        confirmed = world.room()
+        self.assertEqual(world.prepare()["is"], "prepared")
+        world.room(confirmed)
+        other = world.ask("room", run=None, account="of somebody else")
+        self.assertEqual(other["is"], "refused")
+        self.assertNotIn(world.bench.secret(), world.told())
+        self.assertEqual(world.bench.starts(), 0)
+
+    def without_a_room(self):
+        world = self.world()
+        self.needs(world, "room")
+        world.has_rooms = False
+        self.assertEqual(world.prepare()["is"], "prepared")
+        return world
+
+    def test_an_orchard_that_has_no_rooms_starts_nothing(self):
+        world = self.without_a_room()
+        self.assertEqual(world.ask("go")["is"], "refused")
+        self.assertEqual(world.bench.starts(), 0)
+        world.end()
+
+    def test_a_go_waits_until_its_room_is_ready(self):
+        world = self.without_a_room()
+        sent, go = world.talk.now(), world.send("go")
+        time.sleep(0.3)
+        self.assertEqual(world.bench.starts(), 0)
+        world.open_room()
+        self.assertEqual(world.hear(*go, sent)["is"], "started")
+        self.assertEqual((world.bench.starts(), world.bench.running()), (1, 1))
+        world.end()
+
+    def test_a_stop_gets_past_a_go_that_waits_for_its_room(self):
+        world = self.without_a_room()
+        sent, go = world.talk.now(), world.send("go")
+        time.sleep(0.3)
+        world.end()
+        world.open_room()
+        self.assertNotEqual(world.hear(*go, sent)["is"], "started")
         self.assertEqual(world.bench.starts(), 0)
 
     def test_one_run_is_prepared_for_one_thing_and_starts_nothing(self):

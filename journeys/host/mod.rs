@@ -187,7 +187,7 @@ impl OwnerDesk for Desk {
         show plugins() -> Plugins = samples::plugins();
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
-        read repository(folder: &str) -> Repository = samples::repository();
+        read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();
