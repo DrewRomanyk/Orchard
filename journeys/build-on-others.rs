@@ -501,6 +501,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     );
     let taken = orchard.task(&doors);
     assert_eq!(taken["startsItself"]["says"], ended("you took that back"));
+    assert_eq!(taken["startsItself"]["stuck"], Value::Null);
     assert_eq!(
         orchard
             .refused(&format!("/api/tasks/{doors}/start-by-itself"), &body)
@@ -575,6 +576,8 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
             says.contains("cannot tell who is signed in to Codex"),
             "{says}"
         );
+        // The owner could read the same before.
+        assert!(says.contains(text(&ask(&orchard)["runsAs"])), "{says}");
     }
     says("echo Logged in using an API key");
     orchard.accept(&alarms, "Implement", true);

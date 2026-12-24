@@ -167,6 +167,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
   };
   const [itself, setItself] = useState<ReturnType<typeof all>>();
+  const [refused, setRefused] = useState(false);
   const { closes, running, results } = now;
   const shown = useShown(known && now, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
@@ -207,12 +208,18 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
           {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} />}
         </div>
       )}
-      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts))} onAct={(was) =>
+      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts))} onAct={(was) => {
+        setRefused(false);
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
           stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id),
           ...(itself && { startsItself: starting(was, itself)! }),
-        }, { say: (now) => `Approved r${was.revision}. ${(itself && now.startsItself?.says) ?? "Nothing has started."}`, shows: paths.read.task(task.id), focus: heading })}>Approve r{revision}{itself && " and let agents start"}</Act>
+        }, {
+          say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
+          shows: paths.read.task(task.id), focus: heading, refused: () => setRefused(true),
+        });
+      }}>Approve r{revision}{itself && " and let agents start"}</Act>
+      {itself && refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or take away the tick and approve.</p>}
       {!itself && <p className="text-sm text-muted-foreground">Approving starts nothing.</p>}
     </section>
   );

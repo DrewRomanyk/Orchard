@@ -52,7 +52,7 @@ export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] |
 }
 
 export const all = (task: Task): Chosen => ({ phaseIds: unstarted(task).map((p) => p.id) });
-export const canStart = (task: Task) => unstarted(task).length > 0;
+export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Which phases start by themselves and with which agent, and what that means. */
 export function Starting({ id, task, accounts, chosen, choose }: { id: string; task: Task; accounts: Account[] | undefined; chosen: Chosen; choose: (next: Chosen) => void }) {
@@ -89,15 +89,17 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
           <p>
             <b>This starts {names.length === 1 ? "an agent" : `${names.length} agents`} on <Inert text={account.name} /> without another tap,</b> for <Inert text={list(names.map((p) => p.name))} />.{" "}
             {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. That can be right after your tap.
-            {account.starts === "ask" && " On this account nothing else starts without asking you."}
+            {account.starts === "ask" && " Anything you did not approve like this still asks you."}
           </p>
           <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
+          {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
           <p className="text-sm text-muted-foreground">
-            It counts once for each phase. After a failure, or if the design or what this task waits for changes, Orchard asks you again.
+            If a phase fails, only that phase asks you again; later ones still start by themselves. All of it ends if the design, the flag, what this task waits for or the account changes.
           </p>
           <Limit account={account} />
           <Kept account={account} />
           {account.budget === "not_set" && <p className="note"><a href={href(["accounts"])}>Decide what <Inert text={account.name} /> may spend</a> first. Until then nothing starts by itself on it.</p>}
+          {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. <a href={href(["accounts"])}>Allow it more</a> first. Until then nothing starts by itself on it.</p>}
         </>
       )}
     </>
@@ -157,7 +159,7 @@ function Arrange({ task, accounts }: { task: Task; accounts: Account[] | undefin
         void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, publication: was.design.number, newest: was.newest, plan: was.plan }, {
           say: (now) => now.startsItself?.says ?? "It has started", shows: paths.read.task(task.id), focus: "itself",
         });
-      }}>{chosen.phaseIds.length === 1 ? "Let it start by itself" : "Let them start by themselves"}</Act>
+      }}>{unstarted(task).filter((p) => chosen.phaseIds.includes(p.id)).length === 1 ? "Let it start by itself" : "Let them start by themselves"}</Act>
     </div>
   );
 }
