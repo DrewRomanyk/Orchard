@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[cfg(target_os = "linux")]
+#[path = "../../crates/runner/tests/common/alone.rs"]
+pub mod alone;
 #[path = "../lasting.rs"]
 mod lasting;
 
@@ -345,6 +348,8 @@ pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
 }
 
 /// A made-up tool that tells its version, and what changes how it answers everything else.
+///
+/// The last line is pnpm's. On Linux no Claude Code starts if Orchard cannot tell its program.
 pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     let tools = place.path("tools");
     fs::create_dir_all(&tools).unwrap();
@@ -352,7 +357,8 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     let script = format!(
         "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n\
          [ \"$*\" = --version ] && exec echo {name} 1.2.3\n\
-         . \"$(dirname \"$0\")/{name}-says\"\n"
+         . \"$(dirname \"$0\")/{name}-says\"\n\
+         # cmd-shim-target=/usr/bin/true\n"
     );
     fs::write(&tool, script).unwrap();
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();

@@ -771,7 +771,10 @@ export type Phase = {
    * workflow says.
    */
   earlier: Array<string>,
-  /** Messages the next or current worker has not handled yet. */
+  /**
+   * Messages the next or current worker has not handled yet. A check that passed is left out,
+   * because nobody has to do anything about it. The worker still hears of it.
+   */
   waiting: Array<Message>,
   blockedBy?: string,
   /** The branch that Orchard adds this phase's accepted work to the owner's repository as. */

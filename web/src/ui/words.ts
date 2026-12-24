@@ -15,7 +15,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
 };
 
 /** What a task is at, or what it needs. */
-export const stateWord: Record<InboxItem["kind"], string> = {
+export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
@@ -27,6 +27,7 @@ export const stateWord: Record<InboxItem["kind"], string> = {
   lead_answered: "The Lead answered",
   done: "Done",
   branch: "Not in your repository",
+  dropped: "Dropped",
 };
 
 /** What the status means for the owner: act, watch, wait or nothing. */

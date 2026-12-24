@@ -175,15 +175,35 @@ pub enum LineKind {
 pub struct LogLine {
     pub kind: LineKind,
     pub text: String,
+    /// The file or folder that the text is about. It is shown after it.
+    pub path: Option<String>,
     /// Kept even when the log is full, because it says what left this computer.
     pub always: bool,
 }
 
 impl LogLine {
     pub fn new(kind: LineKind, text: impl Into<String>) -> Self {
-        let text = text.into();
-        let always = false;
-        Self { kind, text, always }
+        Self {
+            kind,
+            text: text.into(),
+            path: None,
+            always: false,
+        }
+    }
+
+    /// As people read it. Paths in `folder`, the worker's own, are short. Nothing else changes, so
+    /// a command or a search is shown as it was.
+    pub(crate) fn shown(&self, folder: &Path) -> String {
+        let short = |path: &str| match Path::new(path).strip_prefix(folder) {
+            Ok(own) if own.as_os_str().is_empty() => ".".into(),
+            Ok(own) => own.to_string_lossy().into_owned(),
+            Err(_) => path.to_owned(),
+        };
+        match &self.path {
+            Some(path) => format!("{} {}", self.text, short(path)),
+            None if self.kind == LineKind::Edited => short(&self.text),
+            None => self.text.clone(),
+        }
     }
 
     pub fn must_see(text: impl Into<String>) -> Self {

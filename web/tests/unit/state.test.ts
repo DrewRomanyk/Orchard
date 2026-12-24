@@ -24,5 +24,6 @@ test("a task that needs nothing is working, waiting or done", () => {
   assert.equal(state(task("done", "working"), item("working", "working")), "working");
   assert.equal(state(task("asks", "blocked"), item("question", "waiting")), "waiting", "the Lead looks at it");
   assert.equal(state(task("done", "blocked")), "waiting");
+  assert.equal(state({ ...task("done", "working"), stage: "dropped" }), "dropped", "whatever its phases still say");
   assert.equal(state(task("done", "done"), item("done", "settled"), item("lead_answered", "settled")), "done");
 });
