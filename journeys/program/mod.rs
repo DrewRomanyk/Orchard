@@ -126,6 +126,14 @@ impl Place {
         fs::write(self.scripts().join(format!("{name}.txt")), steps).unwrap();
     }
 
+    /// A stand-in for a real program, beside the scripts of the agents.
+    pub fn program_in_scripts(&self, name: &str, script: &str) {
+        let new = self.path("new-program");
+        fs::write(&new, script).unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(new, self.scripts().join(name)).unwrap();
+    }
+
     /// Orchard's git runs this part of a shell script first. `$git` is the real one.
     pub fn before_git(&self, script: &str) {
         let path = path();

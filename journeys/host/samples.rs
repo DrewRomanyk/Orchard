@@ -964,6 +964,30 @@ pub fn changes() -> Changes {
     }
 }
 
+pub fn pull_request() -> PullRequest {
+    PullRequest {
+        result_id: s("r1"),
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        public: false,
+        base: s("next"),
+        base_commit: s("c0"),
+        branch: s("orchard/t1-alarms"),
+        parent: s("c0"),
+        author: s("Kim <kim@example.com>"),
+        credit: s("Made with Orchard by Codex"),
+        changes: changes(),
+        programs: vec![s(".github/workflows/test.yml")],
+        not_passed: vec![NotPassed {
+            name: s("Test"),
+            state: CheckState::Fail,
+        }],
+        title: s("Alarms, fixes #12"),
+        text: s("Alarms ring."),
+        title_problem: Some(s("The title says \"fixes #12\".")),
+    }
+}
+
 pub fn an_account() -> Account {
     account(AccountKind::Codex, Budget::Left, Starts::Ask, true)
 }

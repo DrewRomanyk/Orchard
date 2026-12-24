@@ -14,10 +14,12 @@ const READING: Duration = Duration::from_secs(60);
 /// A branch of a repository elsewhere.
 #[derive(Debug, Clone)]
 pub struct Upstream {
-    address: String,
+    pub(super) host: String,
+    pub(super) repository: String,
+    pub(super) address: String,
     branch: String,
-    /// The two for people.
-    name: String,
+    /// All of it for people.
+    pub(super) name: String,
 }
 
 /// The program that gives git the owner's sign-in for one call. Orchard never sees it.
@@ -57,6 +59,8 @@ impl Upstream {
             return refused("The repository has to be its owner and its name, such as tide/timer");
         }
         Ok(Self {
+            host: host.into(),
+            repository: repository.into(),
             address: format!("https://{host}/{repository}.git"),
             branch: branch.into(),
             name: format!("{branch} at {host}/{repository}"),
@@ -81,16 +85,8 @@ impl Project {
             return refused("That is not a branch name");
         }
         let to = self.reference_of(from)?;
-        let mut git = self.git();
-        if from.address.starts_with("https://") {
-            git = git
-                .set("protocol.https.allow", "always")
-                .set("http.followRedirects", "false");
-            if let Some(sign_in) = sign_in {
-                git = sign_in.give(git);
-            }
-        }
-        let fetched = git
+        let fetched = self
+            .toward(from, sign_in)
             .args(FETCH)
             .arg("--")
             .arg(&from.address)
@@ -105,6 +101,21 @@ impl Project {
         }
         let read = self.at(&to)?;
         read.map_or_else(|| refused("The branch was not read"), Ok)
+    }
+
+    /// Git that may reach this one address, with the owner's sign-in for this one call.
+    pub(super) fn toward(&self, to: &Upstream, sign_in: Option<&SignIn>) -> Git {
+        let git = self.git();
+        if !to.address.starts_with("https://") {
+            return git;
+        }
+        let git = git
+            .set("protocol.https.allow", "always")
+            .set("http.followRedirects", "false");
+        match sign_in {
+            Some(sign_in) => sign_in.give(git),
+            None => git,
+        }
     }
 
     /// Another host, repository or branch is another reference. A name can be longer than a file's

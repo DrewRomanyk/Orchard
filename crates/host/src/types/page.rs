@@ -98,6 +98,7 @@ fn the_page_has_the_types_of_the_host() {
     let limits = [
         ("LONGEST_TITLE", LONGEST_TITLE),
         ("LONGEST_DESIGN", LONGEST_DESIGN),
+        ("LONGEST_MESSAGE", LONGEST_MESSAGE),
     ];
     let limits = limits.map(|(name, most)| format!("export const {name} = {most};\n"));
     let note =

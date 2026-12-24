@@ -1,4 +1,5 @@
 import type { Account, HelpRequest, Message, Phase, Task, UsageLimit } from "../api/types.ts";
+import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
@@ -46,8 +47,8 @@ export const instructions = (waiting: Message[]) =>
   waiting.filter((m) => m.kind !== "check").map(({ id, kind, text }) => ({ id, kind, text }));
 
 /** Why nothing can start on an account now. At a usage limit the owner may still try, because it can end early. */
-export const notReady = ({ available, asking, why, limit }: Account) =>
-  (available || limit ? undefined : (asking && why) || "This account is not available.");
+export const notReady = ({ available, why, limit }: Account) =>
+  (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
 /** What an account costs and may do, as shown before a start. */
 export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts"> & {

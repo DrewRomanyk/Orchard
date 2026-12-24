@@ -4,6 +4,7 @@
 /** What the Host refuses is longer than this, by `length`. Say it before the tap. */
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
+export const LONGEST_MESSAGE = 4000;
 
 export type AcceptRisk = {
   requestId: string,
@@ -722,6 +723,11 @@ export type NewsLine = {
   tasks: Array<string>,
 };
 
+export type NotPassed = {
+  name: string,
+  state: CheckState,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Note = {
   requestId: string,
@@ -981,6 +987,48 @@ export type Publication = {
   revision: number,
   by: string,
   at: string,
+};
+
+/**
+ * All that a pull request for a finished task would send, before anything is sent. If
+ * something speaks against it, the answer is a refusal that says what.
+ */
+export type PullRequest = {
+  /** The accepted result that it is about. */
+  resultId: string,
+  host: string,
+  repository: string,
+  /** Everybody can read it. */
+  public: boolean,
+  /** The branch it is for, and the newest commit there. */
+  base: string,
+  baseCommit: string,
+  branch: string,
+  /** The one commit starts from this one and has exactly the accepted files. */
+  parent: string,
+  /**
+   * Name and address, as the owner's own git says. The commit names them as its author and
+   * as its committer.
+   */
+  author: string,
+  /** The last line of the commit. The rest is the title. */
+  credit: string,
+  changes: Changes,
+  /**
+   * The changed files that GitHub itself can run. Sending may also start programs that the
+   * task does not change, with the repository's secrets and before anybody merges.
+   */
+  programs: Array<string>,
+  /** Checks that had not passed when it was accepted. */
+  notPassed: Array<NotPassed>,
+  /**
+   * What the owner can change before it is sent. In the text Orchard broke words apart that
+   * would do something on GitHub.
+   */
+  title: string,
+  text: string,
+  /** Why this title cannot be sent as it is. */
+  titleProblem?: string,
 };
 
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */

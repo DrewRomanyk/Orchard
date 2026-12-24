@@ -68,7 +68,7 @@ impl Asked {
     }
 }
 
-fn branch(of: &UpstreamView) -> orchard_runner::Result<Upstream> {
+pub(super) fn branch(of: &UpstreamView) -> orchard_runner::Result<Upstream> {
     Upstream::at(&of.host, &of.repository, &of.branch)
 }
 
@@ -137,18 +137,9 @@ impl Orchard {
 
     pub(super) async fn read_upstream(&self, project: &str, of: &UpstreamView) -> Reply<Commit> {
         let copy = self.copy_of(project).await?;
-        let mut from = branch(of)?;
-        // With a stand-in, nothing leaves this computer.
-        let stand_in = self.options.stand_in.as_deref();
-        if let Some(scripts) = stand_in {
-            from = from.stand_in(&scripts.join("upstreams"));
-        }
-        let sign_in = env::split_paths(&self.options.path)
-            .map(|folder| folder.join("gh"))
-            .find(|program| program.is_file())
-            .filter(|program| program.is_absolute() && stand_in.is_none())
-            .map(|program| sign_in(program, &of.host, |name| env::var(name).ok()));
-        let no_gh = sign_in.is_none() && stand_in.is_none();
+        let from = self.place_of(of)?;
+        let sign_in = self.sign_in_for(&of.host);
+        let no_gh = sign_in.is_none() && self.options.stand_in.is_none();
         let read = runner(move || copy.read_upstream(&from, sign_in.as_ref())).await;
         read.map_err(|refusal| match no_gh {
             true => Refusal::new(
@@ -162,7 +153,29 @@ impl Orchard {
         })
     }
 
-    async fn known_upstream(
+    /// With a stand-in, nothing leaves this computer.
+    pub(super) fn place_of(&self, of: &UpstreamView) -> Reply<Upstream> {
+        let place = branch(of)?;
+        let scripts = self.options.stand_in.as_deref();
+        Ok(match scripts {
+            Some(scripts) => place.stand_in(&scripts.join("upstreams")),
+            None => place,
+        })
+    }
+
+    /// The owner's `gh`, or the stand-in for it. `None` if it is not installed.
+    pub(super) fn sign_in_for(&self, host: &str) -> Option<SignIn> {
+        let program = match &self.options.stand_in {
+            Some(scripts) => Some(scripts.join("gh")).filter(|program| program.is_file()),
+            None => env::split_paths(&self.options.path)
+                .map(|folder| folder.join("gh"))
+                .find(|program| program.is_file())
+                .filter(|program| program.is_absolute()),
+        };
+        program.map(|program| sign_in(program, host, |name| env::var(name).ok()))
+    }
+
+    pub(super) async fn known_upstream(
         &self,
         project: &ProjectView,
         of: &UpstreamView,
