@@ -1523,6 +1523,14 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await expect(itself).toContainText("Build starts by itself with Codex. Then Review does too, as soon as it can. Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
   await expect(page.getByRole("heading", { name: "Starts by itself" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
+  // Also if the owner chose nothing. Only the stand-in has no model.
+  await expect(itself).toContainText("Asks forthe model and effort that Codex takes by itself");
+  task.startsItself!.accountId = "acc-demo";
+  mock.changed([task.id]);
+  await expect(itself).toContainText("AgentStand-in");
+  await expect(itself).not.toContainText("Asks for");
+  task.startsItself!.accountId = "acc-codex";
+  mock.changed([task.id]);
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("You approved that this starts by itself on Codex. You need not tap.");
   await audit(page);

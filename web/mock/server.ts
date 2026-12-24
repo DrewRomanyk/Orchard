@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, OfferedModel, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WouldBring, WriteToLead,
 } from "../src/api/types.ts";
@@ -58,6 +58,18 @@ export class Mock {
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
+  /** The models of an account, by its ID. */
+  readonly offers = new Map<string, OfferedModel[]>([
+    ["acc-codex", [
+      { name: "gpt-large", title: "GPT Large", efforts: ["low", "medium", "high", "xhigh"] },
+      { name: "gpt-small", title: "GPT Small", efforts: ["low", "medium"] },
+    ]],
+    ["acc-claude", [
+      { name: "opus", title: "Opus", standsFor: "claude-opus-9", efforts: ["low", "medium", "high", "max"] },
+      { name: "claude-haiku-9", efforts: [] },
+    ]],
+  ]);
+  askedForModels = 0;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -255,7 +267,7 @@ export class Mock {
     if (!working) {
       lead.needsReview = false;
       lead.status = "working";
-      lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0 };
+      lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
       this.#log(`lead ${projectId}`, "orchard", "Started for your message.");
       const { generation } = lead.run;
       const goesOn = () => lead.run?.generation === generation && lead.status === "working";
@@ -343,6 +355,28 @@ export class Mock {
     return found(this.world.accounts.find((a) => a.id === id));
   }
 
+  /** As the Host, it only looks at the effort. The tool itself knows about the model. */
+  #canAsk({ id }: Account, { model, effort }: Asks = {}): void {
+    const known = this.offers.get(id)?.find((one) => one.name === model)?.efforts;
+    if (effort === undefined || !known || known.includes(effort)) return;
+    throw new Refused("blocked", `${model} does not have the effort ${effort}. It has ${known.join(", ")}.`);
+  }
+
+  /** As the Host, for work that starts while nobody looks on. */
+  #canAskAlone(account: Account, asks: Asks = {}): void {
+    this.#canAsk(account, asks);
+    const known = this.offers.get(account.id);
+    if (asks.model === undefined || !known || known.some((one) => one.name === asks.model)) return;
+    throw new Refused("blocked", `${account.name} does not list the model ${asks.model}. You can still try it with a tap on Start.`);
+  }
+
+  /** What each account's tool offers. One without a list does not say. */
+  #models({ id, name }: Account): Models {
+    this.askedForModels += 1;
+    const models = this.offers.get(id);
+    return models ? { models } : { models: [], why: `${name} does not say which models it has.` };
+  }
+
   /** Answers one request under /api. */
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.up) return void req.socket.destroy();
@@ -417,6 +451,7 @@ export class Mock {
     // Only the newest list of a project can wait.
     const waits = (list: Proposal) => list.state === "open" && this.proposals(list.projectId)[0] === list;
     if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
+    if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -1010,7 +1045,7 @@ export class Mock {
   #fittingList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
-    for (const { key, accountId, signedIn } of starts) {
+    for (const { key, accountId, signedIn, asks } of starts) {
       const line = list.tasks.find((one) => one.key === key);
       if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
       const account = this.world.accounts.find(({ id }) => id === accountId);
@@ -1020,6 +1055,11 @@ export class Mock {
       const unpaid = this.#maySpend(account);
       if (unpaid) throw cannot(unpaid);
       this.#samePerson(accountId, signedIn);
+      try {
+        this.#canAskAlone(account, asks);
+      } catch (why) {
+        throw cannot((why as Refused).message);
+      }
       if (!account.available && !account.limit) throw cannot("This account cannot be used now.");
       if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
     }
@@ -1071,7 +1111,7 @@ export class Mock {
       if (line.approves) {
         this.#approve(task, {
           requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
-          ...(start && { startsItself: { accountId: start.accountId, phaseIds, ...(start.signedIn !== undefined && { signedIn: start.signedIn }), before: { number: 0, holds: false } } }),
+          ...(start && { startsItself: { accountId: start.accountId, phaseIds, ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false } } }),
         });
       }
     }
@@ -1190,7 +1230,7 @@ export class Mock {
     else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
   }
 
-  #startsItself(task: Task, { accountId, phaseIds, signedIn, before }: ByItself): void {
+  #startsItself(task: Task, { accountId, phaseIds, signedIn, before, asks }: ByItself): void {
     const known = task.startsBefore ?? { number: 0, holds: false };
     if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
     const account = this.#account(accountId);
@@ -1198,9 +1238,10 @@ export class Mock {
     if (unpaid) throw new Refused("blocked", unpaid);
     this.#samePerson(accountId, signedIn);
     if (this.nobodyNamed && account.kind === "claude") throw new Refused("blocked", "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
+    this.#canAskAlone(account, asks);
     if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.run)) throw outdated("One of these phases has started since.");
     const number = known.number + 1;
-    task.startsItself = { number, accountId, phaseIds: [...phaseIds], by: this.world.owner, at: iso(), holds: true, says: "" };
+    task.startsItself = { number, accountId, phaseIds: [...phaseIds], ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, says: "" };
     task.startsBefore = { number, holds: true };
     this.#later(2, () => this.startApproved(task));
   }
@@ -1224,11 +1265,18 @@ export class Mock {
     const phase = starts?.holds && task.phaseDetails.find((p) => p.status === "ready" && starts.phaseIds.includes(p.id));
     if (!phase) return;
     const account = this.#account(starts.accountId);
-    const stuck = account.limit ? `${account.name} has reached its limit for now.` : this.#maySpend(account) ?? (account.available ? undefined : account.why);
+    let stuck = account.limit ? `${account.name} has reached its limit for now.` : this.#maySpend(account) ?? (account.available ? undefined : account.why);
+    try {
+      this.#canAskAlone(account, starts.asks);
+    } catch (why) {
+      stuck ??= (why as Refused).message;
+    }
+    const { asks } = starts;
     if (stuck) starts.stuck = stuck;
     else {
       delete starts.stuck;
       this.#begin(phase, task, account);
+      if (asks) phase.run!.asks = asks;
     }
     this.changed([task.id], [task.projectId]);
   }
@@ -1323,7 +1371,7 @@ export class Mock {
     r.version++;
     lead.needsReview = false;
     lead.status = "working";
-    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision };
+    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision, ...(lead.asks && { asks: lead.asks }) };
     this.#log(`lead ${task.projectId}`, "orchard", `Took the question: ${r.ask}`);
     this.#later(6, () => r.with === "lead" && this.leadPassesUp(r.id, { leadNote: "Both readings fit the design, so this one is yours." }));
   }
@@ -1465,14 +1513,16 @@ export class Mock {
 
   #setLead(project: Project, body: SetLead): void {
     const { lead } = project;
-    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
+    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
     if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
       if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
-      project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
+      if (body.startsItself) this.#canAskAlone(account, body.asks);
+      else this.#canAsk(account, body.asks);
+      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
+      project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }
     this.changed([], [project.id]);
   }
@@ -1499,6 +1549,7 @@ export class Mock {
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       this.#samePerson(b.accountId, b.signedIn);
+      this.#canAsk(account, b.asks);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       if ("newerBase" in b && b.newerBase) {
@@ -1510,7 +1561,17 @@ export class Mock {
         delete phase.newerBase;
         this.#log(phase.id, "orchard", note);
       }
-      return this.#begin(phase, task, account);
+      this.#begin(phase, task, account);
+      if (b.asks) {
+        phase.run!.asks = b.asks;
+        for (const one of this.world.tasks) {
+          if (one.projectId !== task.projectId) continue;
+          for (const same of one.phaseDetails.filter((p) => p.name === phase.name)) {
+            same.chosenBefore = [...(same.chosenBefore ?? []).filter((c) => c.accountId !== account.id), { accountId: account.id, asks: b.asks }];
+          }
+        }
+      }
+      return;
     }
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");

@@ -27,18 +27,18 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
-| `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
+| `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed`, and `signedIn`, which is compared only if the Lead was not at work |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` | `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` | `revision` `startsItself`, which also carries what the page knew about it |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` `asks` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
-| `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
-| `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` | `accountId` `reviewed` |
+| `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` `asks` |
+| `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` | `accountId` `asks` `reviewed` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
@@ -91,7 +91,7 @@ Seven of these are compared by the Host and not by the store: `signedIn` with wh
 
 **Orchard starts no worker by itself, unless the owner approved exactly that.** [Decision 003](003-dispatch.md#what-the-owner-approved-beforehand) says what such an approval covers. A question may start the Lead under the store's rule. After a stop, a failure or a usage limit, the owner decides.
 
-**A brief holds only what the workflow lets its phase know.** `earlierResults` names the earlier phases, no field means all of them, and the task keeps the answer in its snapshot. A snapshot that cannot be read starts nothing, because half of one could show the second reviewer the first review. Each result comes with its account and tool, the commits it goes from and to, the checks and up to 12,000 characters of its worker's evidence, and it says how many claims did not fit. Orchard starts every tool without choosing a model and no tool reports the one it used, so the model is always unknown so far.
+**A brief holds only what the workflow lets its phase know.** `earlierResults` names the earlier phases, no field means all of them, and the task keeps the answer in its snapshot. A snapshot that cannot be read starts nothing, because half of one could show the second reviewer the first review. Each result comes with its account and tool, the commits it goes from and to, the checks and up to 12,000 characters of its worker's evidence, and it says how many claims did not fit. Orchard does not read yet which model a tool says that it used, so the model is always unknown so far. What the owner asked for is no proof of it.
 
 **Evidence counts for one attempt.** An attempt of a phase ends with a result that no longer stands, because it was sent back or reopened, or because the owner's words or a new approval overtook it. What was attached to a save up to then says nothing about the next result, even if that has the same commit. A worker after it can attach the same again, once it saved. An attempt can have several workers, so what one attached before it asked a question still counts. `attempt_saves` in the [store](../../crates/store/src/schema.sql) is the only place with this rule. The brief, the page and the tool for attaching all use it. The owner still sees the older evidence, marked as outdated.
 

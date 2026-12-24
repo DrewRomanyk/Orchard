@@ -494,6 +494,7 @@ impl Orchard {
             tools: tools.map(|tool| tool.name().to_owned()).collect(),
         };
         let generation = worker.generation.unsigned_abs();
+        let orchard_store::Asks { model, effort } = standing.asks.clone();
         let orchard = self.clone();
         runner(move || {
             copy.copy(&commit, &folder)?;
@@ -518,8 +519,8 @@ impl Orchard {
                 task: if lead { LEAD } else { WORKER }.into(),
                 mcp,
                 token: None,
-                model: None,
-                effort: None,
+                model,
+                effort,
                 path: tools.path,
                 env: tools.env,
             })

@@ -88,6 +88,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         plan: 0,
         policy: OPEN,
         reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 

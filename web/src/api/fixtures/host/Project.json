@@ -106,11 +106,19 @@
     "id": "pr-1",
     "lead": {
       "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
       "detail": "It is busy.",
       "left": 9,
       "needsReview": false,
       "run": {
         "accountId": "codex",
+        "asks": {
+          "effort": "high",
+          "model": "big"
+        },
         "generation": 2,
         "lastSign": "2026-12-21T22:20:00Z",
         "publication": 3,

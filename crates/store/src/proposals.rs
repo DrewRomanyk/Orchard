@@ -23,6 +23,7 @@ use crate::{
     tasks::{NewPhase, NewTask, insert, publish},
     values::{from_json, json, point_name, point_named, step_name, step_named},
     waits::{By, NewWait, Plan, Planned, set},
+    workers::Asks,
 };
 
 /// What the Lead sent.
@@ -190,6 +191,9 @@ pub struct Accept<'a> {
     pub number: i64,
     /// The account of each line that starts by itself, by its key. The others ask the owner first.
     pub starts: &'a BTreeMap<&'a str, &'a str>,
+    /// What the workers of these lines ask their tool for, by the key of the line. Without one it
+    /// takes its own default.
+    pub asks: &'a BTreeMap<&'a str, Asks>,
     /// Each of these accounts once. So two lines cannot name different people for the same one.
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
@@ -330,6 +334,7 @@ impl Store {
         let Accept {
             number,
             starts,
+            asks,
             accounts,
             base,
             flags,
@@ -337,6 +342,11 @@ impl Store {
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
+        // Without a choice it is stored as it always was, so that the tap can come again.
+        let what = match asks.is_empty() {
+            true => what,
+            false => json(&(what, asks)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -426,6 +436,7 @@ impl Store {
                 policy: on.policy,
                 signed_in: on.signed_in,
                 before: StartsShown::default(),
+                asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
                 return misfit(&line.key, Unfit::Start(why));

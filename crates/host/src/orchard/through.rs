@@ -5,7 +5,7 @@
 use std::{collections::HashSet, path::Path, pin::pin, time::Duration};
 
 use orchard_runner::{
-    Assignment, Ending as Exit, Failure, Reset,
+    Assignment, Effort, Ending as Exit, Failure, Reset,
     contract::{
         self, Ability, FullPath, Limit, Local, Look, Looked, NoAnswer, Place, Prepare, Prepared,
         Runner, Setup, Started, State, Tools, Wish,
@@ -189,8 +189,15 @@ impl Orchard {
                 _ => Setup::Owner,
             },
             sandbox: account.can.sandbox == Ability::Yes,
-            model: None,
-            effort: None,
+            model: assignment.model.as_deref().map(own).transpose()?,
+            // Whoever took the tap looked at this. It never goes without what the owner chose.
+            effort: match assignment.effort.as_deref() {
+                None => None,
+                Some(word) => Some(Effort::named(word).ok_or_else(|| {
+                    let why = format!("A plugin cannot be asked for the effort {word}.");
+                    Refusal::new(Problem::Blocked, why)
+                })?),
+            },
             place: Place::Local(local(&assignment, &readable)?),
             message: own(role)?,
         };

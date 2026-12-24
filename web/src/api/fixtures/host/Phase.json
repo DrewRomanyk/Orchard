@@ -74,6 +74,15 @@
         "state": "unknown"
       }
     ],
+    "chosenBefore": [
+      {
+        "accountId": "codex",
+        "asks": {
+          "effort": "high",
+          "model": "big"
+        }
+      }
+    ],
     "delivery": {
       "branch": "orchard/task-build",
       "otherName": "orchard-task-build-r1",
@@ -140,6 +149,10 @@
     },
     "run": {
       "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
       "generation": 2,
       "lastSign": "2026-12-21T22:20:00Z",
       "publication": 3,

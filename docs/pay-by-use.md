@@ -21,7 +21,7 @@ Orchard shows the account and asks you. Then it runs the command once, and saves
 |---|---|
 | `claude` or `codex` | The tool that does the work |
 | `--address` | What your company gives you as the base address for this tool. It has to begin with `https://`. For Claude Code it goes before `/v1/messages`, for Codex before `/responses`. `maker` means Anthropic or OpenAI itself. |
-| `--model` | A model as the gateway calls it. The first one does the work. If you want to choose between two, add two accounts. |
+| `--model` | A model as the gateway calls it. You can give more than one, each with its own `--model`. The first one does the work, unless you choose another where you start a worker. |
 | `--header name=value` | One that the gateway wants with each request, such as the name of a team. Orchard refuses one that sounds like a secret. |
 | After `--` | The command, a program with its arguments. It prints the token and nothing else. No shell reads it, so for a pipe write `-- sh -c 'gateway-login token --json \| jq -r .token'`. |
 
@@ -33,7 +33,7 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 
 - The tool asks Orchard for a token when it starts and again when the old one ends. Orchard runs your command each time, so a run can take longer than a token lasts. The command has a minute, and nobody can sign in anywhere meanwhile. If it fails, the log says so with its code. Run it in a terminal then.
 - The token is in no log, no file and no argument. The tool that does the work has it, and the commands that the agent runs do not see it. If the gateway repeats it in an error, the log says "(a token)" instead, also where only a part of it came.
-- Each request has the first model of the account, also the small ones that a tool sends on the side. Your own settings and your plan are left out.
+- Each request has the model that you chose, or else the first one of the account, also the small ones that a tool sends on the side. Your own settings and your plan are left out.
 - Settings that your company manages on this computer still win. If they send the tool somewhere else, nothing starts, and Orchard says where it would go. The same if they give Claude Code a token, a key or a command for one of their own, because then another account would pay.
 
 ## What to know before

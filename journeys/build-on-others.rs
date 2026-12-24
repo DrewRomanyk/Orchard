@@ -3335,6 +3335,107 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     assert!(began.elapsed().as_secs() < 30, "that is no lucky minute");
 }
 
+/// The approval names the model and the effort, so nothing else ever starts in their place.
+#[test]
+fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    says(
+        "echo $1 >> \"$(dirname \"$0\")/calls\"
+        case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
+    );
+    let calls = || std::fs::read_to_string(place.path("tools/calls")).unwrap();
+    let lists = || calls().lines().filter(|call| *call == "debug").count();
+    let offers = |names: &[&str]| {
+        let of = |name: &&str| {
+            json!({ "slug": name, "visibility": "list",
+                "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "ultra" }] })
+        };
+        let list = json!({ "models": names.iter().map(of).collect::<Vec<_>>() });
+        std::fs::write(place.path("tools/models"), list.to_string()).unwrap();
+    };
+    offers(&["six", "five"]);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let [alarms, bells, chimes] = ["Alarms", "Bells", "Chimes"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, "Implement");
+        orchard.until_status(&task, "Implement", "result");
+        task
+    });
+    let ready = |orchard: &Orchard| {
+        let known = orchard.tap("/api/accounts/codex/ask", &json!({}));
+        assert_eq!(known["account"]["available"], true, "{known:#}");
+    };
+    let approve = |orchard: &Orchard, task: &str, asks: &Value| {
+        ready(orchard);
+        let (path, mut body) = by_itself(orchard, &orchard.task(task), "codex", &["Verify"]);
+        body["asks"] = asks.clone();
+        (path, body)
+    };
+    let run = |orchard: &Orchard, task: &str| phase(&orchard.task(task), "Verify")["run"].clone();
+
+    // With a tap the owner may write any name. Here nobody would look on.
+    let (path, body) = approve(&orchard, &alarms, &json!({ "model": "seven" }));
+    let gone = |name: &str| {
+        format!("Codex does not list the model {name}. You can still try it with a tap on Start.")
+    };
+    assert_eq!(orchard.refused(&path, &body), (422, gone("seven")));
+    let (path, body) = approve(&orchard, &alarms, &json!({ "effort": "high" }));
+    let why = "No model of this tool has the effort high.";
+    assert_eq!(orchard.refused(&path, &body), (422, why.into()));
+
+    let asks = json!({ "model": "six", "effort": "ultra" });
+    for task in [&alarms, &bells, &chimes] {
+        let (path, body) = approve(&orchard, task, &asks);
+        assert_eq!(orchard.tap(&path, &body)["startsItself"]["asks"], asks);
+    }
+    orchard.accept(&alarms, "Implement", true);
+    until("it starts", || run(&orchard, &alarms) != Value::Null);
+    assert_eq!(run(&orchard, &alarms)["asks"], asks);
+
+    // The tool has another list by the time that the others could start.
+    offers(&["five"]);
+    ready(&orchard);
+    let before = lists();
+    let stuck = |task: &str| orchard.task(task)["startsItself"]["stuck"].clone();
+    orchard.accept(&bells, "Implement", true);
+    until("the owner reads why", || stuck(&bells).is_string());
+    assert_eq!(text(&stuck(&bells)), gone("six"));
+    assert_eq!(run(&orchard, &bells), Value::Null);
+    assert_eq!(lists(), before + 1);
+    // Each change here is a reason to look again, and none to ask the tool. Not even whether the
+    // owner is signed in.
+    let before = calls();
+    offers(&["six", "five"]);
+    orchard.accept(&chimes, "Implement", true);
+    until("the owner reads why", || stuck(&chimes).is_string());
+    for title in ["Gongs", "Horns", "Rattles"] {
+        orchard.add_task(&project, title);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    for task in [&bells, &chimes] {
+        assert_eq!(text(&stuck(task)), gone("six"));
+        assert_eq!(run(&orchard, task), Value::Null);
+    }
+    assert_eq!(calls(), before);
+    // The owner can choose anew, or ask the tool. Then what they approved still counts.
+    offers(&["five"]);
+    let other = json!({ "model": "five" });
+    let (path, body) = approve(&orchard, &chimes, &other);
+    orchard.tap(&path, &body);
+    until("it starts", || run(&orchard, &chimes) != Value::Null);
+    assert_eq!(run(&orchard, &chimes)["asks"], other);
+    assert_eq!(run(&orchard, &bells), Value::Null);
+    offers(&["six", "five"]);
+    ready(&orchard);
+    until("it starts", || run(&orchard, &bells) != Value::Null);
+    assert_eq!(run(&orchard, &bells)["asks"], asks);
+}
+
 /// A start without a tap goes through the same checks as the tap.
 #[test]
 fn what_a_tap_refuses_does_not_start_by_itself() {

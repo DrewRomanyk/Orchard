@@ -42,7 +42,7 @@ pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
-pub use projects::{NewProject, Settings};
+pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
@@ -63,7 +63,7 @@ pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
-    Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
+    Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
 };
 
 use std::{path::Path, time::Duration};
@@ -120,7 +120,7 @@ const VERSION: i64 = JOINED;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
-const JOINED: i64 = 19;
+const JOINED: i64 = 20;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -213,6 +213,25 @@ impl Store {
             }
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
+        }
+        // What the owner asks a tool for. It adds only what is missing, so it needs no number.
+        for (table, column) in [
+            ("runs", "asked_model"),
+            ("runs", "asked_effort"),
+            ("beforehand", "asked_model"),
+            ("beforehand", "asked_effort"),
+            ("projects", "lead_model"),
+            ("projects", "lead_effort"),
+        ] {
+            let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+                .bind(table)
+                .fetch_all(&mut *tx)
+                .await?;
+            // A table that is not there yet gets it with the schema.
+            if !there.is_empty() && !there.iter().any(|known| known == column) {
+                let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+                tx.execute(&*add).await?;
+            }
         }
         if version < JOINED {
             // Since then the start of the work can move.

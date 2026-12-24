@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
-    gateway, installed, instructions_stay_inside, probe, ran, started_by, text,
+    LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
+    gateway, installed, instructions_stay_inside, models, probe, ran, started_by, text,
 };
 use crate::{
     error::{Result, refused},
@@ -218,6 +218,15 @@ impl Adapter for Codex {
         }
     }
 
+    /// It has no other command for this, and calls this one a help for finding faults. If it goes one
+    /// day, there is no list. Signed in, it first asks its maker for a newer one.
+    fn models(&self) -> Option<Vec<Model>> {
+        let command = probe::question(&self.program, &["debug", "models"], OWN, &[]);
+        // Each model comes with all that is told to it, which was 1 MB with 0.180.0.
+        let answer = probe::answer_to(command, "", 16 << 20, Duration::from_secs(10))?;
+        models::of_codex(&answer.out)
+    }
+
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
         let names = ["agents.md", "agents.override.md", ".codex", ".agents"];
@@ -242,13 +251,12 @@ impl Adapter for Codex {
         .map(Into::into)
         .into();
         args.push(text(&assignment.folder));
-        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = by_use.or(assignment.model.as_ref()) {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = assignment.model.as_ref().or(first) {
             args.extend(["--model".into(), model.clone()]);
         }
-        let effort = assignment
-            .effort
-            .map(|e| format!("model_reasoning_effort=\"{}\"", e.as_str()));
+        let effort = assignment.effort.as_ref();
+        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
         let settings = SETTINGS.iter().map(|s| (*s).to_owned());
         let own = [
             Self::variables(assignment),

@@ -12,6 +12,7 @@ use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
 use super::{
     Orchard, Reply, SPACE,
+    asks::For,
     first::StartedBy,
     lock,
     owner::{outdated, refused},
@@ -77,8 +78,11 @@ impl Orchard {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         may_spend(&account)?;
+        // Before the tool, so that it is not asked for nothing again and again.
+        self.is_known_to_have(&account, &one.asks).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
+        self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -89,7 +93,12 @@ impl Orchard {
             .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
-            ..self.order(&ready.account, 0, ready.view.summary.plan.version)
+            ..self.order(
+                &ready.account,
+                0,
+                ready.view.summary.plan.version,
+                &one.asks,
+            )
         };
         let who = self.tools.who(&ready.account.id);
         let handed =
@@ -123,6 +132,7 @@ impl Orchard {
         phases: &'a [Id],
         before: &StartsShown,
         signed_in: &'a Option<String>,
+        asks: &'a store::Asks,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
         if self.of_plugin(account).is_some() {
@@ -146,6 +156,7 @@ impl Orchard {
                 number: before.number,
                 holds: before.holds,
             },
+            asks,
         })
     }
 }

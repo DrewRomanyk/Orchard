@@ -75,6 +75,8 @@ desk! {
         proposals(project: &str) -> Vec<Proposal>;
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
+        /// Asks its tool for them, unless it said so before. No request goes to a model.
+        models(account: &str) -> Models;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;

@@ -6,7 +6,8 @@ use orchard_core::{
     handoff::{Asker, Blocked, Fenced, may_replace},
     phase::Status,
 };
-use sqlx::{Executor, Result, Sqlite, SqliteConnection};
+use serde::{Deserialize, Serialize};
+use sqlx::{Executor, Result, Row as _, Sqlite, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
@@ -39,6 +40,37 @@ pub enum Reach {
     OwnLogins,
 }
 
+/// What the owner asked a tool for, in its own words. Without a word it takes its own default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asks {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl Asks {
+    pub const NOTHING: Self = Self {
+        model: None,
+        effort: None,
+    };
+
+    /// What a tap says, with this. A tap without a choice is stored as it always was, so that it can
+    /// come again after an update.
+    pub(crate) fn with(&self, what: String) -> String {
+        match *self == Self::NOTHING {
+            true => what,
+            false => json(&(what, self)),
+        }
+    }
+
+    /// From the two columns of a run or an approval.
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            model: row.try_get("asked_model")?,
+            effort: row.try_get("asked_effort")?,
+        })
+    }
+}
+
 /// Where to run the next worker of a phase.
 #[derive(Clone, Copy, Debug)]
 pub struct Order<'a> {
@@ -51,6 +83,7 @@ pub struct Order<'a> {
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
+    pub asks: &'a Asks,
 }
 
 /// What the owner saw of the last worker when they tapped Continue.
@@ -188,6 +221,7 @@ impl Store {
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
+        let what = order.asks.with(what);
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -242,6 +276,7 @@ impl Store {
             None => json(&seen),
             Some(newer) => json(&(&seen.0, &seen.1, newer)),
         };
+        let what = order.asks.with(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -873,7 +908,8 @@ pub(crate) async fn insert_worker(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO runs(space,phase,generation,account,publication,base) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO runs(space,phase,generation,account,publication,base,asked_model,asked_effort)
+        VALUES (?,?,?,?,?,?,?,?)",
     )
     .bind(space)
     .bind(phase)
@@ -881,6 +917,8 @@ pub(crate) async fn insert_worker(
     .bind(order.account)
     .bind(order.publication)
     .bind(&handed.files)
+    .bind(&order.asks.model)
+    .bind(&order.asks.effort)
     .execute(&mut *tx)
     .await?;
     started_on(tx, space, phase, order.account).await

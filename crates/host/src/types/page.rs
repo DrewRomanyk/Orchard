@@ -92,6 +92,7 @@ fn the_page_has_the_types_of_the_host() {
     let cfg = Config::new().with_large_int("number");
     let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
     all.push(declared::<CheckCommand>(&cfg));
+    all.push(declared::<Asks>(&cfg));
     all.push(declared::<HowToTry>(&cfg));
     all.push(declared::<StartsShown>(&cfg));
     all.push(declared::<AwaitedFlag>(&cfg));

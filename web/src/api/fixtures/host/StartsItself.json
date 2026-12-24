@@ -12,6 +12,10 @@
   },
   {
     "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "holds": true,

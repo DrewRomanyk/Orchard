@@ -18,7 +18,7 @@ use crate::{
     read::limits,
     tasks::project_of,
     values::json,
-    workers::{Handed, Order, first_worker},
+    workers::{Asks, Handed, Order, first_worker},
 };
 
 /// Which phases start by themselves, and where.
@@ -33,6 +33,8 @@ pub struct ByItself<'a> {
     pub signed_in: Option<&'a str>,
     /// The newest approval that the page knew.
     pub before: StartsShown,
+    /// Each of them asks its tool for this.
+    pub asks: &'a Asks,
 }
 
 /// The newest approval when the page was made: its number and whether it still held, also if nothing
@@ -65,6 +67,7 @@ pub struct StartsView {
     pub at: i64,
     /// The phases that it names and that had no worker yet.
     pub phases: Vec<String>,
+    pub asks: Asks,
     pub ended: Option<Ended>,
     /// What starts when, or why nothing does any more.
     pub says: String,
@@ -76,6 +79,7 @@ pub struct ToStart {
     pub task: String,
     pub phase: String,
     pub account: String,
+    pub asks: Asks,
     /// The account reached its usage limit, and that is not over yet.
     pub limited: bool,
 }
@@ -95,6 +99,7 @@ pub(crate) struct Beforehand {
     pub working: Option<String>,
     /// The account has a budget. The owner can take that back after the approval.
     pub may_spend: bool,
+    pub asks: Asks,
     /// Those that had no worker yet, each with its position, in order.
     pub phases: Vec<(String, u32)>,
 }
@@ -122,6 +127,7 @@ impl Store {
             ("start by itself", task, named(shown.starts)),
             (shown.publication, shown.newest, shown.plan),
         ));
+        let what = shown.starts.asks.with(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -204,6 +210,7 @@ impl Store {
                     phase: phase.id,
                     limited: limited.contains_key(&one.account),
                     account: one.account,
+                    asks: one.asks,
                 });
             }
         }
@@ -234,7 +241,8 @@ impl Store {
         let mut found = read(&mut tx, space, Some(&task)).await?;
         let one = found.remove(&task).filter(|one| {
             let names = one.phases.iter().any(|(id, _)| id == phase);
-            one.ended.is_none() && names && one.account == order.account
+            let same = (&*one.account, &one.asks) == (order.account, order.asks);
+            one.ended.is_none() && names && same
         });
         let Some(one) = one else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
@@ -284,7 +292,7 @@ pub(crate) async fn is_as_shown(
 
 /// What a tap that also approves the design has to compare. Empty without one, as it was before.
 pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
-    starts.map_or_else(String::new, |starts| json(&named(starts)))
+    starts.map_or_else(String::new, |starts| starts.asks.with(json(&named(starts))))
 }
 
 /// Save it for the design and the waits of now.
@@ -323,8 +331,9 @@ pub(crate) async fn add(
     }
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO beforehand(space,task,at,by,account,signed_in,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6,
+        "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
+            publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
             (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
@@ -335,6 +344,8 @@ pub(crate) async fn add(
     .bind(tap.owner)
     .bind(account)
     .bind(starts.signed_in)
+    .bind(&starts.asks.model)
+    .bind(&starts.asks.effort)
     .fetch_one(&mut *tx)
     .await?;
     for phase in phases {
@@ -356,6 +367,7 @@ pub(crate) async fn read(
 ) -> Result<BTreeMap<String, Beforehand>> {
     let rows = sqlx::query(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.signed_in,
+        b.asked_model, b.asked_effort,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
             WHERE s.number=b.number AND w.state='active' LIMIT 1) AS working,
@@ -411,6 +423,7 @@ pub(crate) async fn read(
             signed_in: row.try_get("signed_in")?,
             working: row.try_get("working")?,
             may_spend: row.try_get("may_spend")?,
+            asks: Asks::from(row)?,
             phases,
         };
         all.insert(row.try_get("task")?, one);
