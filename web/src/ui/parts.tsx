@@ -264,6 +264,28 @@ export function CommandWords({ command }: { command: string[] }) {
   );
 }
 
+/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
+export function ToCopy({ text, what }: { text: string; what: string }) {
+  const box = useRef<HTMLElement>(null);
+  const [said, say] = useState<string>();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      say("Copied.");
+    } catch {
+      if (box.current) getSelection()?.selectAllChildren(box.current);
+      say("It is selected now, so you can copy it yourself.");
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <code ref={box}><Inert text={text} /></code>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy {what}</Button>
+      <span className="text-sm text-muted-foreground" role="status">{said}</span>
+    </div>
+  );
+}
+
 /**
  * What a check or a program printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
  * where a failure stands. Without a result it begins with why, so then it opens at its start.

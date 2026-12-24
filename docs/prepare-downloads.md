@@ -2,7 +2,7 @@
 
 Orchard runs each check of a project in a fresh copy, without a network and without your files. A check that wants to download something fails, often with words such as "could not resolve", "offline" or "not found in cache". Then prepare its downloads once, and again whenever the project's lock file changes.
 
-Orchard copies the folder `prepared/<project>` of its data folder for every check. `<project>` is the ID in the address of the project's page, such as `j1`. Run these in your own copy of the project. They use the network and are code of that project, so do it only with code you trust.
+Orchard copies the folder `prepared/<project>` of its data folder for every check. The project's settings show its whole path, ready to copy, under "If a check wants to download something". `<project>` is the ID in the address of the project's page, such as `j1`. Run these in your own copy of the project. They use the network and are code of that project, so do it only with code you trust.
 
 ```sh
 prepared="$HOME/Library/Application Support/Orchard/prepared/<project>"

@@ -13,11 +13,15 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await page.goto(`${real.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(real.repo);
-  await page.getByLabel("Branch new work starts from").fill("main");
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   if (!await page.getByLabel("Check name").count()) await page.getByRole("button", { name: "Add another check" }).click();
   await page.getByLabel("Check name").fill("Says something");
   await page.getByLabel("Command").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
+  await page.getByRole("link", { name: "Change the settings" }).click();
+  await page.getByText("If a check wants to download something").click();
+  await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
+  await page.goBack();
   await page.getByRole("main").getByRole("link", { name: "New task" }).click();
 
   await page.getByLabel("Title").fill("Quiet hours");
