@@ -474,14 +474,16 @@ fn to_read() -> Vec<Value> {
 
 fn words_to_a_reader(failure: &Failure) -> String {
     match failure {
-        Failure::Ended { .. } => "The owner does not let this tool read Orchard any more. Tell \
-            them. They can connect it again on Orchard's page, and this tool then needs the new \
-            line from there."
-            .into(),
+        Failure::Ended { .. } => {
+            "This connection does not work any more. Tell the owner. They can \
+            connect this tool again on Orchard's page, and it then needs the new line from there."
+                .into()
+        }
         Failure::Refused(why) => why.clone(),
         Failure::Unreachable { .. } => "Orchard does not answer, so nobody can say what needs the \
-            owner now. It is probably not running. Tell the owner that, and do not answer from \
-            memory. Try again once they have started it."
+            owner now. It is probably not running, or this tool has to be connected again: \
+            Orchard's page says so. Tell the owner that, and do not answer from memory. Try again \
+            once they have started it."
             .into(),
     }
 }

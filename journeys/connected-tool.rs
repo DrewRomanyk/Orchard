@@ -391,10 +391,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     assert_eq!(left.as_array().unwrap().len(), 1);
     assert_eq!(left[0]["id"], other["id"]);
     let why = client.call("what_needs_me", &json!({})).unwrap_err();
-    assert!(
-        why.contains("does not let this tool read Orchard any more"),
-        "{why}"
-    );
+    assert!(why.contains("does not work any more"), "{why}");
     // Whoever kept a copy of the file has nothing either.
     for tool in ReaderTool::ALL {
         let path = format!("/reader/tools/{}", tool.name());
@@ -469,9 +466,26 @@ fn a_connected_tool_finds_orchard_again() {
     };
     let old = RunFile {
         host: now.host,
-        ..last
+        ..last.clone()
     };
     assert_eq!((ask(&old), ask(&now)), (401, 200));
+
+    // Somebody changed where it leads. The tool may only hear that nobody answers, so the page says it.
+    let cut_off = || orchard.get("/api/readers")[0]["cutOff"].clone();
+    let other_port = RunFile {
+        host: last.host,
+        ..now.clone()
+    };
+    let other_key = RunFile {
+        proof_key: last.proof_key.clone(),
+        ..now.clone()
+    };
+    for changed in [&other_port, &other_key] {
+        fs::write(&file, changed.to_json()).unwrap();
+        assert_eq!(cut_off(), true);
+    }
+    fs::write(&file, now.to_json()).unwrap();
+    assert_eq!(cut_off(), false);
 
     // Others could read it, so it is not used.
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
