@@ -1263,11 +1263,21 @@ fn about<'a>(pieces: &'a [Value], what: &str) -> Vec<&'a str> {
 fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     let place = Place::new();
     let (orchard, project, task) = lets_the_lead_accept(&place);
-    let before = orchard.task(&task);
-    let phases = before["phaseDetails"].as_array().unwrap().iter();
-    let rules: Vec<_> = phases.map(|one| &one["leadAcceptsIf"]).collect();
-    let checked = json!(["checks_passed"]);
-    assert_eq!(rules, [&checked, &Value::Null, &Value::Null]);
+    let rules = || {
+        let shown = orchard.task(&task);
+        let phases = shown["phaseDetails"].as_array().unwrap().iter();
+        let rules = phases.map(|one| one["leadAcceptsIf"].clone());
+        rules.collect::<Vec<_>>()
+    };
+    let checked = [json!(["checks_passed"]), Value::Null, Value::Null];
+    assert_eq!(rules(), checked);
+    // One that starts only by a tap gets no result, so the page must not say that it does.
+    for itself in [false, true] {
+        let was = json!({ "accountId": STAND_IN, "startsItself": !itself });
+        let lead = json!({ "accountId": STAND_IN, "startsItself": itself, "was": was });
+        orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+        assert_eq!(rules() == checked, itself);
+    }
     let in_inbox = |task: &str| {
         let inbox = orchard.get("/api/inbox");
         let mut items = inbox["items"].as_array().unwrap().iter();
