@@ -3,7 +3,10 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use orchard_core::{AccountKind, Budget, ExecutionRoute, RoutePolicy};
+use orchard_core::{
+    AccountKind, Budget, ExecutionRoute, RoutePolicy,
+    review::{Misfit, Word},
+};
 use orchard_store::*;
 use sqlx::Result;
 
@@ -84,6 +87,7 @@ impl Desk {
             purpose: "",
             proof: "",
             read_only,
+            review: read_only,
             skills: &[],
         };
         let task = NewTask {
@@ -161,7 +165,8 @@ impl Desk {
             note: "",
             handled: &[],
         };
-        match self.one.finish(&worker, saving, "Done", &[]).await? {
+        let word = (position == 1).then_some(Word::Clear);
+        match self.one.finish(&worker, saving, "Done", &[], word).await? {
             Finished::Proposed(result) => Ok(result),
             other => panic!("not proposed: {other:?}"),
         }
@@ -787,6 +792,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         purpose: "",
         proof: "",
         read_only,
+        review: true,
         skills: &[],
     };
     let start = async |tap, read_only, checks: &[&str]| {
@@ -851,7 +857,10 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         handled: &[],
     };
     let worker = &handed.worker;
-    let other = desk.one.finish(worker, saving("mine"), "Done", &[]).await;
+    let other = desk
+        .one
+        .finish(worker, saving("mine"), "Done", &[], Some(Word::Clear))
+        .await;
     assert!(
         other
             .unwrap_err()
@@ -860,7 +869,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
     );
     let finished = desk
         .one
-        .finish(worker, saving("theirs"), "Done", &[])
+        .finish(worker, saving("theirs"), "Done", &[], Some(Word::Clear))
         .await?;
     assert!(matches!(finished, Finished::Proposed(_)), "{finished:?}");
 
@@ -872,9 +881,69 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
 
     let (task, handed) = done(start(tap(), true, &[]).await?);
     let done = saving("theirs");
-    desk.one.finish(&handed.worker, done, "Done", &[]).await?;
+    desk.one
+        .finish(&handed.worker, done, "Done", &[], Some(Word::Clear))
+        .await?;
     assert_eq!(desk.run_all().await?, [], "the owner wanted none");
     let review = desk.one.task("home", &task).await?.unwrap().review.unwrap();
     assert!(review.follows.is_some() && review.checks.is_empty());
+    Ok(())
+}
+
+/// A task from before keeps its review as it was. One made since then needs the word.
+#[tokio::test]
+async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()> {
+    let desk = Desk::open(&[]).await?;
+    let old = desk.approved("Volume").await?;
+    let before = "ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
+        PRAGMA user_version = 22;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    let desk = Desk {
+        one: Store::open(&desk.dir.path().join("orchard.db")).await?,
+        ..desk
+    };
+    let new = desk.approved("Tone").await?;
+    for (task, is_review) in [(&old, false), (&new, true)] {
+        let built = desk.propose(task, 0, "base", "c1").await?;
+        desk.accept(task, 0, &built, "c1").await?;
+        let phase = desk.phase(task, 1).await?;
+        assert_eq!(phase.review, is_review);
+        let order = Order {
+            account: "codex",
+            publication: 1,
+            pause: PauseShown::default(),
+            plan: 0,
+            policy: OPEN,
+            reach: Reach::HostOnly,
+            asks: &orchard_store::Asks::NOTHING,
+        };
+        let earlier = [built];
+        let started = (desk.one).start(tap(), &phase.id, "c1", &earlier, &[], order);
+        let worker = done(started.await?).worker;
+        let finish = async |word| {
+            let saving = Saving {
+                after: 0,
+                files: "c1",
+                note: "",
+                handled: &[],
+            };
+            (desk.one)
+                .finish(&worker, saving, "Read it", &[], word)
+                .await
+        };
+        let (misfit, wrong, right) = match is_review {
+            true => (Misfit::Missing, None, Some(Word::Clear)),
+            false => (Misfit::NoReview, Some(Word::Clear), None),
+        };
+        assert_eq!(finish(wrong).await?, Finished::Misfit(misfit));
+        assert_eq!(desk.phase(task, 1).await?.save, None, "nothing was saved");
+        let Finished::Proposed(result) = finish(right).await? else {
+            panic!("not proposed")
+        };
+        assert_eq!(finish(right).await?, Finished::Already(result));
+        let task = desk.one.task("home", task).await?.unwrap();
+        let result = task.summary.phases[1].result.as_ref().unwrap();
+        assert_eq!(result.review, right);
+    }
     Ok(())
 }

@@ -228,6 +228,7 @@ pub(super) fn new_phase(phase: &orchard_packs::Phase) -> NewPhase<'_> {
         purpose: &phase.purpose,
         proof: &phase.proof,
         read_only: phase.read_only,
+        review: phase.review == Some(true),
         skills: &phase.skills,
     }
 }

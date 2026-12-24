@@ -131,6 +131,9 @@ words! {
     /// - `ended`: nothing of it runs any more, unless `why` says so.
     enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
+    /// - `clear`: nothing has to be repaired before going on.
+    /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
+    enum ReviewWord { Clear, Findings, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -926,6 +929,15 @@ sent! {
         decision: Decided,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
+        /// Present if its phase is the independent review.
+        review: Reviewed,
+    }
+
+    /// What one worker says, and never a check that passed. So show who said it.
+    struct Reviewed {
+        word: ReviewWord,
+        /// Its run in the phase.
+        generation: i64,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they

@@ -187,7 +187,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
              run test ! -e CLAUDE.md\n\
              run git diff --exit-code --quiet {base} {theirs} -- CLAUDE.md\n\
              write ring.txt Mine\n\
-             call finish_phase {{\"summary\": \"One finding\", \"gaps\": [], \"handled\": \"$ids\"}}\n\
+             call finish_phase {{\"summary\": \"One finding\", \"gaps\": [\"ring.txt: late\"], \"review\": \"findings\", \"handled\": \"$ids\"}}\n\
              finish\n"
         ),
     );
@@ -251,6 +251,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let task = orchard.until(id, "Review", |phase| phase["run"].get("setAside").is_some());
     let done = phase(&task, "Review");
     assert_eq!(done["result"]["commit"], *theirs);
+    assert_eq!(done["result"]["review"]["word"], "findings");
     assert_eq!(done["checks"][0]["state"], "pass", "{done:#}");
     assert_eq!(done["checks"].as_array().unwrap().len(), 1);
     assert_eq!(done["baseMoved"], false);
@@ -356,9 +357,15 @@ fn one_tap_reviews_exactly_what_was_shown() {
 
     let news = call(&place, review, "take_messages", &json!({})).unwrap();
     let answer = &news["messages"][0]["id"];
-    let result = json!({ "summary": "Nothing", "gaps": [], "handled": [answer] });
+    let mut result = json!({ "summary": "Nothing", "gaps": [], "handled": [answer] });
+    call(&place, review, "finish_phase", &result).expect_err("it has to end with a word");
+    result["review"] = "clear".into();
     call(&place, review, "finish_phase", &result).unwrap();
     let task = orchard.until_status(second, "Review", "result");
     assert_eq!(phase(&task, "Review")["checks"], json!([]));
-    assert_eq!(phase(&task, "Review")["result"]["commit"], *newer);
+    let result = &phase(&task, "Review")["result"];
+    assert_eq!(
+        (&result["commit"], &result["review"]["word"]),
+        (&json!(newer), &json!("clear"))
+    );
 }

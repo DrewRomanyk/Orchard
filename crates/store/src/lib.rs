@@ -122,12 +122,11 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
 const VERSION: i64 = REVIEWS;
 
-/// The version that brought reviews of pull requests. Whoever is merged takes the next free number.
-const REVIEWS: i64 = 23;
-
-/// The version that brought the start of the work that can move. Whoever is merged takes the next
-/// free number, because data with a higher one would skip this step.
+/// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
+
+/// The version that brought reviews of pull requests. Whoever is merged takes the next free number.
+const REVIEWS: i64 = 24;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -221,8 +220,8 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        // What the owner asks a tool for, and which accounts are paid by use. It adds only what is
-        // missing, so it needs no number.
+        // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
+        // adds only what is missing, so it needs no number.
         for (table, column, is) in [
             ("runs", "asked_model", "TEXT"),
             ("runs", "asked_effort", "TEXT"),
@@ -230,6 +229,16 @@ impl Store {
             ("beforehand", "asked_effort", "TEXT"),
             ("projects", "lead_model", "TEXT"),
             ("projects", "lead_effort", "TEXT"),
+            (
+                "phases",
+                "review",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1))",
+            ),
+            (
+                "results",
+                "review",
+                "TEXT CHECK (review IN ('clear', 'findings'))",
+            ),
             (
                 "accounts",
                 "by_use",

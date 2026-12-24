@@ -33,6 +33,7 @@ fn workflows() -> BTreeMap<String, Workflow> {
         purpose: "Do it".into(),
         proof: "It works".into(),
         read_only: name == "Review",
+        review: false,
         skills: vec!["review".into()],
     });
     let change = Workflow {

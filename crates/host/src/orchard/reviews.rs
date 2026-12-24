@@ -6,8 +6,8 @@ use std::{sync::Arc, time::Duration};
 
 use orchard_runner::incoming::Held;
 use orchard_store::{
-    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, TaskView, Whose as From,
-    can_run_on_others,
+    self as store, CopyOf, NewPhase, NewReview, Order, ProjectView, ReviewView, TaskView,
+    Whose as From, can_run_on_others,
 };
 use serde_json::json;
 
@@ -130,7 +130,13 @@ impl Orchard {
         let own = self.own_pack().await?;
         let kept = brief::kept(&own, WORKFLOW, &own);
         let kept = kept.ok_or_else(|| nothing_here("workflow for a review"))?;
-        let phases: Vec<_> = (kept.workflow.phases.iter()).map(new_phase).collect();
+        // A pack can ask for the word only after a phase that changes files. Here somebody else did.
+        let phases = kept.workflow.phases.iter().map(new_phase);
+        let phases = phases.map(|phase| NewPhase {
+            review: true,
+            ..phase
+        });
+        let phases: Vec<_> = phases.collect();
 
         let _turn = self.owner_turn.lock().await;
         let account = match &offered {
