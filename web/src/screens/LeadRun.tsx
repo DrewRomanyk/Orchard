@@ -11,6 +11,7 @@ import { askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
+import { Through } from "./Plugins.tsx";
 
 // What the owner reads and confirms before a tap of theirs starts the Lead again.
 
@@ -95,6 +96,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
       {starts ? account && <p className="text-muted-foreground">{written && <>This starts an agent: the Lead, with <Inert text={account.name} />. </>}Who pays: <Inert text={account.pays} /></p>
         : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
       {starts && needsReview && <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {starts && account && <Through account={account} who="Lead" />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) => {

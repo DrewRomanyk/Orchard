@@ -9,6 +9,7 @@ import { accountName, count, runWord } from "../ui/words.ts";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { Through } from "./Plugins.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
@@ -150,6 +151,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {now?.status === "working" && chosen !== now.accountId && (
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
+      {account && <Through account={account} who="Lead" />}
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
