@@ -93,14 +93,14 @@ impl Orchard {
     /// Gives each new result of a project to its Lead, where the owner lets it accept and nothing
     /// speaks against it. The owner has every other one. Returns at once.
     pub(super) fn offer_results(&self, project: &str) {
-        if !self.offering.begins(project) {
+        let Some(mut turn) = self.offering.begins(project) else {
             return;
-        }
+        };
         let project = project.to_owned();
         self.spawn(|orchard| async move {
             loop {
                 orchard.look_at_results(&project).await;
-                if !orchard.offering.goes_on(&project, orchard.is_closing()) {
+                if !turn.goes_on(orchard.is_closing()) {
                     return;
                 }
             }

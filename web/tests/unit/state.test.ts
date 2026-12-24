@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../../src/api/types.ts";
-import { homeOf, statesOf } from "../../src/frame/state.ts";
+import { homeOf, inWords, statesOf } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
@@ -19,6 +19,13 @@ test("a task needs the owner only if the Host's inbox says so, and shows the mos
   assert.equal(state(task("done", "done"), item("branch")), "branch");
   assert.equal(state({ ...task("done", "done"), stage: "on_its_way" }, item("pull_request")), "pull_request");
   assert.equal(state(task("result"), item("question", "waiting")), "waiting", "the page does not decide it by itself");
+});
+
+test("a result that is with the Lead needs nothing from the owner, and the task says so", () => {
+  const items = [item("result", "waiting")];
+  assert.equal(state(task("result"), ...items), "waiting");
+  assert.equal(inWords(task("result"), "waiting", items), "The Lead is looking at a result");
+  assert.equal(state(task("result"), item("result")), "result");
 });
 
 test("a task stands under its initiative, and under its project if that is complete and the task still needs the owner", () => {

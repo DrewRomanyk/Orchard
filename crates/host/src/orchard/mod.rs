@@ -4,6 +4,7 @@
 //! The database is what is true. Work on files and processes is recorded before it starts or
 //! right after it is done, always in an order that [`repair`] can finish after a crash.
 
+mod accepts;
 mod accounts;
 mod asks;
 mod attached;

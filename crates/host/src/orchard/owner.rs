@@ -288,6 +288,7 @@ impl Orchard {
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
             chosen: Vec::new(),
+            by_lead: BTreeMap::new(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
             copied: project.map(|project| Copied {
@@ -323,6 +324,7 @@ impl Orchard {
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;
         around.chosen = self.store.chosen_before(SPACE, task).await?;
+        around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         Ok(show::task(&view, &around))
     }
@@ -808,6 +810,23 @@ impl OwnerDesk for Orchard {
         did(set.await?)?;
         self.changed();
         self.full_project(project).await
+    }
+
+    async fn who_accepts(&self, project: &str) -> Reply<WhoAccepts> {
+        self.show_accepts(project).await
+    }
+
+    async fn set_accepts(&self, owner: &str, project: &str, set: SetAccepts) -> Reply<WhoAccepts> {
+        self.set_who_accepts(owner, project, set).await
+    }
+
+    async fn take_back_accepts(
+        &self,
+        owner: &str,
+        project: &str,
+        back: TakeBackAccepts,
+    ) -> Reply<WhoAccepts> {
+        self.take_back_who_accepts(owner, project, back).await
     }
 
     async fn set_upstream(&self, owner: &str, project: &str, set: SetUpstream) -> Reply<Project> {
@@ -1426,6 +1445,20 @@ impl OwnerDesk for Orchard {
         did(done.await?)?;
         self.changed();
         self.full_task(&task).await
+    }
+
+    async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &take.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        let result = view.summary.phases[position].result.as_ref();
+        let own = result.is_some_and(|result| result.id == take.result_id);
+        if !own && !self.store.was_made(tap).await? {
+            return Err(outdated("This phase has another result now."));
+        }
+        did(self.store.take_result(tap, &take.result_id).await?)?;
+        self.changed();
+        self.full_task(&view.summary.id).await
     }
 
     async fn decide_result(

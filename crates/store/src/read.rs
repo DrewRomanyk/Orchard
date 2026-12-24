@@ -203,7 +203,20 @@ pub struct ResultView {
     /// How it ended if it is a review.
     pub review: Option<Word>,
     pub at: String,
+    /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
+    pub offer: Option<Offer>,
     pub decision: Option<Decision>,
+}
+
+/// Who has a result that the owner lets the Lead accept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// It waits for the Lead's answer. The owner may still decide it.
+    pub with_lead: bool,
+    /// Why the owner has it. Empty also if they took the setting back.
+    pub because: String,
+    /// What the Lead wrote when it handed it up.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +225,9 @@ pub struct Decision {
     pub by: String,
     pub at: String,
     pub note: String,
+    /// The Lead's own reason, if it accepted this by the owner's setting. `by` is then the account
+    /// that it worked on.
+    pub lead_said: Option<String>,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -1305,6 +1321,7 @@ impl ResultView {
                 by: row.try_get("decided_by")?,
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
+                lead_said: row.try_get("lead_said")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -1322,6 +1339,14 @@ impl ResultView {
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
             at: row.try_get("at")?,
+            offer: match row.try_get("was_offered")? {
+                true => Some(Offer {
+                    with_lead: row.try_get("with_lead")?,
+                    because: row.try_get("offer_because")?,
+                    note: row.try_get("offer_note")?,
+                }),
+                false => None,
+            },
             decision,
         })
     }
@@ -1413,10 +1438,15 @@ async fn phase_summaries(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
-        d.reviews AS rested_reviews
+        d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
+        o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
+        coalesce(o.lead_note,'') AS offer_note, o.result IS NOT NULL AND o.owner_because IS NULL
+            AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
+                WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
+        LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)

@@ -148,6 +148,7 @@ pub fn phase() -> Phase {
         purpose: s("Make it work"),
         proof: s("The cases"),
         read_only: false,
+        lead_accepts_if: None,
         status: PhaseStatus::Ready,
         base_moved: false,
         needs_review: false,
@@ -187,12 +188,27 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             by: s("Drew"),
             at: s(AT),
             note: Some(s("Again, please.")),
+            lead_said: (kind == ResultVerdict::Accepted)
+                .then(|| s("It does what Scope says. I read all six files.")),
             checks: Some(vec![CheckThen {
                 name: s("test"),
                 state: CheckState::Pass,
                 attempt: 1,
             }]),
         }),
+        offer: match decision {
+            None => Some(LeadOffer {
+                with: With::Lead,
+                because: None,
+                note: None,
+            }),
+            Some(ResultVerdict::SentBack) => Some(LeadOffer {
+                with: With::Owner,
+                because: Some(s("The Lead leaves it to you.")),
+                note: Some(s("The words on the button are a matter of taste.")),
+            }),
+            Some(ResultVerdict::Accepted) => None,
+        },
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
             take: s("git …"),
@@ -210,6 +226,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
 
 pub fn full_phase() -> Phase {
     Phase {
+        lead_accepts_if: Some(AcceptNeed::ALL.to_vec()),
         history: vec![ended(Ending::Stopped)],
         checks: checks(),
         evidence: vec![Evidence {
@@ -589,6 +606,57 @@ pub fn pausing() -> Pausing {
             start(None),
             start(Some("Codex has reached its limit for now.")),
         ],
+    }
+}
+
+pub fn accept_by(who: AcceptWho) -> AcceptBy {
+    AcceptBy {
+        phase: s("Review"),
+        who,
+        needs: match who {
+            AcceptWho::Owner => vec![],
+            AcceptWho::LeadWhenSure => AcceptNeed::ALL.into(),
+        },
+    }
+}
+
+pub fn accept_setting(since: SinceSet) -> AcceptSetting {
+    let counts = since == SinceSet::Same;
+    AcceptSetting {
+        number: 2,
+        workflow: s("engineering/build-a-change"),
+        phases: all(AcceptWho::ALL, accept_by),
+        at: s(AT),
+        since,
+        changes: match since {
+            SinceSet::Changed => vec![
+                WorkflowChange {
+                    place: ["workflow", "phases", "Review", "purpose"].map(s).into(),
+                    was: Some(s("Look for mistakes.")),
+                    now: Some(s("Look for mistakes and for what is missing.")),
+                },
+                WorkflowChange {
+                    place: ["skills", "review", "text"].map(s).into(),
+                    was: None,
+                    now: Some(s("# Review")),
+                },
+                WorkflowChange {
+                    place: ["workflow", "design"].map(s).into(),
+                    was: Some(s("owner")),
+                    now: None,
+                },
+            ],
+            SinceSet::Same | SinceSet::Gone => vec![],
+        },
+        lead_account_id: counts.then(|| s("codex")),
+        ended_at: (!counts).then(|| s(AT)),
+    }
+}
+
+pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
+    WhoAccepts {
+        settings: all(SinceSet::ALL, accept_setting),
+        only_by_tap: Some(why),
     }
 }
 
@@ -1103,6 +1171,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "was": {"accountId": "codex", "startsItself": true, "asks": asks()}, "working": 2,
             "asks": asks()}),
         ),
+        (
+            "SetAccepts",
+            json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
+            "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
+            "leadAccountId": "codex", "was": 2}),
+        ),
+        ("TakeBackAccepts", json!({"requestId": "1", "numbers": [2]})),
+        ("TakeResult", json!({"requestId": "1", "resultId": "r-1"})),
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",

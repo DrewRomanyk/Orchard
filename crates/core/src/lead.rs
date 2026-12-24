@@ -3,7 +3,7 @@
 //! A Lead runs once for each batch of questions, so its next run is ordinary. That makes this a
 //! different rule from [`crate::handoff`], which replaces a worker that did not finish.
 
-use crate::{Disposition, Pace, handoff::Blocked};
+use crate::{Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, handoff::Blocked};
 
 /// Questions a Lead may get before the owner does something in the project.
 pub const QUESTIONS: i64 = 10;
@@ -123,6 +123,46 @@ pub fn may_take(
     }
 }
 
+/// Why no question and no result ever reaches a Lead by itself, until the owner changes that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlyByTap {
+    /// The terms of its plan do not allow it. Only another account helps.
+    Plan,
+    /// A program of others starts its agent. Only another account helps.
+    Plugin,
+    /// The account's budget is used up.
+    Spent,
+    /// The owner set no budget for the account.
+    NoBudget,
+    /// The owner did not allow that work on this account starts by itself.
+    AccountAsks,
+    /// The owner did not allow that this Lead starts by itself.
+    LeadAsks,
+}
+
+/// `None` if one can reach it. [`may_take`] and [`RoutePolicy::evaluate`] decide that, and this only
+/// names what is in the way. A pause, a usage limit and too many questions end, so they do not count.
+pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyByTap> {
+    let answer = policy.evaluate(Trigger::LeadQuestion, Pace::Runs);
+    let taken = may_take(
+        allowed_by_owner,
+        answer,
+        0,
+        LastRun::Never,
+        false,
+        Pace::Runs,
+    );
+    taken.err()?;
+    Some(match policy.route {
+        ExecutionRoute::Plugin => OnlyByTap::Plugin,
+        ExecutionRoute::PersonalSubscription(plan) if !plan.may_start_itself() => OnlyByTap::Plan,
+        _ if policy.budget == Budget::Spent => OnlyByTap::Spent,
+        _ if policy.budget == Budget::NotSet => OnlyByTap::NoBudget,
+        _ if !policy.balanced => OnlyByTap::AccountAsks,
+        _ => OnlyByTap::LeadAsks,
+    })
+}
+
 /// Whether the owner's tap may start the Lead. `policy` is the answer for an owner's request.
 /// `settled` is true once nothing of the last run is left and its edits are kept.
 pub fn may_start_for_owner(
@@ -147,6 +187,7 @@ pub fn may_start_for_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Subscription;
     use Disposition::{Block, EligibleForDispatch as Allowed, Inbox};
 
     const LIMITED: LastRun = LastRun::Limited { reviewed: true };
@@ -183,6 +224,58 @@ mod tests {
                 assert_eq!(take(false, Allowed, 0), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Inbox, 0), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Block, 0), Err(Skip::Denied));
+            }
+        }
+    }
+
+    /// Whoever does what the reason names never sees that reason again, and in the end the Lead gets
+    /// questions by itself.
+    #[test]
+    fn what_keeps_a_lead_from_starting_by_itself_is_named_by_the_rule_that_starts_it() {
+        let managed = |allow_automatic| ExecutionRoute::Managed { allow_automatic };
+        let plan = ExecutionRoute::PersonalSubscription;
+        for (route, never) in [
+            (managed(true), None),
+            (managed(false), None),
+            (plan(Subscription::ChatGpt), None),
+            (plan(Subscription::Google), None),
+            (plan(Subscription::Claude), Some(OnlyByTap::Plan)),
+            (ExecutionRoute::Plugin, Some(OnlyByTap::Plugin)),
+        ] {
+            for budget in [Budget::NotSet, Budget::NoLimit, Budget::Left, Budget::Spent] {
+                for (balanced, allowed) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    let mut allowed = allowed;
+                    let mut policy = RoutePolicy {
+                        route,
+                        source_allowed: true,
+                        provider_allowed: true,
+                        data_allowed: true,
+                        grant_active: true,
+                        budget,
+                        balanced,
+                    };
+                    let mut named = vec![];
+                    while let Some(why) = only_by_tap(allowed, policy) {
+                        assert!(!named.contains(&why), "{policy:?} {named:?}");
+                        named.push(why);
+                        match why {
+                            OnlyByTap::Plan | OnlyByTap::Plugin => break,
+                            OnlyByTap::Spent | OnlyByTap::NoBudget => {
+                                policy.budget = Budget::NoLimit;
+                            }
+                            OnlyByTap::AccountAsks => policy.balanced = true,
+                            OnlyByTap::LeadAsks => allowed = true,
+                        }
+                    }
+                    let answer = policy.evaluate(Trigger::LeadQuestion, Pace::Runs);
+                    let taken = may_take(allowed, answer, 0, LastRun::Never, false, Pace::Runs);
+                    assert_eq!(taken.is_err(), never.is_some(), "{policy:?}");
+                    if never.is_some() {
+                        assert_eq!(named, never.as_slice(), "nothing else helps first");
+                    }
+                }
             }
         }
     }
