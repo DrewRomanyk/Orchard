@@ -58,7 +58,7 @@ pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
     Feed, HostKey,
-    by_use::{Kept, Tokens},
+    by_use::{BY_USE, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
@@ -253,7 +253,7 @@ impl Orchard {
         };
         let by_use = tools.all().filter(|one| one.by_use.is_some());
         let by_use: Vec<_> = by_use.map(|one| one.id).collect();
-        store.forget_by_use(SPACE, &by_use).await?;
+        store.forget_by_use(SPACE, BY_USE, &by_use).await?;
         for one in tools.all() {
             let known =
                 store.know_account(SPACE, one.id, one.name, one.kind, one.itself, one.by_use);

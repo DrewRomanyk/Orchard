@@ -10,8 +10,6 @@ use std::{
 
 use orchard_runner::run_to_end;
 
-use super::Program;
-
 const LONGEST: usize = 16 * 1024;
 
 /// Nothing prints it by mistake. It is never stored.
@@ -24,12 +22,12 @@ impl Token {
     }
 
     /// A Claude plan has rules of its own for what may start by itself, and an account that is paid by
-    /// use does not follow them. So Claude Code gets no token that can be the one of a plan. A
+    /// use does not follow them. So no tool gets a token that can be the one of a plan. A
     /// [workload token](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)
     /// of the Claude API begins in the same way. Nobody can tell the two apart, so that one is
     /// refused too.
-    pub fn for_tool(self, program: Program) -> Result<Self, String> {
-        if program == Program::Claude && self.0.contains("sk-ant-oat") {
+    pub fn for_tool(self) -> Result<Self, String> {
+        if self.0.contains("sk-ant-oat") {
             return Err(
                 "The command printed a token that begins like the one of a Claude plan. Orchard \
                  cannot tell whether it is one, and a plan does not count as paid by use. It needs \
@@ -158,13 +156,12 @@ mod tests {
     }
 
     #[test]
-    fn the_token_of_a_claude_plan_is_none_for_claude_code() {
+    fn the_token_of_a_claude_plan_is_none_for_any_tool() {
         let plan = Token::made_up("sk-ant-oat01-made-up");
-        let why = plan.clone().for_tool(Program::Claude).unwrap_err();
+        let why = plan.for_tool().unwrap_err();
         assert!(why.contains("like the one of a Claude plan") && !why.contains("made-up"));
-        assert!(plan.for_tool(Program::Codex).is_ok());
         for other in ["sk-ant-api03-made-up", "made-up"] {
-            let token = Token::made_up(other).for_tool(Program::Claude);
+            let token = Token::made_up(other).for_tool();
             assert_eq!(token.unwrap().text(), other);
         }
     }

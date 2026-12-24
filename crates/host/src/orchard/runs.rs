@@ -452,9 +452,9 @@ impl Orchard {
 
     pub(super) async fn token_for(&self, account: &str) -> Reply<Token> {
         let none = || Refusal::new(Problem::NotFound, "This account has no token of its own.");
-        let (command, program) = self.tools.token(account).ok_or_else(none)?;
+        let command = self.tools.token(account).ok_or_else(none)?;
         let token = self.tokens.fresh(command).await;
-        let token = token.and_then(|token| token.for_tool(program));
+        let token = token.and_then(|token| token.for_tool());
         token.map_err(|why| Refusal::new(Problem::Blocked, why))
     }
 

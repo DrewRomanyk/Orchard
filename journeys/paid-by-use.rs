@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, phase, resume, start, text};
+use program::{Orchard, Place, approval, new_id, phase, resume, start, text};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -870,6 +870,61 @@ fn an_account_that_the_owner_took_away_says_so() {
         text(&account["why"]).starts_with("It was not among your accounts when Orchard started."),
         "{account:#}"
     );
+    host.stop();
+}
+
+/// The owner allows the account again after it came back. What they approved for the one before
+/// still starts nothing.
+#[test]
+fn what_was_approved_beforehand_ends_with_the_account() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    keep(&place, "claude", &gateway.address, "echo $(echo made-up)");
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let work = ready(&host);
+    let id = text(&work["id"]);
+    let budget = format!("/api/accounts/{id}/budget");
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    host.tap(&budget, &no_limit);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    let shown = host.task(&task);
+    let approval = approval(&shown);
+    let approve = json!({
+        "accountId": id, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
+        "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(id),
+        "publication": approval["publication"], "newest": approval["newest"],
+        "plan": approval["plan"],
+    });
+    let shown = host.tap(&format!("/api/tasks/{task}/start-by-itself"), &approve);
+    assert_eq!(shown["startsItself"]["holds"], true);
+    host.stop();
+    let host = Orchard::start(&place);
+    assert_eq!(host.task(&task)["startsItself"]["holds"], true);
+    host.stop();
+
+    let file = place.data().join("private/accounts.json");
+    let same = fs::read(&file).unwrap();
+    fs::write(&file, "[]").unwrap();
+    Orchard::start(&place).stop();
+    fs::write(&file, same).unwrap();
+    let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["id"], work["id"]);
+    assert_eq!(host.tap(&budget, &no_limit)["budget"], "no_limit");
+    host.accept(&task, "Implement", true);
+    thread::sleep(std::time::Duration::from_secs(2));
+    let shown = host.task(&task);
+    let why = "It does not start by itself any more, because its account was taken away, or a \
+               phase started on another one.";
+    assert_eq!(shown["startsItself"]["says"], why);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+    assert_eq!(gateway.asked().len(), 0);
     host.stop();
 }
 

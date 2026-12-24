@@ -141,7 +141,6 @@ struct Tool {
 struct Bill {
     /// The command for a token.
     token: Vec<String>,
-    program: Program,
     /// Another one as soon as anything about the account is another.
     mark: String,
 }
@@ -484,9 +483,8 @@ impl Tools {
     }
 
     /// Prints a token for this account, if it is paid by use.
-    pub fn token(&self, id: &str) -> Option<(&[String], Program)> {
-        let bill = self.find(id)?.by_use.as_ref()?;
-        Some((&bill.token, bill.program))
+    pub fn token(&self, id: &str) -> Option<&[String]> {
+        Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
     /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
@@ -674,7 +672,6 @@ impl Tool {
             how,
             by_use: Some(Bill {
                 token: account.command.clone(),
-                program: account.program,
                 mark: hash(&account.for_runs().id),
             }),
             named: account.models.clone(),
@@ -856,6 +853,8 @@ mod tests {
             &[],
         );
         assert_eq!(demo.why_not(STAND_IN), None);
+        // An ID that begins like this is always an account that is paid by use.
+        assert!(demo.all().all(|tool| !tool.id.starts_with(BY_USE)));
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
         assert_eq!(ids(&demo), [STAND_IN]);
     }

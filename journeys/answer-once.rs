@@ -2680,12 +2680,19 @@ async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Res
     // One that was taken away and comes back is as a new one. The others keep their choices.
     know("work", Some("b")).await?;
     allow(true).await?;
-    team.one.forget_by_use("home", &["work"]).await?;
+    team.one.forget_by_use("home", "by-use-", &["work"]).await?;
     assert_eq!(ask().await?, WITH_LEAD, "it is still there");
     let codex = shown("codex").await?;
     let before = shown("work").await?.by_use.unwrap();
-    team.one.forget_by_use("home", &[]).await?;
+    // One of these went before there were marks, and only its ID tells.
+    know("by-use-old", None).await?;
+    set_budget(&team.one, "by-use-old", Budget::NoLimit).await?;
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
     assert_eq!(shown("codex").await?, codex);
+    let old = shown("by-use-old").await?;
+    assert_eq!(old.budget, Budget::NotSet);
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
+    assert_eq!(shown("by-use-old").await?, old);
     know("work", Some("b")).await?;
     let back = shown("work").await?;
     assert_eq!((back.balanced, back.budget), (false, Budget::NotSet));

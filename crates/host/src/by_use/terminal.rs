@@ -125,7 +125,7 @@ fn add(
         return Ok(());
     }
     let token = new_token(&account.command, LIMIT, &*stop()?);
-    match token.and_then(|token| token.for_tool(account.program)) {
+    match token.and_then(|token| token.for_tool()) {
         Err(why) => return failed(format!("{why} Nothing was saved.")),
         // Not where it stands, because that would show it.
         Ok(token) if account.holds(&token) => {

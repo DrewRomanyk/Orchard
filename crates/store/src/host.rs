@@ -216,18 +216,25 @@ impl Store {
     }
 
     /// The accounts that are paid by use are `known` now. The owner took away every other, so what
-    /// they allowed there ends, also if the same one comes back.
-    pub async fn forget_by_use(&self, space: &str, known: &[&str]) -> Result<()> {
-        self.change(
-            sqlx::query(
-                "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
-            WHERE space=? AND by_use IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))",
-            )
-            .bind(space)
-            .bind(json(&known)),
-        )
-        .await?;
-        Ok(())
+    /// they allowed there ends, also if the same one comes back. One that went before there were
+    /// marks has none, and only its ID tells, which begins with `prefix`.
+    pub async fn forget_by_use(&self, space: &str, prefix: &str, known: &[&str]) -> Result<()> {
+        let known = json(&known);
+        let mut tx = self.write().await?;
+        for forget in [
+            "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN
+                (SELECT id FROM accounts WHERE space=?1
+                AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+                AND id NOT IN (SELECT value FROM json_each(?3)))",
+            "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
+            WHERE space=?1 AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
+                AND id NOT IN (SELECT value FROM json_each(?3))
+                AND (by_use IS NOT NULL OR balanced OR budget<>'not_set')",
+        ] {
+            let forget = sqlx::query(forget).bind(space).bind(prefix).bind(&known);
+            forget.execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
     /// Whether this tap already made its change. The Host asks before it compares anything
