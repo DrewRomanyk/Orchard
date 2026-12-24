@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { DropTask, Task, TakeUpTask } from "../api/types.ts";
+import type { DropTask, SeenInitiative, Task, TakeUpTask } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -69,6 +69,15 @@ export function Drop({ task }: { task: Task }) {
   );
 }
 
+/** The completed initiative that work on this task would open again. Nothing can be decided before that is known. */
+export function useOpens(task: Task): { known: boolean; opens: (SeenInitiative & { name: string }) | undefined } {
+  const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiative(task.initiativeId)).value;
+  const over = group && ["completing", "completed"].includes(group.state);
+  return { known: task.initiativeId === undefined || group !== undefined, opens: over ? { id: group.id, version: group.version, name: group.name } : undefined };
+}
+export const OPENS = "the initiative that this opens again";
+export const opening = (opens: SeenInitiative | undefined) => opens && { opens: { id: opens.id, version: opens.version } };
+
 /** What stands above a dropped task, instead of everything one could decide about it. */
 export function Dropped({ task }: { task: Task }) {
   const { dropped } = task.plan;
@@ -80,10 +89,9 @@ export function Dropped({ task }: { task: Task }) {
   const arrived = dropped !== undefined && words.text !== "" && words.text.trim() === dropped.note;
   useEffect(() => { if (arrived) forget(); });
   const change = useChange();
-  const group = useRead(task.initiativeId === undefined ? undefined : paths.read.initiative(task.initiativeId)).value;
-  const opens = group && ["completing", "completed"].includes(group.state) ? { id: group.id, version: group.version, name: group.name } : undefined;
-  const shown = useShown((task.initiativeId === undefined || group) && { design: approved(task), resultId: delivered(task), opens }, {
-    design: designChanged, resultId: "what you accepted", opens: "the initiative that this opens again",
+  const { known, opens } = useOpens(task);
+  const shown = useShown(known ? { design: approved(task), resultId: delivered(task), opens } : undefined, {
+    design: designChanged, resultId: "what you accepted", opens: OPENS,
   });
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
@@ -95,7 +103,7 @@ export function Dropped({ task }: { task: Task }) {
       {opens && <p>Its initiative <Inert text={opens.name} /> is complete. Taking this up opens it again.</p>}
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, TakeUpTask>(paths.task(task.id) + "/take-up", {
-          publication: was.design?.number ?? 0, ...(was.resultId !== undefined && { resultId: was.resultId }), ...(was.opens && { opens: { id: was.opens.id, version: was.opens.version } }),
+          publication: was.design?.number ?? 0, ...(was.resultId !== undefined && { resultId: was.resultId }), ...opening(was.opens),
         }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "overview" })}>Take it up again</Act>
     </section>
   );

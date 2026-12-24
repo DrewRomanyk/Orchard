@@ -80,7 +80,7 @@ test("what one chose to see stands in the address and is there again after Back"
 test("by state, every row names its project", async ({ page, orchard }) => {
   await orchard.open("work");
   await page.getByRole("radio", { name: "By state" }).check();
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Needs you", "Working", "Waiting", "Done"]);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Needs you", "Under way", "Waiting", "Done"]);
   await expect(page.getByRole("region", { name: "Needs you" })).toContainText("7 tasks");
   const rows = page.getByRole("main").getByRole("listitem");
   await expect(rows).toHaveCount(10);
@@ -287,8 +287,22 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   await orchard.open();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("6 things need you");
   initiative!.state = "asks";
-  mock.changed([], ["prj-orchard"]);
+  // Neither a number nor "None" before the list of initiatives says which one it is.
+  let go = () => {};
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  await orchard.open("needs-you?kind=initiative");
+  await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("7 things need you");
+  await expect(page.getByText("Loading initiatives…")).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText("None");
+  await expect(page.getByText("0 of 7")).toHaveCount(0);
+  go();
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Initiative");
+  await page.unroute("**/api/initiatives");
+  await page.getByRole("button", { name: "Kind: " }).click();
+  await page.getByRole("menuitemradio", { name: "Every kind" }).click();
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Task or initiative");
   await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("7");
   if (phone()) await page.keyboard.press("Escape");
   // It holds up nothing, so it comes last.
@@ -305,9 +319,9 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   const over = page.getByRole("region", { name: "This initiative is complete" });
   await expect(over).toContainText("Completed by Drew");
   await expect(over.getByRole("heading")).toBeFocused();
-  const [result] = mock.task("t-index").phaseDetails.map((p) => p.result!.id);
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/complete", body: { version: 1, open: [], unchecked: [], waitedForBy: [] } });
-  expect(orchard.sent().at(-1)!.body.results).toContain(result);
+  // One for each task, that of its last phase.
+  const result = mock.task("t-index").phaseDetails.at(-1)!.result!.id;
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/complete", body: { version: 1, results: [result], open: [], unchecked: [], waitedForBy: [] } });
   await over.getByRole("button", { name: "Open it again" }).click();
   await expect(page.getByRole("region", { name: "You opened this again" })).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/reopen", body: { version: 2 } });
@@ -342,7 +356,13 @@ test("completing an initiative with open work names each task, stops their worke
   await page.getByRole("button", { name: "I read what changed" }).click();
   await yes.check();
   await button.click();
+  // It is complete only once the worker that this stopped has ended.
+  const being = page.getByRole("region", { name: "This initiative is being completed" });
+  await expect(being.getByRole("heading")).toBeFocused();
+  await expect(page.getByText("This worker is still being stopped:").locator("..")).toContainText(working.title);
+  mock.workersStopped("i-handoff");
   await expect(page.getByRole("region", { name: "This initiative is complete" })).toBeVisible();
+  await expect(page.getByText("This worker is still being stopped:")).toHaveCount(0);
   const { body } = orchard.sent().at(-1)!;
   expect(body).toMatchObject({ version: 1, waitedForBy: ["t-logs"] });
   expect((body.open as { taskId: string }[]).map((t) => t.taskId)).toEqual(["t-aside", "t-late", working.id]);
@@ -357,4 +377,62 @@ test("one that is still being completed says so, and an unknown one says that it
   await expect(page.getByText("This worker is still being stopped:").locator("..")).toContainText("Build of Refuse late saves from a stopped worker");
   await page.goto(`${orchard.url}#/initiatives/i-nowhere`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative does not exist");
+});
+
+test("what is accepted but not merged is on its way, and never called done or open", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  await expect(page.locator("#main header p").first()).toContainText("Build: result ready");
+  Object.assign(mock.task("t-late"), { stage: "on_its_way" });
+  for (const phase of mock.task("t-late").phaseDetails) phase.status = "done";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(page.locator("#main header p").first()).toContainText("Accepted, on its way");
+  await page.goto(`${orchard.url}#/initiatives/i-handoff`);
+  const main = page.getByRole("main");
+  const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Refuse late saves from a stopped worker" }) });
+  await expect(row).toContainText("Accepted, on its way");
+  await main.getByText("Complete it now").click();
+  await expect(main).toContainText("One task is still open, and one task is accepted and still on the way:");
+  await expect(main).toContainText("“Refuse late saves from a stopped worker” is accepted and not merged. Its result is kept.");
+  await audit(page);
+  await page.goto(`${orchard.url}#/work?state=working`);
+  await expect(main.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("Accepted, on its way");
+  await expect(main).toContainText("1 of 9 done");
+  mock.merged("t-late");
+  await expect(main.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toHaveCount(0);
+  await expect(main).toContainText("2 of 9 done");
+});
+
+test("without the inbox an initiative says why it cannot be shown, and one with only dropped tasks says that", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await page.route("**/api/inbox", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "The inbox cannot be read now." } }));
+  await orchard.open("initiatives/i-handoff");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative cannot be shown");
+  await expect(page.getByText("The inbox cannot be read now.")).toBeVisible();
+  await page.unroute("**/api/inbox");
+  mock.initiatives[0]!.state = "empty";
+  for (const id of mock.initiatives[0]!.tasks) mock.task(id).stage = "dropped";
+  await page.reload();
+  await expect(page.getByRole("main")).toContainText("Everything in it was dropped");
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(3);
+});
+
+test("reopening a phase in a completed initiative says that this opens the initiative again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const one = mock.initiatives[0]!;
+  Object.assign(one, { state: "completed", version: 3, confirmedAt: new Date().toISOString(), confirmedBy: "Drew" });
+  await orchard.open("tasks/t-index?phase=t-index-review");
+  const main = page.getByRole("main");
+  await main.getByText("Reopen this phase").click();
+  await expect(main.getByText(`Its initiative ${one.name} is complete. Reopening this phase opens it again.`)).toBeVisible();
+  await main.getByLabel("What should change?").fill("Look at the last row again.");
+  // Somebody opened it and completed it again.
+  one.version = 5;
+  mock.changed([], ["prj-orchard"]);
+  await expect(main.getByText("Changed while you were here: the initiative that this opens again")).toBeVisible();
+  await main.getByRole("button", { name: "I read what changed" }).click();
+  await main.getByRole("button", { name: "Reopen Review" }).click();
+  await expect(main.getByText("Reopen this phase")).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-index-review/reopen", body: { opens: { id: "i-handoff", version: 5 } } });
+  expect([one.state, one.version, mock.task("t-index").stage]).toEqual(["under_way", 6, "open"]);
 });

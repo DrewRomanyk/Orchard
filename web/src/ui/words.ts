@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, InitiativeState, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -15,7 +15,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
 };
 
 /** What a task is at, or what it needs. */
-export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
+export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
@@ -25,19 +25,23 @@ export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
   working: "Working",
   waiting: "Waiting",
   lead_answered: "The Lead answered",
+  on_its_way: "Accepted, on its way",
   done: "Done",
   branch: "Not in your repository",
   dropped: "Dropped",
 };
 
-export const initiativeWord: Record<InitiativeState, string> = {
-  empty: "Nothing done yet",
+const INITIATIVE: Record<InitiativeState, string> = {
+  empty: "No tasks yet",
   under_way: "Under way",
   asks: "Is it complete?",
   open_again: "Open again",
   completing: "Being completed",
   completed: "Complete",
 };
+/** One without a task is empty, and so is one whose tasks were all dropped. */
+export const initiativeWord = ({ state, tasks }: Pick<InitiativeSummary, "state" | "tasks">): string =>
+  (state === "empty" && tasks.length > 0 ? "Everything in it was dropped" : INITIATIVE[state]);
 
 /** What the status means for the owner: act, watch, wait or nothing. */
 export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = {

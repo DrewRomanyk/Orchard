@@ -19,6 +19,7 @@ const ring = (more: Record<string, string> = {}): ReactNode => <circle cx="8" cy
 
 const RING: Partial<Record<State | "complete", [color: string, shape: ReactNode]>> = {
   working: ["text-working", <>{ring({ opacity: ".3" })}<path d="M8 2a6 6 0 0 1 6 6" strokeWidth="2" /></>],
+  on_its_way: ["text-done", <>{ring({ opacity: ".35" })}<path d="M8 2a6 6 0 1 1-6 6" strokeWidth="2" /></>],
   waiting: ["text-input", ring({ strokeDasharray: "2.4 2.3" })],
   done: ["text-done", <>{ring()}<path d="m5.4 8.2 1.8 1.8 3.5-3.8" strokeWidth="1.7" /></>],
   dropped: ["text-muted-foreground", <>{ring()}<path d="M5.4 8h5.2" strokeWidth="1.7" /></>],

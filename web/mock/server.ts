@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, OpenInitiative,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -70,6 +70,7 @@ export class Mock {
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   readonly #trials = new Map<string, Trial[]>();
+  readonly #openedAgain = new Map<string, string>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -169,7 +170,7 @@ export class Mock {
     const phase = found(task.phaseDetails.find((p) => p.id === phaseId));
     phase.waiting.push({ id: randomUUID(), kind, text, at: iso() });
     if (phase.status !== "working") phase.status = "continue";
-    if (phase.status === "continue" && task.stage === "done") task.stage = "open";
+    if (phase.status === "continue" && (task.stage === "done" || task.stage === "on_its_way")) task.stage = "open";
     task.updatedAt = iso();
   }
 
@@ -383,6 +384,7 @@ export class Mock {
     if (!repeat) {
       if (task.stage === "dropped" && part !== "take-up" && !(part === "checks" && more === "stop")) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       act();
+      this.#stand(task);
       const lead = this.project(task.projectId).lead;
       if (lead) lead.left = 10;
       task.updatedAt = iso();
@@ -393,13 +395,47 @@ export class Mock {
 
   #date = () => new Date(Date.now() + this.ahead).toUTCString();
 
-  /** Also what completing it now would mean. Which state it has is the Host's rule, so a test sets that. */
+  /** The Host's rule for the state of an initiative, in `initiative.rs`. A test can also set a state itself. */
+  #standing(one: InitiativeSummary): InitiativeSummary["state"] {
+    if (one.confirmedAt) return one.running.length ? "completing" : "completed";
+    const tasks = one.tasks.map((id) => this.task(id));
+    if (tasks.some((task) => task.stage === "open" || task.stage === "on_its_way")) return "under_way";
+    if (!tasks.some((task) => task.stage === "done")) return "empty";
+    const last = tasks.map((task) => task.plan.dropped?.at ?? task.updatedAt).sort().at(-1)!;
+    return last <= (this.#openedAgain.get(one.id) ?? "") ? "open_again" : "asks";
+  }
+
+  #stand({ initiativeId }: Task): void {
+    const one = this.initiatives.find(({ id }) => id === initiativeId);
+    if (one) one.state = this.#standing(one);
+  }
+
+  /** The workers that completing it cut off have stopped. */
+  workersStopped(id: string): void {
+    const one = this.initiative(id);
+    one.running = [];
+    one.state = this.#standing(one);
+    this.changed(one.tasks, [one.projectId]);
+  }
+
+  /** The repository says that the result of a task is merged. */
+  merged(id: string): void {
+    const task = this.task(id);
+    if (task.stage !== "on_its_way") return;
+    task.stage = "done";
+    task.updatedAt = iso();
+    this.#stand(task);
+    this.changed([id], [task.projectId]);
+  }
+
+  /** Also what completing it now would mean. */
   #initiative(one: InitiativeSummary): Initiative {
+    if (one.confirmedAt) return { ...one, warning: { results: [], open: [], unchecked: [], waitedForBy: [] } };
     const tasks = one.tasks.map((id) => this.task(id));
     const open = tasks.filter((task) => task.stage === "open" || task.stage === "on_its_way");
     return { ...one, warning: {
-      results: tasks.flatMap((task) => task.phaseDetails.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []))),
-      open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: `“${task.title}” is dropped. Its work so far is kept.` })),
+      results: tasks.flatMap((task) => (task.stage === "dropped" ? [] : this.#delivered(task) ?? [])),
+      open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: task.stage === "on_its_way" ? `“${task.title}” is accepted and not merged. Its result is kept.` : `“${task.title}” is dropped. Its work so far is kept.` })),
       unchecked: [],
       waitedForBy: [...new Set(open.flatMap((task) => task.waitedForBy))].filter((id) => !one.tasks.includes(id)),
     } };
@@ -409,21 +445,23 @@ export class Mock {
     const { warning } = this.#initiative(one);
     const now = { ...warning, open: warning.open.map(({ taskId, state }) => ({ taskId, state })) };
     if (one.version !== version || (Object.keys(now) as (keyof typeof now)[]).some((key) => JSON.stringify(now[key]) !== JSON.stringify(seen[key]))) throw outdated("This initiative has changed.");
+    // Each worker that this cuts off counts until it has stopped.
+    one.running = warning.open.flatMap(({ taskId }) => this.task(taskId).phaseDetails.filter((p) => p.status === "working").map((p) => ({ phaseId: p.id, generation: p.run!.generation })));
     for (const { taskId } of warning.open) {
       const task = this.task(taskId);
       const stops = task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ phaseId: p.id, generation: p.run!.generation }));
       const resultId = this.#delivered(task);
       this.#drop(task, { requestId: "", publication: task.design.publication?.number ?? 0, stops, waitedForBy: task.waitedForBy, ...(resultId && { resultId }) });
     }
-    Object.assign(one, { state: "completed", version: version + 1, confirmedAt: iso(), confirmedBy: this.world.owner });
+    Object.assign(one, { version: version + 1, confirmedAt: iso(), confirmedBy: this.world.owner });
+    one.state = this.#standing(one);
+    if (one.running.length) this.#later(4, () => this.workersStopped(one.id));
     this.changed(one.tasks, [one.projectId]);
   }
 
   #openAgain(one: InitiativeSummary, { version }: OpenInitiative): void {
     if (one.version !== version || !one.confirmedAt) throw outdated("This initiative has changed.");
-    Object.assign(one, { state: "open_again", version: version + 1 });
-    delete one.confirmedAt;
-    delete one.confirmedBy;
+    this.#openAnew(one);
     this.changed(one.tasks, [one.projectId]);
   }
 
@@ -444,15 +482,24 @@ export class Mock {
     this.project(task.projectId).openTasks--;
   }
 
+  #openAnew(one: InitiativeSummary): void {
+    one.version++;
+    delete one.confirmedAt;
+    delete one.confirmedBy;
+    this.#openedAgain.set(one.id, iso());
+    one.state = this.#standing(one);
+  }
+
+  /** Work on a finished task goes on only if the tap names the completed initiative that this opens again. */
+  #openFor(task: Task, opens: SeenInitiative | undefined): void {
+    const one = this.initiatives.find(({ id, confirmedAt }) => id === task.initiativeId && confirmedAt);
+    if (opens?.id !== one?.id || opens?.version !== one?.version) throw outdated("Its initiative has changed.");
+    if (one) this.#openAnew(one);
+  }
+
   #takeUp(task: Task, { publication, resultId, opens }: TakeUpTask): void {
     if (task.stage !== "dropped" || publication !== (task.design.publication?.number ?? 0) || resultId !== this.#delivered(task)) throw outdated("This task has changed.");
-    const group = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
-    if (opens?.id !== group?.id || opens?.version !== group?.version) throw outdated("Its initiative has changed.");
-    if (group) {
-      Object.assign(group, { state: "open_again", version: group.version + 1 });
-      delete group.confirmedAt;
-      delete group.confirmedBy;
-    }
+    this.#openFor(task, opens);
     task.stage = resultId ? "on_its_way" : "open";
     delete task.plan.dropped;
     this.project(task.projectId).openTasks++;
@@ -883,6 +930,7 @@ export class Mock {
       if (key(later.flatMap((p) => (p.save ? [{ phaseId: p.id, number: p.save.number }] : []))) !== key(b.saves)) throw outdated("The later phases saved something after this was shown.");
       const open = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId));
       if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
+      this.#openFor(task, b.opens);
       for (const p of undone) delete p.result;
       for (const p of [phase, ...undone]) delete p.delivery;
       for (const p of [phase, ...later]) withdraw(p);
@@ -907,7 +955,10 @@ export class Mock {
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;
       phase.status = "done";
-      if (task.phaseDetails.every((p) => p.status === "done")) task.stage = "done";
+      if (task.phaseDetails.every((p) => p.status === "done")) {
+        task.stage = "on_its_way";
+        this.#later(20, () => this.merged(task.id));
+      }
       return this.#unblock(task);
     }
     throw new Refused("not_found", "There is nothing at this address.");

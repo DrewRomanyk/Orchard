@@ -111,7 +111,7 @@ function Initiatives({ project }: { project: string }) {
           {mine?.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord[one.state]}</p>
+              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord(one)}</p>
               <p className="quiet">{count(one.tasks.length, "task")}</p>
             </li>
           ))}
