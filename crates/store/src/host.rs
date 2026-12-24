@@ -421,6 +421,19 @@ impl Store {
         .await
     }
 
+    /// Whether this worker may still do anything.
+    pub async fn is_active(&self, worker: &Worker) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workers WHERE space=? AND phase=? AND generation=?
+                AND state='active')",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// Record a tool call even when Orchard refuses it.
     pub async fn reach(&self, worker: &Worker) -> Result<()> {
         self.change(

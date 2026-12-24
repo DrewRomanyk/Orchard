@@ -165,7 +165,7 @@ fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
     )
 }
 
-/// The Host starts every tool without choosing a model, and no tool reports the one it used.
+/// No tool reports the model that it used.
 fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
     let account = accounts.iter().find(|account| account.id == id);
     let (tool, model) = match account.map(|account| account.kind) {
@@ -182,7 +182,7 @@ fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
     }
 }
 
-const UNKNOWN_MODEL: &str = "Unknown. Orchard did not choose one, and the tool did not say.";
+const UNKNOWN_MODEL: &str = "Unknown. The tool did not say.";
 
 /// The earlier phases whose accepted results a phase is told about, by the names in its workflow
 /// or all. The owner's tap names these results, so nothing else may decide what is told.

@@ -537,7 +537,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
 test("choose a Lead, and read what that allows before it is on", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack");
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await expect(page.getByText("On a Claude plan the Lead never starts by itself.")).toBeVisible();
+  await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.getByRole("radio", { name: /Codex/ }).check();
   await expect(page.getByText("a worker’s question may start the Lead on Codex without asking you, up to 10 times without an action from you.")).toBeVisible();

@@ -701,6 +701,83 @@ test("a command to try a result that was saved without an answer is not sent twi
   await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
 });
 
+test("read older Lead messages in place and retry a failed page", async ({ page, orchard }) => {
+  orchard.mock.world.leadTalk.set("prj-orchard", Array.from({ length: 201 }, (_, i) => ({
+    n: i + 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z",
+    text: `Letter ${i + 1}`, state: i < 101 ? "answered" : "waits",
+  })));
+  await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
+  await orchard.open("projects/prj-orchard/lead");
+  const more = page.getByRole("button", { name: "Load older messages" });
+  const rows = page.getByRole("group", { name: "You", exact: true });
+  await expect(rows).toHaveCount(100);
+  await more.click();
+  await expect(page.getByText("Could not load older messages.")).toBeVisible();
+  await expect(more).toBeFocused();
+  const anchor = page.getByText("Letter 102", { exact: true });
+  const top = () => anchor.evaluate(el => el.getBoundingClientRect().top);
+  const before = await top();
+  await more.press("Enter");
+  await expect(rows).toHaveCount(200);
+  await expect(page.getByRole("log").getByRole("group", { name: "You" })).toHaveCount(100);
+  await expect.poll(top).toBeCloseTo(before, 0);
+  await expect(rows.first()).toContainText("Answered.");
+  await expect(rows.last()).toContainText("The Lead has not read it yet.");
+  await more.click();
+  await expect(rows).toHaveCount(201);
+  await expect(more).toHaveCount(0);
+  await expect(page.getByText("This is the beginning of the conversation.")).toBeFocused();
+});
+
+function letters(from: number, to: number) {
+  return Array.from({ length: to - from + 1 }, (_, i) => ({
+    n: from + i, from: "owner" as const, by: "Owner", at: "2026-01-01T00:00:00Z", text: `Letter ${from + i}`, state: "waits" as const,
+  }));
+}
+
+test("an older message to the Lead never shows a state that may be over", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const talk = letters(1, 150);
+  mock.world.leadTalk.set("prj-orchard", talk);
+  await orchard.open("projects/prj-orchard/lead");
+  await page.getByRole("button", { name: "Load older messages" }).click();
+  const older = page.getByRole("group", { name: "Older messages" });
+  await expect(older.getByRole("group", { name: "You" })).toHaveCount(50);
+  await expect(older).not.toContainText("has not read it yet");
+  await expect(page.getByRole("log")).toContainText("The Lead has not read it yet.");
+  // Letter 51 leaves the live ones while it waits, and then the Lead answers everything.
+  mock.world.leadTalk.set("prj-orchard", [...talk, ...letters(151, 151)]);
+  mock.changed();
+  await expect(older.getByRole("group", { name: "You" })).toHaveCount(51);
+  await expect(older).not.toContainText("has not read it yet");
+  mock.world.leadTalk.set("prj-orchard", [...talk, ...letters(151, 151)].map((one) => ({ ...one, state: "answered" as const })));
+  mock.changed();
+  await expect(page.getByRole("log")).toContainText("Answered.");
+  await expect(page.getByText(/has not read it yet|It waits until/)).toHaveCount(0);
+});
+
+test("older messages that arrive after the conversation moved far on are not shown", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.world.leadTalk.set("prj-orchard", letters(1, 201));
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route("**/lead/messages?before=102", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await orchard.open("projects/prj-orchard/lead");
+  const more = page.getByRole("button", { name: "Load older messages" });
+  await more.click();
+  await expect(page.getByRole("button", { name: "Loading older messages…" })).toBeVisible();
+  mock.world.leadTalk.set("prj-orchard", letters(1, 401));
+  mock.changed();
+  await expect(page.getByText("Letter 401", { exact: true })).toBeVisible();
+  const late = page.waitForResponse("**/lead/messages?before=102");
+  release();
+  await (await late).finished();
+  await more.click();
+  await expect(page.getByText("Letter 202", { exact: true })).toBeAttached();
+  await expect(page.getByText("Letter 101", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "You", exact: true })).toHaveCount(200);
+});
+
 const base = (page: Page) => page.getByLabel("Branch new work starts from");
 const add = (page: Page) => page.getByRole("button", { name: "Add project" });
 

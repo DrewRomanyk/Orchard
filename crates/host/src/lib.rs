@@ -4,6 +4,7 @@
 //! credential and no code path. What they do is behind [`desk`].
 
 pub mod bridge;
+pub mod by_use;
 mod crowd;
 pub mod data;
 pub mod desk;

@@ -8,7 +8,7 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Files, Host, Limits, RunFile, Settings, bridge,
+    Door, Files, Host, Limits, RunFile, Settings, bridge, by_use,
     data::DataFolder,
     link,
     orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
@@ -45,8 +45,16 @@ Usage:
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.
 
+  orchard token --run <file>
+      Print a fresh token for one run, if its account is paid by use. Agent tools start this.
+
   orchard --help
   orchard --version";
+
+fn usage() -> String {
+    let own = "  orchard mcp --run";
+    USAGE.replacen(own, &format!("{}\n{own}", by_use::USAGE), 1)
+}
 
 fn asks_for_help(word: &str) -> bool {
     matches!(word, "help" | "--help" | "-h")
@@ -58,17 +66,19 @@ fn main() -> ExitCode {
     // Only for the commands that people type. The others pass on what follows as it is.
     let help = matches!(
         command.as_deref(),
-        Some("serve" | "link" | "check-bundle" | "mcp")
+        Some("serve" | "link" | "account" | "check-bundle" | "mcp" | "token")
     ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(())
         }
         Some("serve") => Serve::from_args(args).and_then(serve),
         Some("link") => another_link(args),
+        Some("account") => account(args),
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
+        Some("token") => token(args),
         // Orchard starts these itself.
         Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
@@ -77,7 +87,7 @@ fn main() -> ExitCode {
         }
         Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
         Some(word) if asks_for_help(word) => {
-            println!("{USAGE}");
+            println!("{}", usage());
             Ok(())
         }
         Some("--version" | "-V") => {
@@ -100,6 +110,8 @@ enum Stop {
     Failed(String),
     /// About a link alone. Orchard itself may run.
     NoLink(String),
+    /// About an account alone.
+    Account(String),
     /// About a bundle alone. Orchard itself can run.
     Misfit(String),
 }
@@ -107,9 +119,10 @@ enum Stop {
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage(why) => write!(f, "{why}\n\n{USAGE}"),
+            Self::Usage(why) => write!(f, "{why}\n\n{}", usage()),
             Self::Failed(why) => write!(f, "Orchard cannot run. {why}"),
             Self::NoLink(why) => write!(f, "There is no link. {why}"),
+            Self::Account(why) => f.write_str(why),
             Self::Misfit(why) => write!(f, "The bundle does not fit. {why}"),
         }
     }
@@ -406,6 +419,28 @@ fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Orchard runs the command of such an account as the owner, so a person says yes to it.
+fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        let why = "`orchard account` asks you before it saves, so run it in a terminal.";
+        return Err(Stop::Account(why.into()));
+    }
+    let (mut answers, mut out) = (io::stdin().lock(), io::stdout().lock());
+    let standard = DataFolder::standard();
+    let told = by_use::run(
+        args,
+        standard.as_deref(),
+        by_use::Setup::of,
+        orchard_runner::told_to_stop,
+        &mut answers,
+        &mut out,
+    );
+    told.map_err(|told| match told {
+        by_use::Told::Usage(why) => Stop::Usage(why),
+        by_use::Told::Failed(why) => Stop::Account(why),
+    })
+}
+
 /// The same rules as at the start, for the tests of a private repository.
 fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     let (Some(folder), None) = (args.next(), args.next()) else {
@@ -419,15 +454,30 @@ fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     Ok(())
 }
 
-fn mcp(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+fn run_file(command: &str, mut args: impl Iterator<Item = String>) -> Result<RunFile, Stop> {
     let (Some("--run"), Some(path), None) = (args.next().as_deref(), args.next(), args.next())
     else {
-        return Err(Stop::Usage(
-            "`orchard mcp` needs --run and the file of the run.".into(),
-        ));
+        return Err(Stop::Usage(format!(
+            "`orchard {command}` needs --run and the file of the run."
+        )));
     };
-    let run = RunFile::read(path.as_ref())
-        .map_err(|error| Stop::Failed(format!("The run file {path} cannot be used: {error}")))?;
+    RunFile::read(path.as_ref())
+        .map_err(|error| Stop::Failed(format!("The run file {path} cannot be used: {error}")))
+}
+
+/// Whoever reads the output takes all of it for the token.
+fn token(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let run = run_file("token", args)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let token = runtime.block_on(by_use::token_of(run));
+    println!("{}", token.map_err(Stop::Account)?);
+    Ok(())
+}
+
+fn mcp(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let run = run_file("mcp", args)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

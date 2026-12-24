@@ -46,6 +46,7 @@ fn assignment(dir: &TempDir) -> Assignment {
                 .into(),
             tools: ["get_brief", "finish_phase"].map(Into::into).into(),
         },
+        token: None,
         model: Some("some-model".into()),
         effort: Some(Effort::Low),
         path: "/usr/bin:/bin".into(),
@@ -86,6 +87,7 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
 fn claude() -> Claude {
     Claude {
         program: "/usr/bin/true".into(),
+        by_use: None,
     }
 }
 
@@ -94,6 +96,7 @@ fn tools() -> [Box<dyn Adapter>; 4] {
     [
         Box::new(Codex {
             program: "/usr/bin/true".into(),
+            by_use: None,
         }),
         Box::new(claude()),
         Box::new(antigravity()),
@@ -117,6 +120,7 @@ fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let codex = Codex {
         program: "/usr/bin/true".into(),
+        by_use: None,
     };
     assert_eq!(
         shown(&dir, &codex),
@@ -147,7 +151,13 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", script.display());
     fs::write(&pnpm, text).unwrap();
     for program in [npm, pnpm] {
-        let said = shown(&dir, &Codex { program });
+        let said = shown(
+            &dir,
+            &Codex {
+                program,
+                by_use: None,
+            },
+        );
         for open in ["node_modules/@openai/codex", "store/program"] {
             assert!(said.contains(&format!(r#""/R/{open}"="read""#)), "{said}");
         }
@@ -310,7 +320,13 @@ fn claude_code_that_cannot_start_itself_in_its_sandbox_is_refused() {
         let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", target.display());
         make(name, &text)
     };
-    let prepare = |program: PathBuf| Claude { program }.prepare(&assignment(&dir));
+    let prepare = |program: PathBuf| {
+        Claude {
+            program,
+            by_use: None,
+        }
+        .prepare(&assignment(&dir))
+    };
 
     let script = make("script", "#!/bin/sh\nexec claude \"$@\"\n");
     let mise = real("tools/mise");
@@ -570,6 +586,7 @@ fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let link = |to: &Path, path: &str| std::os::unix::fs::symlink(to, folder.join(path)).unwrap();
     let codex = Codex {
         program: "/usr/bin/true".into(),
+        by_use: None,
     };
     let cases: [(&dyn Adapter, &[&str]); 3] = [
         (
@@ -1394,19 +1411,30 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     let claude = |json: &str, text: &str| {
         let all = format!("case \"$*\" in *--text) {text} ;; *) echo '{json}' ;; esac");
         let program = bare_program(&dir, &all);
-        let why = Claude { program }.available().why_not;
+        let why = Claude {
+            program,
+            by_use: None,
+        }
+        .available()
+        .why_not;
         why.map(|why| (why.text, why.passing))
     };
     let codex = |status: &str, report: &str| {
         let all = format!("case $1 in doctor) echo '{report}'; exit 1 ;; *) {status} ;; esac");
         let program = bare_program(&dir, &all);
-        let why = Codex { program }.available().why_not;
+        let why = Codex {
+            program,
+            by_use: None,
+        }
+        .available()
+        .why_not;
         why.map(|why| (why.text, why.passing))
     };
     let past = |name: &str| {
         let why = format!(
-            "{name} is set up here to go through gateway.example. Orchard does not support that \
-             yet, so it starts nothing with {name}"
+            "{name} is set up here to go through gateway.example. A run on your plan would go past \
+             that, so Orchard starts none. Add an account for the gateway in a terminal, with \
+             `orchard account add`"
         );
         Some((why, false))
     };
@@ -1487,9 +1515,14 @@ fn asks_both_tools() {
     let program: PathBuf = std::env::var_os("ORCHARD_TEST_TOOL").unwrap().into();
     Claude {
         program: program.clone(),
+        by_use: None,
     }
     .available();
-    Codex { program }.available();
+    Codex {
+        program,
+        by_use: None,
+    }
+    .available();
 }
 
 /// A slow or failed answer can pass, so the Host may go by an older one. Anything else counts now.
@@ -1499,11 +1532,17 @@ fn a_tool_says_whether_its_answer_is_definite() {
     let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
     let codex = |rest: &str| {
         let program = program(&dir, rest);
-        why(&Codex { program })
+        why(&Codex {
+            program,
+            by_use: None,
+        })
     };
     let claude = |rest: &str| {
         let program = program(&dir, rest);
-        why(&Claude { program })
+        why(&Claude {
+            program,
+            by_use: None,
+        })
     };
     let agy = |rest: &str| {
         let program = program(&dir, rest);
@@ -1523,7 +1562,12 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(claude(plan), None);
     let who = |said: &str| {
         let program = program(&dir, &format!("echo '{said}'"));
-        Claude { program }.available().who
+        Claude {
+            program,
+            by_use: None,
+        }
+        .available()
+        .who
     };
     let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
     assert_eq!(who(known).as_deref(), Some("a@b.c 7"));
@@ -1559,6 +1603,7 @@ fn a_tool_says_whether_its_answer_is_definite() {
 
     let gone = why(&Codex {
         program: dir.path().join("gone"),
+        by_use: None,
     });
     assert_eq!(gone, definite("Codex is not installed"));
 }
