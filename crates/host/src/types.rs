@@ -635,6 +635,10 @@ sent! {
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
+        /// What the owner or the Lead said since the last accepted result and a worker marked as
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
+        taken_up: Vec<Message>,
         ;
         /// What the owner chose last for a phase of this name in the project, for each account where
         /// they chose anything.
@@ -1715,6 +1719,7 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
     }
 

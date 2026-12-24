@@ -531,6 +531,18 @@ impl Team {
         self.one.decide(tap(), decide).await
     }
 
+    /// The worker takes everything that waits and saves it as handled.
+    async fn handle_all(&self, worker: &Worker, after: i64) -> Result<()> {
+        let ids = self.one.lease(worker, OPEN).await?.unwrap().ids;
+        let handled = Saving {
+            handled: &ids,
+            ..saving(after, "handled")
+        };
+        let saved = self.one.save(worker, handled).await?;
+        assert_eq!(saved, Progress::Saved(after + 1));
+        Ok(())
+    }
+
     /// Start a phase from `base`, finish it with `files` and accept that.
     async fn complete(&self, phase: &str, base: &str, files: &str) -> Result<String> {
         let started = self
@@ -579,6 +591,12 @@ fn choice<'a>(question: &'a RequestView, option: Option<usize>, note: &'a str) -
         response: option.map(|option| &*question.worded.responses[option]),
         note,
     }
+}
+
+/// What a phase was told and has handled, as kind and text, and whether it is an old note.
+fn taken(phase: &PhaseView) -> Vec<(&str, &str, bool)> {
+    let taken = phase.taken_up.iter();
+    taken.map(|m| (&*m.kind, &*m.text, m.outdated)).collect()
 }
 
 /// What a phase was told and has not handled, as kind and text.
@@ -879,6 +897,57 @@ async fn an_answer_to_an_earlier_approval_is_marked_as_outdated() -> Result<()> 
     let kinds: Vec<_> = batch.digest.iter().map(|line| &*line.kind).collect();
     assert_eq!(kinds, ["decision", "design"]);
     assert_eq!(batch.outdated, batch.ids[..1]);
+
+    // Once handled it is not told again, because it decides nothing. A note is.
+    done((team.one.note_now(tap(), build, "Mind the ramps", 2, None)).await?);
+    team.handle_all(&next.worker, next.after).await?;
+    let phase = team.phase(build).await?;
+    assert_eq!(taken(&phase), [("note", "Mind the ramps", false)]);
+
+    // Another approval makes the note an old one. It is still told, and says so.
+    done(team.approve(tap(), &team.task, 1, 2, &[]).await?);
+    let phase = team.phase(build).await?;
+    assert_eq!(taken(&phase), [("note", "Mind the ramps", true)]);
+    Ok(())
+}
+
+/// What one phase was told is settled by its own results only. Once the work before it is reopened,
+/// answers from then decide nothing, and a note says that it is from then.
+#[tokio::test]
+async fn what_a_phase_took_up_is_its_own_and_ages_with_a_reopening() -> Result<()> {
+    let team = Team::open().await?;
+    let [build, review, _] = &team.phases[..] else {
+        panic!()
+    };
+    let built = team.complete(build, "base", "c1").await?;
+    let started = (team.one).start(tap(), review, "c1", &[], &[], on("codex", 1));
+    let first = done(started.await?).worker;
+    done((team.one.note_now(tap(), review, "Mind the ramps", 1, None)).await?);
+    team.handle_all(&first, 0).await?;
+    let id = team.ask_as(&first, 1, &asking("Louder?")).await?;
+    let phase = team.phase(review).await?;
+    assert_eq!(taken(&phase), [("note", "Mind the ramps", false)]);
+
+    let question = team.question(&id).await?;
+    done(
+        (team
+            .one
+            .answer_now(tap(), choice(&question, Some(0), ""), None))
+        .await?,
+    );
+    let next = team.resume(review).await?;
+    team.handle_all(&next.worker, next.after).await?;
+    let phase = team.phase(review).await?;
+    let both = [
+        ("note", "Mind the ramps", false),
+        ("decision", "Yes", false),
+    ];
+    assert_eq!(taken(&phase), both);
+
+    team.stopped(&next.worker, Ending::Failed).await?;
+    done(team.reopen(&built, "Again").await?);
+    let phase = team.phase(review).await?;
+    assert_eq!(taken(&phase), [("note", "Mind the ramps", true)]);
     Ok(())
 }
 
@@ -2165,6 +2234,12 @@ async fn a_lead_settles_a_routine_question_and_the_owner_can_replace_that() -> R
     let chosen = digest.iter().map(|line| line.chosen.as_ref().unwrap());
     let chosen: Vec<_> = chosen.map(|c| c.consequence.as_deref().unwrap()).collect();
     assert_eq!(chosen, ["Louder", "Quieter"]);
+    // Handled, only the one that counts can still be read.
+    team.handle_all(&next, 1).await?;
+    assert_eq!(
+        taken(&team.phase(build).await?),
+        [("decision", "No", false)]
+    );
     Ok(())
 }
 

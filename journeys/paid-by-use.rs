@@ -21,6 +21,7 @@ struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
     /// What the commands of an answer do. The stand-in for Claude Code needs none.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -328,7 +329,7 @@ fn keep(place: &Place, program: &str, address: &str, script: &str) {
 fn counts(place: &Place) -> String {
     let runs = place.path("token-runs");
     format!(
-        "echo >> '{0}'; echo made-up-tok\"\"en-$(wc -l < '{0}')",
+        "echo >> '{0}'; echo made-up-tok\"\"en-$(($(wc -l < '{0}')))",
         runs.display()
     )
 }
@@ -346,7 +347,8 @@ fn ready(host: &Orchard) -> Value {
     panic!("nobody knows whether the account can be used")
 }
 
-/// Starts a phase on the account, and gives back its log once the run is over.
+/// Starts a phase on the account, and gives back its whole log. The end is known a moment before
+/// the last line is there, and until then the page says that more can come.
 fn work(host: &Orchard, place: &Place, account: &str) -> String {
     let project = host.add_project(place);
     let task = host.add_task(&project, "Quiet hours");
@@ -354,8 +356,8 @@ fn work(host: &Orchard, place: &Place, account: &str) -> String {
     host.choose(&mut body, account);
     host.tap(&path, &body);
     let is_over = |phase: &Value| {
-        let status = text(&phase["status"]);
-        status != "working" && status != "ready"
+        let run = &phase["run"];
+        run["endedAt"].is_string() && run["closing"] != true
     };
     let after = host.until(&task, "Implement", is_over);
     host.log_text(phase(&after, "Implement"))
