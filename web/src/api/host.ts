@@ -1,4 +1,5 @@
 import { eventReader } from "./events.ts";
+import { inMemory, type Keep } from "./key.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
@@ -22,8 +23,11 @@ export type Outcome<T> =
 export type Phase =
   | { kind: "opening" }
   | { kind: "unreachable" }
-  /** `ended` says that it did not end here: by itself, or because the owner signed out in another tab. */
-  | { kind: "signed_out"; ended?: "itself" | "elsewhere" }
+  /**
+   * `ended` says that it did not end here: by itself, or because the owner signed out in another tab.
+   * `problem` says why the last code did not sign the owner in, also one from a link.
+   */
+  | { kind: "signed_out"; ended?: "itself" | "elsewhere"; problem?: string }
   /** `session` tells one session from the next, so nothing on screen can outlive its own. */
   | { kind: "signed_in"; owner: string; session: number; demo: boolean };
 
@@ -64,6 +68,8 @@ interface Options {
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
   renew?: () => void;
+  /** Where the page's half of the sign-in stays while no page is open. */
+  keep?: Keep;
 }
 
 const NOTHING: Loaded<never> = {};
@@ -95,11 +101,13 @@ export class Host {
   #patience: number;
   #tabs: Options["tabs"];
   #renew: Options["renew"];
+  #keep: Keep;
 
   /** How far the Host's clock is ahead of this device's, in milliseconds. Known from its last answer. */
   #ahead: number | undefined;
   #status: Status = { phase: { kind: "opening" }, online: false };
-  #csrf: string | undefined;
+  /** The page's half of the sign-in. Goes along with every request. */
+  #key: string | undefined;
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
@@ -131,6 +139,7 @@ export class Host {
     this.#patience = options.patience ?? 300_000;
     this.#tabs = options.tabs;
     this.#renew = options.renew;
+    this.#keep = options.keep ?? inMemory();
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
@@ -211,17 +220,20 @@ export class Host {
   async open(code?: string): Promise<Outcome<Session>> {
     for (let tries = 0; ; tries++) {
       try {
+        this.#key = this.#keep.read();
         const answer = await this.#ask("GET", "/api/session");
         if (answer.ok) {
           const session = (await answer.json()) as Session;
           if (session.signedIn) {
-            this.#enter(session);
-            if (code) void this.useUp(code);
+            // First, because a page that loads again takes its key and every request with it.
+            this.#enter((code && await this.#spend(code)) || session);
             return { kind: "done", value: session };
           }
         } else if (answer.status !== 401) {
           throw new Error("No session answer");
         }
+        this.#keep.drop(this.#key);
+        this.#key = undefined;
         this.#set({ phase: { kind: "signed_out" }, online: true });
         return code ? await this.#signIn(code) : { kind: "ignored" };
       } catch {
@@ -232,9 +244,26 @@ export class Host {
     }
   }
 
+  /** Whether this browser lets the owner stay signed in when the page loads again. */
+  staysSignedIn(): boolean {
+    return this.#keep.works();
+  }
+
   /** Whoever is signed in already does not need the code, but nobody else should find it working. */
   async useUp(code: string): Promise<void> {
-    await this.#ask("POST", "/api/session", { code }).catch(() => undefined);
+    const began = await this.#spend(code);
+    if (began) this.#enter(began);
+  }
+
+  /** Gives the new session if the one here had ended without this page knowing. */
+  async #spend(code: string): Promise<Session | undefined> {
+    try {
+      const answer = await this.#ask("POST", "/api/session", { code });
+      const session = answer.ok ? (await answer.json()) as Session : undefined;
+      return session?.pageKey === undefined ? undefined : session;
+    } catch {
+      return undefined;
+    }
   }
 
   /** On a page that was there already, perhaps for days. */
@@ -246,21 +275,32 @@ export class Host {
   async #signIn(code: string): Promise<Outcome<Session>> {
     if (this.#busy.has("sign-in")) return { kind: "ignored" };
     this.#busy.add("sign-in");
+    this.#didNotSignIn(undefined);
+    const refused = (refusal: Refusal): Outcome<Session> => {
+      this.#didNotSignIn(refusal.message);
+      return { kind: "refused", refusal };
+    };
     try {
       const answer = await this.#ask("POST", "/api/session", { code });
-      if (!answer.ok) return { kind: "refused", refusal: await refusalOf(answer) };
+      if (!answer.ok) return refused(await refusalOf(answer));
       const session = (await answer.json()) as Session;
-      if (!session.signedIn) {
-        return { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
-      }
+      if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
       this.#tabs?.postMessage("began");
       return { kind: "done", value: session };
     } catch {
+      this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
       return { kind: "unknown" };
     } finally {
       this.#busy.delete("sign-in");
     }
+  }
+
+  #didNotSignIn(problem: string | undefined): void {
+    const { phase } = this.#status;
+    if (phase.kind !== "signed_out") return;
+    const { problem: _, ...rest } = phase;
+    this.#set({ ...this.#status, phase: { ...rest, ...(problem !== undefined && { problem }) } });
   }
 
   async signOut(): Promise<Outcome<undefined>> {
@@ -361,7 +401,8 @@ export class Host {
   async #ask(method: string, path: string, body?: unknown, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Response> {
     const headers: Record<string, string> = { accept: "application/json", ...more };
     if (body !== undefined) headers["content-type"] = "application/json";
-    if (method !== "GET" && this.#csrf !== undefined) headers["x-orchard-csrf"] = this.#csrf;
+    // Empty says that this page knows about the key and has none.
+    headers["x-orchard-page-key"] ??= this.#key ?? "";
     const answer = await this.#fetch(path, {
       method,
       headers,
@@ -491,14 +532,16 @@ export class Host {
   }
 
   /** Starts a session from nothing. Of an earlier one only the same owner's drafts are left. */
-  #enter(session: Session): void {
+  #enter(session: Session, key = session.pageKey ?? this.#key): void {
+    if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
     if (this.#owner !== owner) this.#drafts.clear();
     this.#owner = owner;
-    const old = this.#old || this.#status.phase.kind === "signed_in";
+    // Loading a page again that cannot keep its key would only sign the owner out.
+    const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
     if (old && this.#renew && !this.hasDrafts()) return this.#renew();
-    this.#csrf = session.csrf;
+    this.#key = key;
     void this.#listen(this.#life); // First, so that whatever the page asks for belongs to this stream.
     this.#set({ phase: { kind: "signed_in", owner, session: ++this.#sessions, demo: session.demo === true }, online: false, ...(old && { old }) });
   }
@@ -520,7 +563,7 @@ export class Host {
       let opened = false;
       try {
         heard();
-        // The cookie may belong to a newer session by now. Its state and its token are not ours.
+        // The cookie may belong to a newer session by now. Its state and its key are not ours.
         if (!first && !(await this.#stillOurs(line.signal))) return;
         const headers: Record<string, string> = { accept: "text/event-stream" };
         if (cursor !== undefined) headers["last-event-id"] = cursor;
@@ -561,12 +604,13 @@ export class Host {
   /** Whether the Host still knows this session. If not, the page ends it or enters the new one. */
   async #stillOurs(signal: AbortSignal): Promise<boolean> {
     const life = this.#life;
-    const answer = await this.#ask("GET", "/api/session", undefined, signal);
+    const key = this.#keep.read() ?? this.#key;
+    const answer = await this.#ask("GET", "/api/session", undefined, signal, { "x-orchard-page-key": key ?? "" });
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
     if (life !== this.#life) return false;
-    if (session.signedIn && session.csrf === this.#csrf) return true;
-    if (session.signedIn) this.#enter(session);
+    if (session.signedIn && key === this.#key) return true;
+    if (session.signedIn) this.#enter(session, key);
     else this.#end("itself");
     return false;
   }
@@ -583,6 +627,7 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
+    this.#keep.drop(this.#key);
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
@@ -593,7 +638,7 @@ export class Host {
     const [life, line] = [this.#life, this.#line];
     this.#life = new AbortController();
     this.#line = new AbortController();
-    this.#csrf = undefined;
+    this.#key = undefined;
     this.#entries.clear();
     this.#ends.clear();
     this.#busy.clear();

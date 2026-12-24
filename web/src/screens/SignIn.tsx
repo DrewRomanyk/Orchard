@@ -3,28 +3,25 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useHost } from "../ui/use.ts";
 
-export function SignIn({ ended }: { ended?: "itself" | "elsewhere" | undefined }) {
+export function SignIn({ ended, problem }: { ended?: "itself" | "elsewhere" | undefined; problem?: string | undefined }) {
   const host = useHost();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
   return (
     <main className="alone">
       <p className="brand">Orchard</p>
       <Title name="Sign in" focus={false}>Sign in with your one-time code</Title>
       {ended && <p role="status" className="note">Your session ended. Orchard cleared this page. {ended === "elsewhere" ? "Unsaved text is gone." : host.hasDrafts() && "What you were writing is still here, and comes back when you sign in."}</p>}
+      {!host.staysSignedIn() && <p className="note">This browser does not let Orchard store anything. You can sign in, but only this tab stays signed in, and only until it loads again.</p>}
       <p>The terminal that runs Orchard shows a code and a link. The code works once.</p>
       <form
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || !code.trim()) return;
           setBusy(true);
-          setProblem(undefined);
-          const outcome = await host.signIn(code.trim());
+          await host.signIn(code.trim());
           setBusy(false);
           setCode("");
-          if (outcome.kind === "refused") setProblem(outcome.refusal.message);
-          if (outcome.kind === "unknown") setProblem("Orchard did not answer. Check that it is running, then try again.");
         }}
       >
         <div className="field">
