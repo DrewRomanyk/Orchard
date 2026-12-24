@@ -4,6 +4,7 @@ mod board;
 mod checks;
 mod commands;
 mod comments;
+mod drafts;
 mod drops;
 mod events;
 mod host;
@@ -34,6 +35,7 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use comments::Who;
+pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
@@ -120,14 +122,14 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = READERS;
+const VERSION: i64 = DRAFTS;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
 
-/// The version that brought connected tools, which only read. Whoever is merged takes the next free
-/// number.
-const READERS: i64 = 24;
+/// The version that brought the drafts of connected tools. 24 brought those tools. Whoever is merged
+/// takes the next free number.
+const DRAFTS: i64 = 25;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -221,8 +223,8 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
-        // adds only what is missing, so it needs no number.
+        // What the owner asks a tool for, what a review says, which accounts are paid by use, and
+        // which connected tools may leave drafts. It adds only what is missing, so it needs no number.
         for (table, column, is) in [
             ("runs", "asked_model", "TEXT"),
             ("runs", "asked_effort", "TEXT"),
@@ -246,6 +248,12 @@ impl Store {
                 "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
             ),
             ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+            (
+                "readers",
+                "may_draft",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (may_draft IN (0, 1))",
+            ),
+            ("readers", "choice", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
                 .bind(table)

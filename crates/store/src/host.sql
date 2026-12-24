@@ -279,7 +279,8 @@ END;
 -- A connected tool: any tool that the owner lets read, and nothing else. It belongs to no run.
 -- `token` is the SHA-256 of what the tool shows, which is new with each start of the Host. `sees` has
 -- one word today. Another one, such as for chosen projects, opens nothing for a Host that does not
--- know it. A row stays after it ended, and then it never counts again.
+-- know it. A row stays after it ended, and then it never counts again. `may_draft` is a tap of its own,
+-- because the owner first let the tool only read. `choice` goes up with it, so a late tap never counts.
 CREATE TABLE IF NOT EXISTS readers (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -290,5 +291,41 @@ CREATE TABLE IF NOT EXISTS readers (
     allowed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     ended_by TEXT,
     ended_at TEXT CHECK ((ended_by IS NULL) = (ended_at IS NULL)),
+    may_draft INTEGER NOT NULL DEFAULT 0 CHECK (may_draft IN (0, 1)),
+    choice INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id)
 ) STRICT;
+
+-- A new task that a connected tool wrote down for the owner. It is no task, and nothing that a run
+-- reads comes from here. `project` is only what the tool named: the owner can take another one. The
+-- text goes when the draft ends. The row stays, so that the same `call` never leaves a second one and
+-- a `task` can say where it comes from.
+CREATE TABLE IF NOT EXISTS drafts (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    reader TEXT NOT NULL,
+    call TEXT NOT NULL CHECK (call <> ''),
+    project TEXT NOT NULL,
+    title TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    design TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    opened_at TEXT,
+    ended TEXT CHECK (ended IN ('used', 'thrown_away', 'too_old', 'tool_gone')),
+    ended_at TEXT CHECK ((ended IS NULL) = (ended_at IS NULL)),
+    task TEXT CHECK ((ended IS 'used') = (task IS NOT NULL)),
+    UNIQUE (space, reader, call),
+    CHECK ((ended IS NULL) = (title <> '')),
+    FOREIGN KEY (space, reader) REFERENCES readers (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS drafts_by_task ON drafts (space, task) WHERE task IS NOT NULL;
+
+-- Those that wait for the owner. One that nobody opened for 30 days is gone from that moment on.
+CREATE VIEW IF NOT EXISTS open_drafts AS
+SELECT *, strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(opened_at, at), '+30 days') AS goes_at
+FROM drafts
+WHERE ended IS NULL
+    AND strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(opened_at, at), '+30 days')
+        > strftime('%Y-%m-%dT%H:%M:%fZ', 'now');

@@ -13,6 +13,7 @@ mod bundles;
 mod checks;
 mod demo;
 mod downloads;
+mod drafts;
 mod fault;
 mod first;
 mod fits;
@@ -319,6 +320,7 @@ impl Orchard {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
         self.tell_readers().await?;
+        self.store.end_old_drafts().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);

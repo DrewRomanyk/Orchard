@@ -1,0 +1,39 @@
+[
+  {
+    "at": "2026-07-28T10:00:00.000Z",
+    "design": "## Outcome\n\nNothing rings at night.",
+    "goesAt": "2026-08-27T10:00:00.000Z",
+    "mentions": {
+      "somewhere": [
+        "Release"
+      ],
+      "under": [
+        "Money"
+      ]
+    },
+    "number": 7,
+    "outcome": "Nothing rings at night.",
+    "projectId": "project-1",
+    "readerId": "e1",
+    "title": "Quiet hours",
+    "tool": "Claude Code"
+  },
+  {
+    "at": "2026-07-28T10:00:00.000Z",
+    "goesAt": "2026-08-27T10:00:00.000Z",
+    "mentions": {
+      "somewhere": [
+        "Release"
+      ],
+      "under": [
+        "Money"
+      ]
+    },
+    "number": 7,
+    "outcome": "Nothing rings at night.",
+    "projectId": "project-1",
+    "readerId": "e1",
+    "title": "Quiet hours",
+    "tool": "Claude Code"
+  }
+]

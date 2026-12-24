@@ -67,6 +67,9 @@ impl Orchard {
             id: view.id,
             name: view.name,
             allowed_at: view.allowed_at,
+            may_draft: view.may_draft,
+            choice: view.choice,
+            drafts: view.drafts,
         });
         Ok(readers.collect())
     }
@@ -152,7 +155,7 @@ impl Orchard {
     }
 
     /// Where the owner opens it, as a whole address.
-    fn page(&self, place: &str) -> String {
+    pub(super) fn page(&self, place: &str) -> String {
         let port = self.outside.get().map_or(0, |outside| outside.port);
         format!("http://{}/#/{place}", own_name(port))
     }
@@ -193,15 +196,12 @@ fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// Who wrote the title of each task.
-struct Titles(BTreeSet<String>);
+/// Who wrote the title of each task, if it was not the owner.
+struct Titles(BTreeMap<String, WrittenBy>);
 
 impl Titles {
     fn of(&self, id: &str, title: &str) -> NamedTask {
-        let by = match self.0.contains(id) {
-            true => WrittenBy::Lead,
-            false => WrittenBy::Owner,
-        };
+        let by = self.0.get(id).copied().unwrap_or(WrittenBy::Owner);
         NamedTask {
             id: id.into(),
             title: words(by, title),
@@ -436,6 +436,7 @@ impl ReaderDesk for Orchard {
             left_out,
             projects,
             projects_left_out,
+            drafts: count(self.store.drafts(SPACE).await?.len()),
         })
     }
 
@@ -518,6 +519,7 @@ impl Orchard {
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
             proposals: lists.map(|(project, _)| project).collect(),
+            drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
         };
         let inbox = show::needs(&known, items, more);
@@ -525,8 +527,13 @@ impl Orchard {
     }
 
     async fn titles(&self) -> Reply<Titles> {
-        let proposed = self.store.proposed_tasks(SPACE).await?;
-        Ok(Titles(proposed.into_iter().collect()))
+        let proposed = self.store.proposed_tasks(SPACE).await?.into_iter();
+        let drafted = self.store.drafted_tasks(SPACE).await?.into_iter();
+        let by = proposed.map(|task| (task, WrittenBy::Lead));
+        Ok(Titles(
+            by.chain(drafted.map(|task| (task, WrittenBy::Tool)))
+                .collect(),
+        ))
     }
 }
 

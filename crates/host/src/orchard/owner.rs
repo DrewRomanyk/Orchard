@@ -212,7 +212,7 @@ fn about_the_lead(refusal: Refusal) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
-fn needs_words(what: &str, text: &str) -> Reply<()> {
+pub(super) fn needs_words(what: &str, text: &str) -> Reply<()> {
     if text.trim().is_empty() {
         let message = format!("{what} is empty.");
         return Err(Refusal::new(Problem::Invalid, message));
@@ -1188,11 +1188,15 @@ impl OwnerDesk for Orchard {
             phases: &phases,
         };
         let _turn = self.owner_turn.lock().await;
-        let done = self.store.create_task(tap, task);
+        let done = self.store.create_task_of(tap, task, new.draft);
         let id = match did(done.await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };
         self.changed();
+        if new.draft.is_some() {
+            // It waits no more, and that belongs to no task.
+            self.everything_changed();
+        }
         self.full_task(&id).await
     }
 
@@ -1641,6 +1645,32 @@ impl OwnerDesk for Orchard {
 
     async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
         self.let_read(owner, &allow).await
+    }
+
+    async fn drafts(&self) -> Reply<Vec<Draft>> {
+        self.show_drafts().await
+    }
+
+    async fn let_draft(&self, owner: &str, reader: &str, set: LetDraft) -> Reply<Vec<Reader>> {
+        self.let_leave(owner, reader, &set).await
+    }
+
+    async fn opened_draft(
+        &self,
+        owner: &str,
+        draft: &str,
+        opened: OpenedDraft,
+    ) -> Reply<Vec<Draft>> {
+        self.has_opened(owner, draft, &opened).await
+    }
+
+    async fn throw_away_draft(
+        &self,
+        owner: &str,
+        draft: &str,
+        throw: ThrowAwayDraft,
+    ) -> Reply<Vec<Draft>> {
+        self.throw_away(owner, draft, &throw).await
     }
 
     async fn take_back_reader(

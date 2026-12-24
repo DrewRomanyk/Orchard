@@ -113,6 +113,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/readers", readers),
+        show!("/api/drafts", drafts),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/packs", packs),
@@ -187,6 +188,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         tap!("/api/readers/{id}/take-back", take_back_reader),
+        tap!("/api/readers/{id}/drafts", let_draft),
+        tap!("/api/drafts/{id}/opened", opened_draft),
+        tap!("/api/drafts/{id}/throw-away", throw_away_draft),
         change(
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
