@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 65] = [
+const DOES: [(&str, &str); 68] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -661,6 +661,9 @@ const DOES: [(&str, &str); 65] = [
         "POST /api/projects/:id/how-to-try",
         "Drew set_how_to_try x 1",
     ),
+    ("GET /api/previews", ""),
+    ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
+    ("POST /api/previews/stop", "Drew stop_preview 1 1"),
     ("POST /api/projects/:id/trials", "Drew try_check x 1"),
     ("POST /api/projects/:id/trials/stop", "Drew stop_trial x 1"),
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
@@ -735,7 +738,7 @@ fn body_of(route: &str, about: &str) -> String {
     let named = about.split('→').next().unwrap().trim();
     let body = if let Some(fields) = named.strip_prefix('{') {
         let all = json!({"generation": 1, "version": 1, "publication": 1, "text": "n",
-            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1"});
+            "outdates": "r1", "commit": "c1", "accountId": "codex", "resultId": "r1", "trialId": "1", "previewId": "1"});
         let fields = fields.trim_end_matches('}').split(", ");
         let mut body: Value = fields
             .map(|f| f.trim_end_matches('?'))
@@ -776,6 +779,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
+        "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
     };
     if answer.ends_with("[]") {

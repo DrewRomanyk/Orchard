@@ -77,6 +77,8 @@ desk! {
         plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
+        /// The result that the owner tries now, or the last one. One at most.
+        previews() -> Vec<Preview>;
 
         add_project(owner: &str, new: NewProject) -> Project;
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
@@ -87,6 +89,9 @@ desk! {
         /// Runs a command as a check would, and answers before it ends.
         try_check(owner: &str, project: &str, body: TryCheck) -> Vec<Trial>;
         stop_trial(owner: &str, project: &str, stop: StopTrial) -> Vec<Trial>;
+        /// Starts the project's program from a result, and answers before its page is there.
+        start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
+        stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;

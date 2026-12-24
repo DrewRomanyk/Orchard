@@ -1,0 +1,289 @@
+//! The owner opens the page of a result before accepting it. All through the real program, with the
+//! sandbox and the leash of real checks and one port. Only the last case has Orchard's own page.
+
+mod program;
+
+#[cfg(target_os = "macos")]
+mod on_a_mac {
+    use std::{
+        fs,
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        path::Path,
+        process::Command,
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    use super::program::*;
+    use serde_json::{Value, json};
+
+    const BUILD: &str = "Implement";
+    const FINISH: &str = "\
+call take_messages {}
+append quiet.txt Nothing rings.
+call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}
+finish
+";
+    /// Shows a file of the result. The second word is the address, the third another port.
+    const SERVE: &str = "const [at, port] = process.argv.slice(1);\
+        require('node:http').createServer((_, answer) => answer.end(require('node:fs')\
+        .readFileSync('quiet.txt'))).listen(+(port ?? process.env.PORT), at, \
+        () => console.log('Ready.'))";
+
+    fn serve(words: &[&str]) -> Value {
+        let command = ["node", "-e", SERVE].iter().chain(words);
+        json!({ "command": command.collect::<Vec<_>>(), "opens": "/needs" })
+    }
+
+    struct Shown {
+        place: Place,
+        orchard: Orchard,
+        task: Value,
+        how: Value,
+    }
+
+    impl Shown {
+        /// A result that waits, in a project with this way to try it.
+        fn new(how: Value) -> Self {
+            let place = Place::new();
+            place.script("implement", FINISH);
+            let orchard = Orchard::start(&place);
+            let project = orchard.add_project_with(&place, &json!([]));
+            Self::of(place, orchard, &project, how)
+        }
+
+        fn of(place: Place, orchard: Orchard, project: &str, how: Value) -> Self {
+            let path = format!("/api/projects/{project}/how-to-try");
+            orchard.tap(&path, &json!({ "howToTry": how }));
+            let id = orchard.add_task(project, "Quiet hours");
+            orchard.start_phase(&id, BUILD);
+            orchard.until_status(&id, BUILD, "result");
+            let task = orchard.task(&id);
+            Self {
+                place,
+                orchard,
+                task,
+                how,
+            }
+        }
+
+        fn start(&self) -> (String, Value) {
+            let phase = phase(&self.task, BUILD);
+            let mut body = json!({
+                "requestId": new_id(), "resultId": phase["result"]["id"],
+                "commit": phase["result"]["commit"], "howToTry": self.how,
+            });
+            if let Some(newest) = self.orchard.get("/api/previews").get(0) {
+                body["newest"] = newest["id"].clone();
+            }
+            let path = format!("/api/phases/{}/preview", text(&phase["id"]));
+            (path, body)
+        }
+
+        fn tap(&self) -> Value {
+            let (path, body) = self.start();
+            self.orchard.tap(&path, &body)[0].clone()
+        }
+
+        fn stop(&self) {
+            let id = self.orchard.get("/api/previews")[0]["id"].clone();
+            let stop = json!({ "previewId": id });
+            self.orchard.tap("/api/previews/stop", &stop);
+        }
+
+        fn until(&self, state: &str, seconds: u64) -> Value {
+            let began = Instant::now();
+            loop {
+                let now = self.orchard.get("/api/previews")[0].clone();
+                let link = now.get("address").is_some();
+                assert_eq!(link, now["state"] == "open", "{now:#}");
+                if now["state"] == state {
+                    return now;
+                }
+                assert!(now["state"] != "ended", "{now:#}");
+                assert!(began.elapsed().as_secs() < seconds, "{now:#}");
+                sleep(Duration::from_millis(50));
+            }
+        }
+
+        fn why(&self) -> String {
+            let ended = self.until("ended", 30);
+            // Nothing of it is left once the page says so.
+            let tries = fs::read_dir(self.place.data().join("checks")).unwrap();
+            assert_eq!(tries.count(), 0);
+            text(&ended["why"]).into()
+        }
+    }
+
+    /// The name and the port of a link.
+    fn parts(open: &Value) -> (String, u16) {
+        let address = text(&open["address"]).strip_prefix("http://").unwrap();
+        let (host, _) = address.split_once('/').unwrap();
+        let (_, port) = host.split_once(':').unwrap();
+        (host.to_owned(), port.parse().unwrap())
+    }
+
+    /// What a browser gets there.
+    fn page(open: &Value, path: &str) -> String {
+        let (host, port) = parts(open);
+        let mut there = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let limit = Some(Duration::from_secs(20));
+        there.set_read_timeout(limit).unwrap();
+        let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        there.write_all(ask.as_bytes()).unwrap();
+        let mut said = Vec::new();
+        there.read_to_end(&mut said).unwrap();
+        String::from_utf8_lossy(&said).into_owned()
+    }
+
+    #[test]
+    fn the_owner_opens_the_page_of_a_result_and_stops_it() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        let orchard = &shown.orchard;
+        assert_eq!(orchard.get("/api/previews"), json!([]));
+        let (path, body) = shown.start();
+        for (field, wrong) in [
+            ("commit", json!("0".repeat(40))),
+            ("resultId", json!("x")),
+            ("howToTry", serve(&["::1"])),
+            ("newest", json!("x")),
+        ] {
+            let mut stale = body.clone();
+            stale[field] = wrong;
+            assert_eq!(orchard.refused(&path, &stale).0, 409, "{field}");
+        }
+        assert_eq!(orchard.get("/api/previews"), json!([]), "nothing started");
+
+        let first = orchard.tap(&path, &body)[0].clone();
+        assert_eq!(first["state"], "starting");
+        assert_eq!(first["title"], "Quiet hours");
+        let open = shown.until("open", 30);
+        let (host, port) = parts(&open);
+        assert!(host.starts_with("try-") && host.contains(".localhost:"));
+        assert!((21800..=21899).contains(&port), "{port}");
+        assert!(text(&open["address"]).ends_with("/needs"));
+        assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
+
+        // The same tap finds it, and no other tap starts a second one.
+        assert_eq!(orchard.tap(&path, &body)[0], open);
+        let mut other = body.clone();
+        other["commit"] = json!("0".repeat(40));
+        let (_, why) = orchard.refused(&path, &other);
+        assert!(why.contains("already sent with something else"), "{why}");
+        let (_, why) = orchard.refused(&path, &shown.start().1);
+        assert!(why.contains("\"Quiet hours\" in Bells is open"), "{why}");
+
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+        let ended = orchard.get("/api/previews")[0].clone();
+        assert_eq!(ended["output"], "Ready.\n");
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+
+        // It is no evidence, and the next one has another name.
+        let now = orchard.task(text(&shown.task["id"]));
+        for field in ["status", "result", "checks", "evidence"] {
+            let of = |task| phase(task, BUILD)[field].clone();
+            assert_eq!(of(&now), of(&shown.task), "{field}");
+        }
+        shown.tap();
+        assert_ne!(parts(&shown.until("open", 30)).0, host);
+        let Shown { place, orchard, .. } = shown;
+        assert!(orchard.stop().success());
+        assert_eq!(place.processes(&[]), Vec::<String>::new());
+        let orchard = Orchard::start(&place);
+        assert_eq!(orchard.get("/api/previews"), json!([]));
+    }
+
+    #[test]
+    fn another_program_on_its_port_ends_it() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.tap();
+        let (_, port) = parts(&shown.until("open", 30));
+        let _stranger = TcpListener::bind(("::1", port)).unwrap();
+        let why = shown.why();
+        assert!(why.contains("something else listens on its port"), "{why}");
+    }
+
+    #[test]
+    fn a_decided_result_is_not_shown_any_more() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.tap();
+        shown.until("open", 30);
+        shown.orchard.accept(text(&shown.task["id"]), BUILD, false);
+        let why = shown.why();
+        assert!(why.contains("is decided"), "{why}");
+        let (path, body) = shown.start();
+        assert_eq!(shown.orchard.refused(&path, &body).0, 409);
+    }
+
+    /// The owner's own server answers on that port, and would be taken for the result.
+    #[test]
+    fn a_program_that_ignores_its_port_gets_no_link() {
+        let own = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = own.local_addr().unwrap().port().to_string();
+        let shown = Shown::new(serve(&["127.0.0.1", &port]));
+        shown.tap();
+        let why = shown.why();
+        assert_eq!(why, "The program ended by itself with exit code 1.");
+        let ended = shown.orchard.get("/api/previews")[0].clone();
+        assert!(text(&ended["output"]).contains("EPERM"), "{ended:#}");
+    }
+
+    #[test]
+    fn a_program_for_the_whole_network_gets_no_link() {
+        let shown = Shown::new(serve(&["0.0.0.0"]));
+        shown.tap();
+        let why = shown.why();
+        assert!(why.contains("listens on all addresses"), "{why}");
+    }
+
+    /// Everything together, from the last commit of this checkout. It downloads the page's packages
+    /// first, so it is started by hand:
+    ///
+    /// ```sh
+    /// mise exec -- cargo test -p orchard-host --test try-a-result own_page -- --ignored
+    /// ```
+    #[test]
+    #[ignore = "needs the network"]
+    fn orchards_own_page_opens_from_a_result() {
+        let place = Place::new();
+        place.script("implement", FINISH);
+        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // A copy of its own, so nothing here ever reaches the real one.
+        fs::remove_dir_all(place.repo()).unwrap();
+        let run = |program: &str, args: &[&str], folder: &Path| {
+            let mut command = Command::new(program);
+            command.args(args).current_dir(folder);
+            command.env("MISE_TRUSTED_CONFIG_PATHS", folder);
+            assert!(command.status().unwrap().success(), "{program} {args:?}");
+        };
+        let repo = place.repo().to_str().unwrap().to_owned();
+        run("git", &["clone", "--quiet", ".", &repo], &own);
+        run("git", &["checkout", "--quiet", "-B", "main"], &place.repo());
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project_with(&place, &json!([]));
+        let store = place.data().join("prepared").join(&project);
+        let store = format!("{}/pnpm-store", store.display());
+        let fetch = ["--dir", "web", "fetch", "--store-dir", &store];
+        run("pnpm", &fetch, &place.repo());
+
+        let start = "pnpm --dir web install --frozen-lockfile --offline \
+                     --store-dir \"$XDG_CACHE_HOME/pnpm-store\" \
+                     && cd web && exec node_modules/.bin/vite --mode mock";
+        let how = json!({
+            "command": ["sh", "-c", start], "opens": "/needs#code=orchard-demo",
+            "note": "This shows sample data.",
+        });
+        let shown = Shown::of(place, orchard, &project, how);
+        shown.tap();
+        let open = shown.until("open", 120);
+        let address = text(&open["address"]);
+        assert!(address.ends_with("/needs#code=orchard-demo"), "{address}");
+        assert!(page(&open, "/needs").contains("<title>Orchard"));
+        assert!(page(&open, "/src/main.tsx").contains("200 OK"));
+        assert!(page(&open, "/api/session").contains("\"signedIn\":false"));
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+    }
+}

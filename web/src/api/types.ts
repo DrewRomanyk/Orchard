@@ -31,6 +31,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
+ * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project. No page asks for it yet
+ * POST   /api/phases/:id/preview StartPreview → Preview[]  Starts the project's program from this result, and answers before its page is there
+ * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
