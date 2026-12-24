@@ -224,7 +224,6 @@ impl Story {
 
     fn go_on(&mut self) {
         let deadline = Instant::now() + LONG;
-        let mut idle_lead = None;
         loop {
             self.maybe_kill();
             let task = self.task();
@@ -266,19 +265,14 @@ impl Story {
                     self.tap(&path, json!({ "generation": generation }));
                 }
                 "asks" => {
+                    // The Lead starts for it, or Orchard gives it to the owner. Nobody helps with
+                    // that, also not after a Host that died in between.
                     let question = open_question(&task).clone();
-                    let lead = self.get("/api/projects")[0]["lead"].clone();
-                    let with_owner = question["with"] == "owner";
-                    if with_owner || lead["status"] == "working" {
-                        idle_lead = None;
-                    } else {
-                        idle_lead.get_or_insert_with(Instant::now);
-                    }
-                    // A Lead that died does not start again by itself, so the owner answers.
-                    let waited = idle_lead.is_some_and(|since| since.elapsed().as_secs() >= 1);
-                    if with_owner || waited {
+                    if question["with"] == "owner" {
                         let (path, body) = answer(&task, &question);
                         self.answer(&path, body);
+                    } else {
+                        sleep(SOON);
                     }
                 }
                 "result" if checked && !settling => {

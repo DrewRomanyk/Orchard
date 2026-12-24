@@ -857,6 +857,7 @@ test("a task names its own checks, also if the project has others by now or cann
   await page.reload();
   await expect(card).toContainText("Recovery journey Not run yet");
   await expect(page.getByText(/has no checks/)).toHaveCount(0);
+  await expect(card).toContainText("this page cannot say whether it has other checks now");
   await page.getByRole("button", { name: /^Accept commit/ }).click();
   await expect(page.getByText(/without a result/)).toBeVisible();
   expect(orchard.sent()).toEqual([]);

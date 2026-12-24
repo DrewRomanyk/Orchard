@@ -4,7 +4,7 @@ Small programs that help build Orchard, in the [extension format](../contracts/e
 
 | Extension | Item | Reports |
 |---|---|---|
-| [run-checks](run-checks/main.mjs) | One check. `input` is `{"command": ["node", "scripts/check.mjs"]}`. | `check_changed`, first `running`, then `pass` or `fail`. `cancelled` if the program could not start. `output` holds the last 8,000 characters. |
+| [run-checks](run-checks/main.mjs) | One check. `input` is `{"command": ["node", "scripts/check.mjs"]}`. | `check_changed`, first `running`, then `pass` or `fail`. A program that could not start fails too, and `output` says so. Otherwise `output` holds the last 8,000 characters. |
 | [stack-watch](stack-watch/main.mjs) | One local branch the commit builds on. `input` is `null`. | `base_moved` if the branch has commits the revision lacks. `base_missing` if it is gone. Nothing if all is well. |
 
 **run-checks is meant to run one check per call, on a freshly restored checkout, inside a sandbox.** A check runs code that a worker wrote. It has the same user and the same sandbox as run-checks, so it could attack that process directly and forge its result. Nothing in run-checks prevents that. Running one check at a time keeps it from reaching any other check. Several items in one request work, for checks you trust. Orchard's [leash](../crates/runner/README.md#the-leash) ends what a check detached, which run-checks cannot see, and makes the result count for nothing if it could not.

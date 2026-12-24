@@ -47,6 +47,8 @@ Open the link it prints. The link works once. A made-up project fills with work 
 
 Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
 
+Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
+
 It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
 
 A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
@@ -89,6 +91,7 @@ See the [glossary](docs/glossary.md) for how work, people and execution fit toge
 - [Fourteen engineering skills](packs/engineering/skills) with [isolated Codex acceptance](packs/engineering/reviews/initiative-a/acceptance.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
 - [Packs](contracts/pack/README.md) that hand out skills and workflows, and [extensions](contracts/extension/README.md) that report what they see. The [engineering](packs/engineering/pack.json) and [Orchard](packs/orchard/pack.json) packs and [two extensions](extensions/README.md) are for building Orchard itself. The Host hands their skills to workers and runs a project's checks through `run-checks`.
 - A [bundle](contracts/bundle/README.md) attaches private packs from outside this repository. The rest of [private extensions](docs/decisions/010-private-extensions.md), such as links to your own tools, is a proposal with a [table to compare it with your needs](contracts/bundle/needs.md).
+- [Plugins that start agents](contracts/runner/README.md) can be attached with `orchard serve --runner <folder>`, and you confirm each of their accounts once. No work runs through one yet. The first is [for T3 Code](runners/t3-code/README.md).
 - [Contributor guide](AGENTS.md) and five design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md), [execution](docs/decisions/003-dispatch.md), [access to the Host](docs/decisions/004-host-access.md) and [the order of things](docs/decisions/005-join.md).
 
 Hosted storage is planned. The store assumes a trusted caller, which is the Host. It does not authenticate users.

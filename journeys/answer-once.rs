@@ -20,10 +20,10 @@ use orchard_core::{
 use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
-    LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Order,
-    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
-    Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap, Tapped,
-    TaskView, Undoes, Verdict, Wording, Worker,
+    LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Offered,
+    Order, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach,
+    Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
+    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -2723,6 +2723,117 @@ async fn a_failed_lead_with_its_own_logins_starts_only_after_a_look() -> Result<
 }
 
 #[tokio::test]
+async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() -> Result<()> {
+    let team = Team::open().await?;
+    // Two connections at once, and the same folder is one plugin.
+    let (one, two) = tokio::join!(
+        team.one.know_plugin("home", "t3-code", "/a"),
+        team.two.know_plugin("home", "t3-code", "/a"),
+    );
+    assert_eq!((&*one?.id, &*two?.id), ("t3-code", "t3-code"));
+    let other = team.one.know_plugin("home", "t3-code", "/b").await?;
+    assert_eq!(
+        other.id, "t3-code-2",
+        "it would get the first one's sign-in"
+    );
+    assert_eq!(other.agreed, None);
+    let at = done(
+        team.one
+            .agree_to_plugin(tap(), "t3-code", "needs", "n")
+            .await?,
+    );
+    let nobody = team
+        .one
+        .agree_to_plugin(tap(), "nobody", "needs", "n")
+        .await?;
+    assert_eq!(nobody, Tapped::Refused(Refusal::Missing));
+    let again = team.two.know_plugin("home", "t3-code", "/a").await?;
+    assert_eq!(
+        (&*again.id, again.agreed, again.agreed_at),
+        ("t3-code", Some("needs".into()), Some(at))
+    );
+    let another = team.two.know_plugin("home", "another", "/a").await?;
+    assert_eq!((&*another.id, another.agreed), ("another", None));
+
+    let offered = Offered {
+        plugin: "t3-code",
+        theirs: "codex-abc",
+        name: "Codex through T3 Code",
+        kind: AccountKind::Codex,
+        pays: "chatgpt_plan",
+        reach: "own_logins",
+        shown: "as it was",
+        sent: "1",
+    };
+    let first = tap();
+    let id = done(team.one.confirm_account(first, offered).await?);
+    assert_eq!(id, "plugin-t3-code");
+    let again = team.two.confirm_account(first, offered).await?;
+    assert_eq!(again, Tapped::Repeat(id.clone()));
+    // The same request for something else is another tap, and nobody may hear that it worked.
+    let before = |sent| {
+        team.two
+            .confirmed_before(first, "t3-code", "codex-abc", sent)
+    };
+    assert_eq!(before("1").await?, Some(Tapped::Repeat(id.clone())));
+    let conflict = Some(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(before("2").await?, conflict);
+    let agreed = team.two.agreed_before(first, "t3-code", "1").await?;
+    assert_eq!(agreed, conflict);
+    assert_eq!(team.two.agreed_before(tap(), "t3-code", "1").await?, None);
+    let twice = team.two.confirm_account(tap(), offered).await?;
+    assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
+    let someone_else = Offered {
+        theirs: "codex-def",
+        ..offered
+    };
+    let next = done(team.one.confirm_account(tap(), someone_else).await?);
+    assert_eq!(next, "plugin-t3-code-2");
+
+    // The plugin says something else about the first one, and the owner confirms that too. Their
+    // budget stays as long as the same one pays.
+    set_budget(&team.one, &id, Budget::NoLimit).await?;
+    let changed = Offered {
+        shown: "a bit different",
+        ..offered
+    };
+    let same = done(team.one.confirm_account(tap(), changed).await?);
+    assert_eq!(same, id);
+    let budget = async || -> Result<Budget> {
+        let all = team.two.accounts("home").await?;
+        Ok(all.iter().find(|account| account.id == id).unwrap().budget)
+    };
+    assert_eq!(budget().await?, Budget::NoLimit);
+    let changed = Offered {
+        kind: AccountKind::Claude,
+        pays: "claude_plan",
+        shown: "as it is",
+        ..offered
+    };
+    let same = done(team.one.confirm_account(tap(), changed).await?);
+    assert_eq!(same, id);
+    assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
+
+    let known = team.two.plugin_accounts("home").await?;
+    assert_eq!(
+        (&*known[0].pays, &*known[0].shown),
+        ("claude_plan", "as it is")
+    );
+    let known: Vec<_> = known
+        .iter()
+        .map(|one| (&*one.account, &*one.theirs))
+        .collect();
+    assert_eq!(known, [(&*id, "codex-abc"), (&*next, "codex-def")]);
+    let all = team.one.accounts("home").await?;
+    let account = all.iter().find(|account| account.id == id).unwrap();
+    assert!(!account.balanced, "it would start by itself");
+    assert_eq!(account.kind, AccountKind::Claude, "whose rules hold");
+    let names: std::collections::BTreeSet<_> = all.iter().map(|account| &account.name).collect();
+    assert_eq!(names.len(), all.len(), "nobody could tell them apart");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result<()> {
     let team = Team::open().await?;
     let build = &team.phases[0];
@@ -2851,7 +2962,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;

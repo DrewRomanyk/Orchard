@@ -121,15 +121,6 @@ pub fn may_start_for_owner(
     }
 }
 
-/// Whether the Lead's next run may start for a message that the owner wrote while the last one was
-/// at work. The owner's tap was for this account and started the chain, so `policy` is the answer
-/// for an owner's request. It goes on only from a normal end, and never into a usage limit.
-pub fn may_follow_up(policy: Disposition, last: LastRun, settled: bool, at_limit: bool) -> bool {
-    matches!(last, LastRun::Never | LastRun::Finished)
-        && !at_limit
-        && may_start_for_owner(policy, last, settled).is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,24 +129,6 @@ mod tests {
     const LIMITED: LastRun = LastRun::Limited { reviewed: true };
     const FAILED: LastRun = LastRun::Failed { reviewed: true };
     const UNREVIEWED: LastRun = LastRun::Failed { reviewed: false };
-
-    #[test]
-    fn a_message_that_waited_starts_the_next_run_only_after_a_normal_end() {
-        for last in [LastRun::Never, LastRun::Finished] {
-            assert!(may_follow_up(Allowed, last, true, false));
-            assert!(
-                !may_follow_up(Allowed, last, false, false),
-                "still stopping"
-            );
-            assert!(!may_follow_up(Allowed, last, true, true), "at its limit");
-            for policy in [Inbox, Block] {
-                assert!(!may_follow_up(policy, last, true, false));
-            }
-        }
-        for last in [LastRun::Working, LIMITED, FAILED, UNREVIEWED] {
-            assert!(!may_follow_up(Allowed, last, true, false), "{last:?}");
-        }
-    }
 
     #[test]
     fn a_question_goes_to_a_lead_that_may_start_for_it() {

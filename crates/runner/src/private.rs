@@ -10,6 +10,9 @@ use crate::{
     git::Name,
 };
 
+/// Where a tool that writes a log of its own puts it, in the run's private folder.
+pub const TOOL_LOG: &str = "tool.log";
+
 /// The Host's private files for one run. Only the owner's account can open it, and every tool's
 /// sandbox is told to keep its commands out.
 #[derive(Debug, Clone)]

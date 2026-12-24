@@ -6,7 +6,7 @@ use orchard_core::{
     Disposition, RoutePolicy, Trigger,
     delivery::QUESTION,
     handoff::Blocked,
-    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_follow_up, may_start_for_owner, may_take},
+    lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
     question::{Speaker, State},
 };
 use sqlx::{Result, SqliteConnection};
@@ -19,7 +19,7 @@ use crate::{
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
     runs::{Ending, close_run},
-    talk::{gets_talk, is_written_to, owes_answer},
+    talk::owes_answer,
     values::{PhaseFacts, json},
     workers::{
         Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
@@ -58,12 +58,11 @@ pub struct LeadShown<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum LeadStarted {
     New(Handed),
-    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait. A
-    /// message of the owner also waits here for their next tap, if the last run did not end well.
+    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait.
     Busy,
-    /// No question waits that it has not taken yet, and no message of the owner.
+    /// No question waits that it has not taken yet.
     NothingWaits,
-    /// It may not start, so the owner has its questions now. A message waits for their tap.
+    /// It may not start, so the owner has its questions now.
     Skipped(Skip),
 }
 
@@ -76,9 +75,9 @@ pub(crate) enum Which {
 }
 
 impl Store {
-    /// Start the Lead for the questions that wait, without asking the owner, or for a message that
-    /// the owner wrote to it while it was at work. `base` is where its notes start if it has none.
-    /// Call this after a question arrives and after a Lead stopped.
+    /// Start the Lead for the questions that wait, without asking the owner. `base` is where its
+    /// notes start if it has none. Call this after a question arrives and after a Lead stopped. A
+    /// message of the owner never counts here. Only a tap starts the Lead for that.
     pub async fn start_lead(
         &self,
         space: &str,
@@ -86,31 +85,6 @@ impl Store {
         base: &str,
         policy: RoutePolicy,
         reach: Reach,
-    ) -> Result<LeadStarted> {
-        self.wake(space, project, base, policy, reach, false).await
-    }
-
-    /// The same for what still waits when a Host starts. The owner may have written long ago, so a
-    /// message starts the Lead only where a question may, and never on a Claude subscription.
-    pub async fn wake_lead_again(
-        &self,
-        space: &str,
-        project: &str,
-        base: &str,
-        policy: RoutePolicy,
-        reach: Reach,
-    ) -> Result<LeadStarted> {
-        self.wake(space, project, base, policy, reach, true).await
-    }
-
-    async fn wake(
-        &self,
-        space: &str,
-        project: &str,
-        base: &str,
-        policy: RoutePolicy,
-        reach: Reach,
-        again: bool,
     ) -> Result<LeadStarted> {
         let mut tx = self.write().await?;
         let Some(lead) = Lead::read(&mut tx, space, project).await? else {
@@ -125,9 +99,7 @@ impl Store {
         .bind(project)
         .fetch_one(&mut *tx)
         .await?;
-        // Each message starts one run at most, because the run it starts has it from then on.
-        let written = is_written_to(&mut *tx, space, project, &lead.account).await?;
-        if !waits && !written {
+        if !waits {
             tx.commit().await?;
             return Ok(match late.questions {
                 0 => LeadStarted::NothingWaits,
@@ -137,21 +109,6 @@ impl Store {
         // This one may just have been fenced, and then it still has to stop. What one that goes on
         // may have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
-            tx.commit().await?;
-            return Ok(LeadStarted::Busy);
-        }
-        if written && !again {
-            let owner = Trigger::OwnerRequest;
-            let answer = dispatch(&mut tx, space, &lead.account, policy, owner).await?;
-            let answer = answer.unwrap_or(Disposition::Block);
-            let at_limit = limits(&mut *tx, space).await?.contains_key(&lead.account);
-            if may_follow_up(answer, lead.last, lead.settled, at_limit) {
-                let handed = lead.start(&mut tx, base, policy, reach, false).await?;
-                tx.commit().await?;
-                return Ok(LeadStarted::New(handed));
-            }
-        }
-        if !waits && !again {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
@@ -443,7 +400,7 @@ pub(crate) struct Overdue {
 
 /// The only place that applies the time limits, for one Lead or for all of a space. Each question
 /// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
-/// own time is up, is fenced. One that owes the owner an answer only loses the question.
+/// own time is up, is fenced. One that read a message of the owner and owes the answer only loses the question.
 pub(crate) async fn end_overdue(
     tx: &mut SqliteConnection,
     space: &str,
@@ -510,8 +467,8 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 }
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
-/// never less than before. A message of the owner gives it all the time that a run may have. Does
-/// nothing for a task's worker.
+/// never less than before. Once it read a message of the owner, it has all the time that a run may
+/// have. Does nothing for a task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -670,7 +627,6 @@ impl Lead {
             let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;
             let facts = facts.expect("a Lead always has its phase");
             let handed = follow(tx, old, facts, &order, automatic).await?;
-            gets_talk(tx, &handed.worker).await?;
             allow_time(tx, &handed.worker).await?;
             return Ok(handed);
         }
@@ -684,7 +640,6 @@ impl Lead {
             files: base.into(),
         };
         insert_worker(tx, &handed, &order, automatic).await?;
-        gets_talk(tx, &handed.worker).await?;
         allow_time(tx, &handed.worker).await?;
         Ok(handed)
     }

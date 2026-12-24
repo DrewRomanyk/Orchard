@@ -776,10 +776,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let leads = sqlx::query_scalar(
-            "SELECT project FROM lead_queue WHERE space=?1 AND taken=0
-            UNION SELECT project FROM lead_messages WHERE space=?1 AND speaker='owner'
-                AND generation IS NULL
-            ORDER BY project",
+            "SELECT DISTINCT project FROM lead_queue WHERE space=? AND taken=0 ORDER BY project",
         )
         .bind(space)
         .fetch_all(&mut *tx)

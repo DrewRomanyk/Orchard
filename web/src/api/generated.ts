@@ -21,7 +21,7 @@ export type Account = {
   budget: Budget,
   /**
    * "ask" means that only what the owner approved beforehand starts by itself on this account.
-   * No Lead does.
+   * No Lead does. On an account of a plugin nothing does.
    */
   starts: Starts,
   why?: string,
@@ -49,6 +49,12 @@ export type AddBranch = {
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+export type AgreeToPlugin = {
+  requestId: string,
+  /** From the plugin on screen, so it gets nothing that the owner did not see. */
+  needs: string,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -258,6 +264,13 @@ export type CompletionWarning = {
   waitedForBy: Array<string>,
 };
 
+export type ConfirmAccount = {
+  requestId: string,
+  theirs: string,
+  /** From the account on screen, so nothing else is confirmed. */
+  shown: string,
+};
+
 export type Continue = {
   requestId: string,
   accountId: string,
@@ -397,7 +410,7 @@ export type FileChange = {
   patch?: string,
 };
 
-export type FolderKind = "bundle" | "pack";
+export type FolderKind = "bundle" | "pack" | "runner";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
@@ -805,6 +818,79 @@ export type PhaseResult = {
  */
 export type PhaseStatus = "blocked" | "ready" | "working" | "asks" | "stopped" | "continue" | "result" | "done";
 
+/**
+ * A program that starts agents, which the owner attached when they started Orchard. It runs only
+ * after the owner saw all of this and agreed. If its version, a file in its folder, the command
+ * or the environment changes, it stops and they are asked again.
+ */
+export type Plugin = {
+  id: string,
+  name: string,
+  version: string,
+  /** Its own words, like every `about` below. */
+  description: string,
+  /** Show this before the owner agrees, and not as a small note. */
+  reach: string,
+  /** Absolute real path. */
+  folder: string,
+  /** Where it keeps its sign-in. An update leaves this alone. */
+  data: string,
+  /** What Orchard runs for each call to it. */
+  command: string,
+  /** The names of the owner's variables that it gets. It inherits nothing else. */
+  environment: Array<string>,
+  /** Stands for all of it. `AgreeToPlugin` sends it back. */
+  needs: string,
+  /** What is different from what the owner agreed to before, one sentence each. */
+  changed: Array<string>,
+  /**
+   * Only it can end an agent that may still be working, and Orchard cannot start it. The
+   * owner has to agree to it, or to do what `why` says. Show it under "Needs you".
+   */
+  holdsAgent: boolean,
+  accounts: Array<PluginAccount>,
+  agreedAt?: string,
+  /** The whole command that the owner runs in a terminal to sign it in. */
+  signIn?: string,
+  /** Why nobody knows its accounts now. */
+  why?: string,
+};
+
+/**
+ * An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+ * `GET /api/accounts` has it too. It never starts by itself.
+ */
+export type PluginAccount = {
+  /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
+  theirs: string,
+  name: string,
+  /** What the plugin works through, with its version. */
+  product: string,
+  pays: string,
+  /** Show this where the owner confirms and again at the first start, and not as a small note. */
+  reach: string,
+  about: string,
+  /** What else to know before confirming it, in Orchard's words. */
+  notes: Array<string>,
+  /** Stands for all of the above but the versions. `ConfirmAccount` sends it back. */
+  shown: string,
+  /** The version of the tool that is the agent. */
+  tool?: string,
+  /** Why it cannot be confirmed or used now. */
+  why?: string,
+  /** Set once it is confirmed: its ID among all accounts. */
+  account?: string,
+  confirmedAt?: string,
+  /** What is different from what the owner confirmed. They can confirm it again. */
+  changed?: string,
+};
+
+export type Plugins = {
+  /** These come first, because something is to be done about them. */
+  refused: Array<Refused>,
+  attached: Array<Plugin>,
+};
+
 /** In the order in which a task reaches them. */
 export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "flag_everyone" | "done";
 
@@ -927,6 +1013,14 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /**
+   * When the tool last wrote anything, while a phase's worker runs. That can be more than the
+   * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
+   * minute at least. A long command gives no sign, and a tool that tries again after an
+   * error of its provider gives one. So minutes of silence are no proof that it hangs, and
+   * a sign is none that it gets on.
+   */
+  lastSign?: string,
   endedAt?: string,
   ending?: Ending,
   /** One line, such as "Usage limit reached until 23:08". */

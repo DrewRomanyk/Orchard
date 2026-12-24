@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
+import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -213,6 +214,23 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * What a check printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
+ * where a failure stands. Without a result it begins with why, so then it opens at its start.
+ */
+export function Output({ text, state }: { text: string; state: Check["state"] }) {
+  const box = useRef<HTMLPreElement>(null);
+  const ended = state === "pass" || state === "fail";
+  const toEnd = () => { if (ended && box.current) box.current.scrollTop = box.current.scrollHeight; };
+  useEffect(toEnd, [text, ended]);
+  return (
+    <details className="w-full" open={["fail", "cancelled", "unknown"].includes(state)} onToggle={toEnd}>
+      <Summary>{ended && text.length > 7000 ? "The end of its output" : "Output"}</Summary>
+      <pre ref={box}><Inert text={text} /></pre>
+    </details>
   );
 }
 

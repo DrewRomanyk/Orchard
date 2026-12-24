@@ -138,6 +138,29 @@ impl Place {
         git(&self.repo(), args)
     }
 
+    /// The owner's branch and unfinished changes stay as they are.
+    pub fn add_to_main(&self, name: &str, text: &str) {
+        let index = self.path("another-index");
+        let file = self.path("another-file");
+        fs::write(&file, text).unwrap();
+        let blob = self.git(&["hash-object", "-w", file.to_str().unwrap()]);
+        let entry = format!("\n100644 blob {}\t{name}\n", blob.trim());
+        let tree = self.git(&["ls-tree", "main"]).trim_end().to_owned() + &entry;
+        fs::write(&index, tree).unwrap();
+        let made = Command::new("git")
+            .arg("mktree")
+            .current_dir(self.repo())
+            .stdin(fs::File::open(&index).unwrap())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let tree = String::from_utf8(made.stdout).unwrap();
+        let commit = self.git(&["commit-tree", "-p", "main", "-m", name, tree.trim()]);
+        self.git(&["update-ref", "refs/heads/main", commit.trim()]);
+        // One of the hooks that only Orchard must not run.
+        let _ = fs::remove_file(self.hook_ran());
+    }
+
     /// Every file of the owner's repository with its rights and content, except what Orchard may
     /// add: its own branches and the objects they need.
     pub fn untouched_part(&self) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
@@ -323,6 +346,45 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     move |says: &str| fs::write(&line, says).unwrap()
 }
 
+/// The contract's fake as the owner would attach it, with a sign-in of its own.
+pub fn attach_the_fake(place: &Place) {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
+    let folder = place.path("runners/fake");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(place.path("product")).unwrap();
+    for script in ["runner.py", "product.py"] {
+        fs::copy(fake.join(script), folder.join(script)).unwrap();
+    }
+    let product = place.path("product");
+    let starts = format!(
+        "import runpy, sys\nsys.argv.append({product:?})\n\
+         runpy.run_path('runner.py', run_name='__main__')\n"
+    );
+    fs::write(folder.join("fake.py"), starts).unwrap();
+    let sign_in = "import os, pathlib\n\
+        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
+    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
+    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
+    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
+    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+}
+
+/// The one plugin, once it is like this.
+pub fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+    let began = Instant::now();
+    loop {
+        let plugins = host.get("/api/plugins");
+        let plugin = &plugins["attached"][0];
+        if is(plugin) {
+            return plugin.clone();
+        }
+        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
 pub fn new_id() -> String {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let own = std::process::id();
@@ -373,6 +435,12 @@ impl Orchard {
         bundles.sort();
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
+        }
+        // And plugins, which start agents.
+        let runners = fs::read_dir(place.path("runners")).into_iter().flatten();
+        let runners: Vec<_> = runners.map(|entry| entry.unwrap().path()).collect();
+        for runner in &runners {
+            own.extend(["--runner".as_ref(), runner.as_os_str()]);
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");

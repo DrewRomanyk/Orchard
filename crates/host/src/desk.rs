@@ -71,6 +71,8 @@ desk! {
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
+        /// Programs that start agents, with the accounts that they offer.
+        plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
 
@@ -102,6 +104,10 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// From then on Orchard may run this plugin's program, with what was on screen.
+        agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
+        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
+        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
@@ -266,7 +272,14 @@ told! {
     }
 
     /// Programs with their versions, or with the reason.
-    struct Commands { tried_in: String, run: Vec<String>, do_not_run: Vec<String>, }
+    struct Commands {
+        tried_in: String,
+        run: Vec<String>,
+        do_not_run: Vec<String>,
+        /// What to put before some of them, and why.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        first: Option<String>,
+    }
 
     struct SkillToRead {
         /// `orchard` for Orchard's own words. Any other pack speaks for whoever wrote it.

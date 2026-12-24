@@ -2,9 +2,14 @@ use std::borrow::Cow;
 
 use sqlx::Result;
 
+use orchard_core::AccountKind;
+
 use crate::{
     LogKind, Store,
+    commands::{Refusal, Tap, Tapped, Touches},
+    projects::kind_name,
     runs::add_lines,
+    values::json,
     workers::{Worker, is_active},
 };
 
@@ -23,7 +28,254 @@ pub struct PluginRun {
     pub after: Option<String>,
 }
 
+/// A plugin that was attached before, or is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownPlugin {
+    pub id: String,
+    /// What the owner agreed that it is, runs and gets. The Host reads it.
+    pub agreed: Option<String>,
+    pub agreed_at: Option<String>,
+}
+
+/// An account as a plugin offers it and as the owner saw it.
+#[derive(Clone, Copy, Debug)]
+pub struct Offered<'a> {
+    pub plugin: &'a str,
+    /// The plugin's own ID for it.
+    pub theirs: &'a str,
+    pub name: &'a str,
+    /// Whose rules hold for it. That depends on who pays.
+    pub kind: AccountKind,
+    pub pays: &'a str,
+    pub reach: &'a str,
+    /// All that the plugin says about it. The Host reads it.
+    pub shown: &'a str,
+    /// What the page sent for that.
+    pub sent: &'a str,
+}
+
+/// An account of a plugin that the owner confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginAccount {
+    /// Orchard's own ID, as every other account has one.
+    pub account: String,
+    pub plugin: String,
+    pub theirs: String,
+    pub pays: String,
+    pub reach: String,
+    pub shown: String,
+    pub confirmed_at: String,
+}
+
 impl Store {
+    /// The plugin called `name` in `folder`. Another name there is another plugin. Its ID is made up
+    /// from `name` the first time and stays.
+    pub async fn know_plugin(&self, space: &str, name: &str, folder: &str) -> Result<KnownPlugin> {
+        let mut tx = self.write().await?;
+        let known: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id,agreed,agreed_at FROM plugins WHERE space=? AND folder=? AND name=?",
+        )
+        .bind(space)
+        .bind(folder)
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((id, agreed, agreed_at)) = known {
+            return Ok(KnownPlugin {
+                id,
+                agreed,
+                agreed_at,
+            });
+        }
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM plugins WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+        let id = free(name, |id| ids.iter().any(|taken| taken == id));
+        sqlx::query("INSERT INTO plugins(space,id,folder,name) VALUES (?,?,?,?)")
+            .bind(space)
+            .bind(&id)
+            .bind(folder)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(KnownPlugin {
+            id,
+            agreed: None,
+            agreed_at: None,
+        })
+    }
+
+    /// What came of this tap if it was made before, also if that was another one. The Host asks
+    /// before it compares anything itself.
+    pub async fn agreed_before(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        sent: &str,
+    ) -> Result<Option<Tapped<String>>> {
+        self.before(tap, &json(&("agree", plugin, sent))).await
+    }
+
+    /// The same for [`Store::confirm_account`].
+    pub async fn confirmed_before(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        theirs: &str,
+        sent: &str,
+    ) -> Result<Option<Tapped<String>>> {
+        let what = json(&("confirm", plugin, theirs, sent));
+        self.before(tap, &what).await
+    }
+
+    async fn before(&self, tap: Tap<'_>, what: &str) -> Result<Option<Tapped<String>>> {
+        let mut store = self.0.acquire().await?;
+        let earlier = tap.earlier(&mut store, what, Touches::NoWork).await?;
+        Ok(earlier.map(Into::into))
+    }
+
+    /// The owner saw what the plugin runs and gets, and lets Orchard start it with that. `sent` is
+    /// what the page sent for it. Returns when that was.
+    pub async fn agree_to_plugin(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        needs: &str,
+        sent: &str,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("agree", plugin, sent));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let at: Option<String> = sqlx::query_scalar(
+            "UPDATE plugins SET agreed=?, agreed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE space=? AND id=? RETURNING agreed_at",
+        )
+        .bind(needs)
+        .bind(tap.space)
+        .bind(plugin)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(at) = at else {
+            return Ok(Refusal::Missing.into());
+        };
+        tap.record(&mut tx, &what, &at, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(at))
+    }
+
+    /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by
+    /// itself and has no budget at first. If the plugin says something else about it since, they
+    /// can confirm it again, and the ID stays. If somebody else pays now, the budget is gone.
+    pub async fn confirm_account(
+        &self,
+        tap: Tap<'_>,
+        offered: Offered<'_>,
+    ) -> Result<Tapped<String>> {
+        let Offered {
+            plugin,
+            theirs,
+            name,
+            kind,
+            pays,
+            reach,
+            shown,
+            sent,
+        } = offered;
+        let kind = kind_name(kind);
+        let what = json(&("confirm", plugin, theirs, sent));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let known: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT account,shown,pays FROM plugin_accounts WHERE space=? AND plugin=? AND theirs=?",
+        )
+        .bind(tap.space)
+        .bind(plugin)
+        .bind(theirs)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if known.as_ref().is_some_and(|(_, before, _)| before == shown) {
+            return Ok(Refusal::Outdated.into());
+        }
+        let others: Vec<(String, String)> =
+            sqlx::query_as("SELECT id,name FROM accounts WHERE space=?")
+                .bind(tap.space)
+                .fetch_all(&mut *tx)
+                .await?;
+        // A budget is about one bill.
+        let same_bill = known.as_ref().is_none_or(|(_, _, before)| before == pays);
+        let id = known.map(|(id, _, _)| id).unwrap_or_else(|| {
+            // So it never takes the ID of a tool that Orchard starts itself.
+            free(&format!("plugin-{plugin}"), |id| {
+                others.iter().any(|(taken, _)| taken == id)
+            })
+        });
+        // Two sign-ins of one product can have one name, and the owner has to tell them apart.
+        let name = free(name, |name| {
+            let mut others = others.iter();
+            others.any(|(other, taken)| *other != id && taken == name)
+        });
+        sqlx::query(
+            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,0)
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
+                budget=iif(?,budget,'not_set')",
+        )
+        .bind(tap.space)
+        .bind(&id)
+        .bind(name)
+        .bind(kind)
+        .bind(same_bill)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(space,account) DO UPDATE SET pays=excluded.pays, reach=excluded.reach,
+                shown=excluded.shown, confirmed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        )
+        .bind(tap.space)
+        .bind(&id)
+        .bind(plugin)
+        .bind(theirs)
+        .bind(pays)
+        .bind(reach)
+        .bind(shown)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, &id, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(id))
+    }
+
+    /// Every account of a plugin that the owner confirmed.
+    pub async fn plugin_accounts(&self, space: &str) -> Result<Vec<PluginAccount>> {
+        type Row = (String, String, String, String, String, String, String);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT account,plugin,theirs,pays,reach,shown,confirmed_at FROM plugin_accounts
+            WHERE space=? ORDER BY account",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let accounts = rows.into_iter().map(
+            |(account, plugin, theirs, pays, reach, shown, confirmed_at)| PluginAccount {
+                account,
+                plugin,
+                theirs,
+                pays,
+                reach,
+                shown,
+                confirmed_at,
+            },
+        );
+        Ok(accounts.collect())
+    }
+
     /// Record which plugin gets a worker, before the plugin hears of it. Without a true answer,
     /// ask it nothing: the worker was fenced meanwhile, or something else is recorded for it.
     pub async fn record_plugin(&self, worker: &Worker, plugin: &str, run: &str) -> Result<bool> {
@@ -124,4 +376,15 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+}
+
+/// `name`, or `name-2` and so on if that is taken.
+fn free(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let mut id = name.to_owned();
+    let mut number = 2;
+    while is_taken(&id) {
+        id = format!("{name}-{number}");
+        number += 1;
+    }
+    id
 }
