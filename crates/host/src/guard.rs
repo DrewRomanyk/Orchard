@@ -18,8 +18,9 @@ use crate::{
     crowd::Caller,
     desk::{ReaderDesk, WorkerDesk},
     door::Visitor,
-    proof::{Asked, CALL, is_key},
+    proof::{Asked, CALL, SESSION, is_key},
     reader::plainly,
+    room_tools::OneSession,
     secret::hash,
     server::{App, own_name},
     types::{Problem, Refusal, RequestId},
@@ -312,6 +313,10 @@ pub async fn worker<D: WorkerDesk>(
     if is_change(&request) {
         let missing = || Refusal::new(Problem::Invalid, "This call has no usable ID.");
         request.extensions_mut().insert(call.ok_or_else(missing)?);
+    }
+    if let Some(one) = request.extensions().get::<Arc<OneSession>>() {
+        let session = only(request.headers(), &SESSION).filter(|session| is_key(session));
+        one.is_from(session, is_change(&request))?;
     }
     request.extensions_mut().insert(worker);
     Ok(run(&app, request, next, turn).await)

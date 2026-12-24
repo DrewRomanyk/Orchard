@@ -177,12 +177,26 @@ while not (home / "session.json").exists():
 session = json.loads((home / "session.json").read_text())
 if how == "is stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-with (home / "said").open("w") as said:
-    one = subprocess.Popen(
-        ["ORCHARD", "stand-in", "--script", agent / session["script"], "--run", session["run"],
+
+
+def starts(script, said):
+    return subprocess.Popen(
+        ["ORCHARD", "stand-in", "--script", agent / script, "--run", session["run"],
          "--mcp", *session["tools"]],
         cwd=session["folder"], stdin=subprocess.DEVNULL, stdout=said, stderr=said,
     )
+
+
+# Somebody opens a second session in the product, which starts an agent beside the one of the run.
+if how == "another is first":
+    starts("another.txt", None).wait()
+with (home / "said").open("w") as said:
+    one = starts(session["script"], said)
+if how == "another comes":
+    while "Written." not in (home / "said").read_text():
+        time.sleep(0.02)
+    starts("another.txt", None).wait()
+    (home / "another").touch()
 if how == "breaks later":
     while "Written." not in (home / "said").read_text():
         time.sleep(0.02)
@@ -639,6 +653,61 @@ fn a_server_that_is_gone_is_named_in_the_log_and_ends_nothing() {
         log.contains("in the closed room says: It got HTTP/1.1 5"),
         "{log}"
     );
+    shop.host.stop();
+}
+
+const ANOTHER: &str = "call get_brief {}\ncall save_progress {\"note\": \"Mine\"}\n\
+                       call finish_phase {\"summary\": \"Mine\", \"gaps\": []}\nfinish\n";
+
+const LINE: &str = "A second session in its closed room asked for Orchard's tools. They belong to the \
+                    first one, so Orchard refused it.";
+
+/// It has the same token, and still it cannot save or hand in for the agent of the run.
+#[test]
+fn a_second_session_in_the_room_cannot_speak_for_the_agent() {
+    let waits = "while [ ! -e \"$HOME/another\" ]; do sleep 0.05; done\n";
+    let shop = Workshop::new("another comes", "");
+    let (agent, file) = (shop.place.path("owner/agent"), "waits.sh");
+    fs::write(agent.join(file), waits).unwrap();
+    fs::write(agent.join("another.txt"), ANOTHER).unwrap();
+    let first = format!(
+        "call get_brief {{}}\nsay Written.\nrun sh {}\n{WORKS}",
+        agent.join(file).display()
+    );
+    plays(&shop.place, &first);
+    let task = shop.begin();
+    let done = shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    let phase = phase(&done, "Implement");
+    assert_eq!(phase["result"]["summary"], "Quiet at night", "{phase:#}");
+    assert_eq!(phase["save"]["number"], 2, "its own one and its result");
+    let log = shop.log(&task);
+    assert_eq!(log.matches(LINE).count(), 1, "{log}");
+    let refused = "belong to another session. Nothing was done.";
+    assert_eq!(log.matches(refused).count(), 1, "it got no list: {log}");
+    shop.host.stop();
+}
+
+/// Orchard cannot know which one is right. The run fails where the owner sees it, and the next one
+/// has a session of its own.
+#[test]
+fn if_another_session_is_first_the_agent_has_no_tools_until_the_next_run() {
+    let shop = Workshop::new("another is first", WORKS);
+    fs::write(
+        shop.place.path("owner/agent/another.txt"),
+        "call get_brief {}\nfinish\n",
+    )
+    .unwrap();
+    let task = shop.begin();
+    shop.ended(&task);
+    shop.until_clean();
+    let log = shop.log(&task);
+    assert_eq!(log.matches(LINE).count(), 1, "{log}");
+    assert!(log.contains("belong to another session"), "{log}");
+    goes(&shop.place, "");
+    shop.go_on(&task);
+    shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
     shop.host.stop();
 }
 

@@ -8,7 +8,7 @@ use orchard_runner::{
     AgentRoom, Assignment, Ending, Event, GuardCommand, LineKind, Needs, Run, RunFolder, Tools,
     end_room,
 };
-use orchard_store::{PluginAccount, Worker};
+use orchard_store::{LogKind, PluginAccount, Worker};
 use tokio::sync::{mpsc, watch};
 
 use super::{
@@ -88,9 +88,18 @@ impl Orchard {
         let plan = plan.ok_or_else(|| missing("Orchard cannot read what you confirmed."))?;
         let outside = self.outside.get();
         let outside = outside.ok_or_else(|| missing("Orchard is still starting."))?;
+        let (orchard, its) = (self.clone(), worker.clone());
+        let another = move || {
+            let its = its.clone();
+            orchard.spawn(|orchard| async move {
+                let line = "A second session in its closed room asked for Orchard's tools. They \
+                            belong to the first one, so Orchard refused it.";
+                orchard.write_down(&its, &[(LogKind::Problem, line)]).await;
+            });
+        };
         let tools = Tools {
             port: outside.port,
-            take: outside.room_tools.of(own.token),
+            take: outside.room_tools.of(own.token, another),
         };
         let command = |name: &str| GuardCommand {
             program: self.options.program.clone(),

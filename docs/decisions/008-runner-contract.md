@@ -136,6 +136,8 @@ It is asked for each account and not for each run, because the owner confirms ac
 
 **The Host builds what the owner confirmed.** It asks the plugin for the room again before each start and compares, but takes nothing from the new answer. The room starts before `go`, so there is one more look for a stop in between: then `go` is never sent.
 
+**One session has the tools.** In the trial with Omnigent a second session of the same person started Orchard's tools too, with the token of the run. So the Host gives them to the first `orchard mcp` that calls one, until the room ends. It tells them apart by a random word that each makes up and keeps in memory. Two things had another sensible answer. The list of tools does not begin a session, because a product may ask for it without an agent. And nobody follows a session that has ended, because the Host cannot tell a restarted agent from a stranger. The price is a run that loses its tools if a product starts `orchard mcp` again in the middle. Nothing of this is stored, because the room ends with the Host.
+
 **A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
 
 **Nothing to write, also no sign-in.** Omnigent links the owner's `auth.json` into the home folder of each session, so that a renewal by Codex reaches the owner's file. This was tried with Codex 0.180.0, made-up sign-ins and a server that takes each one once:

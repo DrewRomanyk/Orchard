@@ -13,7 +13,7 @@ use tokio::{
 
 use crate::{
     RunFile,
-    proof::{CALL, NONCE, PROOF, Question},
+    proof::{CALL, NONCE, PROOF, Question, SESSION},
     secret::random,
 };
 
@@ -158,6 +158,8 @@ const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 pub struct Link {
     speaks: Speaks,
     times: Times,
+    /// Nobody else hears of it, so in a closed room no other bridge can go on as this one.
+    session: String,
 }
 
 impl Link {
@@ -169,6 +171,7 @@ impl Link {
         Self {
             speaks,
             times: Times::known(usually),
+            session: random::<32>(),
         }
     }
 
@@ -257,7 +260,8 @@ impl Link {
             // Nothing was sent if this fails.
             let run = self.speaks.file()?;
             if has_time && let Some(stream) = connect(&run).await {
-                let exchange = exchange(&run, stream, method.clone(), path, call, body.clone());
+                let ids = (&*self.session, call);
+                let exchange = exchange(&run, stream, method.clone(), path, ids, body.clone());
                 match timeout(self.times.answer.min(left), exchange).await {
                     Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
                         busy = Some(answer);
@@ -298,7 +302,7 @@ async fn exchange(
     stream: TcpStream,
     method: Method,
     path: &str,
-    call: Option<&str>,
+    (session, call): (&str, Option<&str>),
     body: String,
 ) -> io::Result<(StatusCode, Bytes)> {
     let mut request = Request::builder()
@@ -307,6 +311,7 @@ async fn exchange(
         .header(header::HOST, run.host.to_string())
         .header(header::AUTHORIZATION, format!("Bearer {}", run.token))
         .header(NONCE, random::<16>())
+        .header(SESSION, session)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body)))
         .map_err(io::Error::other)?;

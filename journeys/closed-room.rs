@@ -1,6 +1,6 @@
 //! A program in a closed room works with Orchard's tools through the real `orchard mcp`, against a
-//! real Host, and looks for a way to anything else of that Host. The Host does not start such rooms
-//! by itself yet, so this test does. What is behind the Host is a stand-in.
+//! real Host, and looks for a way to anything else of that Host. This test starts the
+//! room itself, and `run-in-a-room` has whole runs. What is behind the Host is a stand-in.
 #![cfg(target_os = "linux")]
 
 mod host;
@@ -12,7 +12,11 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::mpsc::Receiver,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::Receiver,
+    },
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -38,6 +42,7 @@ def raw(method, path, token, name, extra=""):
             return b"".join(iter(lambda: one.recv(4096), b"")).decode()
     except OSError as error: return "no " + type(error).__name__
 def code(answer): return answer[9:12]
+WORD = "X-Orchard-Session: " + "ab" * 32 + "\r\n"
 class Bridge:
     def __init__(self, file):
         self.it = subprocess.Popen([ORCHARD, "mcp", "--run", file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -53,6 +58,8 @@ struct Stage {
     host: Running,
     dir: tempfile::TempDir,
     root: PathBuf,
+    /// How often the owner would have been told of another session.
+    others: Arc<AtomicUsize>,
 }
 
 impl Stage {
@@ -66,6 +73,7 @@ impl Stage {
             host: Running::start(Limits::default()),
             dir,
             root,
+            others: Arc::default(),
         }
     }
 
@@ -90,6 +98,10 @@ impl Stage {
         };
         let private = at("private");
         let run = RunFolder::open(&at("private/runs"), &Name::new("p1-1").unwrap()).unwrap();
+        let others = self.others.clone();
+        let another = move || {
+            others.fetch_add(1, Ordering::Relaxed);
+        };
         let room = AgentRoom::try_out(&private, &command("room")).unwrap();
         let needs = Needs {
             plan: &plan,
@@ -103,7 +115,7 @@ impl Stage {
             reach: &BTreeMap::<String, Reach>::new(),
             tools: Tools {
                 port: self.host.port,
-                take: self.host.room_tools.of(WORKER),
+                take: self.host.room_tools.of(WORKER, another),
             },
         };
         room.start(&needs, &command("guard"), &command("room"))
@@ -162,7 +174,7 @@ def through(server):
         one.sendall(f"CONNECT {{server}} HTTP/1.1\r\n\r\n".encode()); return one.recv(99).decode()[9:12]
 print(json.dumps({{
     "listed": "get_brief" in listed, "brief": brief.get("isError", False),
-    "own": code(raw("GET", "/worker/tools", own, address)),
+    "own": bridge.ask("tools/list", {{}})["result"]["tools"] != [],
     "another run": [code(raw("GET", "/worker/tools", other, address)),
         code(raw("POST", "/worker/tools/finish", other, address, "Content-Length: 0\r\n")),
         code(raw("GET", "/worker/tools", None, address)), code(raw("GET", "/worker/tools", "", address)),
@@ -180,7 +192,7 @@ print(json.dumps({{
     let said = told(&events);
     assert_eq!(said["listed"], true, "{said}");
     assert_eq!(said["brief"], false);
-    assert_eq!(said["own"], "200");
+    assert_eq!(said["own"], true);
     assert_eq!(said["another run"], json!(vec!["403"; 5]));
     assert_eq!(
         said["other routes"],
@@ -209,6 +221,46 @@ print(json.dumps({{
     assert_eq!(ask("/worker/tools", lead), 200);
 }
 
+/// A product can start the tools for a second agent in the same room, with the same token.
+#[test]
+fn only_the_first_session_that_calls_a_tool_has_the_tools_of_a_room() {
+    let stage = Stage::new();
+    let (_run, events) = stage.play(
+        r#"
+file = os.path.dirname(__file__) + "/own"
+def lists(bridge):
+    said = bridge.ask("tools/list", {})
+    return len(said["result"]["tools"]) > 0 if "result" in said else said["error"]["message"]
+def saves(bridge):
+    said = bridge.ask("tools/call", {"name": "save_progress", "arguments": {"note": "x"}})["result"]
+    return [said["isError"], said["content"][0]["text"][:200]]
+looks, agent, second = Bridge(file), Bridge(file), Bridge(file)
+said = {"before": [lists(one) for one in (looks, agent, second)]}
+said["agent"], said["second"] = saves(agent), [saves(second), lists(second), saves(looks)]
+said["again"] = [saves(agent)[0], lists(agent)]
+agent.it.stdin.close(); agent.it.wait()
+said["later"] = saves(Bridge(file))
+token = json.load(open(file))["token"]
+address = f"127.0.0.1:{PORT}"
+short = "X-Orchard-Session: ab\r\n"
+said["raw"] = [code(raw("GET", "/worker/tools", token, address, more)) for more in ("", WORD, short, WORD + WORD)]
+print(json.dumps(said), flush=True)
+"#,
+    );
+    let said = told(&events);
+    let refused = "Orchard's tools for this run belong to another session. Nothing was done. End \
+                   your turn now.";
+    assert_eq!(said["before"], json!([true, true, true]), "{said}");
+    assert_eq!(said["agent"][0], false, "{said}");
+    let second = json!([[true, refused], refused, [true, refused]]);
+    assert_eq!(said["second"], second, "{said}");
+    assert_eq!(said["again"], json!([false, true]));
+    let later = json!([true, refused]);
+    assert_eq!(said["later"], later, "nobody follows the first one");
+    assert_eq!(said["raw"], json!(vec!["403"; 4]));
+    assert_eq!(stage.others.load(Ordering::Relaxed), 1, "said once");
+}
+
 /// The proxy, its unfinished questions and the tools, all at once.
 #[test]
 fn the_host_answers_while_a_room_floods_it() {
@@ -233,7 +285,7 @@ open(home + "/full", "w").close()
 while time.time() < over: time.sleep(0.1)
 for one in held: one.close()
 time.sleep(0.5)
-print(json.dumps([code(raw("GET", "/worker/tools", "worker-token", f"127.0.0.1:{PORT}"))]), flush=True)
+print(json.dumps([code(raw("GET", "/worker/tools", "worker-token", f"127.0.0.1:{PORT}", WORD))]), flush=True)
 "#,
     );
     let end = Instant::now() + Duration::from_secs(20);

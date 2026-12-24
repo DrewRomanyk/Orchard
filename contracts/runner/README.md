@@ -99,7 +99,14 @@ Some products cannot promise `nothing`, because what they started can outlive th
 | The room ends by itself during the run | Orchard looks once more, because `look` may tell how the agent ended. Otherwise the run failed. Then `stop`. |
 | Nobody can show that the room has ended | The place stays taken, and the owner cannot accept that. A restart of the computer settles it. |
 | Orchard ends | The room ends with it. The next start of Orchard looks at the record of the room, and then sends `stop`. |
+| The product opens a second session in the room | Orchard's tools work only for the first one, see [below](#one-session-has-the-tools) |
 | Orchard is older and knows no rooms | It sends `go` without one, and the runner refuses |
+
+### One session has the tools
+
+A session is one running `orchard mcp`. The first one that calls a tool has them until the room ends, also if it ends earlier itself. So a product has to start it once for the agent and keep it. Any other one is refused, although it has the same token: nothing happens, its agent reads why, and the owner reads it in the run's log. Asking for the list of tools does not count as a call. A run that goes on later has a new room, a new token and a new session.
+
+This separates sessions, not programs. Whoever can start programs freely in the room can also read the token, and can be the first.
 
 ### What is in it
 
