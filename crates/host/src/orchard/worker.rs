@@ -18,13 +18,16 @@ use super::{
 use crate::{
     Tool,
     desk::*,
-    types::{HelpKind, HelpState, Id, Problem, Refusal, With},
+    types::{HelpKind, HelpState, Id, Problem, Refusal, TaskStage, TaskSummary, With},
 };
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
 /// How much of its conversation with the owner a Lead gets beside what waits for an answer.
 const LEAD_TALK: i64 = 20;
+/// How many tasks of its project a Lead gets at once, those that are open and those that are finished.
+const PLAN_OPEN: usize = 100;
+const PLAN_FINISHED: usize = 30;
 
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]
@@ -37,6 +40,35 @@ impl Extra {
     fn of(made: &Made) -> Vec<String> {
         let extra: Self = serde_json::from_str(&made.extra).unwrap_or_default();
         extra.left_out
+    }
+}
+
+fn planned(task: TaskSummary) -> PlannedTask {
+    let phases = task.phases.into_iter().map(|phase| PlannedPhase {
+        name: phase.name,
+        status: phase.status,
+    });
+    PlannedTask {
+        id: task.id,
+        title: task.title,
+        workflow: task.workflow,
+        stage: task.stage,
+        phases: phases.collect(),
+        waits: task.waits,
+        initiative: task.initiative_id,
+    }
+}
+
+fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
+    let phases = workflow.phases.into_iter().map(|phase| OfferedPhase {
+        name: phase.name,
+        purpose: phase.purpose,
+    });
+    OfferedWorkflow {
+        id: workflow.id,
+        name: workflow.name,
+        description: workflow.description,
+        phases: phases.collect(),
     }
 }
 
@@ -556,6 +588,54 @@ impl WorkerDesk for Orchard {
             conversation: vec![],
             conversation_left_out: 0,
             conversation_more: 0,
+        })
+    }
+
+    async fn read_plan(&self, worker: &Worker) -> Reply<ProjectPlan> {
+        let project = self.standing(&holder(worker)).await?.project;
+        let tasks = self.store.task_lines(SPACE, Some(&project)).await?;
+        let (mut finished, mut open): (Vec<_>, Vec<_>) = (tasks.iter().map(show::summary))
+            .partition(|task| matches!(task.stage, TaskStage::Done | TaskStage::Dropped));
+        let tasks_left_out = open.len().saturating_sub(PLAN_OPEN) as i64;
+        let finished_left_out = finished.len().saturating_sub(PLAN_FINISHED) as i64;
+        open.truncate(PLAN_OPEN);
+        finished.truncate(PLAN_FINISHED);
+        let initiatives = self.store.initiatives(SPACE).await?;
+        let (_, packs) = self.all_packs().await?;
+        let accounts = self.store.accounts(SPACE).await?;
+        Ok(ProjectPlan {
+            tasks: open.into_iter().map(planned).collect(),
+            tasks_left_out,
+            finished: (finished.into_iter())
+                .map(|task| FinishedTask {
+                    id: task.id,
+                    title: task.title,
+                    stage: task.stage,
+                })
+                .collect(),
+            finished_left_out,
+            initiatives: (initiatives.into_iter())
+                .filter(|one| one.project == project && one.confirmed.is_none())
+                .map(|one| PlannedInitiative {
+                    id: one.id,
+                    name: one.name,
+                    goal: one.goal,
+                    reached_when: one.reached_when,
+                    wanted_by: one.wanted_by,
+                })
+                .collect(),
+            workflows: (packs.into_iter())
+                .flat_map(|pack| pack.workflows)
+                .map(offered)
+                .collect(),
+            // Each run on an account of a plugin needs a tap of its own.
+            accounts: (accounts.into_iter())
+                .filter(|one| self.of_plugin(&one.id).is_none())
+                .map(|one| OfferedAccount {
+                    id: one.id,
+                    name: one.name,
+                })
+                .collect(),
         })
     }
 

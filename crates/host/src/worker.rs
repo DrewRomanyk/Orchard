@@ -99,6 +99,7 @@ async fn perform<D: WorkerDesk>(
         Tool::SaveProgress => tell(desk.save_progress(worker, call, read(given)?).await),
         Tool::RequestHelp => tell(desk.request_help(worker, call, read(given)?).await),
         Tool::AttachEvidence => tell(desk.attach_evidence(worker, call, read(given)?).await),
+        Tool::ReadPlan => tell(desk.read_plan(worker).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
         Tool::ReplyToOwner => tell(desk.reply_to_owner(worker, call, read(given)?).await),
@@ -132,6 +133,9 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
             "Saved. The project's checks run on this commit, and take_messages brings the results."
         }
         (Tool::SaveProgress, Role::Lead) => "Saved.",
+        (Tool::ReadPlan, _) => {
+            "This was true a moment ago. Next: go on with what you needed it for."
+        }
         (Tool::AttachEvidence, _) => "Recorded for this commit.",
         (Tool::SubmitFeedback, _) => "Recorded. Nobody answers it.",
         (Tool::AnswerQuestion, _) => "Answered. The owner can correct it.",

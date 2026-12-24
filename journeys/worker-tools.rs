@@ -259,6 +259,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "get_brief",
             "take_messages",
             "save_progress",
+            "read_plan",
             "answer_question",
             "pass_up",
             "reply_to_owner",
@@ -1147,6 +1148,7 @@ async fn every_tool_answers_a_call_that_fits() {
         ("request_help", question(), "\"requestId\": \"q-1\""),
     ];
     let lead = [
+        ("read_plan", json!({}), "\"accounts\": ["),
         ("answer_question", answer, "\"state\": \"answered\""),
         (
             "pass_up",
