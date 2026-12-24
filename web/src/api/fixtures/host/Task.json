@@ -16,6 +16,7 @@
       "title": "Inbox"
     },
     "id": "t-1",
+    "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
     "phaseDetails": [],
@@ -135,6 +136,7 @@
       ],
       "sent": true
     },
+    "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
     "phaseDetails": [
@@ -660,6 +662,24 @@
       ],
       "publication": 1,
       "resultId": "r-1"
+    },
+    "review": {
+      "author": "sam",
+      "base": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "checks": [
+        "Tests"
+      ],
+      "copy": "sam/timer",
+      "follows": "t1",
+      "host": "github.com",
+      "id": {
+        "name": "12",
+        "scope": "tide/timer"
+      },
+      "link": "https://github.com/tide/timer/pull/12",
+      "readAt": "2026-12-24T10:00:00.000Z",
+      "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "whose": "others_copy"
     },
     "stage": "open",
     "startsBefore": {

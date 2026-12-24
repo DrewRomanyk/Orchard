@@ -31,7 +31,10 @@ mod previews;
 mod programs;
 mod projects;
 mod readers;
+mod reading;
 mod repair;
+mod reviews;
+mod rooms;
 mod runs;
 mod sending;
 mod show;
@@ -120,6 +123,7 @@ pub struct Parts {
     /// Attached before, and not now.
     missing: Vec<PluginFolder>,
     confirmed: Mutex<Vec<PluginAccount>>,
+    rooms: rooms::Rooms,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
@@ -128,6 +132,8 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
+    /// The projects whose new results Orchard looks at for the Lead.
+    offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
     /// When each connected tool read last, in Unix milliseconds, by its ID.
@@ -141,6 +147,8 @@ pub struct Parts {
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
+    /// The newest look at a pull request in each project, for a while.
+    offered: Mutex<HashMap<String, Arc<reviews::Offered>>>,
     /// The last look for merges in each project that ended.
     looks: Mutex<HashMap<String, merges::Look>>,
     /// The last answer in each project.
@@ -278,11 +286,13 @@ impl Orchard {
             refused_plugins: loaded.refused,
             missing: loaded.missing,
             confirmed: Mutex::default(),
+            rooms: rooms::Rooms::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
             tokens: Tokens::default(),
             said: Mutex::default(),
             checks: checks::Checks::default(),
+            offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
             readers_used: Mutex::default(),
@@ -292,6 +302,7 @@ impl Orchard {
             unsure: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
+            offered: Mutex::default(),
             looks: Mutex::default(),
             fits: Mutex::default(),
             too_slow: Mutex::default(),
@@ -560,6 +571,11 @@ impl Orchard {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
     }
+}
+
+/// Nothing makes a run for one, so nobody sees this before the first step that does.
+fn no_threads_yet() -> Refusal {
+    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
 }
 
 fn nothing_here(what: &str) -> Refusal {

@@ -1,5 +1,5 @@
 use orchard_core::{
-    RoutePolicy,
+    RoutePolicy, RunFor,
     delivery::{DECISION, INTERPRETATION},
     phase::Status,
     question::{Answer, Kind, Question, Refused, Response, Speaker, State, may_answer},
@@ -133,7 +133,9 @@ impl Store {
             return Ok(Asked::Already(id));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;
-        let Some((task, facts)) = facts.and_then(|facts| Some((facts.task.clone()?, facts))) else {
+        let Some((RunFor::Task { project, task }, publication)) =
+            facts.map(|facts| (facts.is_for, facts.publication))
+        else {
             return Ok(Asked::NotSaved(Progress::WrongRole));
         };
         let progress = save_in(&mut tx, worker, saving).await?;
@@ -151,7 +153,7 @@ impl Store {
         .bind(&task)
         .bind(phase)
         .bind(generation)
-        .bind(facts.publication)
+        .bind(publication)
         .bind(asking.kind.name())
         .bind(asking.blocking)
         .bind(&asking.requested_scope)
@@ -160,7 +162,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         word(&mut tx, space, &id, (1, 1), false, &asking.wording).await?;
-        route_question(&mut tx, worker, &facts.project, &id, lead_policy).await?;
+        route_question(&mut tx, worker, &project, &id, lead_policy).await?;
         close_run(&mut tx, worker, Ending::Asked, "", None).await?;
         tx.commit().await?;
         Ok(Asked::New(id))

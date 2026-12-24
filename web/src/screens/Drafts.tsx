@@ -81,7 +81,7 @@ export function useLeft(number: number): { drafts: Loaded<Draft[]>; draft: Draft
 
 /** Who wrote it, and what the owner should know before they read it. */
 export function AboutDraft({ draft, project, others }: { draft: Draft; project: Project | undefined; others: boolean }) {
-  const { under, somewhere } = draft.mentions;
+  const { under, somewhere, unclear } = draft.mentions;
   const pick = others ? " You can also pick another project." : "";
   return (
     <div className="note">
@@ -89,6 +89,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
       <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or throw the draft away.</p>
       {under.length > 0 && <p>It says something under <b>{list(under)}</b>. Look there first. This is only a hint.</p>}
       {somewhere.length > 0 && <p>It speaks of <b>{list(somewhere)}</b>, and where is not certain. This is only a hint.</p>}
+      {unclear && <p>Some headings of its design cannot be read for certain.</p>}
       {!project ? <p><b>The project that it was for is not here.</b> Pick another one.</p>
         : project.paused && <p><b><Inert text={project.name} /> is paused.</b> Until it goes on, only your own taps start something there.{pick}</p>}
     </div>

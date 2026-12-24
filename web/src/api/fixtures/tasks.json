@@ -19,7 +19,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-late",
@@ -41,7 +42,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-drafts",
@@ -63,7 +65,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-replay",
@@ -85,7 +88,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-logs",
@@ -107,7 +111,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-names",
@@ -129,7 +134,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-pays",
@@ -151,7 +157,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-guide",
@@ -173,7 +180,8 @@
     ],
     "stage": "open",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   },
   {
     "id": "t-index",
@@ -195,6 +203,7 @@
     ],
     "stage": "on_its_way",
     "waits": [],
-    "waitedForBy": []
+    "waitedForBy": [],
+    "onlyReads": false
   }
 ]

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import type { ChangedName, Changes, FileKind } from "../api/types.ts";
+import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, OneName } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
@@ -11,19 +11,24 @@ const BECOMES: Record<FileKind, string> = {
   link: "is a link now",
 };
 
-/** `closed` shows the names only, until one opens a file. */
-export function Files({ changes: { files, more }, closed = false }: { changes: Changes; closed?: boolean }) {
+/** Git counts no lines of what it takes for binary, which an author can bring about with one byte. One that is too long has its number. */
+const isBinary = ({ patch, added, removed }: FileChange) => patch === undefined && added === 0 && removed === 0;
+
+/** `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner. */
+export function Files({ changes: { files, more }, closed = false, reviewed = false }: { changes: Changes; closed?: boolean; reviewed?: boolean }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-muted-foreground">{count(files.length + more.length, "file")} changed</p>
       {files.map((file) => (
         <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-            <Inert text={file.path} />
-            <Much of={file} />
+            <OneName text={file.path} />
+            <Much of={file} binary={isBinary(file)} />
           </Summary>
-          {file.patch === undefined
-            ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
+          {isBinary(file)
+            ? <p className="px-3 pb-2.5">Git takes this file for binary, so its content is not shown here.{reviewed && " The reviewer’s git does show it."}</p>
+            : file.patch === undefined
+            ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here.</p>
             : <Patch text={file.patch} />}
         </details>
       ))}
@@ -32,8 +37,8 @@ export function Files({ changes: { files, more }, closed = false }: { changes: C
   );
 }
 
-function Much({ of }: { of: ChangedName }) {
-  return <span className="ml-2.5 text-sm font-normal"><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span>{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
+function Much({ of, binary = false }: { of: ChangedName; binary?: boolean }) {
+  return <span className="ml-2.5 text-sm font-normal">{binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
 }
 
 /** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */
@@ -46,7 +51,7 @@ function More({ all }: { all: ChangedName[] }) {
         {count(all.length, "more file")} changed
         <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
       </Summary>
-      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><Inert text={file.path} /><Much of={file} /></li>)}</ul>}
+      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><OneName text={file.path} /><Much of={file} /></li>)}</ul>}
     </details>
   );
 }

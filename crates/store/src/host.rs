@@ -1,7 +1,10 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
-use orchard_core::{AccountKind, delivery::QUESTION};
+use orchard_core::{
+    AccountKind, RunFor,
+    delivery::{QUESTION, RESULT},
+};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
@@ -10,8 +13,8 @@ use crate::{
     leads::may_act,
     projects::kind_name,
     read::{JoinedView, SaveView},
-    sessions::Role,
-    values::{json, new_id},
+    sessions::{Admitted, Role, admitted},
+    values::{is_for, json, new_id},
     workers::{Asks, Worker},
 };
 
@@ -57,9 +60,7 @@ pub struct Worked {
 /// Where a worker stands. The next save builds on this.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
-    pub project: String,
-    /// `None` for a Lead.
-    pub task: Option<String>,
+    pub is_for: RunFor,
     pub account: String,
     pub read_only: bool,
     pub publication: i64,
@@ -72,13 +73,16 @@ pub struct Standing {
     /// Orchard started it by itself, see [`crate::RunView::automatic`].
     pub automatic: bool,
     pub asks: Asks,
+    /// Set if the task reviews a pull request: where that left its branch. The folder has the files
+    /// that steer a tool from there, so it is not exactly `files`.
+    pub before: Option<String>,
 }
 
 /// Something a worker was handed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handling {
     pub delivery: i64,
-    /// Set if it is a question for a Lead.
+    /// Set if it is a question or a result for a Lead, with its ID.
     pub question: Option<String>,
     pub done: bool,
 }
@@ -313,21 +317,14 @@ impl Store {
 
     /// The worker a token was given to, also after it ended. Only for reading what it did.
     pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
-        let found: Option<(String, String, i64, bool)> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.task IS NULL FROM worker_sessions s
+        let found: Option<Admitted> = sqlx::query_as(
+            "SELECT s.space, s.phase, s.generation, p.project, p.task FROM worker_sessions s
             JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
         )
         .bind(hash)
         .fetch_optional(&self.0)
         .await?;
-        Ok(found.map(|(space, phase, generation, leads)| {
-            let worker = Worker {
-                space,
-                phase,
-                generation,
-            };
-            (worker, if leads { Role::Lead } else { Role::Phase })
-        }))
+        Ok(found.map(admitted))
     }
 
     /// A call that asked for what was already there gets the same answer as the first one.
@@ -349,7 +346,7 @@ impl Store {
 
     pub async fn standing(&self, worker: &Worker) -> Result<Option<Standing>> {
         type Row = (
-            String,
+            Option<String>,
             Option<String>,
             String,
             bool,
@@ -358,13 +355,15 @@ impl Store {
             String,
             Option<String>,
             bool,
+            Option<String>,
             Option<String>,
             Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, w.automatic, r.asked_model, r.asked_effort
+            r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
@@ -390,9 +389,9 @@ impl Store {
                 automatic,
                 model,
                 effort,
+                before,
             )| Standing {
-                project,
-                task,
+                is_for: is_for(project, task),
                 account,
                 read_only,
                 publication,
@@ -401,6 +400,7 @@ impl Store {
                 automatic,
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
+                before,
             },
         ))
     }
@@ -426,11 +426,13 @@ impl Store {
     /// Everything this worker was handed, oldest first.
     pub async fn handling(&self, worker: &Worker) -> Result<Vec<Handling>> {
         let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
-            "SELECT d.id, iif(e.kind=?, e.artifact, NULL), d.state='done'
+            "SELECT d.id, iif(e.kind IN (?,?) AND e.connection IS NULL, e.artifact, NULL),
+                d.state='done'
             FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?
             AND d.generation=? AND d.state IN ('leased','done') ORDER BY d.id",
         )
         .bind(QUESTION)
+        .bind(RESULT)
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)

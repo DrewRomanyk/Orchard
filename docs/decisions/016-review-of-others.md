@@ -1,6 +1,6 @@
 # 016 · Review a pull request of somebody else
 
-Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109). The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet. Built is [step 1](#steps): the Host can read a pull request. No page offers it, and nothing reviews one yet.
+Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109). The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet. Built are [steps 1 and 2](#steps): the owner looks at a pull request on a page of the project and starts its review there.
 
 ## What the owner gets
 
@@ -33,7 +33,7 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 | Title and text | 300 and 20,000 characters | GitHub takes 256 and 65,536. The page says when the text goes on there. |
 | Time | 30 seconds for each question, 60 for the fetch, 30 to look through it | As for the project's own branch |
 
-Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. Only what passed goes into its copy of the project, as whole packs that arrived already. So a refused one leaves nothing on the disk, and one that is cut short leaves no part of a pack.
+Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. **Looking is not taking.** That folder is kept for the page, until a review starts, the owner looks again or at another pull request of the project, an hour is over or Orchard ends. Each look has an ID of its own, and one look starts one review. So a page that was open for long never starts a review from a look that it did not show. After a crash the next start removes it. Only the tap that makes a review brings the commit into the copy of the project, as whole packs that arrived already. So whatever nobody reviews leaves nothing on the disk, and a tap that is cut short leaves no part of a pack. What a tap brought in stays, because the task needs it. That is so too for the rare tap that is refused at its last step, such as when the project's checks changed in that moment.
 
 Whoever makes commits by hand can write what git never would: a folder with one name twice, entries in another order, a name that is a path, `.git`, or another spelling of what kind of file it is. Each tool reads those in another way, so the list could show one thing and the disk get another. Orchard refuses all of them.
 
@@ -41,17 +41,25 @@ Whoever makes commits by hand can write what git never would: a folder with one 
 
 A workflow with one phase that only reads. It starts at the commit of the pull request instead of the base branch.
 
+**Accepted is the end.** Nothing of the task is sent, given to a branch or merged. So it is done then, whatever becomes of the pull request, and whoever waits for it goes on. A merge of the pull request says nothing about this task.
+
 **The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. It marks a place that is not in the commit. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
 
-**One tap starts it.** Orchard writes a short design with the link, the commit and what to look for, and the tap approves exactly that. Beside it stands which account pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
+**One tap starts it.** Orchard writes a short design with the link, the commit and what to look for. What the author says is quoted at its end, and marked as somebody else's words. The tap sends back the whole text, the commit and the names of the checks, and approves exactly that. The task, the approval, the choice of checks and the first worker are stored together or not at all. Each look starts one review. The workflow is in Orchard's own pack, so nobody can choose it for a task without a pull request. Beside it stands which account pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
 
 **A newer commit** gets a new task that names the old one. So one task is always about one commit. While a task is open, Orchard asks about its pull request like about [its own](014-publishing.md), and says "This review is about a1b2c3d. The pull request is at d4e5f6a now." If GitHub does not answer, it says since when nobody knows.
 
 ## The code of somebody else
 
-- **The project's checks run it** in [their closed room](../../crates/runner/README.md): no network, no sign-ins. The commands are the owner's, but what they start is not. It can read the package caches that all projects share, as every check can. The owner can start a review without the checks. If the branch is in a copy that belongs to somebody else than the repository's owner, they are off until the owner turns them on for this review. A check that opens this computer's own network never runs here, because on a Mac it could reach other local programs.
-- **The reviewer reads it and is told not to run it. That is only a sentence.** Its commands have no network and no sign-in. It gets no `gh`, no token and no way to answer on GitHub.
-- **A text can give orders.** The strongest are files that a coding tool follows by itself, such as `AGENTS.md`, `CLAUDE.md` or a folder `.claude`, at any depth and however they are spelled. The reviewer's folder gets those as they are at the commit where the branch left its base, and none where there was none. What the pull request makes of them is only in the diff, and the page names them. [One list](../../crates/runner/src/adapter/steers.rs) has all of these names. So that folder is not exactly the commit, and no save may come from it: the commit of the result stays the one that was reviewed.
+- **The project's checks run it** in [their closed room](../../crates/runner/README.md): no network, no sign-ins. The commands are the owner's, but what they start is not. It can read the package caches that all projects share, as every check can. The owner can start a review without the checks. If the branch is in a copy that belongs to somebody else than the repository's owner, they are off until the owner turns them on for this review. A check that opens this computer's own network never runs here, because on a Mac it could reach other local programs. The choice stands for the whole task: later changes to the project's checks do not reach it, and nobody can bring it up to date. Other checks need another review.
+- **The reviewer reads it and is told not to run it. That is only a sentence.** Its commands have no network and no sign-in. It gets no `gh`, no token and no way to answer on GitHub. That holds for the tools that Orchard starts itself. An agent through a plugin works with all that the owner can reach, and Orchard cannot hold it back. So Orchard refuses one if the branch is in a copy that belongs to somebody else.
+- **A text can give orders.** The strongest are files that a coding tool follows by itself, such as `AGENTS.md`, `CLAUDE.md` or a folder `.claude`, at any depth and however they are spelled. The reviewer's folder gets those as they are at the commit where the branch left its base, and none where there was none. What the pull request makes of them is only in the diff, and the page names them. [One list](../../crates/runner/src/adapter/steers.rs) has all of these names. So that folder is not exactly the commit, and no save may come from it: the commit of the result stays the one that was reviewed. The database itself refuses any other. Edits of the reviewer are set aside like those of every worker, without the files that Orchard put back.
+- **A pull request can hide code from its reviewer.** With a line in `.gitattributes` or a zero byte in the file, git calls it binary and shows no difference. The reviewer's folder has a setting that counts more. With `.gitignore`, `.ignore` or `.rgignore`, a search leaves files out, and there is no such setting for every program. So the skill says to search all files, and to take their list from git.
+- **Settings for mise can start any command.** Other workers may let mise trust their folder. A reviewer never gets that, because also an old setting can name a script that the pull request changed. `mise exec` and `mise run` would trust the folder by themselves. So the reviewer's commands get two variables: `MISE_IGNORED_CONFIG_PATHS`, with which mise reads no settings in that folder, and `MISE_PARANOID`, with which it trusts no copy of them elsewhere. An agent through a plugin has another shell, so its brief asks it to set them itself. A reviewer who takes them away can still start the author's code, as with any other command. What such code can reach is up to the sandbox.
+- **No Lead reads what such a review says**, if the branch is in a copy that belongs to somebody else. A question of the reviewer can carry the author's words, and a Lead can work through a plugin, now or after a change of its account. So the question goes to the owner, who cannot pass it to the Lead either. The title of the task, which every Lead of the project sees, has only the number in it.
+- **No connected tool reads it either.** [Such a tool](../../contracts/reader/README.md) works with all that the owner can reach. It hears that something waits, and no word of it.
+- **Only the owner accepts a review.** For other phases they can let the Lead [accept a result](012-who-decides.md). Whatever they set, the result of a review goes to them, also for a branch in the project's own place, because its author can steer what the reviewer says. The [rules](../../crates/core/src/accept.rs) say so, and the step that stores the Lead's answer asks them once more.
+- **Nobody tries it as the project's program.** A result that waits can be opened in the browser, but not that of a review: that would run a stranger's program beside the owner's.
 - **What remains.** A comment in the code or the title can still talk a reviewer into something. An instruction file can also point to another file, by a link or by its name, and the pull request can change that one. The link has to lead to the old content too. For a name in the text there is no such way. So a review stays an opinion, and decides nothing.
 
 ## Choices for Drew to confirm
@@ -67,6 +75,10 @@ The project lead made them.
 | `small` findings beside `clear` | Allowed | Nearly nothing would ever be clear |
 | Checks on a stranger's copy | Off until the owner turns them on | Always on, or never |
 
+## Later
+
+A pack that has such a workflow itself. Its format allows the word of a review only after a phase that changes files, and here somebody else changed them. So the Host asks for the word, and the task keeps the workflow like that.
+
 ## Left out
 
 Sending anything back to GitHub, which is step 3 of the issue. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves. A disk without hard links: there the look ends with the system's own error.
@@ -74,6 +86,6 @@ Sending anything back to GitHub, which is step 3 of the issue. Comments and chec
 ## Steps
 
 1. Read a pull request: the route, its commit in Orchard's copy, and what it changes. Tested against a folder and a stand-in for `gh`.
-2. The task that starts from its commit, the workflow, the files from before, and the tap with its page.
+2. The task that starts from its commit, the workflow, the files from before, and the tap. Then its page.
 3. The list of findings, once the word of decision 012 is there.
 4. The line about a newer commit.

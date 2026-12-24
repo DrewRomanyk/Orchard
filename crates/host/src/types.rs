@@ -134,6 +134,9 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
     enum ReviewWord { Clear, Findings, }
+    /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
+    enum SuggestedWho { LeadWhenSure, Lead, }
+    enum AcceptNeed { ChecksPassed, IndependentReview, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -317,6 +320,8 @@ sent! {
     /// theirs, so show them as inert text. The first four fields say what was looked at, as a
     /// connector will.
     struct Incoming {
+        /// This very look. Only the last one of a project can start a review, and only one.
+        look: Id,
         /// Such as `github.com`.
         host: String,
         id: VersionOf,
@@ -339,19 +344,45 @@ sent! {
         more: i64,
         /// How many of all a coding tool would follow.
         steering: i64,
+        /// What a tap on Start approves, in full.
+        design: String,
+        /// The names of the project's checks that can run its code, if the owner wants that.
+        checks: Vec<String>,
+        /// Those that never do, because they open this computer's own network.
+        kept_out: Vec<String>,
         ;
+        /// The newest review of the same pull request, of whatever commit.
+        earlier: EarlierReview,
         /// Absent if that account was removed.
         author: String,
         /// The repository with the branch, if that is not the place. Absent if it was removed too.
         copy: String,
     }
 
-    /// Which thing at the host, in a part of it.
-    struct VersionOf {
-        /// Such as `tide/timer`.
-        scope: String,
-        /// Such as `12`.
-        name: String,
+    struct EarlierReview {
+        task_id: Id,
+        title: String,
+        /// The commit that it was about.
+        version: String,
+    }
+
+    /// The pull request that a task reviews, as it was when the owner started it.
+    struct Review {
+        host: String,
+        id: VersionOf,
+        /// The commit. The whole task is about exactly this one.
+        version: String,
+        base: String,
+        link: String,
+        read_at: String,
+        whose: Whose,
+        /// The names of the checks that run its code.
+        checks: Vec<String>,
+        ;
+        author: String,
+        copy: String,
+        /// The task that reviewed it before.
+        follows: Id,
     }
 
     struct TheirFile {
@@ -451,6 +482,8 @@ sent! {
         waits: Vec<WaitLine>,
         /// The tasks that wait for this one and are not finished.
         waited_for_by: Vec<Id>,
+        /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
+        only_reads: bool,
         ;
         initiative_id: Id,
     }
@@ -482,6 +515,8 @@ sent! {
         rest: Rest,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
+        /// Set if the task reviews what somebody else wrote.
+        review: Review,
     }
 
     /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
@@ -923,7 +958,18 @@ sent! {
         remove: String,
     }
 
-    struct Decided { kind: ResultVerdict, by: String, at: String, ; note: String, }
+    struct Decided {
+        kind: ResultVerdict,
+        by: String,
+        at: String,
+        ;
+        note: String,
+        /// Every required check as it was at that moment, by name. One can run again later. Absent
+        /// for a decision from before Orchard kept this.
+        checks: Vec<CheckThen>,
+    }
+
+    struct CheckThen { name: String, state: CheckState, attempt: i64, }
 
     struct Message {
         id: Id,
@@ -1104,6 +1150,9 @@ sent! {
         under: Vec<String>,
         /// These words stand somewhere, in a text whose headings nobody can tell for certain.
         somewhere: Vec<String>,
+        /// Nobody can tell the headings for certain, so one can say something that is in neither
+        /// list. Also without this, two empty lists do not mean that it says nothing.
+        unclear: bool,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1412,6 +1461,37 @@ sent! {
         confirmed_at: String,
         /// What is different from what the owner confirmed. They can confirm it again.
         changed: String,
+        /// If its agent needs one and Orchard could look at it. The owner confirms all of it, and
+        /// `shown` stands for it too.
+        room: ClosedRoom,
+    }
+
+    /// What Orchard puts around an agent that works through a plugin, and all that is in there.
+    struct ClosedRoom {
+        /// What runs in it, with its arguments.
+        command: String,
+        /// What the agent can read beside that. It can change none of it.
+        readable: Vec<RoomPath>,
+        /// Nothing else can be reached but Orchard's tools.
+        servers: Vec<RoomServer>,
+        /// Show each before the owner confirms, and not as a small note.
+        warnings: Vec<String>,
+    }
+
+    /// Absolute and real.
+    struct RoomPath {
+        path: String,
+        ;
+        /// Which sign-in of the owner's is in there, and what that means. Show it beside the path.
+        sign_in: String,
+    }
+
+    struct RoomServer {
+        /// With its port.
+        name: String,
+        /// Whether it is on the internet, in the owner's network or on this computer. If that
+        /// changes, the owner is asked again.
+        place: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
@@ -1434,6 +1514,18 @@ sent! {
         proof: String,
         read_only: bool,
         skills: Vec<String>,
+        ;
+        /// Present if it is the independent review, which ends with a word.
+        review: bool,
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
+        /// acts on it: the owner accepts every result.
+        accept: SuggestedAccept,
+    }
+
+    struct SuggestedAccept {
+        by: SuggestedWho,
+        /// What has to hold for exactly the commit of the result.
+        needs: Vec<AcceptNeed>,
     }
 
     /// What a worker or the Lead reported about its tools, its skills or Orchard itself.
@@ -1668,6 +1760,17 @@ pub struct Asks {
     pub effort: Option<String>,
 }
 
+/// Which thing at the host, in a part of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct VersionOf {
+    /// Such as `tide/timer`.
+    pub scope: String,
+    /// Such as `12`.
+    pub name: String,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1850,6 +1953,25 @@ received! {
     }
 
     struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
+
+    /// One tap for a review: the task, its design as shown, and its first worker. Everything is
+    /// `Incoming` as it was on screen.
+    struct StartReview {
+        request_id: RequestId,
+        look: Id,
+        id: VersionOf,
+        version: String,
+        design: String,
+        /// `Incoming.checks`, or empty if none of them should run its code.
+        checks: Vec<String>,
+        account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
+        /// `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+        /// the project is not paused.
+        pause: Option<i64>,
+        asks: Option<Asks>,
+    }
 
     struct NewTask {
         request_id: RequestId,

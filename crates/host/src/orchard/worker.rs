@@ -4,14 +4,15 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    RunFor,
     question::Refused,
     review::{Misfit, Word},
 };
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
-    Choice, Finished, LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving,
-    Standing, Wording, Worker as Holder,
+    Choice, Finished, LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported,
+    Role as Holds, Saving, Standing, Wording, Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,9 @@ use crate::{
     desk::*,
     types::{HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary, With},
 };
+
+const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
+    take_messages and use the `resultId` of one of the `results`.";
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
@@ -113,11 +117,19 @@ fn holder(worker: &Worker) -> Holder {
     }
 }
 
-fn role(holds: Holds) -> Role {
+/// A thread's run has no tools yet, so its token opens nothing.
+fn role(holds: Holds) -> Option<Role> {
     match holds {
-        Holds::Phase => Role::Worker,
-        Holds::Lead => Role::Lead,
+        Holds::Phase => Some(Role::Worker),
+        Holds::Lead => Some(Role::Lead),
+        Holds::Thread => None,
     }
+}
+
+/// The project of a worker or a Lead.
+fn project_of(standing: &Standing) -> Reply<&str> {
+    let project = standing.is_for.project();
+    project.ok_or_else(super::no_threads_yet)
 }
 
 fn over() -> Refusal {
@@ -297,7 +309,7 @@ impl Orchard {
         let standing = self.standing(worker).await?;
         let handled = self.unhandled(worker, handled).await?;
         // A read-only phase keeps its files as they are. Its edits are set aside at the end.
-        if standing.task.is_some() && standing.read_only {
+        if standing.is_for.task().is_some() && standing.read_only {
             return Ok(Written {
                 commit: standing.files.clone(),
                 standing,
@@ -366,8 +378,8 @@ impl Orchard {
             .collect();
         self.write_down(worker, &lines).await;
         self.changed();
-        if written.standing.task.is_some() {
-            self.check(&written.standing.project);
+        if let RunFor::Task { project, .. } = &written.standing.is_for {
+            self.check(project);
         }
     }
 
@@ -380,7 +392,7 @@ impl Orchard {
     }
 
     async fn asking(&self, standing: &Standing, help: RequestHelp) -> Reply<Asking> {
-        let task = standing.task.as_deref().unwrap_or_default();
+        let task = standing.is_for.task().unwrap_or_default();
         let current = format!("publication-{}", standing.publication);
         if let Some(named) = help.subject_revision.as_ref().filter(|r| **r != current) {
             return Err(Refusal::new(
@@ -524,23 +536,27 @@ fn lead_refused(why: Refused) -> Refusal {
 impl WorkerDesk for Orchard {
     async fn admitted(&self, token_hash: &str) -> Reply<Option<Worker>> {
         let found = self.store.admitted(token_hash).await?;
-        Ok(found.map(|(worker, holds)| Worker {
-            space: worker.space,
-            phase: worker.phase,
-            generation: worker.generation,
-            role: role(holds),
+        Ok(found.and_then(|(worker, holds)| {
+            Some(Worker {
+                space: worker.space,
+                phase: worker.phase,
+                generation: worker.generation,
+                role: role(holds)?,
+            })
         }))
     }
 
     async fn receipt(&self, token_hash: &str, call: &str) -> Reply<Option<Receipt>> {
-        let Some((worker, holds)) = self.store.once_admitted(token_hash).await? else {
+        let found = self.store.once_admitted(token_hash).await?;
+        let Some((worker, role)) = found.and_then(|(worker, holds)| Some((worker, role(holds)?)))
+        else {
             return Ok(None);
         };
         let Some(made) = self.made(&worker, call).await? else {
             return Ok(None);
         };
         Ok(Some(Receipt {
-            role: role(holds),
+            role,
             answer: answer(&made)?,
             tool: made.tool,
         }))
@@ -594,6 +610,7 @@ impl WorkerDesk for Orchard {
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
+                results: self.results_to_read(&holder, &batch).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
                 conversation: talk.lines.into_iter().map(show::talk).collect(),
@@ -602,7 +619,7 @@ impl WorkerDesk for Orchard {
             });
         }
         let standing = self.standing(&holder).await?;
-        let task = self.task_view(standing.task.as_deref().unwrap_or_default());
+        let task = self.task_view(standing.is_for.task().unwrap_or_default());
         let task = task.await?;
         let phase = task.phases.iter().find(|phase| phase.id == holder.phase);
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
@@ -629,6 +646,7 @@ impl WorkerDesk for Orchard {
         Ok(Digest {
             messages,
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: vec![],
@@ -638,8 +656,9 @@ impl WorkerDesk for Orchard {
     }
 
     async fn read_plan(&self, worker: &Worker) -> Reply<ProjectPlan> {
-        let project = self.standing(&holder(worker)).await?.project;
-        let tasks = self.store.task_lines(SPACE, Some(&project)).await?;
+        let standing = self.standing(&holder(worker)).await?;
+        let project = project_of(&standing)?;
+        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         let flags = tasks
             .iter()
             .filter_map(|task| Some((&*task.id, task.flag.clone()?)));
@@ -653,7 +672,7 @@ impl WorkerDesk for Orchard {
         let initiatives = self.store.initiatives(SPACE).await?;
         let (_, packs) = self.all_packs().await?;
         let accounts = self.store.accounts(SPACE).await?;
-        let last = self.store.newest_proposal(SPACE, &project).await?;
+        let last = self.store.newest_proposal(SPACE, project).await?;
         Ok(ProjectPlan {
             last_list: last.map(|view| SentList {
                 proposal: view.number,
@@ -720,9 +739,9 @@ impl WorkerDesk for Orchard {
             store::Proposed::Open(number) => number,
             store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
             store::Proposed::Misfit(why) => {
-                let project = self.standing(&lead).await?.project;
+                let standing = self.standing(&lead).await?;
                 let tasks = self.store.task_lines(SPACE, None).await?;
-                let tasks = lists::known_to_lead(&project, tasks);
+                let tasks = lists::known_to_lead(project_of(&standing)?, tasks);
                 return Err(lists::not_proposed(&why, &list, &workflows, &tasks));
             }
             store::Proposed::Fenced | store::Proposed::WrongRole => return Err(over()),
@@ -799,7 +818,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = begun.await? {
             return asked(&made);
         }
-        let policy = self.lead_policy(&standing.project).await?;
+        let policy = self.lead_policy(project_of(&standing)?).await?;
         let ask = (self.store).ask(&worker, written.saving(note), &asking, policy);
         if let AskedNow::NotSaved(progress) = ask.await? {
             return Err(not_saved(&progress));
@@ -807,7 +826,7 @@ impl WorkerDesk for Orchard {
         fault::point("asked");
         self.after_save(&worker, &written).await;
         // Before anything else can fail, because the run is over in any case.
-        self.over(&worker, &standing.project);
+        self.over(&worker, project_of(&standing)?);
         let made = self.just_made(&worker, call).await?;
         asked(&made)
     }
@@ -870,8 +889,12 @@ impl WorkerDesk for Orchard {
         }
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
-        self.is_solved(&worker.phase, &written.standing.project, &written.commit)
-            .await?;
+        self.is_solved(
+            &worker.phase,
+            project_of(&written.standing)?,
+            &written.commit,
+        )
+        .await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
         if let Some(made) = begun.await? {
@@ -893,7 +916,7 @@ impl WorkerDesk for Orchard {
         fault::point("finished");
         self.after_save(&worker, &written).await;
         // Before anything else can fail, because the run is over in any case.
-        self.over(&worker, &written.standing.project);
+        self.over(&worker, project_of(&written.standing)?);
         let made = self.just_made(&worker, call).await?;
         proposed(&made)
     }
@@ -986,6 +1009,84 @@ impl WorkerDesk for Orchard {
                 with: With::Owner,
             }),
         }
+    }
+
+    async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let Some((pieces, of)) = self.live.read(&worker, &read.result_id, read.part) else {
+            return Err(refuse(Problem::NotFound, NO_SUCH_RESULT));
+        };
+        let pieces = pieces.ok_or_else(|| {
+            let why = format!(
+                "This result has no part {}. The last one is {of}.",
+                read.part
+            );
+            Refusal::new(Problem::Invalid, why)
+        })?;
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of,
+            pieces,
+        })
+    }
+
+    async fn answer_result(
+        &self,
+        worker: &Worker,
+        _: &str,
+        answer: AnswerResult,
+    ) -> Reply<ResultAnswered> {
+        // The store keeps who answered what, and the same answer again gives the same.
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let policy = self.policy(&self.account_of(&worker).await?);
+        let (id, reason) = (&answer.result_id, &answer.reason);
+        let accepts = answer.answer == LeadWord::Accept;
+        if accepts && let Some(why) = self.has_not_read(&worker, id).await? {
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let said = match accepts {
+            true => (self.store.accept_as_lead(&worker, id, reason, policy)).await?,
+            false => (self.store.hand_up_result(&worker, id, reason, policy)).await?,
+        };
+        let mut accepted = accepts;
+        let because = match said {
+            LeadAnswer::AcceptedAlready => {
+                accepted = true;
+                let stands = "You accepted this already, and that stands. If you doubt it now, \
+                              tell the owner: with reply_to_owner if a message of theirs waits, \
+                              and with submit_feedback if not.";
+                Some(stands.into())
+            }
+            LeadAnswer::Done if accepts => {
+                fault::point("lead accepted");
+                self.give_result(id).await;
+                None
+            }
+            LeadAnswer::Done => None,
+            LeadAnswer::OwnerHasIt(why) => {
+                accepted = false;
+                let itself = "The owner did something about it themselves.";
+                Some(if why.is_empty() { itself.into() } else { why })
+            }
+            LeadAnswer::Missing => {
+                return Err(refuse(Problem::NotFound, NO_SUCH_RESULT));
+            }
+            LeadAnswer::NoReason => {
+                let why = "Say in `reason` what your answer rests on. Nothing was accepted.";
+                return Err(refuse(Problem::Invalid, why));
+            }
+            LeadAnswer::Fenced => return Err(over()),
+        };
+        self.changed();
+        Ok(ResultAnswered {
+            result_id: answer.result_id,
+            accepted,
+            with: if accepted { With::Lead } else { With::Owner },
+            because,
+        })
     }
 
     async fn reply_to_owner(

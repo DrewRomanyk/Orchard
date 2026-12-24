@@ -77,6 +77,7 @@ fn mentions(outcome: &str, design: &str) -> Mentions {
     Mentions {
         under: names(&under),
         somewhere: names(&|name| somewhere(name) && !under(name)),
+        unclear: found.iter().any(|one| one.unclear),
     }
 }
 

@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS feedback_insert AFTER INSERT ON feedback BEGIN
-    INSERT INTO changes (space, project) SELECT space, project FROM phases
+    INSERT INTO changes (space, project) SELECT space, coalesce(project, '') FROM phases
         WHERE space = new.space AND id = new.phase;
 END;
 
@@ -260,8 +260,8 @@ FROM runs r LEFT JOIN plugin_runs p USING (space, phase, generation);
 
 CREATE TRIGGER IF NOT EXISTS kept_insert AFTER INSERT ON kept BEGIN
     INSERT INTO changes (space, project, task)
-        SELECT space, iif(task IS NULL, project, ''), coalesce(task, '') FROM phases
-        WHERE space = new.space AND id = new.phase;
+        SELECT space, project, task FROM phase_owners
+        WHERE space = new.space AND phase = new.phase;
 END;
 
 CREATE TRIGGER IF NOT EXISTS given_insert AFTER INSERT ON given BEGIN

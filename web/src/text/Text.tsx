@@ -1,9 +1,9 @@
 import { memo, useId, type ReactNode } from "react";
 import { cn } from "cn";
-import { blocks, inline, pieces, plain } from "./inert.ts";
+import { blocks, inline, inName, pieces, plain, type Piece } from "./inert.ts";
 
-function Marks({ text }: { text: string }): ReactNode {
-  return pieces(text).map((p, i) =>
+function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Piece[] }): ReactNode {
+  return of(text).map((p, i) =>
     p.kind === "text" ? p.value : (
       <span key={i} className="mark" title={`Hidden character ${p.name}`}>{p.value}</span>
     ),
@@ -14,6 +14,9 @@ function Marks({ text }: { text: string }): ReactNode {
 export const Inert = memo(function Inert({ text }: { text: string }) {
   return <span className="inert" dir="auto"><Marks text={text} /></span>;
 });
+
+/** The name of a file or of anything else that a stranger may have named. It is never more than one line of text. */
+export const OneName = ({ text }: { text: string }) => <span className="inert" dir="auto"><Marks text={text} of={inName} /></span>;
 
 /** A name on one line, cut off at its end in the direction it is read. */
 export function OneLine({ text, className }: { text: string; className?: string }) {

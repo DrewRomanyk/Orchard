@@ -41,6 +41,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect(about).toContainText("It is no task yet, and no worker and no Lead has read it.");
   await expect(about).toContainText("This tool also reads what workers wrote");
   await expect(about).toContainText("It says something under Money. Look there first. This is only a hint.");
+  await expect(about).not.toContainText("cannot be read for certain");
   await expect(about).not.toContainText("paused");
   const { title, outcome, design, create } = form(page);
   await expect(title).toHaveValue("Say in the log why a check was skipped");
@@ -80,6 +81,16 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect(page.getByText(/saved by Drew from a draft by Claude Code/)).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/tasks", body: { draft: 1, title: "Say why a check was skipped" } });
   expect(mock.world.drafts).toEqual([]);
+});
+
+test("a draft with a disguised heading says so instead of nothing", async ({ page, orchard }) => {
+  leave(orchard.mock, { design: "## Mon\\u{200d}ey\n\nBuy a server.", mentions: { under: [], somewhere: [], unclear: true } });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const about = page.locator(".note").first();
+  await expect(about).toContainText("Some headings of its design cannot be read for certain.");
+  await expect(about).not.toContainText("It says something under");
+  await expect(about).not.toContainText("It speaks of");
+  await audit(page);
 });
 
 test("the owner throws a draft away, and nothing is created", async ({ page, orchard }) => {

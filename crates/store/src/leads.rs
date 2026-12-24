@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    Disposition, RoutePolicy, Trigger,
-    delivery::QUESTION,
+    Disposition, RoutePolicy, RunFor, Trigger,
+    delivery::{QUESTION, RESULT},
     handoff::Blocked,
     lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
     question::{Speaker, State},
@@ -15,10 +15,12 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    lead_accepts::{self, to_owner},
     pauses::{For, PauseShown, is_same, pace},
     projects::dispatch,
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
+    reviews::asks_for_stranger,
     runs::{Ending, close_run},
     talk::owes_answer,
     values::{PhaseFacts, json},
@@ -119,8 +121,10 @@ impl Store {
         // One that only the owner's hand gave to a Lead is no right to start another one. That one may
         // still answer it if it starts for something else.
         let asks: Option<String> = sqlx::query_scalar(
-            "SELECT r.phase FROM lead_queue q JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0 AND r.version=1 LIMIT 1",
+            "SELECT q.asks FROM lead_queue q
+            LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
+            WHERE q.space=? AND q.project=? AND q.taken=0
+            AND (q.result IS NOT NULL OR r.version=1) LIMIT 1",
         )
         .bind(space)
         .bind(project)
@@ -162,9 +166,11 @@ impl Store {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pauses WHERE space=?1 AND project=?2 AND ended_at IS NULL)
             AND NOT EXISTS (SELECT 1 FROM lead_queue q
-                JOIN requests r ON r.space=q.space AND r.id=q.request
-                WHERE q.space=?1 AND q.project=?2 AND q.taken=0 AND r.version=1
-                AND r.task NOT IN (SELECT task FROM held_tasks WHERE space=?1))",
+                JOIN phases p ON p.space=q.space AND p.id=q.asks
+                LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
+                WHERE q.space=?1 AND q.project=?2 AND q.taken=0
+                AND (q.result IS NOT NULL OR r.version=1)
+                AND p.task NOT IN (SELECT task FROM held_tasks WHERE space=?1))",
         )
         .bind(space)
         .bind(project)
@@ -211,6 +217,9 @@ impl Store {
         let Some(found) = Found::read(&mut tx, tap.space, request).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if asks_for_stranger(&mut tx, tap.space, request).await? {
+            return Ok(Refusal::NotForLeads.into());
+        }
         let Some(mut lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
             return Ok(Refusal::NoLead.into());
         };
@@ -419,7 +428,7 @@ impl Store {
     pub async fn finish_lead(&self, lead: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
         let facts = PhaseFacts::read(&mut tx, &lead.space, &lead.phase).await?;
-        if facts.is_some_and(|facts| facts.task.is_some()) {
+        if facts.is_some_and(|facts| !matches!(facts.is_for, RunFor::Lead { .. })) {
             return Ok(Progress::WrongRole);
         }
         if !may_act(&mut tx, lead).await? {
@@ -483,7 +492,7 @@ pub(crate) async fn end_overdue(
     let fenced: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
         AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
-            AND id=coalesce(?2,id))
+            AND project IS NOT NULL AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
             AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
@@ -521,11 +530,13 @@ pub(crate) async fn end_overdue(
     .bind(space)
     .bind(lead)
     .bind(now)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    let due = lead_accepts::Which::Due(lead, now);
+    let results = to_owner(tx, space, due, Skip::TooLate.words()).await?;
     Ok(Overdue {
         fenced: !fenced.is_empty(),
-        questions: questions.rows_affected(),
+        questions: questions.rows_affected() + results,
     })
 }
 
@@ -678,6 +689,29 @@ impl Lead {
         ))
     }
 
+    /// Whether a new question or result of this worker may go to this Lead, and count as one more. A
+    /// chain that no owner started ends with the owner.
+    pub async fn may_take_from(
+        &self,
+        tx: &mut SqliteConnection,
+        policy: RoutePolicy,
+        maker: &Worker,
+    ) -> Result<std::result::Result<(), Skip>> {
+        let by_itself: bool = sqlx::query_scalar(
+            "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&maker.space)
+        .bind(&maker.phase)
+        .bind(maker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if by_itself {
+            return Ok(Err(Skip::NotTheirRun));
+        }
+        let start = For::Phase(&maker.phase);
+        self.may_take(tx, policy, self.questions, start).await
+    }
+
     /// The questions its next run would get, by the delivery that brings each.
     async fn waiting(&self, tx: &mut SqliteConnection) -> Result<BTreeSet<i64>> {
         let ids: Vec<i64> = sqlx::query_scalar(
@@ -743,20 +777,9 @@ pub(crate) async fn route_question(
     let Some(lead) = Lead::read(tx, space, project).await? else {
         return Ok(());
     };
-    let automatic: bool = sqlx::query_scalar(
-        "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
-    )
-    .bind(space)
-    .bind(&worker.phase)
-    .bind(worker.generation)
-    .fetch_one(&mut *tx)
-    .await?;
-    let may_take = match automatic {
-        true => Err(Skip::NotTheirRun),
-        false => {
-            let start = For::Phase(&worker.phase);
-            lead.may_take(tx, policy, lead.questions, start).await?
-        }
+    let may_take = match asks_for_stranger(tx, space, request).await? {
+        true => Err(Skip::Strangers),
+        false => lead.may_take_from(tx, policy, worker).await?,
     };
     if let Err(why) = may_take {
         sqlx::query("UPDATE requests SET owner_because=? WHERE space=? AND id=?")
@@ -839,13 +862,19 @@ pub(crate) async fn hand_up(
     .bind(project)
     .bind(which == Which::All)
     .bind(QUESTION)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(handed.rows_affected())
+    let results = match which {
+        Which::All => lead_accepts::Which::OfProject(project),
+        Which::Its => lead_accepts::Which::TakenIn(project),
+    };
+    let results = to_owner(tx, space, results, why.words()).await?;
+    Ok(handed.rows_affected() + results)
 }
 
 /// Give the owner each question of a paused task that no Lead took yet. One that the owner gave to a
-/// Lead stays there as long as that one is at work, because no other starts for it.
+/// Lead stays there as long as that one is at work, because no other starts for it. A result goes to
+/// the owner in any case, so that nothing is accepted during a pause but by them.
 pub(crate) async fn hand_up_held(
     tx: &mut SqliteConnection,
     space: &str,
@@ -863,8 +892,10 @@ pub(crate) async fn hand_up_held(
     .bind(Skip::Paused.words())
     .bind(space)
     .bind(project)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    let held = lead_accepts::Which::HeldIn(project);
+    to_owner(tx, space, held, Skip::Paused.words()).await?;
     Ok(())
 }
 
@@ -872,7 +903,7 @@ pub(crate) async fn hand_up_held(
 /// the Host can have changed what its account may do. A question that the owner gave it needs only
 /// what the owner's own request needs.
 ///
-/// Does nothing for a task's worker.
+/// Does nothing for any other worker.
 pub(crate) async fn withdraw_refused(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -880,13 +911,13 @@ pub(crate) async fn withdraw_refused(
 ) -> Result<()> {
     let space = &worker.space;
     let facts = PhaseFacts::read(tx, space, &worker.phase).await?;
-    let Some(facts) = facts.filter(|facts| facts.task.is_none()) else {
+    let Some(RunFor::Lead { project }) = facts.map(|facts| facts.is_for) else {
         return Ok(());
     };
-    let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
+    let Some(lead) = Lead::read(tx, space, &project).await? else {
         return Ok(());
     };
-    hand_up_held(tx, space, &facts.project).await?;
+    hand_up_held(tx, space, &project).await?;
     // They were counted when they arrived. It runs, so nothing starts for them, and what it took
     // before a pause it may finish.
     let by_itself = lead.may_take(tx, policy, 0, For::Nothing).await?.err();
@@ -910,13 +941,17 @@ pub(crate) async fn withdraw_refused(
     .bind(by_itself.map(Skip::words))
     .bind(space)
     .bind(&worker.phase)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    if let Some(why) = by_itself {
+        let its = lead_accepts::Which::With(&worker.phase);
+        to_owner(tx, space, its, why.words()).await?;
+    }
     Ok(())
 }
 
-/// Take back questions that are no longer the Lead's, before it reads them. Those of a dropped task
-/// stay for the time after.
+/// Take back questions and results that are no longer the Lead's, before it reads them. Questions of
+/// a dropped task stay for the time after.
 pub(crate) async fn withdraw_settled(
     tx: &mut SqliteConnection,
     space: &str,
@@ -925,13 +960,15 @@ pub(crate) async fn withdraw_settled(
     sqlx::query(
         "UPDATE deliveries SET state='withdrawn'
         WHERE space=?1 AND phase=?2 AND state='pending'
-        AND seq IN (SELECT seq FROM events WHERE space=?1 AND kind=?3)
+        AND seq IN (SELECT seq FROM events WHERE space=?1 AND connection IS NULL
+            AND kind IN (?3,?4))
         AND seq NOT IN (SELECT seq FROM lead_queue WHERE space=?1 AND lead=?2)
         AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=?1)",
     )
     .bind(space)
     .bind(phase)
     .bind(QUESTION)
+    .bind(RESULT)
     .execute(tx)
     .await?;
     Ok(())

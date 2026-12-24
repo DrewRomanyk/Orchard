@@ -2,8 +2,8 @@
   "format": 1,
   "name": "orchard",
   "version": "0.1.0",
-  "description": "How to work on Orchard, extend it and lead a project in it.",
-  "skills": ["work-on-orchard", "extend-orchard", "project-lead"],
-  "workflows": [],
+  "description": "How to work on Orchard, extend it, lead a project in it and review a pull request with it.",
+  "skills": ["work-on-orchard", "extend-orchard", "project-lead", "review-a-pull-request"],
+  "workflows": ["review-a-pull-request"],
   "leadSkill": "project-lead"
 }

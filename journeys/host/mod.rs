@@ -233,6 +233,7 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
@@ -428,6 +429,7 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: vec![],
@@ -557,6 +559,34 @@ impl WorkerDesk for Desk {
                 request_id: pass.request_id,
                 state: HelpState::Open,
                 with: With::Owner,
+            })
+        })
+        .await
+    }
+
+    async fn read_result(&self, _: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        self.note(format!("read result {} {}", read.result_id, read.part));
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of: 1,
+            pieces: vec![],
+        })
+    }
+
+    async fn answer_result(
+        &self,
+        by: &Worker,
+        call: &str,
+        answer: AnswerResult,
+    ) -> Reply<ResultAnswered> {
+        self.change(by, call, Tool::AnswerResult, |_| {
+            self.note(format!("answer result {}", answer.result_id));
+            Ok(ResultAnswered {
+                result_id: answer.result_id,
+                accepted: answer.answer == LeadWord::Accept,
+                with: With::Lead,
+                because: None,
             })
         })
         .await

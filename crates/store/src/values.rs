@@ -1,4 +1,5 @@
 use orchard_core::{
+    RunFor,
     phase::{Facts, Outcome, Status, Worker, status, went_ahead},
     point::Point,
     wait::Step,
@@ -83,13 +84,24 @@ pub(crate) fn last(text: &str, bytes: usize) -> &str {
     &text[text.ceil_char_boundary(text.len().saturating_sub(bytes))..]
 }
 
+/// The two columns of `phases` that say it.
+pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
+    match (project, task) {
+        (Some(project), Some(task)) => RunFor::Task { project, task },
+        (Some(project), None) => RunFor::Lead { project },
+        (None, task) => {
+            assert!(task.is_none(), "the table allows no task without a project");
+            RunFor::Thread
+        }
+    }
+}
+
 /// A row of the `phase_facts` view.
 pub(crate) struct PhaseFacts {
-    pub project: String,
-    /// `None` for a project's Lead.
-    pub task: Option<String>,
+    pub is_for: RunFor,
     pub publication: i64,
-    /// The commit the previous phase was accepted at. `None` for the first phase.
+    /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
+    /// any other first phase.
     pub base: Option<String>,
     /// The newest worker's, or 0.
     pub generation: i64,
@@ -166,8 +178,7 @@ impl PhaseFacts {
         let facts = Self::rules(row, look)?;
         let base: Option<String> = row.try_get("base")?;
         Ok(Self {
-            project: row.try_get("project")?,
-            task: row.try_get("task")?,
+            is_for: is_for(row.try_get("project")?, row.try_get("task")?),
             publication: row.try_get("publication")?,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?
