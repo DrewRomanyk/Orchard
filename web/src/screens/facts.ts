@@ -21,7 +21,7 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
 }
 
 /** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
-export const isHeld = ({ id, stage }: Task, project: Project | undefined): boolean =>
+export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
   project?.paused !== undefined && stage !== "dropped" && !project.paused.goesOn.includes(id);
 
 /** What a tap that starts something knew about the pause, as it is sent. Without a task it is about the Lead. */

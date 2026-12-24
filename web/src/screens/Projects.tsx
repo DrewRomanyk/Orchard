@@ -10,6 +10,7 @@ import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, initiativeWord, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
+import { isHeld } from "./facts.ts";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { PauseArea } from "./Pause.tsx";
@@ -66,7 +67,7 @@ export function ProjectPage({ id }: { id: string }) {
               <h2 id="tasks">Tasks</h2>
               <Wait of={placed ? tasks : {}} what="tasks">
                 {(list) => list.length
-                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} />)}</ul>
+                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} held={isHeld(t, project)} />)}</ul>
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
               </Wait>
             </section>
@@ -130,13 +131,14 @@ function Initiatives({ project }: { project: string }) {
   );
 }
 
-function TaskRow({ task }: { task: TaskSummary }) {
+/** While a pause holds the task back, none of its phases asks the owner, so none is amber. */
+function TaskRow({ task, held }: { task: TaskSummary; held: boolean }) {
   return (
     <li className="item">
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
       <ol className="trail">
         {task.phases.map((p) => (
-          <li key={p.id} className={`is-${phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
+          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
         ))}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>

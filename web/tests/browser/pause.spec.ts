@@ -6,6 +6,9 @@ import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
 const card = (page: Page) => page.getByRole("region", { name: "Orchard is paused" });
 const changed = (where: Page | Locator) => where.getByRole("status").filter({ hasText: "Changed while you were here:" });
 
+/** The project arrives well after the answer to a tap, as with a slow Host. The focus still ends where the owner goes on. */
+const slowly = (page: Page) => page.route("**/api/projects", async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
+
 /** The owner approved that a phase which is ready starts by itself. */
 function approved({ mock }: Orchard, id: string): void {
   const task = mock.task(id);
@@ -32,6 +35,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(ask.getByRole("radio", { name: /Let them finish/ })).toBeChecked();
   await expect(ask).toContainText("A worker that asks something then waits quietly for your answer.");
   await audit(page);
+  await slowly(page);
   await ask.getByRole("button", { name: "Pause", exact: true }).click();
 
   await expect(card(page).getByRole("heading")).toBeFocused();
@@ -42,6 +46,8 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(card(page)).toContainText("Paused by Drew,");
   await expect(card(page)).toContainText("Still at work:");
   await expect(card(page)).toContainText("2 workers wait for your answer, and 6 other things wait here. Once the project goes on, they ask you again.");
+  await expect(page.locator(".trail .is-act")).toHaveCount(0);
+  await expect(page.locator(".trail .is-live")).not.toHaveCount(0);
   await audit(page);
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Orchard , Paused" })).toBeVisible();
@@ -153,6 +159,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
 
   const goes = page.getByRole("region", { name: "This task goes on" });
   await audit(page);
+  await slowly(page);
   await goes.getByRole("button", { name: "Hold it again" }).click();
   await expect(card(page).getByRole("heading")).toBeFocused();
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/tasks/t-logs/hold", body: { pause: 1, pace: 1 } });
@@ -163,6 +170,12 @@ test("a start in a paused project lets that task go on, until the owner holds it
 
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await expect(card(page)).toContainText(/This task goes on all the same:\s*Keep long logs readable/);
+  // Only a task that goes on may ask, so only its row can be amber.
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Name branches the same way everywhere" }) }).locator(".trail");
+  await expect(row.locator(".is-act")).toHaveCount(0);
+  Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "ready" });
+  mock.changed(["t-logs"]);
+  await expect(page.locator(".trail .is-act")).toHaveText("Build: ready to start");
 });
 
 test("a page from before a pause starts nothing until its owner read about the pause", async ({ page, orchard }) => {
