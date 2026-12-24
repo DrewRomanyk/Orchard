@@ -1,13 +1,17 @@
 //! What would leave this computer with a pull request, and what speaks against it. Nothing is sent
 //! here. See decision 014.
 
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::{Command, Output},
+    time::Duration,
+};
 
 use serde::Deserialize;
 
 use super::{
     Commit, Project, SignIn, Upstream,
-    command::{Git, output_within},
+    command::{Git, output_within, said},
     files::shown,
 };
 use crate::{
@@ -15,7 +19,7 @@ use crate::{
     text::plain,
 };
 
-const ASKING: Duration = Duration::from_secs(30);
+pub(super) const ASKING: Duration = Duration::from_secs(30);
 /// Files that GitHub runs, from the branch that was sent.
 const WORKFLOWS: &str = ".github/workflows";
 
@@ -24,6 +28,9 @@ const WORKFLOWS: &str = ".github/workflows";
 pub struct Place {
     /// Everybody can read it.
     pub public: bool,
+    /// Whether it takes changed workflow files from this sign-in. `None` if it does not say, as for
+    /// some kinds of sign-in.
+    pub takes_workflows: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -46,36 +53,9 @@ impl SignIn {
         let Upstream {
             host, repository, ..
         } = place;
-        let mut command = Command::new(&self.program);
-        command
-            .args(["api", "--hostname", host, &format!("repos/{repository}")])
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1")
-            .envs(self.env.iter().map(|(name, value)| (name, value)))
-            .current_dir("/");
-        let answer = output_within("gh", command, ASKING, b"")?;
-        if !answer.status.success() {
-            let said = plain(answer.stderr.trim_ascii(), 300);
-            // Its own code for a missing sign-in.
-            if answer.status.code() == Some(4) || said.contains("HTTP 401") {
-                return refused(format!(
-                    "gh is not signed in at {host}. Run gh auth login --hostname {host} in a \
-                     terminal."
-                ));
-            }
-            if said.contains("HTTP 404") {
-                return refused(format!(
-                    "There is no {repository} at {host}, or your sign-in in gh may not see it."
-                ));
-            }
-            return refused(format!(
-                "{host} could not be asked about {repository}: {said}"
-            ));
-        }
-        let Ok(said) = serde_json::from_slice::<Described>(&answer.stdout) else {
+        let answer = self.api(place, &["--include", &format!("repos/{repository}")], b"")?;
+        let (head, body) = head_and_body(&answer);
+        let Ok(said) = serde_json::from_slice::<Described>(body) else {
             return failed(format!("{host} described {repository} in an unknown form"));
         };
         if !said.full_name.eq_ignore_ascii_case(repository) {
@@ -96,8 +76,77 @@ impl SignIn {
         }
         Ok(Place {
             public: !said.private,
+            takes_workflows: scopes(head).map(|all| all.contains(&"workflow".into())),
         })
     }
+
+    /// Asks the host of `place` once, with the owner's sign-in. `input` is for what is too long or
+    /// too private for a list of processes.
+    pub(super) fn api(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+        let answer = self.ask(place, args, input)?;
+        match answer.status.success() {
+            true => Ok(answer.stdout),
+            false => refused(no_answer(place, &answer)),
+        }
+    }
+
+    /// The same, for a caller that looks at a refusal itself.
+    pub(super) fn ask(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Output> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(["api", "--hostname", &place.host])
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .env("NO_COLOR", "1")
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
+            .current_dir("/");
+        output_within("gh", command, ASKING, input)
+    }
+}
+
+/// Why there is no answer, for people.
+pub(super) fn no_answer(place: &Upstream, answer: &Output) -> String {
+    let Upstream {
+        host, repository, ..
+    } = place;
+    let said = said(&answer.stderr, 300);
+    // Its own code for a missing sign-in.
+    if answer.status.code() == Some(4) || said.contains("HTTP 401") {
+        return format!(
+            "gh is not signed in at {host}. Run gh auth login --hostname {host} in a terminal."
+        );
+    }
+    if said.contains("HTTP 404") {
+        return format!(
+            "There is no {repository} at {host}, or your sign-in in gh may not see it."
+        );
+    }
+    format!("{host} could not be asked about {repository}: {said}")
+}
+
+/// The first empty line ends the lines about an answer.
+fn head_and_body(answer: &[u8]) -> (&[u8], &[u8]) {
+    let end = |sign: &[u8]| {
+        let at = answer.windows(sign.len()).position(|part| part == sign)?;
+        Some((&answer[..at], &answer[at + sign.len()..]))
+    };
+    end(b"\r\n\r\n")
+        .or_else(|| end(b"\n\n"))
+        .filter(|_| answer.starts_with(b"HTTP/"))
+        .unwrap_or((b"", answer))
+}
+
+/// What a sign-in may do, if the host says it. It does so for the one that `gh auth login` makes.
+fn scopes(head: &[u8]) -> Option<Vec<String>> {
+    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
+    let line = head
+        .lines()
+        .find_map(|line| line.strip_prefix("x-oauth-scopes:"))?;
+    let all = line.split(',').map(str::trim).filter(|one| !one.is_empty());
+    Some(all.map(str::to_owned).collect::<Vec<_>>()).filter(|all| !all.is_empty())
 }
 
 /// Who the owner's own git says they are, in their repository `git`. `env` leads to the settings of
@@ -200,19 +249,19 @@ impl Project {
             wanted.extend([(*branch).to_owned(), format!("{branch}/*")]);
             wanted.extend(above(branch));
         }
-        let said = self
+        let answer = self
             .toward(place, sign_in)
             .args(["ls-remote", "--refs", "--", &place.address])
             .args(wanted.iter().map(|name| format!("refs/heads/{name}")))
             .output_within(ASKING, b"")?;
-        if !said.status.success() {
-            let said = plain(said.stderr.trim_ascii(), 300);
+        if !answer.status.success() {
+            let said = said(&answer.stderr, 300);
             return refused(format!(
                 "The branches of {} could not be read: {said}",
                 place.repository
             ));
         }
-        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        let said = String::from_utf8_lossy(&answer.stdout).into_owned();
         // It also names longer ones that end like this.
         let there: Vec<_> = said
             .lines()

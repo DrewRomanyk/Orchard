@@ -19,7 +19,7 @@ A summary, a note and each part of evidence hold 1,200 characters. Put the rest 
 
 Before you start, Orchard tries common programs in a sandbox like yours. The brief lists under commands which ones ran. If the proof needs one that did not run, say so as a gap or ask, instead of searching for another copy.
 
-The Host runs the project's checks on a clean copy of each save, without network. A test that needs the network or a file you never saved fails there even if it passes for you.
+The Host runs the project's checks on a clean copy of each save, without network. You do not have to wait for them, to ask for their results again and again, or to repeat them all yourself. Take what is there when you call `take_messages`, and finish when your own proof is complete. If a check fails after that, the owner sees it beside your result and can send it back to another worker. A test that needs the network or a file you never saved fails there even if it passes for you.
 
 ## Asking
 
