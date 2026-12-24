@@ -1303,3 +1303,112 @@ test("a log from another day keeps its columns apart", async ({ page, orchard })
   const starts = await page.locator("[data-slot=what]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().x)));
   expect(new Set(starts).size).toBe(1);
 });
+
+test("an approval lets phases start by themselves only if the owner says so, and names what that costs", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.world.tasks.find((t) => !t.design.publication)!;
+  const [first, second] = task.phaseDetails;
+  await orchard.open(`tasks/${task.id}?show=design`);
+  const approve = page.getByRole("region", { name: /^Approve r/ });
+  const button = approve.getByRole("button", { name: /^Approve r/ });
+  await expect(approve).toContainText("Approving starts nothing.");
+  // As long as nothing is chosen, it is no news either.
+  task.startsBefore = { number: 3, holds: false };
+  mock.changed([task.id], []);
+  await expect(button).toHaveAttribute("aria-disabled", "false");
+
+  await approve.getByRole("checkbox", { name: "Then let phases start by themselves" }).check();
+  await expect(approve).not.toContainText("Approving starts nothing.");
+  await expect(button).toHaveAccessibleDescription("Choose an agent first.");
+  await approve.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(approve).toContainText(`This starts ${task.phaseDetails.length} agents on Claude Code without another tap`);
+  await expect(approve).toContainText("Your Claude plan. Each run uses its limits.");
+  await expect(approve).toContainText("Anything you did not approve like this still asks you.");
+  await expect(button).toHaveAccessibleDescription("First decide what Claude Code may spend.");
+  await audit(page);
+  await approve.getByRole("radio", { name: /Codex/ }).check();
+  for (const { name } of task.phaseDetails.slice(1)) await approve.getByRole("checkbox", { name }).uncheck();
+  await expect(approve).toContainText(`This starts an agent on Codex without another tap, for ${first!.name}`);
+  const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
+  await expect(approve).toContainText(whoever);
+  await expect(approve).toContainText("If a phase fails, only that phase asks you again; later ones still start by themselves.");
+  await approve.getByRole("checkbox", { name: second!.name }).check();
+
+  // Another window took something back meanwhile.
+  task.startsBefore = { number: 4, holds: false };
+  mock.changed([task.id], []);
+  await expect(approve.getByText("Changed while you were here: what you approved to start by itself")).toBeVisible();
+  await approve.getByRole("button", { name: "I read what changed" }).click();
+
+  // Whoever is refused this has approved nothing at all.
+  const [codex, claude] = mock.world.accounts;
+  Object.assign(claude!, { budget: "no_limit" });
+  mock.nobodyNamed = true;
+  mock.changed([], []);
+  await approve.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(approve).not.toContainText("Orchard cannot tell who is signed in");
+  const tap = approve.getByRole("button", { name: "Approve r1 and let agents start" });
+  await tap.click();
+  await expect(approve).toContainText("The design is not approved yet. Choose another agent, or take away the tick and approve.");
+  await expect(page.getByText("This tool does not say who is signed in at the moment.")).toBeVisible();
+  expect(task.design.publication).toBeUndefined();
+
+  Object.assign(codex!, { budget: "spent" });
+  mock.changed([], []);
+  await approve.getByRole("radio", { name: /Codex/ }).check();
+  await expect(approve).toContainText("Codex has used up what you allowed. Allow it more first.");
+  await expect(tap).toHaveAccessibleDescription("This account’s budget is used up.");
+  Object.assign(codex!, { budget: "no_limit" });
+  mock.changed([], []);
+  await approve.getByRole("button", { name: "I read what changed" }).click();
+  await tap.click();
+  await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
+  await expect(page.getByRole("main")).toContainText(whoever);
+  expect(orchard.sent()).toHaveLength(2);
+  expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phaseIds: [first!.id, second!.id], before: { number: 4, holds: false } } });
+});
+
+test("what starts by itself says when, can be taken back, and asks for the owner only if it could not", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  await orchard.open("tasks/t-logs");
+  const offer = page.locator("details").filter({ hasText: /themselves/ });
+  await offer.getByText("Let phases start by themselves").click();
+  await offer.getByRole("radio", { name: /Codex/ }).check();
+  await audit(page);
+  await page.getByRole("button", { name: "Let them start by themselves" }).click();
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await expect(itself).toContainText("Build starts by itself with Codex. Then Review does too, as soon as it can. Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
+  await expect(page.getByRole("heading", { name: "Starts by itself" })).toBeFocused();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
+  const start = page.getByRole("region", { name: "Start Build" });
+  await expect(start).toContainText("You approved that this starts by itself on Codex. You need not tap.");
+  await audit(page);
+
+  const [codex] = mock.world.accounts;
+  Object.assign(codex!, { available: false, why: "Codex is not signed in with ChatGPT." });
+  mock.startApproved(task);
+  await expect(itself).toContainText("It could not start yet: Codex is not signed in with ChatGPT. Orchard tries again.");
+
+  await itself.getByRole("button", { name: "Ask me first" }).click();
+  const asks = page.getByRole("region", { name: "Asks you before each start" });
+  await expect(asks).toContainText("It does not start by itself any more, because you took that back.");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/ask-first", body: { number: 1 } });
+  await expect(start).not.toContainText("You need not tap.");
+  await expect(asks).not.toContainText("Orchard tries again.");
+  expect(mock.inbox().find((item) => item.taskId === "t-logs")!.detail).toBe("It does not start by itself any more, because you took that back.");
+  Object.assign(codex!, { available: true });
+  delete codex!.why;
+  mock.changed([], []);
+
+  await asks.getByText("Let them start by themselves again").click();
+  await offer.getByRole("radio", { name: /Codex/ }).check();
+  await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
+  await expect(itself).toBeVisible();
+  mock.startApproved(task);
+  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await expect(itself).toContainText("Review starts by itself with Codex once Build is accepted.");
+  task.stage = "dropped";
+  mock.changed(["t-logs"], []);
+  await expect(page.getByText(/^Let .* by themselves/)).toHaveCount(0);
+});
