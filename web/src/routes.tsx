@@ -34,7 +34,7 @@ const ROUTES = [
   route("projects", () => <ProjectsPage />),
   route("projects/new", () => <NewProjectPage />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
+  route("projects/:project/new", ({ project }, query) => <NewTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
   route("projects/:project/proposal", ({ project }) => <ProposalPage key={project} id={project} />),

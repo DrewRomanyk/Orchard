@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Reader, Run, Task,
 } from "../src/api/types.ts";
 
@@ -14,6 +14,8 @@ export interface World {
   plugins: Plugins;
   /** The connected tools. */
   readers: Reader[];
+  /** What those wrote down for the owner. */
+  drafts: Draft[];
   /** By pack and name. */
   skillTexts: Map<string, string>;
   tasks: Task[];
@@ -90,6 +92,13 @@ How it works, in as few words as possible.
 `;
 
 /** A folder with a space, as on a Mac. */
+/** As the Host shows what a connected tool wrote down. */
+export const drafted = (number: number, tool: Reader, more: Partial<Draft> = {}): Draft => ({
+  number, readerId: tool.id, tool: tool.name, projectId: "prj-orchard", title: "Say in the log why a check was skipped",
+  outcome: "Whoever reads the log of a check sees why it did not run.", design: "## Outcome\n\nThe log says why a check was skipped.\n\n## Money\n\nNothing more than now.",
+  at: new Date().toISOString(), goesAt: new Date(Date.now() + 30 * 86_400_000).toISOString(), mentions: { under: ["Money"], somewhere: [] }, ...more,
+});
+
 export const connected = (id: string, name: string): Reader => ({
   id, name, allowedAt: new Date().toISOString(), cutOff: false,
   mayDraft: false, choice: 0, drafts: 0,
@@ -672,7 +681,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
 }
 
 /** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */
