@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, stepOf, type Known, type Waits } from "../../mock/waits.ts";
+import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, starts, stepOf, type Known, type Waits } from "../../mock/waits.ts";
 import { counts, outside, ownerSays, type Outside } from "../../src/ui/points.ts";
 import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
 
@@ -57,6 +57,18 @@ test("a step that waits says so in the Host's words", () => {
     const title = at === 0 ? "Designing" : at === MERGING ? "Merging" : step;
     assert.equal(sentence(title, holding(waits.map(wait), at, (on, point) => now[on]![point]!), (id) => cases.titles[id]!), says ?? undefined, name);
   }
+});
+
+// The sentences are the ones of `a_step_says_when_it_starts_by_itself` in crates/core/src/wait.rs.
+test("a step says when it starts by itself in the Host's words", () => {
+  const until = (on: string): Waits => ({ step: 1, on, until: "merged" });
+  const both: Parameters<typeof starts>[3] = [[until("A"), "not_yet"], [until("B"), "unknown"]];
+  const title = (id: string) => id;
+  assert.equal(starts("Build", "Codex", undefined, [], ["Verify"], title), "Build starts by itself with Codex. Then Verify does too, as soon as it can.");
+  assert.equal(starts("Build", "Codex", undefined, [], ["Verify", "Review"], title), "Build starts by itself with Codex. Then Verify and Review do too, each as soon as it can.");
+  assert.equal(starts("Verify", "Codex", undefined, [], [], title), "Verify starts by itself with Codex.");
+  assert.equal(starts("Verify", "Codex", undefined, both, [], title), "Verify starts by itself with Codex once “A” and “B” are merged.");
+  assert.equal(starts("Verify", "Codex", "Implement", both.slice(0, 1), [], title), "Verify starts by itself with Codex once Implement is accepted and “A” is merged.");
 });
 
 test("the mock finds the same circles as the Host", () => {

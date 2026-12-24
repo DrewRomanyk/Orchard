@@ -171,10 +171,15 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const back = returning === result.id;
   const problem = doubt(checks);
   const commit = short(result.commit);
+  // An older pull request may still be on the page, so it is the next step only if no phase is.
+  const focus = (now: Task) => {
+    const next = nextOf(now);
+    return next ? [`next-${phase.id}`, `begin-${next.id}`, `phase-${phase.id}`] : ["pull-request", `phase-${phase.id}`];
+  };
   const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), focus: [`next-${phase.id}`, "pull-request", `phase-${phase.id}`], ...(body.note === undefined ? {} : { sent: key }) });
+    }, { say, shows: paths.read.task(task.id), focus, ...(body.note === undefined ? {} : { sent: key }) });
   const leave = () => {
     setDespite(false);
     setReturning(undefined);

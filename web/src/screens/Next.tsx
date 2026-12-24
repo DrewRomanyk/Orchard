@@ -12,11 +12,17 @@ export const stepOf = (phase: Phase) => `${begins(phase) ? "begin" : "phase"}-${
 /** What is still to do first. */
 export const nextOf = (task: Task) => (task.stage === "dropped" ? undefined : task.phaseDetails.find((p) => !isFinished(p)));
 
+/** Why the card of a phase that could begin still says that it is not possible yet. */
+const heldBy = (phase: Phase) => (begins(phase) ? phase.handoffBlocked ?? (phase.baseCommit ? undefined : phase.baseProblem) : undefined);
+
 function How({ phase, task }: { phase: Phase; task: Task }) {
   const itself = task.startsItself;
+  const why = heldBy(phase);
+  const held = why !== undefined && <><Inert text={phase.name} /> cannot {phase.run ? "continue" : "start"} yet: <Inert text={why} /></>;
   if (!phase.run && itself?.holds && itself.phaseIds.includes(phase.id)) {
-    return itself.stuck ? <><Inert text={phase.name} /> could not start by itself yet: <Inert text={itself.stuck} /></> : <Inert text={itself.says} />;
+    return itself.stuck ? <><Inert text={phase.name} /> could not start by itself yet: <Inert text={itself.stuck} /></> : <><Inert text={itself.says} />{held && <> {held}</>}</>;
   }
+  if (held) return held;
   if (phase.status === "blocked") return phase.blockedBy === undefined ? <><Inert text={phase.name} /> has to wait.</> : <Inert text={phase.blockedBy} />;
   return (
     <>
@@ -33,7 +39,7 @@ export function Next({ id, task, phase, done, open }: { id: string; task: Task; 
   return (
     <div id={id} tabIndex={-1} className="note grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p>{done && <><b>{done}</b> </>}<How phase={phase} task={task} /></p>
-      <Button variant={begins(phase) ? "default" : "outline"} className="max-w-full" onClick={() => open(phase)}><span>Go to <Inert text={phase.name} /></span></Button>
+      <Button variant={begins(phase) && heldBy(phase) === undefined ? "default" : "outline"} className="max-w-full" onClick={() => open(phase)}><span>Go to <Inert text={phase.name} /></span></Button>
     </div>
   );
 }
