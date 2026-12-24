@@ -1,5 +1,6 @@
-//! Whether the owner's own setup sends a tool's requests to a gateway. A run leaves that setup out,
-//! so it would go to the tool's maker instead, and nobody would notice.
+//! Whether the owner's own setup sends a tool's requests through a gateway or a proxy. A run leaves
+//! that setup out, so it would go straight to the tool's maker, and nobody would notice. Only what
+//! an organization manages holds for a run too, and no tool says which of the two it is.
 
 use std::{path::Path, time::Duration};
 
@@ -14,10 +15,14 @@ const LIMIT: Duration = Duration::from_secs(10);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Goes {
     ToItsMaker,
-    /// The host of a gateway or the name of a provider, as far as the tool says it.
+    /// The host of a gateway or a proxy or the name of a provider, as far as the tool says it.
     Elsewhere(Option<String>),
-    /// It gave no answer that Orchard understands.
-    Unclear,
+    /// It gave no answer in time.
+    Silent,
+    /// It gave one that Orchard does not understand. The owner can `look` at it with this.
+    Unclear {
+        look: &'static str,
+    },
 }
 
 impl Goes {
@@ -29,13 +34,16 @@ impl Goes {
             Self::Elsewhere(place) => {
                 let place = place.unwrap_or_else(|| "another address".into());
                 Some(WhyNot::definite(format!(
-                    "{name} is set up here to go through {place}. Orchard cannot do that yet and \
-                     would go past it, so it starts nothing with {name}"
+                    "{name} is set up here to go through {place}. Orchard does not support that \
+                     yet, so it starts nothing with {name}"
                 )))
             }
-            Self::Unclear => other.or_else(|| {
-                Some(WhyNot::passing(format!(
-                    "{name} did not say where it sends its requests"
+            Self::Silent => other.or_else(|| Some(WhyNot::slow(name))),
+            // Asking again does not help against an old version or a broken settings file.
+            Self::Unclear { look } => other.or_else(|| {
+                Some(WhyNot::definite(format!(
+                    "{name} did not say where it sends its requests. Update {name}, or run \
+                     `{look}` to see what is wrong"
                 )))
             }),
         }
@@ -51,12 +59,23 @@ const CLAUDE: &[&str] = &[
     "CLAUDE_CODE_USE_FOUNDRY",
     "CLAUDE_CODE_USE_MANTLE",
     "CLAUDE_CODE_USE_VERTEX",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
 ];
+
+const LOOK_AT_CLAUDE: Goes = Goes::Unclear {
+    look: "claude auth status --text",
+};
+const LOOK_AT_CODEX: Goes = Goes::Unclear {
+    look: "codex doctor",
+};
 
 /// Only the text for people names the address, not the JSON.
 pub fn of_claude(program: &Path) -> Goes {
     probe::ask(program, &["auth", "status", "--text"], CLAUDE, LIMIT)
-        .map_or(Goes::Unclear, |answer| claude_said(&answer.out))
+        .map_or(Goes::Silent, |answer| claude_said(&answer.out))
 }
 
 fn claude_said(text: &str) -> Goes {
@@ -67,33 +86,39 @@ fn claude_said(text: &str) -> Goes {
     if let Some(provider) = line("API provider:") {
         return Goes::Elsewhere(Some(one_line(provider, 60)));
     }
-    match line("Anthropic base URL:") {
-        Some(url) if host(url).as_deref() == Some("api.anthropic.com") => Goes::ToItsMaker,
-        Some(url) => Goes::Elsewhere(host(url)),
-        None if line("Login method:").is_some() => Goes::ToItsMaker,
-        None => Goes::Unclear,
+    let gateway = line("Anthropic base URL:").map(host);
+    match (gateway, line("Proxy:")) {
+        (Some(place), _) if place.as_deref() != Some("api.anthropic.com") => Goes::Elsewhere(place),
+        (_, Some(proxy)) => {
+            let place = host(proxy).map(|place| format!("the proxy {place}"));
+            Goes::Elsewhere(place.or_else(|| Some("a proxy".into())))
+        }
+        (Some(_), None) => Goes::ToItsMaker,
+        (None, None) if line("Login method:").is_some() => Goes::ToItsMaker,
+        (None, None) => LOOK_AT_CLAUDE,
     }
 }
 
 /// `doctor` also tries to reach each address. Nothing listens on this port, so that ends at once
-/// and nothing leaves this computer, not even the sign-in.
+/// and nothing leaves this computer, not even the sign-in. Without a network it still takes some
+/// seconds.
 const NOWHERE: &str = "http://127.0.0.1:1";
 
 pub fn of_codex(program: &Path) -> Goes {
     let args = ["doctor", "--json", "--network-only"];
     let nowhere = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].map(|name| (name, NOWHERE));
     probe::ask_with(program, &args, &["CODEX_HOME"], &nowhere, LIMIT)
-        .map_or(Goes::Unclear, |answer| codex_said(&answer.out))
+        .map_or(Goes::Silent, |answer| codex_said(&answer.out))
 }
 
 fn codex_said(text: &str) -> Goes {
     let Ok(report) = serde_json::from_str::<Value>(text) else {
-        return Goes::Unclear;
+        return LOOK_AT_CODEX;
     };
     let details = |check: &str| report["checks"][check]["details"].as_object();
     let provider = details("config.load").and_then(|config| config.get("model provider"));
     let Some(provider) = provider.and_then(Value::as_str) else {
-        return Goes::Unclear;
+        return LOOK_AT_CODEX;
     };
     // Its value goes on after the address, and holds no address if that has a password in it.
     let reached = details("network.provider_reachability")
@@ -101,8 +126,9 @@ fn codex_said(text: &str) -> Goes {
         .flatten();
     let mut places = reached.filter(|(name, _)| name.ends_with(" inference URL"));
     let place = places.next().and_then(|(_, url)| host(url.as_str()?));
-    match provider {
-        "openai" if place.as_deref() == Some("chatgpt.com") => Goes::ToItsMaker,
+    match (provider, place.as_deref()) {
+        // The second one is for whoever is signed in with an API key.
+        ("openai", Some("chatgpt.com" | "api.openai.com")) => Goes::ToItsMaker,
         _ => Goes::Elsewhere(place),
     }
 }
@@ -151,8 +177,23 @@ mod tests {
         }
         let cloud = "API provider: Amazon Bedrock\nAWS region: us-east-1\n";
         assert_eq!(claude_said(cloud), at("Amazon Bedrock"));
-        assert_eq!(claude_said(""), Goes::Unclear);
-        assert_eq!(claude_said("{\"loggedIn\": true}"), Goes::Unclear);
+        assert_eq!(claude_said(""), LOOK_AT_CLAUDE);
+        assert_eq!(claude_said("{\"loggedIn\": true}"), LOOK_AT_CLAUDE);
+    }
+
+    /// Lines from 2.1.357 too.
+    #[test]
+    fn claude_code_names_a_proxy_in_its_text() {
+        let plan = "Login method: Claude Max account\n";
+        let proxy = "Proxy: http://***@127.0.0.1:9999/\n";
+        let through = at("the proxy 127.0.0.1:9999");
+        assert_eq!(claude_said(&format!("{plan}{proxy}")), through);
+        let own = "Anthropic base URL: https://api.anthropic.com\n";
+        assert_eq!(claude_said(&format!("{plan}{own}{proxy}")), through);
+        let gateway = "Anthropic base URL: https://gateway.example\n";
+        let both = format!("{plan}{gateway}{proxy}");
+        assert_eq!(claude_said(&both), at("gateway.example"));
+        assert_eq!(claude_said(&format!("{plan}Proxy: new")), at("a proxy"));
     }
 
     /// Parts of a report from 0.180.0.
@@ -171,6 +212,9 @@ mod tests {
         };
         let own = "https://chatgpt.com/backend-api/<redacted>";
         assert_eq!(said("openai", "ChatGPT", own), Goes::ToItsMaker);
+        let by_key = "https://api.openai.com/v1/<redacted>";
+        assert_eq!(said("openai", "openai API", by_key), Goes::ToItsMaker);
+        assert_eq!(said("company", "company API", by_key), at("api.openai.com"));
         let gateway = "https://gateway.example/v1/<redacted>";
         for (provider, name) in [
             ("company", "company API"),
@@ -186,8 +230,11 @@ mod tests {
         let hidden = said("openai", "openai API", "<redacted>");
         assert_eq!(hidden, Goes::Elsewhere(None));
         assert_eq!(said("company", "company API", own), at("chatgpt.com"));
-        assert_eq!(codex_said("{}"), Goes::Unclear);
-        assert_eq!(codex_said("error: unrecognized subcommand"), Goes::Unclear);
+        let broken = r#"{"checks": {"config.load": {"status": "fail", "details": {
+            "error": "invalid configuration"}}}}"#;
+        for said in [broken, "{}", "error: unrecognized subcommand"] {
+            assert_eq!(codex_said(said), LOOK_AT_CODEX, "{said}");
+        }
     }
 
     #[test]
@@ -197,8 +244,8 @@ mod tests {
             claude_said(&format!("Anthropic base URL: {secret}")).why_not("Claude Code", None);
         assert_eq!(
             why.unwrap().text,
-            "Claude Code is set up here to go through gateway.example. Orchard cannot do that yet \
-             and would go past it, so it starts nothing with Claude Code"
+            "Claude Code is set up here to go through gateway.example. Orchard does not \
+             support that yet, so it starts nothing with Claude Code"
         );
     }
 }

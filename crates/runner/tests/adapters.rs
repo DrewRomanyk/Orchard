@@ -1405,14 +1405,17 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     };
     let past = |name: &str| {
         let why = format!(
-            "{name} is set up here to go through gateway.example. Orchard cannot do that yet and \
-             would go past it, so it starts nothing with {name}"
+            "{name} is set up here to go through gateway.example. Orchard does not support that \
+             yet, so it starts nothing with {name}"
         );
         Some((why, false))
     };
-    let unclear = |name: &str| {
-        let why = format!("{name} did not say where it sends its requests");
-        Some((why, true))
+    let unclear = |name: &str, look: &str| {
+        let why = format!(
+            "{name} did not say where it sends its requests. Update {name}, or run `{look}` to see \
+             what is wrong"
+        );
+        Some((why, false))
     };
 
     let plan = r#"{"loggedIn": true, "authMethod": "claude.ai"}"#;
@@ -1422,14 +1425,27 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     for json in [plan, helper, r#"{"loggedIn": false}"#] {
         assert_eq!(claude(json, gateway), past("Claude Code"), "{json}");
     }
-    assert_eq!(claude(plan, "exit 3"), unclear("Claude Code"));
+    assert_eq!(
+        claude(plan, "exit 3"),
+        unclear("Claude Code", "claude auth status --text")
+    );
 
     let gateway = doctor("https://gateway.example/v1/<redacted> connect failed (required)");
     let signed_in = "echo Logged in using ChatGPT";
     for status in [signed_in, "echo Not logged in; exit 1"] {
         assert_eq!(codex(status, &gateway), past("Codex"), "{status}");
     }
-    assert_eq!(codex(signed_in, "something new"), unclear("Codex"));
+    assert_eq!(
+        codex(signed_in, "something new"),
+        unclear("Codex", "codex doctor")
+    );
+    // With a key and without a gateway, the key is the reason.
+    let by_key = doctor("https://api.openai.com/v1/<redacted> connect failed (required)");
+    let why = "Codex is not signed in with ChatGPT".to_owned();
+    assert_eq!(
+        codex("echo API key configured", &by_key),
+        Some((why, false))
+    );
 }
 
 /// What the owner's terminal sets for a tool, a run does not get. And looking at the report of Codex
@@ -1444,6 +1460,7 @@ fn a_tool_is_asked_with_what_the_owners_terminal_sets() {
     own.args(["--exact", "asks_both_tools", "--ignored"])
         .env("ORCHARD_TEST_TOOL", &program)
         .env("ANTHROPIC_BASE_URL", "https://gateway.example")
+        .env("HTTPS_PROXY", "http://proxy.example")
         .env("ANTHROPIC_API_KEY", "made-up-key");
     assert!(own.output().unwrap().status.success());
     let asked = fs::read_to_string(asked).unwrap();
@@ -1455,6 +1472,7 @@ fn a_tool_is_asked_with_what_the_owners_terminal_sets() {
     let has = |env: &[String], line: &str| env.iter().any(|one| one == line);
     let claude = question("auth status --text");
     assert!(has(&claude, "ANTHROPIC_BASE_URL=https://gateway.example"));
+    assert!(has(&claude, "HTTPS_PROXY=http://proxy.example"));
     let codex = question("doctor --json --network-only");
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
         assert!(has(&codex, &format!("{name}=http://127.0.0.1:1")), "{name}");

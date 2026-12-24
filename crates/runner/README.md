@@ -98,7 +98,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 
 - Every tool sends what it reads to its provider. That is how it works.
 - The tool itself runs as the owner, outside its own sandbox, with its own sign-in. So does `orchard mcp`. The sandbox covers what the agent asks the tool to do.
-- If the owner's own setup sends Claude Code or Codex through a gateway, a run would go past it, because it leaves that setup out. So Orchard asks each tool where its requests go, starts nothing if that is not its maker, and names the gateway. [Issue 22](https://github.com/DrewRomanyk/Orchard/issues/22) adds accounts for gateways.
+- If the owner's own setup sends Claude Code or Codex through a gateway, a run would go past it, because it leaves that setup out. So Orchard asks each tool where its requests go, starts nothing if that is not its maker, and names the gateway. For Claude Code a proxy counts too, from its settings or from the terminal that Orchard was started in. Limits: a proxy that this terminal sets for Codex is left out in silence. Settings that an organization manages do hold for a run of Claude Code, but it does not say where an address comes from, so nothing starts there either. [Issue 22](https://github.com/DrewRomanyk/Orchard/issues/22) adds accounts for gateways.
 - A disk that the owner mounted a second time inside a folder that is open, such as below `/usr`, shows what is on it, to every tool and to checks.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
