@@ -12,6 +12,7 @@ export const task = (id: Id) => `/api/tasks/${segment(id)}`;
 export const phase = (id: Id) => `/api/phases/${segment(id)}`;
 export const request = (id: Id) => `/api/requests/${segment(id)}`;
 export const project = (id: Id) => `/api/projects/${segment(id)}`;
+export const initiative = (id: Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: Id) => `/api/accounts/${segment(id)}`;
 
 export const read = {
@@ -27,7 +28,7 @@ export const read = {
   allTasks: "/api/tasks" as Read<TaskSummary[]>,
   task: (id: Id) => task(id) as Read<Task>,
   initiatives: "/api/initiatives" as Read<InitiativeSummary[]>,
-  initiative: (id: Id) => `/api/initiatives/${segment(id)}` as Read<Initiative>,
+  initiative: (id: Id) => initiative(id) as Read<Initiative>,
   /** Commands the owner tried before saving them, newest first. */
   trials: (id: Id) => `${project(id)}/trials` as Read<Trial[]>,
   /** The newest ones, oldest first. */

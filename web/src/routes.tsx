@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
+import { InitiativePage } from "./screens/Initiative.tsx";
+import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
@@ -30,8 +32,11 @@ const ROUTES = [
   route("projects/new", () => <NewProjectPage />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
+  route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
+  route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
+  route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
   route("accounts", () => <AccountsPage />),
   route("packs", (_, query) => <PacksPage params={query} />),
   route("settings", () => <SettingsPage />),
