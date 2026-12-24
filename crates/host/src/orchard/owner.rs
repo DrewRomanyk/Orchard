@@ -496,6 +496,7 @@ impl OwnerDesk for Orchard {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = may_use(&one, &account).err().map(|why| why.message);
+                let why = why.or_else(|| self.why_not_start(&account.id));
                 starts.push((one, why));
             }
         }

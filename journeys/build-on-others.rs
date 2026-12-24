@@ -2969,6 +2969,44 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     assert!(began.elapsed().as_secs() < 30, "that is no lucky minute");
 }
 
+/// The list before "Go on" promises only what can start. The rest stands there with its reason.
+#[test]
+fn the_list_before_going_on_says_what_cannot_start_and_why() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({ "newest": 0 }));
+    ask();
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Verify"]);
+    orchard.tap(&path, &body);
+    orchard.accept(&task, "Implement", true);
+    let first = || orchard.get(&pause)["starts"][0].clone();
+    assert_eq!(first()["name"], "Verify");
+    assert_eq!(first()["detail"], Value::Null);
+
+    says("echo Logged in using an API key");
+    ask();
+    let why = "Codex is not signed in with ChatGPT.";
+    assert_eq!(first()["detail"], why);
+    let starts = json!([{ "phaseId": first()["phaseId"], "approval": first()["approval"] }]);
+    let on = format!("/api/projects/{project}/go-on");
+    orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
+    until("the owner reads the same reason at the task", || {
+        orchard.task(&task)["startsItself"]["stuck"] == why
+    });
+    assert_eq!(phase(&orchard.task(&task), "Verify")["run"], Value::Null);
+}
+
 /// A start without a tap goes through the same checks as the tap.
 #[test]
 fn what_a_tap_refuses_does_not_start_by_itself() {
