@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptSetting, Account, OnlyByTap, Pack, Project, SetAccepts, TakeBackAccepts, WhoAccepts, Workflow, WorkflowChange } from "../api/types.ts";
+import type { AcceptSetting, Account, OnlyByTap, Pack, Project, SeenSetting, SetAccepts, TakeBackAccepts, WhoAccepts, Workflow, WorkflowChange } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
@@ -21,6 +21,7 @@ const LINK = "text-primary";
 const HEAD = "font-sans text-lg font-semibold tracking-normal";
 const headingOf = (workflow: string) => `accepts/${workflow}`;
 const TITLE = "Who accepts results";
+const seenOf = (was: { number: number; endedAt: string | undefined }): SeenSetting => ({ number: was.number, ended: was.endedAt !== undefined });
 
 /** The workflow that is open stands in the address, so that Back and a bookmark find it again. */
 export function AcceptsPage({ id, params }: { id: string; params: URLSearchParams }) {
@@ -157,7 +158,7 @@ function Again({ project, lead, set, children }: { project: Project; lead: NonNu
   const shown = useShown({ fingerprint: set.fingerprint, was: { number: set.number, endedAt: set.endedAt }, lead: lead.accountId }, { fingerprint: "the workflow", was: "who accepts its results", lead: "the account of the Lead" });
   return (
     <Act look={set.endedAt === undefined ? "go" : "plain"} about={id} change={change} shown={shown} onAct={(was) => void change.send<WhoAccepts, SetAccepts>(`${paths.project(project.id)}/accepts`, {
-      workflow: set.workflow, fingerprint: was.fingerprint!, phases: set.phases, was: was.was.number, leadAccountId: was.lead,
+      workflow: set.workflow, fingerprint: was.fingerprint!, phases: set.phases, was: seenOf(was.was), leadAccountId: was.lead,
     }, { say: `Saved. ${acceptWords(set.phases)}`, shows: paths.read.accepts(project.id), focus: id })}>{children}</Act>
   );
 }
@@ -222,7 +223,7 @@ function TakeBackAll({ project, settings }: { project: Project; settings: Accept
   );
 }
 
-/** What the owner chooses, and for which text and which setting they began to. */
+/** What the owner chooses, and for which text, which setting and which Lead they began to. */
 interface Kept {
   about: string;
   draft: Draft;
@@ -232,9 +233,9 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
   const { lead } = project;
   const set = setting && standing([setting], lead)[0];
   const key = `accepts ${project.id} ${flow.id}`;
-  // Taking it back keeps the number, and what was chosen before that is not a choice for now.
+  // Ending it keeps the number, and what was chosen before that, or for another Lead, is not a choice for now.
   const was = setting && { number: setting.number, endedAt: setting.endedAt };
-  const about = JSON.stringify([flow.fingerprint, was]);
+  const about = JSON.stringify([flow.fingerprint, was, lead?.accountId]);
   const [kept, keep] = useDraft<Kept>(key);
   const draft = kept?.about === about ? kept.draft : set && fits(flow, set) ? draftOf(set.phases) : [];
   const write = (next: Draft) => keep({ about, draft: next });
@@ -276,7 +277,7 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
           const then = { say: `Saved. ${acceptWords(phases)}`, shows: paths.read.accepts(project.id), sent: key, next: close };
           if (!phases.some(isForLead)) return void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers: [was.was!.number] }, then);
           void change.send<WhoAccepts, SetAccepts>(`${paths.project(project.id)}/accepts`, {
-            workflow: flow.id, fingerprint: was.fingerprint, phases, ...(was.lead !== undefined && { leadAccountId: was.lead }), ...(was.was && { was: was.was.number }),
+            workflow: flow.id, fingerprint: was.fingerprint, phases, ...(was.lead !== undefined && { leadAccountId: was.lead }), ...(was.was && { was: seenOf(was.was) }),
           }, then);
         }}>{any || !set ? "Let the Lead accept this" : "Accept everything myself"}</Act>
         <Button variant="outline" onClick={() => { keep(undefined); close(); }}>Cancel</Button>

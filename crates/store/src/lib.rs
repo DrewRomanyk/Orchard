@@ -69,7 +69,9 @@ pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
-pub use who_accepts::{Accepts, InForce, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
+pub use who_accepts::{
+    Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
+};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,

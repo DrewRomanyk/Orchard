@@ -57,7 +57,7 @@ test("the owner lets the Lead accept a phase, sees it, and takes it back", async
   await phase(page, "Build").getByRole("radio", { name: LEAD }).check();
   await save.click();
   await expect(build).toContainText("You accept Review.");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: 1 });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: { number: 1, ended: true } });
 });
 
 test("a workflow that changed asks again, shows what is new, and one tap gives the same", async ({ page, orchard }) => {
@@ -78,7 +78,7 @@ test("a workflow that changed asks again, shows what is new, and one tap gives t
   await audit(page);
   await build.getByRole("button", { name: "Allow the same for the new text" }).click();
   await expect(build).toContainText("You chose this");
-  expect(orchard.sent()).toMatchObject([{ path: PATH, body: { was: 3, fingerprint: "flow-build-1", leadAccountId: "acc-codex", phases: BOTH } }]);
+  expect(orchard.sent()).toMatchObject([{ path: PATH, body: { was: { number: 3, ended: false }, fingerprint: "flow-build-1", leadAccountId: "acc-codex", phases: BOTH } }]);
 });
 
 /** The owner gives the project another Lead on its page. */
@@ -108,7 +108,7 @@ test("what the Lead may accept ends with its account, and never comes back by it
   await expect(build).toContainText("You accept every result.");
   await build.getByRole("button", { name: "Allow the same again" }).click();
   await expect(build).toContainText("You chose this");
-  expect(orchard.sent().at(-1)).toMatchObject({ path: PATH, body: { was: 3, leadAccountId: "acc-codex", fingerprint: "flow-build-1", phases: BOTH } });
+  expect(orchard.sent().at(-1)).toMatchObject({ path: PATH, body: { was: { number: 3, ended: true }, leadAccountId: "acc-codex", fingerprint: "flow-build-1", phases: BOTH } });
 });
 
 test("a choice from before it was taken back does not return, not even after leaving with Back", async ({ page, orchard }) => {
@@ -124,6 +124,14 @@ test("a choice from before it was taken back does not return, not even after lea
   await build.getByRole("button", { name: "Take it back" }).click();
   await build.getByRole("button", { name: "Change" }).click();
   for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
+});
+
+test("a choice for the Lead on one account does not stand filled in for another", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");
+  await phase(page, "Build").getByRole("radio", { name: LEAD }).check();
+  await leadOn(page, orchard, "Stand-in", false);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/accepts?workflow=flow-build`);
+  await expect(phase(page, "Build").getByRole("radio", { name: "You", exact: true })).toBeChecked();
 });
 
 test("an editor that is open in a second tab does not bring back what was taken back in the first", async ({ page, orchard }) => {

@@ -80,6 +80,8 @@ pub(crate) enum Which<'a> {
     TakenIn(&'a str),
     HeldIn(&'a str),
     With(&'a str),
+    /// With a Lead that works on this account, in any project.
+    OnAccount(&'a str),
     OfTask(&'a str),
     /// With this Lead or with any, and due by this second.
     Due(Option<&'a str>, i64),
@@ -103,6 +105,11 @@ pub(crate) async fn to_owner(
             i64::MAX,
         ),
         Which::With(id) => ("lead=?3", Some(id), i64::MAX),
+        Which::OnAccount(id) => (
+            "project IN (SELECT id FROM projects WHERE space=?2 AND lead_account=?3)",
+            Some(id),
+            i64::MAX,
+        ),
         Which::OfTask(id) => (
             "asks IN (SELECT id FROM phases WHERE space=?2 AND task=?3)",
             Some(id),

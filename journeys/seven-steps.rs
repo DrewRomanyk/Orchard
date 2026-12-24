@@ -1496,7 +1496,7 @@ fn an_edited_workflow_asks_the_owner_again() {
         "place": ["workflow", "phases", "Write", "purpose"], "was": PURPOSE, "now": "Do it fast.",
     }]);
     assert_eq!(setting["changes"], expected);
-    set["was"] = setting["number"].clone();
+    set["was"] = json!({ "number": setting["number"], "ended": false });
     let (status, why) = orchard.refused(&path, &set);
     assert!(
         status == 409 && why.contains("pack of this workflow"),

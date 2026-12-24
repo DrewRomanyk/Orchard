@@ -1478,8 +1478,8 @@ sent! {
         ;
         /// The account that the Lead has to work on. Absent if it accepts nothing.
         lead_account_id: Id,
-        /// Since then it counts for nothing: the owner took it back, or gave the project another
-        /// Lead or none.
+        /// Since then it counts for nothing: the owner took it back, gave the project another Lead
+        /// or none, or the Lead's account is gone or has other settings.
         ended_at: String,
         /// `Workflow.fingerprint` of the text that `changes` leads to. A tap that gives the same
         /// again sends it. Absent if the workflow is gone.
@@ -1851,9 +1851,12 @@ received! {
         phases: Vec<AcceptBy>,
         /// The account of the project's Lead on screen, if the Lead accepts anything.
         lead_account_id: Option<Id>,
-        /// The number of the workflow's newest setting on screen, also if it was taken back.
-        was: Option<i64>,
+        /// The workflow's newest setting on screen, also if it had ended.
+        was: Option<SeenSetting>,
     }
+
+    /// Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there.
+    struct SeenSetting { number: i64, ended: bool, }
 
     /// The owner accepts everything again. What the Lead accepted before stays.
     struct TakeBackAccepts {

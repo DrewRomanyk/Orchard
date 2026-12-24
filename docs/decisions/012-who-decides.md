@@ -164,7 +164,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 | Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
 | Go on while the project or the task is paused, or after the task was dropped | It gets no result then, and what it already has goes to the owner. It does not come back afterwards. |
 | Decide while the owner is at it | Whoever is stored first counts. After a decision, a note or "I decide this" of the owner the Lead is refused, and its answer is not kept for later. If the Lead was first, the owner can reopen it. That a page is open is no sign, because Orchard cannot tell who looks. |
-| Work on another account than the owner had in mind | The setting names the account. The tap that gives the project another Lead or none ends it in the same step, and what this Lead has goes to the owner. It never comes back by itself, also not with the old account. |
+| Work on another account than the owner had in mind | The setting names the account. The tap that gives the project another Lead or none ends it in the same step, and what this Lead has goes to the owner. The same happens when an account that is paid by use goes away or gets other settings, which can be another provider or bill. It never comes back by itself, also not with the old account, and not by a tap on a screen from before it ended. |
 
 ### What a worker can weaken
 

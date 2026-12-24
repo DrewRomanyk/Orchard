@@ -9,7 +9,9 @@ use orchard_core::{
     AccountKind,
     accept::{Misfit, Need, Who},
 };
-use orchard_store::{Accepts, Refusal, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView};
+use orchard_store::{
+    Accepts, Refusal, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView,
+};
 use sqlx::Result;
 
 const WORKFLOW: &str = "engineering/build-a-change";
@@ -42,6 +44,10 @@ fn setting<'a>(snapshot: &'a str, phases: &'a [SetPhase]) -> SetWhoAccepts<'a> {
         phases,
         lead: Some("codex"),
     }
+}
+
+fn seen(number: i64, ended: bool) -> Option<SeenSetting> {
+    Some(SeenSetting { number, ended })
 }
 
 async fn with_lead() -> Result<Desk> {
@@ -89,7 +95,9 @@ async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result
         ..all[2].clone()
     }];
     let misfit = setting(SAME, &no_review);
-    let misfit = desk.store.set_who_accepts(tap(), &project, misfit, Some(1));
+    let misfit = desk
+        .store
+        .set_who_accepts(tap(), &project, misfit, seen(1, false));
     let expected = SetNow::Misfit(Misfit::NoReviewBefore(0));
     assert_eq!(done(misfit.await?), expected);
     assert_eq!(counts(&desk, &task).await?, [owner, owner, lead]);
@@ -97,7 +105,9 @@ async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result
     // The file changed since the task began, so the new setting is not for this task.
     let fewer = choices(&[Need::ChecksPassed]);
     let edited = setting(EDITED, &fewer);
-    let edited = desk.store.set_who_accepts(tap(), &project, edited, Some(1));
+    let edited = desk
+        .store
+        .set_who_accepts(tap(), &project, edited, seen(1, false));
     assert_eq!(done(edited.await?), SetNow::Set(2));
     assert_eq!(counts(&desk, &task).await?, [None; 3]);
     let [view] = &desk.store.who_accepts("home", &project).await?[..] else {
@@ -131,12 +141,14 @@ async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result
     assert_eq!(counts(&desk, &task).await?, [None; 3]);
 
     // Screens from before it was taken back, also from before it was ever set, bring nothing back.
-    for was in [None, Some(1)] {
+    for was in [None, seen(1, false), seen(1, true), seen(2, false)] {
         let late = desk.store.set_who_accepts(tap(), &project, set, was);
         assert_eq!(late.await?, Tapped::Refused(Refusal::Outdated), "{was:?}");
     }
     // The same right given again is another one.
-    let new = desk.store.set_who_accepts(tap(), &project, set, Some(2));
+    let new = desk
+        .store
+        .set_who_accepts(tap(), &project, set, seen(2, true));
     assert_eq!(done(new.await?), SetNow::Set(3));
     let lead = Some((3, Who::LeadWhenSure));
     assert_eq!(counts(&desk, &task).await?[2], lead);
@@ -199,7 +211,7 @@ async fn a_right_for_the_lead_ends_with_it_for_good() -> Result<()> {
         let SetNow::Set(number) = done(set.await?) else {
             panic!("not set")
         };
-        was = Some(number);
+        was = seen(number, true);
         // Another setting of the same Lead takes nothing away.
         lead(Some("codex"), false, Some(("codex", true))).await?;
         lead(Some("codex"), true, Some(("codex", false))).await?;
@@ -214,6 +226,10 @@ async fn a_right_for_the_lead_ends_with_it_for_good() -> Result<()> {
         lead(Some("codex"), true, between.map(|it| (it, true))).await?;
         assert_eq!(ended().await?, [false, true], "{between:?}");
         assert_eq!(counts(&desk, &task).await?, [None; 3]);
+        // The same account and the same number, on a screen from before it ended.
+        let on = seen(number, false);
+        let late = store.set_who_accepts(tap(), project, setting(SAME, &all), on);
+        assert_eq!(late.await?, Tapped::Refused(Refusal::Outdated));
     }
     Ok(())
 }

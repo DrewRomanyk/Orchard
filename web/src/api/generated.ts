@@ -50,8 +50,8 @@ export type AcceptSetting = {
   /** The account that the Lead has to work on. Absent if it accepts nothing. */
   leadAccountId?: string,
   /**
-   * Since then it counts for nothing: the owner took it back, or gave the project another
-   * Lead or none.
+   * Since then it counts for nothing: the owner took it back, gave the project another Lead
+   * or none, or the Lead's account is gone or has other settings.
    */
   endedAt?: string,
   /**
@@ -1862,6 +1862,12 @@ export type SeenSave = {
   number: number,
 };
 
+/** Ending a setting keeps its number, so both go back. `ended` says whether `endedAt` was there. */
+export type SeenSetting = {
+  number: number,
+  ended: boolean,
+};
+
 export type SeenStart = {
   phaseId: string,
   approval: number,
@@ -2016,8 +2022,8 @@ export type SetAccepts = {
   phases: Array<AcceptBy>,
   /** The account of the project's Lead on screen, if the Lead accepts anything. */
   leadAccountId?: string,
-  /** The number of the workflow's newest setting on screen, also if it was taken back. */
-  was?: number,
+  /** The workflow's newest setting on screen, also if it had ended. */
+  was?: SeenSetting,
 };
 
 export type SetAside = {

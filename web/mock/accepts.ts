@@ -20,7 +20,7 @@ export function setAccepts(settings: AcceptSetting[], flow: Workflow, project: P
   if (body.fingerprint !== flow.fingerprint) return "The pack of this workflow has changed.";
   if (body.phases.map((one) => one.phase).join("\n") !== flow.phases.map((one) => one.name).join("\n")) return "These are not the phases of this workflow, so nothing was changed.";
   const forLead = body.phases.some(isLead);
-  if (body.was !== earlier?.number || forLead && body.leadAccountId !== project.lead?.accountId) return "This has changed since the page showed it.";
+  if (body.was?.number !== earlier?.number || body.was?.ended !== (earlier && earlier.endedAt !== undefined) || forLead && body.leadAccountId !== project.lead?.accountId) return "This has changed since the page showed it.";
   let reviewed = false;
   for (const [i, { who, needs }] of body.phases.entries()) {
     const { readOnly, review } = flow.phases[i]!;

@@ -17,8 +17,8 @@ use orchard_core::{
 use orchard_store::{
     Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
     LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, ProjectCheck, Receiver, Refusal,
-    Running, Saving, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Tapped, ToOffer, Verdict,
-    Wording, Worker,
+    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Tapped,
+    ToOffer, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -78,7 +78,7 @@ impl Trial {
     }
 
     /// The owner lets the Lead accept both phases. `was` is the setting before.
-    async fn allow(&self, was: Option<i64>) -> Result<i64> {
+    async fn allow(&self, was: Option<SeenSetting>) -> Result<i64> {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
@@ -449,6 +449,10 @@ impl Trial {
     }
 }
 
+fn seen(number: i64, ended: bool) -> Option<SeenSetting> {
+    Some(SeenSetting { number, ended })
+}
+
 fn owner_has(why: &str) -> LeadAnswer {
     LeadAnswer::OwnerHasIt(why.into())
 }
@@ -723,7 +727,7 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     let back = store.take_back_who_accepts(tap(), &trial.project, &[1]);
     done(back.await?);
     assert_eq!(trial.yes(&lead, &result).await?, owner_has(""));
-    assert_eq!(trial.allow(Some(1)).await?, 2);
+    assert_eq!(trial.allow(seen(1, true)).await?, 2);
     trial.refused(&lead, &result, owner_has("")).await?;
     assert_eq!(
         store.results_to_offer("home", &trial.project).await?,
@@ -787,6 +791,64 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     Ok(())
 }
 
+/// The same ID can come back for another provider or bill. So also the same settings, and the owner's
+/// yes for the account, do not bring back what the Lead on it could accept.
+#[tokio::test]
+async fn what_the_lead_may_accept_ends_when_its_account_goes_or_changes() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let know = async |mark| {
+        let codex = AccountKind::Codex;
+        let known = store.know_account("home", "codex", "Codex", codex, false, Some(mark));
+        known.await
+    };
+    let allow_account = async || -> Result<()> {
+        let all = store.accounts("home").await?;
+        let codex = all.into_iter().find(|one| one.id == "codex").unwrap();
+        let shown = codex.by_use.unwrap();
+        let allow = store.set_starts(tap(), "codex", true, &shown);
+        done(allow.await?);
+        let budget = store.set_budget(tap(), "codex", Budget::NoLimit, codex.budget);
+        done(budget.await?);
+        Ok(())
+    };
+    let ended = async || -> Result<_> {
+        let all = store.who_accepts("home", &trial.project).await?;
+        Ok(all[0].ended_at.is_some())
+    };
+    // It was not paid by use before.
+    know("a").await?;
+    assert!(ended().await?);
+    allow_account().await?;
+
+    let mut number = 1;
+    for next in ["a", "b"] {
+        number = trial.allow(seen(number, true)).await?;
+        let (_, result) = trial.built().await?;
+        let lead = trial.lead_with(&result).await?;
+        know("a").await?;
+        store.forget_by_use("home", "by-use-", &["codex"]).await?;
+        assert!(!ended().await?, "Orchard only started again");
+        assert!(trial.view(&result).await?.with_lead);
+
+        if next == "a" {
+            store.forget_by_use("home", "by-use-", &[]).await?;
+        } else {
+            know(next).await?;
+        }
+        assert!(ended().await?, "{next}");
+        know(next).await?;
+        allow_account().await?;
+        let why = "The settings of the Lead's account changed, or you took the account away.";
+        assert_eq!(trial.view(&result).await?.because, why);
+        trial.refused(&lead, &result, owner_has(why)).await?;
+        assert!(ended().await?, "{next}");
+        trial.built().await?;
+        assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
+    }
+    Ok(())
+}
+
 /// Each changes between the moment when Orchard finds a result and the one when it offers it, or
 /// between that and the answer of the Lead.
 #[tokio::test]
@@ -822,7 +884,7 @@ async fn a_yes_rests_on_what_was_looked_at() -> Result<()> {
     let (_, result) = trial.built().await?;
     let new = trial.found().await?;
     done((store.take_back_who_accepts(tap(), &trial.project, &[1])).await?);
-    assert_eq!(trial.allow(Some(1)).await?, 2);
+    assert_eq!(trial.allow(seen(1, true)).await?, 2);
     assert!(!trial.offer_this(&new, &nothing()).await?);
     assert_eq!(store.result_offer("home", &result).await?, None);
     assert_eq!(store.results_to_offer("home", &trial.project).await?, []);
