@@ -10,7 +10,7 @@ import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
-import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
+import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
@@ -179,6 +179,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />
+      {account && <RunsAs account={account} />}
       <Plan task={task} />
       <Unseen tasks={unseen} project={view.project} goesOn={last && phase.baseCommit} />
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}

@@ -10,8 +10,11 @@ const TITLES = [
   "Rindfleischetikettierungsüberwachungsaufgabenübertragungsgesetz", "Say when a check was skipped, why it was skipped, and what the owner can do about it the next time it happens",
 ];
 
-/** Fills a mock with far more than anybody has: 1200 tasks, with long names and in several scripts. Most are done, as in life. */
-export function many(mock: Mock, projects = 30, each = 40): void {
+/**
+ * Fills a mock with far more than anybody has: 1200 tasks, with long names and in several scripts. Most are done, as in life.
+ * With `goals`, each project has as many initiatives, and one part of its tasks belongs to none.
+ */
+export function many(mock: Mock, projects = 30, each = 40, goals = 0): void {
   const { world } = mock;
   const like = (id: string) => JSON.stringify(mock.task(id));
   const kinds = { "t-late": 1, "t-aside": 1, "t-pays": 3, "t-names": 2, "t-index": each - 7 };
@@ -22,4 +25,13 @@ export function many(mock: Mock, projects = 30, each = 40): void {
     ...JSON.parse(text.replaceAll(`"${id}`, `"p${p}-${n}`).replaceAll('"req-', `"p${p}-${n}-req-`)) as Task,
     projectId: project.id, title: `${TITLES[(p + n) % TITLES.length]} ${p + 1}.${n + 1}`,
   })));
+  world.tasks.forEach((task, n) => {
+    const goal = n % each % (goals + 1);
+    if (goal) task.initiativeId = `${task.projectId}-i${goal}`;
+    else delete task.initiativeId;
+  });
+  world.initiatives = world.projects.flatMap((project, p) => Array.from({ length: goals }, (_, i) => {
+    const id = `p${p}-i${i + 1}`;
+    return { ...world.initiatives[0]!, id, projectId: project.id, name: `${TITLES[(p + i) % TITLES.length]} ${p + 1}, goal ${i + 1}`, tasks: world.tasks.filter((task) => task.initiativeId === id).map((task) => task.id) };
+  }));
 }

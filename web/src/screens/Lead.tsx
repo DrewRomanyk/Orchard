@@ -6,6 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
+import { RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -151,6 +152,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {now?.status === "working" && chosen !== now.accountId && (
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
+      {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
