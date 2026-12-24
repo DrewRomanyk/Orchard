@@ -152,6 +152,9 @@ impl Orchard {
             commit: &next.commit,
             name: &next.name,
         };
+        // Before it starts, because one that nobody runs would stay "running" if these fail.
+        let task = self.task_view(&self.task_of(&next.phase).await?).await?;
+        let since = self.store.now().await?;
         let Some(attempt) = self.store.start_check(on).await? else {
             return Ok(true);
         };
@@ -163,13 +166,12 @@ impl Orchard {
             return Ok(true);
         };
         let stop = Arc::new(AtomicBool::new(false));
-        let task = self.task_view(&self.task_of(&next.phase).await?).await?;
         let now = Now {
             task: (task.summary.id, task.summary.title),
             commit: next.commit.clone(),
             name: next.name.clone(),
             attempt,
-            since: self.store.now().await?,
+            since,
             stop: stop.clone(),
             by_owner: false,
         };
