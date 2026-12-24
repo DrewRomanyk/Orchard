@@ -879,6 +879,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "shown": {"id": "s", "tries": 1}}),
         ),
         (
+            "LeavePullRequest",
+            json!({"requestId": "1", "shown": {"id": "s", "tries": 1}, "problem": "n"}),
+        ),
+        (
             "TakeUpTask",
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
@@ -1153,7 +1157,9 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         commit: s("c2"),
         title: s("Alarms"),
         sent_at: s(AT),
+        let_be: state == SendingState::Half,
         left: vec![left_branch()],
+        changed: false,
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),

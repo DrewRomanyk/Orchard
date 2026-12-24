@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { FinishPullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
+import type { FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -215,7 +215,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   return (
     <>
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
-      {sent.state === "half" && <p><b>It did not get to the end.</b></p>}
+      {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.letBe && " You left it as it is."}</p>}
       {sent.state === "opened" && (
         <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
       )}
@@ -223,9 +223,11 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {merged ? <p><b>Your work is in {project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
-            {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found it in <Name of={sent.base} />. After a squash or a rebase it cannot tell yet.</>
-              : sent.stands === "closed" ? "It was closed without a merge when Orchard saw it."
-              : may && own && "Merge it on GitHub. Orchard sees a merge commit by itself. After a squash or a rebase it cannot tell yet, and this task stays on its way."}
+            {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.</>
+              : sent.stands === "closed" ? "It was closed without a merge."
+              : may && own && (sent.changed
+                ? "If you merge it on GitHub, choose “Create a merge commit”. Orchard sees no other kind once somebody changed the pull request."
+                : "Merge it on GitHub, in whichever way you like. Orchard sees it by itself.")}
           </p>
         )}
       {!merged && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
@@ -245,7 +247,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
 function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; result: string | undefined }) {
   const half = sent.state === "half";
   if (task.stage === "dropped") {
-    return <p>This task is dropped. {half ? "Orchard sends nothing more of it." : sent.stands === "open" && "The pull request is still there, so close it on GitHub if nobody should merge it."}</p>;
+    return <p>This task is dropped. {half ? "Orchard sends nothing more of it." : sent.stands === "open" && "The pull request was open when Orchard looked last. Close it on GitHub if nobody should merge it."}</p>;
   }
   if (result === undefined) return <p>The work on this task goes on. {half ? "What is accepted next can be sent then." : "The pull request has what was accepted before."}</p>;
   if (result !== sent.resultId) return <p>A later result is accepted since. {half ? "So this one goes no further." : "The pull request has the older one, and Orchard cannot send it a later one yet."}</p>;
@@ -256,6 +258,12 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   const change = useChange();
   const { shown: which, problem } = sent;
   const shown = useShown({ which, problem }, { which: "the pull request", problem: "how far it came" });
+  const leave = () => {
+    if (change.busy) return;
+    void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: which, problem: problem ?? "" }, {
+      say: "It does not wait for you any more", shows: paths.read.task(task.id), focus: HEAD,
+    });
+  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
       {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text you agreed to.</p>}
@@ -265,7 +273,9 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
             say: "Orchard goes on with it", shows: paths.read.task(task.id), focus: HEAD,
           })}>Finish</Act>}
         <Button variant="outline" onClick={anew}>Send it anew…</Button>
+        {!sent.letBe && <Button variant="outline" aria-disabled={change.busy} onClick={leave}>Leave it</Button>}
       </div>
+      {!sent.letBe && <p className="text-sm text-muted-foreground">If you leave it, it does not wait for you any more. What is at GitHub stays there{own && ", and you can still finish it"}.</p>}
     </div>
   );
 }
