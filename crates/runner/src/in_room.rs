@@ -40,13 +40,14 @@ pub fn main(args: &[String]) -> ExitCode {
 #[cfg(target_os = "linux")]
 mod inside {
     use std::{
-        fs, io,
+        env, fs, io,
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio, exit},
         sync::Arc,
         thread,
     };
 
+    use rustix::process::{Signal, getpgrp, getpid, kill_current_process_group};
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
     use super::Inside;
@@ -54,7 +55,7 @@ mod inside {
         group::spawning,
         leash::{LEASH_END, Leash},
         sandbox::id,
-        way_out::hand_over::give,
+        way_out::{SECRET, hand_over::give},
     };
 
     pub(super) fn run(inside: &str, program: &str, args: &[String]) -> io::Result<u8> {
@@ -73,6 +74,10 @@ mod inside {
         }
         thread::spawn(move || {
             leash.wait();
+            // With what it started, because not every room has a process list that ends with it.
+            if getpgrp() == getpid() {
+                let _ = kill_current_process_group(Signal::KILL);
+            }
             exit(127);
         });
         // The program is told to end too, and has some time for that. If this ended first, the room
@@ -80,11 +85,12 @@ mod inside {
         for signal in [SIGTERM, SIGINT, SIGHUP] {
             signal_hook::flag::register(signal, Arc::default())?;
         }
-        let proxy = give(&inside.ports, &inside.door)
+        let secret = env::var(SECRET).map_err(io::Error::other)?;
+        let proxy = give(&inside.ports, &inside.door, &secret)
             .map_err(|error| io::Error::other(format!("nobody took over its ports: {error}")))?;
         let proxy = format!("http://127.0.0.1:{proxy}");
         let mut command = Command::new(program);
-        command.env_remove(LEASH_END);
+        command.env_remove(LEASH_END).env_remove(SECRET);
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
             command.env(name, &proxy).env(name.to_lowercase(), &proxy);
         }

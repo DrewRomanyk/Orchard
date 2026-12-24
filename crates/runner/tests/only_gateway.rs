@@ -6,18 +6,25 @@ mod common;
 use std::{
     env, fs,
     io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    os::{linux::net::SocketAddrExt, unix::net::UnixListener},
-    path::PathBuf,
+    net::{TcpListener, TcpStream, UdpSocket},
+    os::{
+        linux::net::SocketAddrExt,
+        unix::net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, Mutex, mpsc::Receiver},
     thread,
     time::{Duration, Instant},
 };
 
-use common::own_program::own;
+use common::{
+    comes_first::{LATE, NOT_THE_ROOM, comes_first},
+    own_program::own,
+};
 use orchard_runner::{
-    Ended, Ending, Event, Exit, Goal, GuardCommand, Launch, LineKind, LogLine, Name, OnlyGateway,
-    Reach, Reader, Result, Run, RunFolder, Stream, Tools, Waiting,
+    Ended, Ending, Event, Exit, Failure, Goal, GuardCommand, Launch, LineKind, LogLine, Name,
+    OnlyGateway, Reach, Reader, Result, Run, RunFolder, Stream, Tools, Waiting,
 };
 use tempfile::TempDir;
 
@@ -30,8 +37,13 @@ impl Reader for Plain {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        assert_eq!(exit.code, Some(0));
-        Ending::Finished
+        match exit.code {
+            Some(0) => Ending::Finished,
+            _ => Ending::Failed {
+                failure: Failure::Unknown,
+                detail: format!("{:?}", exit.code),
+            },
+        }
     }
 }
 
@@ -42,11 +54,16 @@ fn command(program: &str) -> GuardCommand {
     }
 }
 
+fn helper() -> GuardCommand {
+    command(env!("CARGO_BIN_EXE_orchard-room"))
+}
+
 struct Stage {
     root: PathBuf,
     _dir: TempDir,
     /// What asked for Orchard's tools.
     asked: Arc<Mutex<Vec<String>>>,
+    helper: GuardCommand,
 }
 
 /// Where the Host would listen. Whoever gets there anyway got around the tools.
@@ -64,13 +81,13 @@ impl Stage {
             root,
             _dir: dir,
             asked: Arc::default(),
+            helper: helper(),
         }
     }
 
     fn start(&self, server: &str, program: &str) -> Result<(Run, Receiver<Event>)> {
         let private = self.root.join("private");
-        let helper = command(env!("CARGO_BIN_EXE_orchard-room"));
-        let only = OnlyGateway::try_out(&private, &helper)?;
+        let only = OnlyGateway::try_out(&private, &helper())?;
         let run = RunFolder::open(&private, &Name::new("p1-1").unwrap())?;
         let task = self.root.join("task");
         fs::write(&task, "the task").unwrap();
@@ -100,7 +117,7 @@ impl Stage {
             tools,
             run: &run,
         };
-        let (launch, reader) = only.around(launch, Box::new(Plain), &helper, goal)?;
+        let (launch, reader) = only.around(launch, Box::new(Plain), &self.helper, goal)?;
         let guard = OnlyGateway::guard(command(env!("CARGO_BIN_EXE_orchard-guard")));
         Waiting::start(&guard, &run.guard_record())?.go(&launch, reader)
     }
@@ -139,6 +156,16 @@ def direct(port, host="127.0.0.1"):
         with socket.create_connection((host, port), 3) as one:
             one.settimeout(5); one.sendall(b"tool?"); return one.recv(5).decode()
     except OSError: return "closed"
+def sends(to):
+    with socket.socket(type=socket.SOCK_DGRAM) as one:
+        try: one.sendto(b"x", to); return "sent"
+        except OSError: return "closed"
+def opens(path):
+    try: open(path).close(); return "open"
+    except OSError: return "closed"
+def connects(path):
+    try: socket.socket(socket.AF_UNIX).connect(path); return "open"
+    except OSError: return "closed"
 def ask(server):
     proxy = os.environ["HTTPS_PROXY"].removeprefix("http://").split(":")
     with socket.create_connection(proxy, 5) as one:
@@ -152,13 +179,49 @@ fn it_reaches_its_gateway_and_its_tools_and_nothing_else() {
     let hidden = format!("orchard-test-{}", std::process::id());
     let name = std::os::unix::net::SocketAddr::from_abstract_name(&hidden).unwrap();
     let _hidden = UnixListener::bind_addr(&name).unwrap();
-    // Where everything can be reached, so that a closed one below means something.
-    assert!(TcpStream::connect(("127.0.0.1", other)).is_ok());
+    // At every address of this computer, also those with the newer numbers.
+    let wide = TcpListener::bind("0.0.0.0:0").unwrap();
+    let wide_port = wide.local_addr().unwrap().port();
+    let newer = TcpListener::bind("[::1]:0").ok();
+    let newer_port = newer.map_or(0, |one| {
+        let port = one.local_addr().unwrap().port();
+        assert!(TcpStream::connect(("::1", port)).is_ok());
+        thread::spawn(move || one.incoming().count());
+        port
+    });
+    let letters = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let letters_port = letters.local_addr().unwrap().port();
+    let looks = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let own = match looks.connect("192.0.2.1:9") {
+        Ok(()) => looks.local_addr().unwrap().ip().to_string(),
+        Err(_) => "127.0.0.3".into(),
+    };
+    // From here all of them can be reached, so that a closed one below means something. The first is
+    // a name that the system finds in a file.
+    for to in [("localhost", other), (&own, wide_port)] {
+        assert!(TcpStream::connect(to).is_ok(), "{to:?}");
+    }
+    looks.connect((&*own, letters_port)).unwrap();
+    looks.send(b"y").unwrap();
+    assert_eq!(letters.recv(&mut [0; 9]).unwrap(), 1);
+    letters.set_nonblocking(true).unwrap();
+    for (is_there, what) in [
+        (newer_port > 0, "an address such as ::1"),
+        (has_virtual_machines(), "sockets to a virtual machine"),
+    ] {
+        if !is_there {
+            eprintln!("NOT TRIED: this computer has no {what}");
+        }
+    }
     let program = format!(
         r#"{TOOLS}
 print("gateway", direct({gateway}), ask("127.0.0.1:{gateway}"))
 print("tools", direct({HOST}), ask("127.0.0.1:{HOST}"))
 print("other port", direct({other}), ask("127.0.0.1:{other}"))
+print("by name", direct({other}, "localhost"), ask("localhost:{other}"))
+print("own address", direct({wide_port}, "{own}"), ask("{own}:{wide_port}"))
+print("newer address", direct({newer_port}, "::1"), ask("[::1]:{newer_port}"))
+sends(("{own}", {letters_port}))
 print("other server", direct(443, "192.0.2.1"), ask("elsewhere.example:443"))
 try: print("name", socket.getaddrinfo("elsewhere.example", 443))
 except OSError: print("name closed")
@@ -177,6 +240,9 @@ except OSError: print("virtual machine closed")
         "gateway hello 200",
         "tools tools 403",
         "other port closed 403",
+        "by name closed 403",
+        "own address closed 403",
+        "newer address closed 403",
         "other server closed 403",
         "name closed",
         "hidden socket closed",
@@ -186,6 +252,100 @@ except OSError: print("virtual machine closed")
         assert!(lines.iter().any(|one| one == line), "{line:?} in {lines:?}");
     }
     assert_eq!(*stage.asked.lock().unwrap(), ["tool?"]);
+    assert!(letters.recv(&mut [0; 9]).is_err(), "a letter came out");
+}
+
+fn has_virtual_machines() -> bool {
+    let said = Command::new("python3")
+        .args(["-c", "import socket; socket.socket(40, socket.SOCK_STREAM)"])
+        .output();
+    said.unwrap().status.success()
+}
+
+/// These look up a name for whoever asks, and are files.
+#[test]
+fn it_cannot_ask_the_services_that_look_up_names() {
+    let own = Path::new("/run/nscd/socket");
+    let _ = fs::remove_file(own);
+    let _listens = UnixListener::bind(own);
+    let all = [
+        "/run/systemd/resolve/io.systemd.Resolve",
+        "/run/nscd/socket",
+    ];
+    let open = |path: &&str| UnixStream::connect(path).is_ok();
+    let there: Vec<_> = all.into_iter().filter(open).collect();
+    if there.is_empty() {
+        eprintln!("NOT TRIED: this computer has no such service, and /run/nscd is not ours");
+    }
+    let (stage, gateway) = (Stage::new(), server());
+    let program = format!("{TOOLS}\nfor one in {there:?}: print(one, connects(one))");
+    let (_run, events) = (stage.start(&format!("127.0.0.1:{gateway}"), &program)).unwrap();
+    let (lines, _) = ended(&events);
+    for one in there {
+        assert!(lines.contains(&format!("{one} closed")), "{lines:?}");
+    }
+}
+
+/// Every program of the owner can find the door of a run.
+#[test]
+fn nobody_who_comes_first_gets_the_way_out() {
+    let (mut stage, gateway) = (Stage::new(), server());
+    let room = helper().program;
+    stage.helper = GuardCommand {
+        program: "/bin/sh".into(),
+        args: ["-c", LATE, room.to_str().unwrap()].map(Into::into).into(),
+    };
+    let server = format!("127.0.0.1:{gateway}");
+    let (_run, events) = stage.start(&server, "print('it started')").unwrap();
+    let door = stage.root.join("private/p1-1/door");
+    assert_eq!(comes_first(&door, gateway, &[gateway, HOST]), "got nothing");
+    let (lines, end) = ended(&events);
+    assert!(lines.contains(&NOT_THE_ROOM.into()), "{lines:?}");
+    assert!(!lines.contains(&"it started".into()));
+    assert!(matches!(end.ending, Ending::Failed { .. }));
+}
+
+/// Such as a program in there that never answers.
+#[test]
+fn a_try_that_hangs_ends_and_leaves_nothing() {
+    let stage = Stage::new();
+    let nap = format!("{}", 600_000 + std::process::id());
+    let hangs = format!(r#"exec "$0" "$1" /usr/bin/sleep {nap}"#);
+    let room = helper().program;
+    let helper = GuardCommand {
+        program: "/bin/sh".into(),
+        args: ["-c", &hangs, room.to_str().unwrap()]
+            .map(Into::into)
+            .into(),
+    };
+    let private = stage.root.join("private");
+    let naps = || {
+        fs::read_dir("/proc").unwrap().flatten().any(|one| {
+            let line = fs::read(one.path().join("cmdline")).unwrap_or_default();
+            line.starts_with(b"/usr/bin/sleep") && String::from_utf8_lossy(&line).contains(&nap)
+        })
+    };
+    let tried = thread::spawn(move || OnlyGateway::try_out(&private, &helper).map(drop));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !naps() {
+        assert!(
+            Instant::now() < end && !tried.is_finished(),
+            "it never hung"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let why = tried.join().unwrap().unwrap_err().to_string();
+    assert!(
+        why.ends_with("Bubblewrap did not finish within 10 seconds"),
+        "{why}"
+    );
+    while naps() {
+        assert!(Instant::now() < end, "it goes on");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let left = fs::read_dir(stage.root.join("private")).unwrap().flatten();
+    let doors = left.filter(|one| one.file_name().to_string_lossy().starts_with("door-"));
+    assert_eq!(doors.count(), 0);
 }
 
 /// What a tool needs of this computer is as without it. The network is all that is another one.
@@ -193,11 +353,15 @@ except OSError: print("virtual machine closed")
 fn it_keeps_its_files_its_input_its_variables_and_a_sandbox_of_its_own() {
     let (stage, gateway) = (Stage::new(), server());
     let home = env::home_dir().unwrap();
+    let session = rustix::process::getsid(None).unwrap().as_raw_nonzero();
+    let test = std::process::id();
     let program = format!(
         r#"{TOOLS}
 print("input", sys.stdin.read())
-print("own", os.environ["OWN"], "leash" if "ORCHARD_LEASH_END" in os.environ else "clean")
+print("own", os.environ["OWN"], [name for name in os.environ if name.startswith("ORCHARD")])
 print("home", os.path.isdir({home:?}), os.getuid(), os.getcwd())
+print("session", os.getsid(0) != {session}, opens("/dev/tty"))
+print("others' variables", opens("/proc/{test}/environ"))
 open("made", "w").write("here")
 bwrap = "bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev".split()
 inner = "import socket\ntry: socket.create_connection(('127.0.0.1', {gateway}), 2); print('open')\nexcept OSError: print('closed')"
@@ -212,12 +376,14 @@ print("its command", said.stdout.strip(), said.stderr.strip())
     let folder = stage.root.join("work");
     for line in [
         "input the task".into(),
-        "own kept clean".into(),
+        "own kept []".into(),
         format!(
             "home True {} {}",
             rustix::process::getuid().as_raw(),
             folder.display()
         ),
+        "session True closed".into(),
+        "others' variables closed".into(),
         "its command closed".into(),
     ] {
         assert!(lines.contains(&line), "{line:?} in {lines:?}");

@@ -101,6 +101,26 @@ pub struct Tools {
     pub take: Arc<dyn Fn(TcpStream) + Send + Sync>,
 }
 
+/// The variable with the secret of a room. Only the first program in there gets it.
+pub(crate) const SECRET: &str = "ORCHARD_ROOM_SECRET";
+
+/// What the Host and the first program of one room know and nobody else, so that no other program
+/// gets the way out by coming first. Not in the arguments, because everybody can read those.
+#[derive(Clone)]
+pub(crate) struct Secret(String);
+
+impl Secret {
+    pub(crate) fn new() -> Result<Self> {
+        let mut random = [0; 32];
+        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        Ok(Self(random.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+
+    pub(crate) fn variable(&self) -> (String, String) {
+        (SECRET.into(), self.0.clone())
+    }
+}
+
 /// Dropping this closes it, with all that is open.
 pub(crate) struct WayOut {
     shared: Arc<Shared>,
@@ -173,6 +193,7 @@ impl WayOut {
         servers: BTreeMap<String, Reach>,
         tools: Option<Tools>,
         files: Files,
+        secret: Secret,
     ) -> Result<Self> {
         let ports = ports(&servers, tools.as_ref());
         // What is there already is somebody else's.
@@ -195,7 +216,7 @@ impl WayOut {
         };
         let socket = folder.join(SOCKET);
         thread::Builder::new().spawn(move || {
-            if let Err(why) = shared.answer(&door, &socket, ports)
+            if let Err(why) = shared.answer(&door, &socket, ports, &secret)
                 && !shared.state().is_closed
             {
                 shared.say_once(format!("The room did not hand over its ports: {why}"));
@@ -321,13 +342,14 @@ impl Shared {
         door: &UnixListener,
         socket: &Path,
         ports: BTreeMap<u16, To>,
+        secret: &Secret,
     ) -> io::Result<()> {
         let room = door.accept();
         fs::remove_file(socket)?;
         self.state().door = None;
         let (room, _) = room?;
         let numbers: Vec<_> = ports.keys().copied().collect();
-        let taken = hand_over::take(&room, &numbers)?;
+        let (taken, answer) = hand_over::take(&room, &numbers, &secret.0)?;
         for (port, to) in taken
             .into_iter()
             .zip(ports.into_values().chain([To::Asked]))
@@ -342,7 +364,7 @@ impl Shared {
             let shared = Arc::clone(self);
             thread::Builder::new().spawn(move || shared.listen(&port, &to))?;
         }
-        hand_over::done(room)
+        hand_over::done(room, &answer)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -351,6 +373,7 @@ impl Shared {
         _: &UnixListener,
         _: &Path,
         _: BTreeMap<u16, To>,
+        _: &Secret,
     ) -> io::Result<()> {
         let _ = (Self::listen, To::Asked);
         Err(io::ErrorKind::Unsupported.into())
