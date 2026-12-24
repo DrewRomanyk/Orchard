@@ -22,7 +22,7 @@ mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Id, id};
+pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
 
