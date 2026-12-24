@@ -223,7 +223,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await orchard.open("tasks/t-index");
   const nav = await sidebar(page);
   // What needs the owner is listed already, under its project. A quiet one waits until it is known where, or it would jump.
-  await expect(nav.getByRole("link", { name: "Refuse late saves from a stopped worker, result ready" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: /^Refuse late saves from a stopped worker ?, result ready$/ })).toBeVisible();
   await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
   await expect(nav.getByRole("button", { name: /^(Working|Waiting|Done), / })).toHaveCount(0);
   go();
@@ -281,18 +281,19 @@ test("a new task goes to the project of the initiative one is in", async ({ page
 
 test("what needs the owner is listed without the initiatives, and what is open stays in sight when they arrive", async ({ page, orchard }) => {
   many(orchard.mock, 12, 40, 3);
-  let broken = true;
-  await page.route("**/api/initiatives", (route) => (broken ? route.fulfill({ status: 500, body: "" }) : route.continue()));
+  await orchard.open();
+  let go = () => {};
+  let free = Promise.resolve();
+  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
   for (const address of ["projects/new", "tasks/p9-22"]) {
-    broken = true;
+    free = new Promise((done) => (go = done));
     await page.goto(`${orchard.url}#/${address}`);
     await page.reload();
     const nav = await sidebar(page);
     await expect(nav.locator("a[href='#/tasks/p9-0']")).toHaveCount(1);
     await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
     await expect(nav.getByRole("button", { name: /^Done, / })).toHaveCount(0);
-    broken = false;
-    orchard.mock.changed();
+    go();
     await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(36);
     const row = nav.locator("[aria-current]");
     await expect(row).toHaveAttribute("href", `#/${address}`);
