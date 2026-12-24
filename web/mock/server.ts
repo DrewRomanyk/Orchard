@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -351,7 +351,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "design" ? this.#newRevision(task, body) : this.#approve(task, body));
+      act = () => (part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -574,6 +574,23 @@ export class Mock {
     this.changed([], [project.id]);
   }
 
+  #renewChecks(task: Task, { checks, was }: RenewChecks): void {
+    const project = this.project(task.projectId);
+    const older = project.olderChecks?.find((o) => o.taskId === task.id);
+    if (!older || JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
+    project.olderChecks = project.olderChecks!.filter((o) => o !== older);
+    if (!project.olderChecks.length) delete project.olderChecks;
+    const kept = (name: string) => JSON.stringify(older.checks.find((c) => c.name === name)) === JSON.stringify(checks.find((c) => c.name === name));
+    for (const phase of task.phaseDetails) {
+      if (phase.status === "done" || !phase.save) continue;
+      const { commit } = phase.save;
+      // Like the Host, a result counts only for the command that gave it.
+      phase.checks = this.#required(phase, task, commit).map((c) => (kept(c.name) ? c : { name: c.name, commit, state: "waiting", attempt: c.attempt + 1 }));
+      if (!phase.checks.some((c) => c.state === "running")) this.#nextCheck(phase);
+    }
+    this.changed([task.id], [project.id]);
+  }
+
   /** What was tried in a project, newest first. */
   trials(id: string): Trial[] {
     this.project(id);
@@ -722,6 +739,7 @@ export class Mock {
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
+      phase.checks = now;
       phase.status = "done";
       return this.#unblock(task);
     }
@@ -762,6 +780,9 @@ export class Mock {
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {
+    // What was accepted keeps the checks it was accepted with.
+    const accepted = phase.status === "done" ? phase.checks.filter((c) => c.commit === commit) : [];
+    if (accepted.length) return accepted;
     const { checks, olderChecks } = this.project(task.projectId);
     return (olderChecks?.find((older) => older.taskId === task.id)?.checks ?? checks).map(({ name }) => ({
       name, state: "waiting" as const, commit, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
@@ -798,7 +819,7 @@ export class Mock {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
-    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
     phase.waiting = [];
     phase.status = "result";

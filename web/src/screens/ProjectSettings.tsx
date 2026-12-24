@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -9,7 +9,7 @@ import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
-import { agree, alike, broughtTo, commandOf, nextId, runsAlike, settled, typedOf, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
+import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -31,6 +31,8 @@ function Form({ project }: { project: Project }) {
   const saved = shownOf(project);
   const [draft, set] = useDraft<Draft>(key);
   const now = draft ? settled(draft, saved) : typedOf(saved);
+  const spare = draft && isUntouched(now, saved);
+  useEffect(() => { if (spare) set(undefined); }, [spare, set]);
   const edit = (next: Partial<Draft>) => set({ ...now, ...next });
   const change = useChange();
   const shown = useNothingShown();
@@ -86,6 +88,15 @@ function Form({ project }: { project: Project }) {
             <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
           </div>
         )}
+        {project.olderChecks && (
+          <details>
+            <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
+            <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
+            <ul className="pt-1 pb-1 pl-10">
+              {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
+            </ul>
+          </details>
+        )}
         {now.checks.length === 0 && <p>None. Results will have no checks to back them up.</p>}
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
           {now.checks.map((check, i) => (
@@ -111,6 +122,10 @@ function Form({ project }: { project: Project }) {
           edit({ sent: { settings: wanted, checks: now.checks } });
           void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
             say: "Settings saved", sent: key, focus: "save",
+            refused: () => {
+              const since = host.draft<Draft>(key);
+              if (since) host.setDraft(key, unsent(since));
+            },
             done: (answer) => {
               const since = host.draft<Draft>(key);
               if (since) host.setDraft(key, settled(since, shownOf(answer)));
