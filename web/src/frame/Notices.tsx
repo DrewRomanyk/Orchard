@@ -15,7 +15,7 @@ export function Notices({ inbox, projects }: Pick<Work, "inbox" | "projects">) {
   // Those that come later would seem new. If the Host refuses them, everything else is still told.
   const asked = initiatives.value ?? (initiatives.refusal && []);
   useEffect(() => {
-    if (teller && inbox && asked) void teller.hear(needsOf(inbox.items, asked, projects ?? []), allowed ? notify : undefined, tells);
+    if (teller && inbox && asked) void teller.hear(needsOf(inbox, asked, projects ?? []), allowed ? notify : undefined, tells);
   }, [teller, tells, inbox, initiatives, projects, notify, allowed]);
   return null;
 }

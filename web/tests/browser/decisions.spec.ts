@@ -661,7 +661,7 @@ test("nothing can be tried on an account that is off for another reason", async 
   await orchard.open("tasks/t-drafts");
   const card = page.getByRole("region", { name: "Continue Build" });
   await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
-  await expect(card.getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("This account is not available.");
+  await expect(card.getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("Signed out.");
   await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
 });
 
