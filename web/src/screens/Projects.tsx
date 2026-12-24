@@ -44,6 +44,8 @@ export function ProjectPage({ id }: { id: string }) {
   const tasks = useRead(paths.read.tasks(id));
   const initiatives = useRead(paths.read.initiatives);
   const none = initiatives.value !== undefined && !initiatives.value.some((one) => one.projectId === id);
+  // Initiatives stand above the tasks, and below them if there are none yet. So neither is drawn before that is known, or the page would jump.
+  const placed = initiatives.value !== undefined || initiatives.refusal !== undefined;
   return (
     <WaitPage of={projects} name="project">
       {(all) => {
@@ -56,10 +58,10 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
-            {!none && <Initiatives project={id} />}
+            {placed && !none && <Initiatives project={id} />}
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
-              <Wait of={tasks} what="tasks">
+              <Wait of={placed ? tasks : {}} what="tasks">
                 {(list) => list.length
                   ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} />)}</ul>
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
@@ -193,7 +195,7 @@ function ProjectForm() {
     <div className="page form">
       <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
       <Title name="New project">Add a project</Title>
-      <fieldset className="whole" disabled={unsure}>
+      <fieldset className="whole" disabled={change.busy || unsure}>
       <Field label="Name">
         {(ids) => <input {...ids} value={draft.name} onChange={(e) => set({ ...draft, name: e.target.value })} />}
       </Field>

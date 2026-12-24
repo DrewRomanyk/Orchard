@@ -442,7 +442,16 @@ export class Mock {
     } };
   }
 
+  /** The limits of the Host, in `plans.rs`. */
+  #aim(aim: { name: string; goal: string; reachedWhen: string }): void {
+    for (const [what, text, most] of [["The name", aim.name, 80], ["The goal", aim.goal, 1200], ["How one sees that the goal is reached", aim.reachedWhen, 1200]] as const) {
+      if (!text.trim()) throw new Refused("invalid", `${what} is empty.`);
+      if ([...text.trim()].length > most) throw new Refused("invalid", `${what} is longer than ${most} characters.`);
+    }
+  }
+
   #newInitiative(projectId: string, { requestId: _, ...aim }: NewInitiative): InitiativeSummary {
+    this.#aim(aim);
     const one: InitiativeSummary = { id: `i-${randomUUID()}`, projectId: this.project(projectId).id, version: 1, state: "empty", tasks: [], running: [], ...aim };
     this.initiatives.push(one);
     this.changed([], [projectId]);
@@ -450,6 +459,7 @@ export class Mock {
   }
 
   #changeInitiative(one: InitiativeSummary, { requestId: _, version, ...aim }: ChangeInitiative): void {
+    this.#aim(aim);
     if (one.confirmedAt) throw new Refused("blocked", `“${one.name}” is complete. Open it again first.`);
     if (one.version !== version) throw outdated("This initiative has changed.");
     delete one.wantedBy;

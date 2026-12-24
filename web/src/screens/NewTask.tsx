@@ -87,7 +87,7 @@ function Form({ projectId, projects, packs, onPick }: { projectId: string; proje
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   return (
     <>
-      <fieldset className="whole" disabled={unsure}>
+      <fieldset className="whole" disabled={change.busy || unsure}>
       {projects.length > 1 && projects.some((p) => p.id === projectId) && (
         <Field label="Project">
           {(ids) => (
