@@ -1,6 +1,6 @@
 # 014 · From accepted to the project's branch
 
-Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#questions-for-drew) is open, and until then the picks there count. Nothing of it is built. It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
+Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#questions-for-drew) is open, and until then the picks there count. Built is the first of [the steps](#steps). It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
 
 ## What is missing today
 
@@ -38,7 +38,7 @@ Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#ques
 
 The repository stays the only source. GitHub only says which commit to look for. **So Orchard has to look for the commit that was sent, besides the accepted one.** Today it knows only the accepted one, and even a plain merge would stay "not merged". This belongs to the step that sends.
 
-**The next task starts from the merged state, without anybody's hands.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both. If the place does not answer, it takes the last known one and says how old it is. A step that waits for a merge goes on waiting then.
+**The next task starts from the merged state, without anybody's hands.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both. If the place does not answer, it takes the last known one and says how old it is. A merge that Orchard saw there before goes on counting then, because only a rewritten branch could undo it, and the next good read notices that. A step whose merge it has not seen yet goes on waiting. Whether something is merged is asked of each of the two branches by itself, so also when each has commits of its own, what one of them has counts.
 
 ## Nothing twice
 
@@ -97,7 +97,7 @@ Merging and auto-merge. Drafts, reviewers and labels. Comments and check results
 
 Each is one small or medium pull request.
 
-1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand.
+1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
 2. What would be sent, only to read, with every refusal.
 3. The tap: record, commit, push, pull request, and going on after a stop. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
 4. The page.

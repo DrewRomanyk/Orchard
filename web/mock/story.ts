@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LogLine, Pack, Phase, PhaseStatus, Project, Run, Task,
+  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -10,6 +10,7 @@ export interface World {
   accounts: Account[];
   packs: Pack[];
   bundles: Bundles;
+  plugins: Plugins;
   /** By pack and name. */
   skillTexts: Map<string, string>;
   tasks: Task[];
@@ -77,6 +78,26 @@ What a person can do or see when this is done.
 
 How it works, in as few words as possible.
 `;
+
+export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins/t3-code node /Users/drew/orchard/runners/t3-code/runner.mjs sign-in";
+
+/** T3 Code as the owner attached it, before they looked at it. */
+export const attached = (): Plugin => ({
+  id: "t3-code", name: "t3-code", version: "0.1.0", description: "Starts agents in T3 Code",
+  reach: "This program runs as you, outside of any sandbox. It can read and change everything that you can.",
+  folder: "/Users/drew/orchard/runners/t3-code", data: "/Users/drew/.orchard/private/plugins/t3-code",
+  command: "/usr/local/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs", environment: ["HOME"],
+  needs: "n1", changed: [], holdsAgent: false, accounts: [],
+});
+
+/** What it offers once it runs and is signed in. */
+export const offered = (): PluginAccount => ({
+  theirs: "codex-abc", name: "Codex through t3-code", product: "T3 Code", tool: "0.50.0", shown: "f1",
+  pays: "The plugin says: your ChatGPT plan, within its limits.",
+  reach: "The agent can read and change everything that you can, not only its project.",
+  about: "Codex, signed in with ChatGPT. Data goes to OpenAI.",
+  notes: ["After a stop it cannot prove that every program of the agent has ended."],
+});
 
 export function story(now = Date.now()): World {
   const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -619,5 +640,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
 }

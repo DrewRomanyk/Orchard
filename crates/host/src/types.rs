@@ -171,6 +171,8 @@ sent! {
         checks: Vec<CheckCommand>,
         open_tasks: i64,
         ;
+        /// Where its work goes outside of this computer. Absent means nowhere.
+        upstream: Upstream,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -195,6 +197,25 @@ sent! {
         ;
         commit: String,
         output: String,
+    }
+
+    /// A branch on GitHub, or on a GitHub of a company. Orchard reads it with the owner's own
+    /// sign-in. If it is newer than `base`, new work starts from it.
+    struct Upstream {
+        /// Such as `github.com`.
+        host: String,
+        /// Such as `tide/timer`.
+        repository: String,
+        branch: String,
+        ;
+        /// When it was last read. Absent if it was not since Orchard started.
+        read_at: String,
+        /// Why it cannot be used now, in plain words. While it cannot be read, what was read last
+        /// counts. Without `problem_since` it was read, but does not fit to `base`, and nothing new
+        /// starts.
+        problem: String,
+        /// Since when it cannot be read. Absent if it can.
+        problem_since: String,
     }
 
     /// Where a folder's branches really are. A `.git` file or link can name any repository.
@@ -491,6 +512,8 @@ sent! {
         branch: String,
         /// The exact commit the work started from or would start from.
         base_commit: String,
+        /// Why nobody knows what it would start from, and what to do.
+        base_problem: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -1041,6 +1064,17 @@ received! {
         /// The settings on screen before the change.
         was: SettingsShown,
     }
+
+    /// Reads the branch before anything is changed, so a wrong name is refused.
+    struct SetUpstream {
+        request_id: RequestId,
+        /// Absent takes it away.
+        upstream: Option<UpstreamAt>,
+        /// What was on screen. Absent if there was none.
+        was: Option<UpstreamAt>,
+    }
+
+    struct UpstreamAt { host: String, repository: String, branch: String, }
 
     struct SettingsShown { name: String, base: String, checks: Vec<CheckCommand>, }
 

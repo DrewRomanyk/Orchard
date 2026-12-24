@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    RoutePolicy,
-    point::Point,
+    AccountKind, RoutePolicy,
+    point::{Point, Reading},
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::Found,
     leads::may_act,
+    projects::{kind_name, kind_named},
     tasks::{NewPhase, NewTask, insert, publish},
     values::{from_json, json, point_name, point_named, step_name, step_named},
     waits::{By, NewWait, Plan, Planned, set},
@@ -149,7 +150,10 @@ pub enum Unfit {
     InitiativeComplete(String),
     /// It waits for this task, which the owner dropped.
     Dropped(String),
+    EmptyTitle,
     EmptyFlag,
+    /// Its design cannot be approved with the list, because designing still waits for this task.
+    DesignWaits(On),
     Wait(orchard_core::wait::Refused<On>),
     /// Its design is a draft, or the list says nothing about starting it.
     CannotStart,
@@ -162,6 +166,8 @@ pub enum Unfit {
 pub enum Proposed {
     /// Its number. It took the place of an earlier one that was open.
     Open(i64),
+    /// It has no tasks, so it takes the place of nothing.
+    Empty,
     Misfit(Misfit),
     Fenced,
     /// Only a project's Lead proposes.
@@ -178,10 +184,25 @@ pub enum NotAccepted {
     ChecksChanged,
 }
 
-/// Where a line starts by itself, as the owner chose it.
+/// What the owner's tap says, as it was on screen.
 #[derive(Clone, Copy, Debug)]
-pub struct AutoStart<'a> {
-    pub account: &'a str,
+pub struct Accept<'a> {
+    pub number: i64,
+    /// The account of each line that starts by itself, by its key. The others ask the owner first.
+    pub starts: &'a BTreeMap<&'a str, &'a str>,
+    /// Each of these accounts once. So two lines cannot name different people for the same one.
+    pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
+    /// See [`ProposalView::base`].
+    pub base: &'a str,
+    /// See [`ProposalView::flags`].
+    pub flags: &'a BTreeMap<String, Option<String>>,
+}
+
+/// An account on which lines start by themselves.
+#[derive(Clone, Copy, Debug)]
+pub struct StartsOn<'a> {
+    /// As it was on screen.
+    pub kind: AccountKind,
     /// The Host's policy for the account.
     pub policy: RoutePolicy,
     /// See [`ByItself::signed_in`].
@@ -201,6 +222,10 @@ pub struct ProposalView {
     pub workflows: BTreeMap<String, Workflow>,
     /// The checks that test each line whose design the tap approves.
     pub checks: Vec<ProjectCheck>,
+    /// The project's base branch as it is now.
+    pub base: String,
+    /// The flag, as it is now, of each task that exists and whose flag a line waits for. By ID.
+    pub flags: BTreeMap<String, Option<String>>,
     /// `None` while it is open.
     pub decision: Option<Decision>,
 }
@@ -262,6 +287,9 @@ impl Store {
         if let Some(before) = before {
             return Ok(Proposed::Open(before));
         }
+        if list.tasks.is_empty() {
+            return Ok(Proposed::Empty);
+        }
         if let Err(misfit) = fits(&mut tx, space, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
@@ -287,19 +315,25 @@ impl Store {
         Ok(Proposed::Open(number))
     }
 
-    /// The owner accepts exactly this list, and all of its tasks are created, or none. `starts` has
-    /// each line that starts by itself, by its key. The others ask the owner first. `workflows` are
+    /// The owner accepts exactly this list, and all of its tasks are created, or none. `workflows` are
     /// the snapshots of today. Nothing starts here. Gives the task of each line.
     pub async fn accept_proposal(
         &self,
         tap: Tap<'_>,
-        number: i64,
-        starts: &BTreeMap<&str, AutoStart<'_>>,
+        accept: Accept<'_>,
         workflows: &BTreeMap<String, String>,
     ) -> Result<std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepted>> {
         let space = tap.space;
-        let chosen: BTreeMap<_, _> = starts.iter().map(|(key, at)| (key, at.account)).collect();
-        let what = json(&("accept list", number, &chosen));
+        let Accept {
+            number,
+            starts,
+            accounts,
+            base,
+            flags,
+        } = accept;
+        let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
+        let kinds: BTreeMap<_, _> = kinds.collect();
+        let what = json(&("accept list", number, starts, kinds, base, flags));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -308,6 +342,11 @@ impl Store {
             Ok(shown) => shown,
             Err(refusal) => return Ok(Ok(refusal.into())),
         };
+        if (&*shown.base, &shown.flags) != (base, flags)
+            || !are_as_shown(&mut tx, space, accounts).await?
+        {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
         let changed = (shown.workflows.iter())
             .find(|(name, then)| workflows.get(*name) != Some(&then.snapshot));
         if let Some((name, _)) = changed {
@@ -336,7 +375,7 @@ impl Store {
             return misfit(key, Unfit::CannotStart);
         }
 
-        decide(&mut tx, tap, number, true, &json(&chosen)).await?;
+        decide(&mut tx, tap, number, true, &json(starts)).await?;
         let mut tasks = BTreeMap::new();
         let mut phases = BTreeMap::new();
         for line in &list.tasks {
@@ -368,18 +407,21 @@ impl Store {
             .bind(line.accept.then_some(1))
             .execute(&mut *tx)
             .await?;
-            let (Some(at), Some(what)) = (starts.get(&*line.key), &line.starts) else {
+            let (Some(account), Some(what)) = (starts.get(&*line.key), &line.starts) else {
                 continue;
+            };
+            let Some(on) = accounts.get(account) else {
+                return misfit(&line.key, Unfit::Start(Refusal::Missing));
             };
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
             let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
             let of: Vec<_> = of.map(|(_, id)| id.clone()).collect();
             let by_itself = ByItself {
-                account: at.account,
+                account,
                 phases: &of,
-                policy: at.policy,
-                signed_in: at.signed_in,
+                policy: on.policy,
+                signed_in: on.signed_in,
                 before: StartsShown::default(),
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
@@ -451,19 +493,74 @@ async fn open(
     })
 }
 
+/// Whether each account still has the tool that the owner saw. One that is gone has its own words.
+async fn are_as_shown(
+    tx: &mut SqliteConnection,
+    space: &str,
+    accounts: &BTreeMap<&str, StartsOn<'_>>,
+) -> Result<bool> {
+    for (id, on) in accounts {
+        let kind: Option<String> =
+            sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if kind.is_some_and(|kind| kind_named(&kind) != on.kind) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// See [`ProposalView::flags`].
+async fn flags_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    list: &List,
+) -> Result<BTreeMap<String, Option<String>>> {
+    let mut flags = BTreeMap::new();
+    for wait in list.tasks.iter().flat_map(|line| &line.waits) {
+        let On::Task(id) = &wait.on else { continue };
+        if wait.until < Point::FlagSome {
+            continue;
+        }
+        let flag = sqlx::query_scalar("SELECT flag FROM plans WHERE space=? AND task=?")
+            .bind(space)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        flags.insert(id.clone(), flag);
+    }
+    Ok(flags)
+}
+
 async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Option<ProposalView>> {
-    type Row = (String, String, i64, String, String, String, String, String);
+    type Row = (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT project,phase,generation,account,at,list,workflows,checks FROM proposals
-        WHERE space=? AND number=?",
+        "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base
+        FROM proposals l JOIN projects j ON j.space=l.space AND j.id=l.project
+        WHERE l.space=? AND l.number=?",
     )
     .bind(space)
     .bind(number)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, phase, generation, account, at, list, workflows, checks)) = row else {
+    let Some((project, phase, generation, account, at, list, workflows, checks, base)) = row else {
         return Ok(None);
     };
+    let list = from_json(&list)?;
+    let flags = flags_of(tx, space, &list).await?;
     type Decided = (bool, String, String, String, String, String);
     let decided: Option<Decided> = sqlx::query_as(
         "SELECT accepted,decided_by,permission,who,at,starts FROM proposal_decisions
@@ -504,9 +601,11 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             generation,
         },
         at,
-        list: from_json(&list)?,
+        list,
         workflows: from_json(&workflows)?,
         checks: from_json(&checks)?,
+        base,
+        flags,
         decision,
     }))
 }
@@ -620,6 +719,8 @@ async fn fits(
     workflows: &BTreeMap<String, Workflow>,
 ) -> Result<std::result::Result<(), Misfit>> {
     let board = Board::read(tx, space).await?;
+    let words = board.words();
+    let look = board.look(&words);
     let before = board.tasks.iter().map(|known| {
         let waits = known.list().into_iter().map(|wait| Wait {
             step: wait.step,
@@ -642,6 +743,9 @@ async fn fits(
         all.insert(On::New(line.key.clone()), waits.collect());
     }
     for line in &list.tasks {
+        if line.title.trim().is_empty() {
+            return Ok(line.unfit(Unfit::EmptyTitle));
+        }
         let workflow = workflows.get(&line.workflow);
         let Some(workflow) = workflow.filter(|workflow| !workflow.phases.is_empty()) else {
             return Ok(line.unfit(Unfit::NoSuchWorkflow));
@@ -677,6 +781,19 @@ async fn fits(
         let phases = u32::try_from(workflow.phases.len()).expect("a workflow is short");
         if let Err(why) = check(&own, phases, &all[&own], &all, find) {
             return Ok(line.unfit(Unfit::Wait(why)));
+        }
+        let reached = |wait: &LineWait| match &wait.on {
+            On::Task(id) => {
+                (look.find(id)).is_some_and(|other| other.reads(wait.until) == Reading::Reached)
+            }
+            // The same tap approves it. Every such line is looked at here.
+            On::New(key) => wait.until == Point::DesignApproved && lines[&**key].accept,
+        };
+        let mut designing = (line.waits.iter()).filter(|wait| wait.step == Step::Designing);
+        if line.accept
+            && let Some(wait) = designing.find(|wait| !reached(wait))
+        {
+            return Ok(line.unfit(Unfit::DesignWaits(wait.on.clone())));
         }
         let Some(starts) = &line.starts else { continue };
         if !line.accept || starts.phases.is_empty() {

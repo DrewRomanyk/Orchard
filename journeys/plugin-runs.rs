@@ -148,7 +148,7 @@ impl Story {
     async fn next_host(&self, script: &str) -> InProcess {
         let host = InProcess::open(Options {
             data: self.place.data(),
-            program: env!("CARGO_BIN_EXE_orchard").into(),
+            program: own(env!("CARGO_BIN_EXE_orchard")),
             packs: vec![],
             bundles: vec![],
             runners: vec![],

@@ -1,0 +1,210 @@
+import { attached, offered } from "../../mock/story.ts";
+import type { Account } from "../../src/api/types.ts";
+import { audit, expect, readWorkerLog, test, type Orchard } from "./orchard.ts";
+
+const FULL = "The agent can read and change everything that you can, not only its project.";
+
+/** Its account, as the owner took it. */
+function confirmed(orchard: Orchard) {
+  const { mock } = orchard;
+  const plugin = attach(orchard);
+  const theirs = offered();
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
+  const account: Account = {
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id,
+    risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
+  };
+  mock.world.accounts.push(account);
+  return { plugin, account };
+}
+
+const attach = ({ mock }: Orchard) => {
+  const plugin = attached();
+  mock.world.plugins.attached.push(plugin);
+  return plugin;
+};
+
+test("the owner agrees to a plugin, takes its account and accepts how a run on it ends", async ({ page, orchard }) => {
+  attach(orchard);
+  await orchard.open("accounts");
+  const plugin = page.getByRole("article", { name: "t3-code" });
+  await expect(plugin).toContainText("It can read and change everything that you can.");
+  await expect(plugin).toContainText("/Users/drew/orchard/runners/t3-code/runner.mjs");
+  await audit(page);
+  await plugin.getByRole("button", { name: "Let Orchard run t3-code" }).click();
+  await expect(plugin.getByText("You agreed to it at")).toBeVisible();
+  await expect(plugin).toContainText("ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins/t3-code node");
+
+  const account = plugin.getByRole("region", { name: "Codex through t3-code" });
+  await expect(account).toContainText(FULL);
+  await expect(account).toContainText("Each run on it needs your own tap.");
+  await audit(page);
+  await account.getByRole("button", { name: "Use Codex through t3-code" }).click();
+  await expect(account).toContainText("You confirmed it at");
+
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
+  await expect(row).toContainText(FULL);
+  await expect(row).toContainText("Only when you tap, each time.");
+  await expect(row).toContainText("can't prove that every program it started has ended.");
+  await row.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
+  await expect(row).toContainText("You accepted that at");
+  await audit(page);
+  await row.getByRole("button", { name: "Take that back for Codex through t3-code" }).click();
+  await expect(row.getByRole("button", { name: "Accept that for Codex through t3-code" })).toBeVisible();
+
+  const [agree, confirm, accept, back] = orchard.sent();
+  expect(agree).toMatchObject({ path: "/api/plugins/t3-code/agree", body: { needs: "n1" } });
+  expect(confirm).toMatchObject({ path: "/api/plugins/t3-code/accounts", body: { theirs: "codex-abc", shown: "f1" } });
+  expect(accept).toMatchObject({ path: "/api/accounts/plugin-t3-code/risk", body: { accept: true, number: 0 } });
+  expect(back!.body).toMatchObject({ accept: false, number: 1 });
+
+  // The same sentence stands at the start, and what the owner has not accepted.
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await expect(card).toContainText(FULL);
+  await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Accounts.");
+  await card.getByRole("button", { name: "Start with Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "plugin-t3-code" } });
+});
+
+test("a plugin that changed while the owner reads is not agreed to", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  await orchard.open("accounts");
+  await expect(page.getByRole("button", { name: "Let Orchard run t3-code" })).toBeVisible();
+  Object.assign(plugin, { needs: "n2", changed: ["Its files are others."] });
+  orchard.mock.changed();
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("what is in its folder");
+  await expect(page.getByRole("button", { name: "Let Orchard run t3-code" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Let Orchard run t3-code" }).click();
+  await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ needs: "n2" });
+});
+
+test("a plugin that holds an agent needs the owner, and says where", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  Object.assign(plugin, { holdsAgent: true, changed: ["Its files are others."] });
+  await orchard.open("needs-you");
+  const waits = page.getByRole("region", { name: "Plugins that wait for you" });
+  await expect(waits).toContainText("The plugin t3-code waits for your agreement.");
+  await expect(page.locator("h1")).toHaveText("9 things need you");
+  await audit(page);
+  await waits.getByRole("link", { name: "Accounts" }).click();
+  const card = page.getByRole("article", { name: "t3-code" });
+  await expect(card).toContainText("An agent that it started may still be working.");
+  await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
+  await expect(card.getByText("You agreed to it at")).toBeVisible();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.locator("h1")).toHaveText("8 things need you");
+});
+
+test("an account that waits for its sign-in shows by itself that it is ready", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...offered(), why: "Orchard is not signed in to T3 Code yet." }] });
+  await page.clock.install();
+  await orchard.open("accounts");
+  const card = page.getByRole("article", { name: "t3-code" });
+  const use = card.getByRole("button", { name: "Use Codex through t3-code" });
+  await expect(use).toHaveAttribute("aria-disabled", "true");
+  // The owner signs in elsewhere, and nothing says so.
+  delete plugin.accounts[0]!.why;
+  await page.clock.runFor(7000);
+  await expect(use).toHaveAttribute("aria-disabled", "false");
+});
+
+test("a plugin that is broken or missing says what to do, also if nobody can read about it", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  Object.assign(plugin, { holdsAgent: true, changed: ["Its files are others."], blocked: "It needs the program node, which is not on Orchard's PATH." });
+  orchard.mock.world.plugins.missing.push({ id: "workshop", name: "workshop", folder: "/Users/drew/workshop" });
+  await orchard.open("accounts");
+  const card = page.getByRole("article", { name: "t3-code" });
+  await expect(card).toContainText("which is not on Orchard's PATH.");
+  await expect(card.getByRole("button", { name: "Let Orchard run t3-code" })).toHaveAccessibleDescription("Not possible yet. The reason is above.");
+  await expect(page.getByRole("article", { name: "workshop" })).toContainText("--runner /Users/drew/workshop");
+  await audit(page);
+  await page.goto(`${orchard.url}#/needs-you`);
+  const waits = page.getByRole("region", { name: "Plugins that wait for you" });
+  await expect(waits).toContainText("The plugin t3-code waits for you.");
+  await expect(waits).toContainText("The plugin workshop is missing.");
+  await expect(waits).toContainText("stop the agent in the product itself");
+  await page.route("**/api/plugins", (route) => route.fulfill({ status: 500, json: { error: "failed", message: "It cannot be read." } }));
+  await page.reload();
+  await expect(waits).toContainText("plugins wait for you.");
+  await expect(waits.getByRole("link", { name: "Accounts" })).toBeVisible();
+});
+
+test("an accepted risk that somebody changes meanwhile turns no button round unseen", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  await orchard.open("accounts");
+  const accept = page.getByRole("button", { name: "Accept that for Codex through t3-code" });
+  await expect(accept).toBeVisible();
+  Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
+  orchard.mock.changed();
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("whether you accepted it");
+  await expect(accept).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Take that back for Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ accept: false, number: 1 });
+});
+
+test("an account that is confirmed again asks again about the risk", async ({ page, orchard }) => {
+  const { plugin, account } = confirmed(orchard);
+  Object.assign(plugin.accounts[0]!, { changed: "Since you confirmed this account, this has changed: who pays.", shown: "f2" });
+  Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
+  await orchard.open("accounts");
+  await expect(page.getByRole("button", { name: "Take that back for Codex through t3-code" })).toBeVisible();
+  await page.getByRole("button", { name: "Go on using Codex through t3-code" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("whether you accepted it");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
+});
+
+test("a start notices that the owner took a risk back", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  account.risk = { number: 2, says: account.risk!.says };
+  orchard.mock.changed();
+  await expect(card.getByRole("button", { name: "Start with Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
+
+  // And nothing starts by itself there.
+  const offer = page.locator("details").filter({ hasText: /themselves/ });
+  await offer.getByText("Let phases start by themselves").click();
+  const choice = offer.getByRole("radio", { name: /Codex through t3-code/ });
+  await expect(choice).toBeDisabled();
+  await expect(offer).toContainText("Nothing starts by itself on an account of a plugin.");
+});
+
+test("a Lead through a plugin says what it can reach, where it is chosen and where it is asked", async ({ page, orchard }) => {
+  confirmed(orchard);
+  await orchard.open("projects/prj-pack");
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await page.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await expect(page.getByRole("main")).toContainText(FULL);
+  await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Accounts.");
+  await audit(page);
+  orchard.mock.project(orchard.mock.task("t-council").projectId).lead!.accountId = "plugin-t3-code";
+  orchard.mock.changed();
+  await page.goto(`${orchard.url}#/tasks/t-council`);
+  await expect(page.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
+  await expect(page.getByRole("main")).toContainText(FULL);
+});
+
+test("the log of a run that is still being closed does not count as read", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  Object.assign(phase, { needsReview: true });
+  phase.run!.closing = true;
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("button", { name: "Open its log" }).click();
+  await page.getByRole("button", { name: "Go to the end" }).click();
+  await expect(page.getByText("It ended, and its last lines can still come.")).toBeInViewport();
+  delete phase.run!.closing;
+  await page.goto(`${orchard.url}#/tasks/t-drafts?show=overview`);
+  orchard.mock.changed(["t-drafts"]);
+  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeDisabled();
+  await readWorkerLog(page);
+  await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
+});

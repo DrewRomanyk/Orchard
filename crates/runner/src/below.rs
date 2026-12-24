@@ -22,7 +22,8 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
     process::{
-        Pid, Signal, WaitOptions, WaitStatus, child_subreaper, getpid, set_child_subreaper, wait,
+        Pid, Signal, WaitOptions, WaitStatus, child_subreaper, getpid, kill_process,
+        set_child_subreaper, wait,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,8 @@ const TICK: Duration = Duration::from_millis(50);
 const LOOKS: usize = 3;
 /// Between two tries to end something by force.
 const QUICK: Duration = Duration::from_millis(10);
+/// How often the guard asks for its own children before it looks at every process again.
+const ASKS: usize = 20;
 
 /// Written before the agent starts, and removed when nothing is left below the guard. Removing
 /// needs no space on a full disk.
@@ -133,6 +136,13 @@ fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, ended: impl FnOnce(u8)) ->
         if force.is_none() {
             continue;
         }
+        if forced {
+            for _ in 0..ASKS {
+                for child in children() {
+                    let _ = kill_process(child, Signal::KILL);
+                }
+            }
+        }
         let Ok(table) = Table::read() else { continue };
         for process in table.below(std::process::id()) {
             if forced {
@@ -144,6 +154,21 @@ fn watch(agent: Pid, mut stdin: io::BufReader<Stdin>, ended: impl FnOnce(u8)) ->
         }
     }
     code.unwrap_or(1)
+}
+
+/// This thread's own children, right now. A look at every process takes milliseconds, and the
+/// newest comes last in it, so a program that starts the next one and ends is gone by then, always
+/// if there are many others. This takes microseconds. Such a program has lost its parent, so this
+/// process has taken it in.
+///
+/// Only for the thread that collects them: until then a child keeps its number, also after it has
+/// ended. Empty if the system does not say (`CONFIG_PROC_CHILDREN`), and [`Table`] still finds
+/// them.
+fn children() -> Vec<Pid> {
+    let list = fs::read_to_string("/proc/thread-self/children").unwrap_or_default();
+    let ids = list.split_ascii_whitespace();
+    ids.filter_map(|id| Pid::from_raw(id.parse().ok()?))
+        .collect()
 }
 
 /// Collects what has ended. `true` if no child is left. As this process takes in whatever loses its

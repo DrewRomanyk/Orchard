@@ -28,6 +28,7 @@ mod show;
 mod through;
 mod tool_logs;
 mod trials;
+mod upstream;
 mod worker;
 
 use std::{
@@ -116,6 +117,7 @@ pub struct Parts {
     checks: checks::Checks,
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
+    upstreams: Mutex<HashMap<String, upstream::Asked>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
@@ -240,6 +242,7 @@ impl Orchard {
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             heads: Mutex::default(),
+            upstreams: Mutex::default(),
             looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),

@@ -87,6 +87,8 @@ export async function readWorkerLog(page: Page): Promise<void> {
 
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
 export async function audit(page: Page): Promise<void> {
+  // A page that still loads has no heading yet, while the sidebar beside it is already there.
+  await expect(page.locator("h1:not([inert] *)").first(), "a page needs an h1").toBeVisible();
   const found = await page.evaluate(() => {
     const problems: string[] = [];
     const say = (what: string, el: Element) => problems.push(`${what}: ${el.outerHTML.slice(0, 140)}`);
