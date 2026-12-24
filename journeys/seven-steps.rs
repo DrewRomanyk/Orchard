@@ -1163,15 +1163,22 @@ const HAS_CHECKED: &str = "call get_brief {}\nwrite quiet-test.txt From 22 to 7 
     call attach_evidence {\"claim\": \"Quiet\", \"method\": \"Read it\", \"observed\": \"Yes\"}\n\
     call finish_phase {\"summary\": \"Quiet at night\", \"gaps\": []}\nfinish\n";
 
-/// A project with a Lead that hangs, and a first task. The Lead may accept what Implement leaves in
-/// it and in every later task.
-fn lets_the_lead_accept(place: &Place) -> (Orchard, String, String) {
+/// A project with a check, and with a Lead that starts by itself and then hangs. The owner chose
+/// nothing about results.
+fn has_a_lead(place: &Place) -> (Orchard, String) {
     place.script("implement", HAS_CHECKED);
     place.script("lead", "hang\n");
     let orchard = Orchard::start(place);
     let checks = json!([{ "name": "Has a README", "command": ["test", "-s", "README.md"] }]);
     let project = orchard.add_project_with(place, &checks);
     orchard.add_lead(&project);
+    (orchard, project)
+}
+
+/// The same with a first task. The Lead may accept what Implement leaves in it and in every later
+/// task.
+fn lets_the_lead_accept(place: &Place) -> (Orchard, String, String) {
+    let (orchard, project) = has_a_lead(place);
     let task = orchard.add_task(&project, "Quiet at night");
     let set = accepts(&orchard, BUILD_A_CHANGE, "Implement");
     let said = orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
@@ -1254,6 +1261,46 @@ fn read_parts(place: &Place, lead: &Value, result: &Value) -> Vec<Value> {
 fn about<'a>(pieces: &'a [Value], what: &str) -> Vec<&'a str> {
     let pieces = pieces.iter().filter(|one| one["about"] == what);
     pieces.map(|one| text(&one["text"])).collect()
+}
+
+/// Whoever chooses nothing has what they always had, also with a Lead that could take a result by
+/// itself. A choice later on is only for what comes after it.
+#[test]
+fn without_a_choice_every_result_goes_to_the_owner() {
+    let place = Place::new();
+    let (orchard, project) = has_a_lead(&place);
+    let path = format!("/api/projects/{project}/accepts");
+    assert_eq!(orchard.get(&path), json!({ "settings": [] }));
+    let task = orchard.add_task(&project, "Quiet at night");
+    orchard.start_phase(&task, "Implement");
+    let said = orchard.until_checked(&task, "Implement");
+    let first = &phase(&said, "Implement")["result"];
+    assert_eq!(first["offer"], Value::Null, "{first:#}");
+    let inbox = orchard.get("/api/inbox");
+    let items = inbox["items"].as_array().unwrap().iter();
+    let mine: Vec<_> = items
+        .filter(|one| one["taskId"] == task)
+        .map(|one| (&one["kind"], &one["section"]))
+        .collect();
+    assert_eq!(mine, [(&json!("result"), &json!("needs_you"))]);
+
+    // Orchard hands the next result to the Lead, so it has passed over this one by then.
+    let set = accepts(&orchard, BUILD_A_CHANGE, "Implement");
+    orchard.tap(&path, &set);
+    let second = orchard.add_task(&project, "Quiet at noon");
+    orchard.start_phase(&second, "Implement");
+    let said = orchard.until_status(&second, "Implement", "result");
+    let next = until_offered(&place, &said);
+    let offered = place.rows("SELECT result FROM result_offers");
+    assert_eq!(offered, [text(&next)]);
+    let (path, yes) = decide(&orchard.task(&task), "Implement", "accept");
+    let done = orchard.tap(&path, &yes);
+    let decision = &phase(&done, "Implement")["result"]["decision"];
+    assert_eq!(
+        (&decision["kind"], &decision["leadSaid"]),
+        (&json!("accepted"), &Value::Null),
+        "{decision:#}"
+    );
 }
 
 /// The owner lets the Lead accept what Implement leaves. The Lead gets it with its change, by itself,
