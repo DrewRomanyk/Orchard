@@ -14,6 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
@@ -27,11 +28,13 @@ use tokio::{
     time::{Instant, sleep, sleep_until},
 };
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
+use super::{
+    Orchard, Reply, SPACE, blocking, fault, lock, places, reading::Reading, runner, sentence,
+};
 use crate::{
     RunFile, Tool,
     by_use::Token,
-    desk::Role,
+    desk::{ResultPiece, Role},
     hash, secret,
     types::{Changed, Problem, Refusal},
 };
@@ -56,9 +59,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
     After the brief, call take_messages, which holds the workers' questions, the project's news and what the \
-    owner wrote to you. Settle each question with answer_question or pass_up, and answer the owner \
-    with reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
-    turn.";
+    owner wrote to you. Settle each question with answer_question or pass_up, read each of the results, \
+    if there are any, with read_result and settle it with answer_result, and answer the owner with reply_to_owner. This folder \
+    holds only your own notes. End with finish, and then end your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +123,8 @@ struct Watched {
     last_sign: Option<i64>,
     /// When the pages last heard of it.
     told: Option<Instant>,
+    /// Only for a Lead: the results that it can read, by their IDs.
+    reading: HashMap<String, Reading>,
 }
 
 /// What its agent asks Orchard to do.
@@ -157,6 +162,7 @@ impl Live {
             called: false,
             last_sign: None,
             told: None,
+            reading: HashMap::new(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -218,6 +224,38 @@ impl Live {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.called = true;
         }
+    }
+
+    /// How many parts this result has, if the run can read it already.
+    pub fn parts(&self, worker: &Worker, result: &str) -> Option<usize> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.parts())
+    }
+
+    pub fn reads(&self, worker: &Worker, result: &str, reading: Reading) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.reading.insert(result.into(), reading);
+        }
+    }
+
+    /// This part, counted from 1, and how many there are. The run has read it then.
+    pub fn read(
+        &self,
+        worker: &Worker,
+        result: &str,
+        part: usize,
+    ) -> Option<(Option<Vec<ResultPiece>>, usize)> {
+        let mut live = lock(&self.0);
+        let reading = live.get_mut(&key(worker))?.reading.get_mut(result)?;
+        Some((reading.give(part), reading.parts()))
+    }
+
+    /// The parts of this result that the run did not read yet. `None` if it cannot read it.
+    pub fn unread(&self, worker: &Worker, result: &str) -> Option<Vec<usize>> {
+        let live = lock(&self.0);
+        let reading = live.get(&key(worker))?.reading.get(result)?;
+        Some(reading.missing())
     }
 
     pub fn has_called(&self, worker: &Worker) -> bool {
@@ -352,7 +390,7 @@ impl Orchard {
                 let mut detail = format!("It could not start. {}", refusal.message);
                 // Its other phases still start by themselves.
                 let standing = self.standing(worker).await;
-                if standing.is_ok_and(|now| now.automatic && now.task.is_some()) {
+                if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
                     detail += " You approved one start by itself, and this was it. The next one needs \
                                your tap.";
                 }
@@ -386,8 +424,8 @@ impl Orchard {
         }
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
-        if standing.task.is_some() {
-            let project = self.project_view(&standing.project).await?;
+        if let RunFor::Task { project, .. } = &standing.is_for {
+            let project = self.project_view(project).await?;
             self.try_programs(worker, account, &project, adapter.clone(), &assignment)
                 .await?;
         }
@@ -485,19 +523,20 @@ impl Orchard {
         standing: &Standing,
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
-        let lead = standing.task.is_none();
         let commit = Commit::parse(&standing.files)?;
-        let project = if lead {
-            let project = self.project_view(&standing.project).await?;
-            let head = Commit::parse(&self.read_head(&project).await?)?;
-            Some((self.copy_of(&project.id).await?, head))
-        } else {
-            None
+        let (role, task, project) = match &standing.is_for {
+            RunFor::Task { .. } => (Role::Worker, WORKER, None),
+            RunFor::Lead { project } => {
+                let project = self.project_view(project).await?;
+                let head = Commit::parse(&self.read_head(&project).await?)?;
+                let project = (self.copy_of(&project.id).await?, head);
+                (Role::Lead, LEAD, Some(project))
+            }
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
         let (runs, name) = (self.places.runs(), places::name(&places::run_name(worker))?);
-        let role = if lead { Role::Lead } else { Role::Worker };
         let tools = Tool::ALL.into_iter().filter(|tool| tool.is_for(role));
         let mcp = McpCommand {
             program: self.options.program.clone(),
@@ -527,7 +566,7 @@ impl Orchard {
                 generation,
                 readable: read,
                 files: tools.files,
-                task: if lead { LEAD } else { WORKER }.into(),
+                task: task.into(),
                 mcp,
                 token: None,
                 model,
@@ -645,9 +684,9 @@ impl Orchard {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
-        if let (Some(task), Some(outside)) = (standing.task, self.outside.get()) {
+        if let (Some(task), Some(outside)) = (standing.is_for.task(), self.outside.get()) {
             outside.feed.changed(Changed {
-                tasks: vec![task],
+                tasks: vec![task.to_owned()],
                 projects: vec![],
             });
         }
@@ -842,9 +881,10 @@ impl Orchard {
 
     /// The repository a worker's folder comes from: the project, or a Lead's own notes.
     pub(super) async fn copy_for(&self, standing: &Standing) -> Reply<Project> {
-        match standing.task {
-            Some(_) => self.copy_of(&standing.project).await,
-            None => self.notes_of(&standing.project).await,
+        match &standing.is_for {
+            RunFor::Task { project, .. } => self.copy_of(project).await,
+            RunFor::Lead { project } => self.notes_of(project).await,
+            RunFor::Thread => Err(super::no_threads_yet()),
         }
     }
 
@@ -993,8 +1033,10 @@ impl Orchard {
         standing: &Standing,
         worker: &Worker,
     ) -> Reply<(String, String, Option<String>)> {
-        let Some(task) = &standing.task else {
-            return Ok((String::new(), "lead".into(), None));
+        let task = match &standing.is_for {
+            RunFor::Task { task, .. } => task,
+            RunFor::Lead { .. } => return Ok((String::new(), "lead".into(), None)),
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);

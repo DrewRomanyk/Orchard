@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use orchard_core::RunFor;
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
 use orchard_store::{Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker};
 
@@ -345,15 +346,16 @@ impl Orchard {
     pub(super) async fn move_branch(&self, phase: &str, commit: &str) -> Reply<()> {
         let place = self.store.place(SPACE, phase).await?;
         let place = place.ok_or_else(|| super::nothing_here("phase"))?;
-        let (branch, copy) = match place.task {
-            Some(task) => (
+        let (branch, copy) = match place {
+            RunFor::Task { project, task } => (
                 self.branch_of(&task, phase).await?,
-                self.copy_of(&place.project).await?,
+                self.copy_of(&project).await?,
             ),
-            None => (
+            RunFor::Lead { project } => (
                 Branch::new(&places::name("lead")?, &places::name("notes")?),
-                self.notes_of(&place.project).await?,
+                self.notes_of(&project).await?,
             ),
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let to = Commit::parse(commit)?;
         let step = (copy.clone(), branch.clone(), to.clone());
