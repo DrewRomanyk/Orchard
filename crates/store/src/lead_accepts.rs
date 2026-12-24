@@ -119,15 +119,21 @@ pub(crate) async fn to_owner(
 }
 
 fn kept(touched: &Touched) -> String {
-    json(&(&touched.steering, &touched.checks, &touched.others))
+    json(&(
+        &touched.steering,
+        &touched.checks,
+        &touched.others,
+        &touched.unread,
+    ))
 }
 
 fn read(touched: &str) -> Result<Touched> {
-    let (steering, checks, others) = from_json(touched)?;
+    let (steering, checks, others, unread) = from_json(touched)?;
     Ok(Touched {
         steering,
         checks,
         others,
+        unread,
     })
 }
 
@@ -263,6 +269,7 @@ impl Store {
                     artifact: result,
                     kind: RESULT,
                     revision: &found.publication.to_string(),
+                    key: &found.phase,
                     value: &summary,
                     ..HostEvent::default()
                 };

@@ -130,14 +130,24 @@ impl Orchard {
             if ran.unwrap_or(false) {
                 continue;
             }
-            let mut running = lock(&self.checks.busy);
-            if !self.is_closing() && running.get(&project) == Some(&true) {
-                running.insert(project.clone(), false);
+            if self.is_asked_again(&project) {
                 continue;
             }
-            running.remove(&project);
+            // All that ran by now is known, so what waited for it can be offered.
+            self.offer_results(&project).await;
             return;
         }
+    }
+
+    /// Whether something came for this project meanwhile. If not, nobody runs its checks any more.
+    fn is_asked_again(&self, project: &str) -> bool {
+        let mut running = lock(&self.checks.busy);
+        let again = !self.is_closing() && running.get(project) == Some(&true);
+        match again {
+            true => running.insert(project.into(), false),
+            false => running.remove(project),
+        };
+        again
     }
 
     /// False if nothing waits.

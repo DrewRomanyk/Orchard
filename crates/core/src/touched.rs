@@ -14,6 +14,8 @@ pub struct Touched {
     /// Tests, scripts and settings by their names, without the ones above. Other files can matter
     /// just as much, so an empty list is no proof.
     pub others: Vec<String>,
+    /// Files whose change a Lead cannot read, because it is too long or no text. The Host adds them.
+    pub unread: Vec<String>,
 }
 
 const FOLDERS: [&str; 14] = [
@@ -112,6 +114,7 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
             steering,
             checks,
             others,
+            ..
         } = Touched::of(&[(path.into(), false)], &commands);
         assert!(steering.is_empty());
         (checks.len(), others.len())

@@ -539,10 +539,11 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
         steering: vec!["AGENTS.md".into()],
         checks: vec!["check.sh".into()],
         others: vec!["tests/loud.rs".into()],
+        unread: vec!["bell.png".into()],
     };
     let (_, result) = trial.built().await?;
     let why = "The change touches files that agents follow: AGENTS.md. The change touches what a \
-               check runs: check.sh.";
+               check runs: check.sh. The Lead cannot read what changed in bell.png.";
     to_owner(&result, &steering, why).await?;
 
     for (design, gaps, state, why) in [

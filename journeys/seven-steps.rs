@@ -1155,3 +1155,111 @@ fn the_page_knows_when_a_working_agent_last_wrote() {
     let ended = orchard.until_status(&task, "Implement", "stopped");
     assert!(!is_there(phase(&ended, "Implement")), "it has ended");
 }
+
+/// The owner lets the Lead accept what Implement leaves. The Lead gets it with its change, by itself,
+/// says yes, and the branch is there. Nothing else starts. The same case goes to the owner once they
+/// took that back.
+#[test]
+fn the_lead_accepts_a_result_where_the_owner_lets_it() {
+    let place = Place::new();
+    let script = "call get_brief {}\nwrite quiet-test.txt From 22 to 7 nothing rings.\n\
+                  call save_progress {\"note\": \"Half\"}\n\
+                  call attach_evidence {\"claim\": \"Quiet\", \"method\": \"Read it\", \"observed\": \"Yes\"}\n\
+                  call finish_phase {\"summary\": \"Quiet at night\", \"gaps\": []}\nfinish\n";
+    place.script("implement", script);
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(&place);
+    let checks = json!([{ "name": "Has a README", "command": ["test", "-s", "README.md"] }]);
+    let project = orchard.add_project_with(&place, &checks);
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet at night");
+    // No page offers this yet.
+    place.sql(&format!(
+        "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,lead_account,set_by)
+        SELECT t.space, t.project, 1, t.workflow, t.snapshot, (SELECT json_group_array(json_array(name,
+            iif(position=1,'lead_when_sure','owner'),
+            json(iif(position=1,'[\"checks_passed\"]','[]')))) FROM (SELECT * FROM phases p
+            WHERE p.task=t.id ORDER BY position)), '{STAND_IN}', 'owner' FROM tasks t WHERE t.id='{task}'"
+    ));
+    orchard.start_phase(&task, "Implement");
+    let run = |generation: i64| {
+        let lead = place.rows("SELECT id FROM phases WHERE task IS NULL");
+        json!({ "id": lead[0], "run": { "generation": generation } })
+    };
+    let said = orchard.until_status(&task, "Implement", "result");
+    let result = phase(&said, "Implement")["result"]["id"].clone();
+    let began = Instant::now();
+    while place
+        .rows("SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL")
+        .is_empty()
+    {
+        assert!(began.elapsed().as_secs() < 20, "no Lead started");
+        sleep(Duration::from_millis(40));
+    }
+    let lead = run(1);
+    let yes =
+        json!({ "resultId": result, "answer": "accept", "reason": "It does what Scope says." });
+    let early = call(&place, &lead, "answer_result", &yes).unwrap_err();
+    assert!(early.contains("nothing was accepted"), "{early}");
+
+    let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let [given] = &told["results"].as_array().unwrap()[..] else {
+        panic!("{told:#}")
+    };
+    assert_eq!(given["resultId"], result);
+    assert_eq!(given["summary"], "Quiet at night");
+    assert_eq!(given["checks"], json!(["Has a README: pass"]));
+    assert_eq!(given["evidence"], json!(["Quiet (Read it): Yes"]));
+    assert_eq!(given["changedTests"], json!(["quiet-test.txt"]));
+    assert_eq!(given["design"]["publication"], 1);
+    let [file] = &given["changes"].as_array().unwrap()[..] else {
+        panic!("{given:#}")
+    };
+    let patch = text(&file["patch"]);
+    assert!(patch.contains("+From 22 to 7 nothing rings."), "{patch}");
+
+    for _ in 0..2 {
+        let done = call(&place, &lead, "answer_result", &yes).unwrap();
+        let expected = json!({ "resultId": result, "accepted": true, "with": "lead" });
+        assert_eq!(done, expected);
+    }
+    let done = orchard.until_status(&task, "Implement", "done");
+    let branch = place.git(&[
+        "branch",
+        "--contains",
+        text(&phase(&done, "Implement")["result"]["commit"]),
+    ]);
+    assert!(branch.contains("orchard/"), "{branch}");
+    let after = orchard.task(&task);
+    assert_eq!(after["phaseDetails"][1]["status"], "ready", "{after:#}");
+
+    // What the Lead cannot read whole is the owner's, with the reason.
+    let long = script.replace("From 22 to 7", &"x".repeat(70_000));
+    place.script("implement", &long);
+    let other = orchard.add_task(&project, "Quiet all day");
+    orchard.start_phase(&other, "Implement");
+    orchard.until_checked(&other, "Implement");
+    let why = "SELECT owner_because FROM result_offers WHERE owner_because IS NOT NULL";
+    let began = Instant::now();
+    while place.rows(why).is_empty() {
+        assert!(began.elapsed().as_secs() < 20, "it was never looked at");
+        sleep(Duration::from_millis(40));
+    }
+    let expected = "The Lead cannot read what changed in quiet-test.txt.";
+    assert_eq!(place.rows(why), [expected]);
+
+    // It is taken back, so the next result is the owner's alone.
+    place.script("implement", script);
+    place.sql("UPDATE who_accepts SET ended_by='owner', ended_at='2026-12-24T00:00:00.000Z'");
+    let second = orchard.add_task(&project, "Quiet at noon");
+    orchard.start_phase(&second, "Implement");
+    let said = orchard.until_checked(&second, "Implement");
+    let result = &phase(&said, "Implement")["result"]["id"];
+    let yes = json!({ "resultId": result, "answer": "accept", "reason": "Fine." });
+    let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    assert_eq!(told["results"], Value::Null);
+    let refused = call(&place, &lead, "answer_result", &yes).unwrap_err();
+    assert!(refused.contains("nothing was accepted"), "{refused}");
+    let after = orchard.task(&second);
+    assert_eq!(phase(&after, "Implement")["status"], "result");
+}

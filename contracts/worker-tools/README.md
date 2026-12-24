@@ -11,6 +11,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [answer_question](answer_question.schema.json) | Lead | no |
 | [pass_up](pass_up.schema.json) | Lead | no |
 | [propose_tasks](../proposal/README.md) | Lead | no |
+| [answer_result](answer_result.schema.json) | Lead | no |
 | [reply_to_owner](reply_to_owner.schema.json) | Lead | no |
 | [finish](finish.schema.json) | Lead | yes |
 | [submit_feedback](../submit-feedback/README.md) | both | no |
@@ -22,6 +23,10 @@ The listed schema is simpler than the contract, because model providers refuse r
 ## The word of a review
 
 A phase that its workflow marks as the [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review) needs `review` in `finish_phase`, and its brief says so. `clear` means that nothing has to be repaired before going on, and goes only with empty `gaps`. Something small can stand in `summary`. `findings` needs at least one gap. For every other phase `review` is refused. A schema cannot see which phase it is, so these are [rules of the Host](../../crates/core/src/review.rs). Whatever does not fit proposes nothing, and the run goes on.
+
+## The Lead and a result
+
+If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` brings each new one in `results`, with the approved design, what the worker says, the checks, the word of the review and the whole change. A change that is too long for this or that is not text goes to the owner, so a Lead never judges what it cannot read. The Lead answers with `answer_result`, once for each. A yes counts only if everything that would send it to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, the answer says `with: owner` and why, and the run goes on. The tool has no word for accepting despite a check, and none for "no" yet.
 
 ## The plan
 

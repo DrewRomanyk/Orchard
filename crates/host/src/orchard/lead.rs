@@ -1,10 +1,15 @@
 //! The project's Lead: the only worker that starts without a tap, and only through the store's
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
-use orchard_core::{AccountKind, Budget, RoutePolicy};
+use orchard_core::{AccountKind, Budget, RoutePolicy, touched::Touched};
+use orchard_runner::{Commit, steers};
 use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
 
-use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
+use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why, show};
+use crate::types::FileChange;
+
+/// How many bytes of what changed a Lead gets with one result.
+const PATCHES: usize = 60_000;
 
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
@@ -88,6 +93,85 @@ impl Orchard {
             self.launch(handed.worker, account.id, who);
         }
         Ok(())
+    }
+
+    /// Gives each new result of a project to its Lead, where the owner lets it accept and nothing
+    /// speaks against it. The owner has every other one, also if this fails.
+    pub(super) async fn offer_results(&self, project: &str) {
+        if self.is_closing() {
+            return;
+        }
+        match self.try_offer(project).await {
+            Ok(false) => {}
+            Ok(true) => self.wake_lead(project).await,
+            Err(refusal) => {
+                eprintln!(
+                    "Results of {project} stay with the owner: {}",
+                    refusal.message
+                );
+            }
+        }
+    }
+
+    async fn try_offer(&self, project: &str) -> Reply<bool> {
+        let mut given = false;
+        for new in self.store.results_to_offer(SPACE).await? {
+            if new.project != project {
+                continue;
+            }
+            // Without a start the store gives it to the owner.
+            let base = new.base.as_deref().unwrap_or(&new.commit);
+            let (files, unread) = self.to_read(project, base, &new.commit).await?;
+            let changed = files.into_iter().map(|file| {
+                let steers = steers(&file.path);
+                (file.path, steers)
+            });
+            let commands = new.checks.iter().map(|(check, _)| check.command.clone());
+            let touched = Touched {
+                unread,
+                ..Touched::of(&changed.collect::<Vec<_>>(), &commands.collect::<Vec<_>>())
+            };
+            let policy = self.lead_policy(project).await?;
+            let offered = (self.store).offer_result(SPACE, &new, &touched, policy);
+            given |= offered.await?;
+            self.changed();
+        }
+        Ok(given)
+    }
+
+    /// The whole change of a result for a Lead, and the files of which it cannot read all. With one
+    /// of those the result is the owner's.
+    pub(super) async fn to_read(
+        &self,
+        project: &str,
+        base: &str,
+        commit: &str,
+    ) -> Reply<(Vec<FileChange>, Vec<String>)> {
+        let copy = self.copy_of(project).await?;
+        let (base, commit) = (base.to_owned(), commit.to_owned());
+        let changes =
+            runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
+        let changes = changes.await?;
+        let more = changes
+            .more
+            .into_iter()
+            .map(|file| orchard_runner::FileChange {
+                path: file.path,
+                added: file.added,
+                removed: file.removed,
+                patch: None,
+                becomes: file.becomes,
+            });
+        let mut room = PATCHES;
+        let files = changes.files.into_iter().chain(more).map(|mut file| {
+            file.patch = file.patch.filter(|patch| patch.len() <= room);
+            room -= file.patch.as_ref().map_or(0, String::len);
+            show::changed(file)
+        });
+        let files: Vec<_> = files.collect();
+        let unread = files.iter().filter(|file| file.patch.is_none());
+        let unread = unread.map(|file| file.path.clone()).collect();
+        Ok((files, unread))
     }
 
     /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by

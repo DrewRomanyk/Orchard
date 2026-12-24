@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
-use orchard_runner::{Becomes, Commit};
+use orchard_runner::Commit;
 use orchard_store::{
     self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadSetting, LeadShown,
     NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running, Says,
@@ -434,25 +434,8 @@ impl Orchard {
             Ok(Some((from, to, changes)))
         });
         let (from, to, changes) = changes.await?.ok_or_else(|| nothing_here("edits"))?;
-        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
-        let becomes = |kind| match kind {
-            Becomes::Program => FileKind::Program,
-            Becomes::Ordinary => FileKind::Ordinary,
-            Becomes::Link => FileKind::Link,
-        };
-        let more = changes.more.into_iter().map(|file| ChangedName {
-            path: file.path,
-            added: count(file.added),
-            removed: count(file.removed),
-            becomes: file.becomes.map(becomes),
-        });
-        let files = changes.files.into_iter().map(|file| FileChange {
-            path: file.path,
-            added: count(file.added),
-            removed: count(file.removed),
-            patch: file.patch,
-            becomes: file.becomes.map(becomes),
-        });
+        let files = changes.files.into_iter().map(show::changed);
+        let more = changes.more.into_iter().map(show::changed_name);
         Ok(Changes {
             of,
             from: from.as_str().into(),

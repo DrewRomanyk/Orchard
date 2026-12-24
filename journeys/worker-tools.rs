@@ -266,6 +266,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "propose_tasks",
             "answer_question",
             "pass_up",
+            "answer_result",
             "reply_to_owner",
             "submit_feedback",
             "finish"
@@ -1161,6 +1162,11 @@ async fn every_tool_answers_a_call_that_fits() {
             "pass_up",
             json!({"requestId": "q-2", "version": 1}),
             "\"with\": \"owner\"",
+        ),
+        (
+            "answer_result",
+            json!({"resultId": "r-1", "answer": "accept", "reason": "It fits."}),
+            "\"accepted\": true",
         ),
         (
             "reply_to_owner",

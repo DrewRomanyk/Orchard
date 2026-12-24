@@ -17,6 +17,7 @@ use orchard_core::{
     wait::{Step, accepted},
 };
 use orchard_packs as packs;
+use orchard_runner::Becomes;
 use orchard_store as store;
 
 use super::{
@@ -24,6 +25,37 @@ use super::{
     upstream::Asked,
 };
 use crate::types::*;
+
+pub fn changed(file: orchard_runner::FileChange) -> FileChange {
+    FileChange {
+        path: file.path,
+        added: count(file.added),
+        removed: count(file.removed),
+        patch: file.patch,
+        becomes: file.becomes.map(becomes),
+    }
+}
+
+pub fn changed_name(file: orchard_runner::ChangedName) -> ChangedName {
+    ChangedName {
+        path: file.path,
+        added: count(file.added),
+        removed: count(file.removed),
+        becomes: file.becomes.map(becomes),
+    }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn becomes(kind: Becomes) -> FileKind {
+    match kind {
+        Becomes::Program => FileKind::Program,
+        Becomes::Ordinary => FileKind::Ordinary,
+        Becomes::Link => FileKind::Link,
+    }
+}
 
 /// What a view needs beside the store's answer.
 pub struct Around {

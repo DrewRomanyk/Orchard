@@ -56,9 +56,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
     After the brief, call take_messages, which holds the workers' questions, the project's news and what the \
-    owner wrote to you. Settle each question with answer_question or pass_up, and answer the owner \
-    with reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
-    turn.";
+    owner wrote to you. Settle each question with answer_question or pass_up, each of the results, \
+    if there are any, with answer_result, and answer the owner with reply_to_owner. This folder \
+    holds only your own notes. End with finish, and then end your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

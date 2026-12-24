@@ -117,6 +117,7 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 | | The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`. See [what a worker can weaken](#what-a-worker-can-weaken). |
 | | Orchard cannot tell what the change touches, because nobody knows where the work began |
 | | A check changed or ran again after Orchard looked at the change |
+| | The Lead cannot read all of the change, because it is too long or no text |
 | Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign, and neither is one with only "None", "Nothing" or "No". If Orchard cannot tell what stands under which heading, one of these words anywhere is the sign. |
 | Design | It changes Outcome, Acceptance or Scope of a design that the owner approved |
 
@@ -146,7 +147,7 @@ The page then says "Accepted by the Lead", with this below it. Such decisions ar
 
 ### Ways around the owner
 
-What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. No tool of a Lead reaches it yet.
+What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built, and so is the [step that stores the answer](../../crates/store/src/lead_accepts.rs), with a [test](../../journeys/lead-accepts.rs) for each way that ends there. The Lead's [tool](../../contracts/worker-tools/README.md#the-lead-and-a-result) ends in it. No page and no route can give the right yet, so nothing comes to it.
 
 | Way | What stops it |
 |---|---|
@@ -196,7 +197,7 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 
 1. **The word of a review.** Built.
 2. **The setting of a project, and the record of each decision.** Built in the [store](../../crates/store/src/who_accepts.rs). Still nobody but the owner decides. The page says so, and shows what a workflow suggests. **It does not offer the setting yet.** A tap on it would do nothing today and would become a real right with an update, without another look.
-3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page. The store has the yes and the handing up. "No" comes as its own step.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation. After it, and only then, the control on the page. The yes and the handing up are built. "No" comes as its own step.
 4. **A fourth choice, "the checks",** so that it can be left out.
 
 | Question | For now |
