@@ -7,7 +7,7 @@ import { Act, More, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { type Change, useSeenEnd } from "../ui/use.ts";
 import { howItEnded } from "../ui/words.ts";
-import { askingFirst, Kept } from "./AskAgain.tsx";
+import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
@@ -107,6 +107,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     <>
       {starts ? account && <Starts account={account} />
         : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
+      {starts && account && <RunsAs account={account} />}
       {starts && (needsReview ? <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && <LastRun run={run} />)}
       {starts && account && <Through account={account} who="Lead" />}
       {starts && account && <Limit account={account} />}

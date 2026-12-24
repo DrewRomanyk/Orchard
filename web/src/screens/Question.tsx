@@ -12,7 +12,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
-import { askingFirst, Kept } from "./AskAgain.tsx";
+import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
@@ -297,6 +297,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           ? <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>
           : "It is at work now and gets this question too. Nothing else starts."} {account && <>Who pays: <Inert text={account.pays} /></>}
       </p>
+      {starts && account && <RunsAs account={account} />}
       {lead.waiting.length > 0 && (
         <>
           <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>
