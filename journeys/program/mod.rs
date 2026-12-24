@@ -2,6 +2,9 @@
 //! Agents are stand-ins: real processes that follow a script.
 #![allow(dead_code)] // Each journey uses its own part of this.
 
+#[cfg(target_os = "linux")]
+#[path = "../../crates/runner/tests/common/alone.rs"]
+pub mod alone;
 #[path = "../lasting.rs"]
 mod lasting;
 
