@@ -606,7 +606,6 @@ pub fn incoming() -> Incoming {
         title: s("Ring later on Sundays"),
         text: s("Nobody wants to wake up then."),
         text_cut: false,
-        stands: Stands::Open,
         onto: s("next"),
         base: "b2".repeat(20),
         whose: Whose::OthersCopy,

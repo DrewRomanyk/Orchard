@@ -32,7 +32,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
  * GET    /api/projects/:id/downloads       Downloads  Commands for the owner's terminal. Reads the lock files on the base branch, and runs nothing
- * GET    /api/projects/:id/pull-request?link=x  Incoming  Reads that pull request at GitHub now, which can take a minute. Makes no task and runs nothing
+ * GET    /api/projects/:id/pull-request?link=x  Incoming  Reads that open pull request at GitHub now, which can take a minute. Makes no task and runs nothing
  * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project
  * POST   /api/phases/:id/preview StartPreview → Preview[]  Starts the project's program from this result, and answers before its page is there
  * POST   /api/previews/stop {previewId} → Preview[]

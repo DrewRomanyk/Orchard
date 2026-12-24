@@ -260,7 +260,7 @@ sent! {
         check: Vec<String>,
     }
 
-    /// A pull request that somebody opened at the project's place. All texts and names in it are
+    /// An open pull request at the project's place. All texts and names in it are
     /// theirs, so show them as inert text. The first four fields say what was looked at, as a
     /// connector will.
     struct Incoming {
@@ -275,7 +275,6 @@ sent! {
         text: String,
         /// The text goes on at GitHub.
         text_cut: bool,
-        stands: Stands,
         /// The branch it is for.
         onto: String,
         /// The commit where it left that branch. `files` are what changed since.

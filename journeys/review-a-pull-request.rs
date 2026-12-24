@@ -61,7 +61,7 @@ fn a_link_shows_what_exactly_that_commit_would_change() {
     let answer = place.path("answer");
     std::fs::write(&answer, one.to_string()).unwrap();
     let gh = format!(
-        "case \"$*\" in *pulls/12) cat '{}';; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; esac",
+        "#!/bin/sh\ncase \"$*\" in *pulls/12) cat '{}';; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; esac",
         answer.display()
     );
     place.program_in_scripts("gh", &gh);

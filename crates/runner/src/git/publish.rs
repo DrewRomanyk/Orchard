@@ -208,9 +208,6 @@ struct Part {
 pub(super) struct Base {
     #[serde(rename = "ref")]
     pub name: String,
-    /// The newest commit of that branch, or the one before the merge.
-    #[serde(default)]
-    pub sha: String,
     repo: Option<Whose>,
 }
 

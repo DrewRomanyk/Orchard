@@ -1,16 +1,11 @@
-//! A pull request that somebody opened at the project's place, for the owner to look at before
+//! An open pull request at the project's place, for the owner to look at before
 //! anything is made of it. It writes nothing down and starts nothing. See decision 016.
 
-use orchard_runner::{
-    Stood,
-    incoming::{self, FileKind, How, Source},
-};
+use orchard_runner::incoming::{self, FileKind, How, Source};
 use orchard_store::ProjectView;
 
 use super::{Orchard, Reply, runner, runs::now, sending, show::moment};
-use crate::types::{
-    FileHolds, FileWas, Incoming, Problem, Refusal, Stands, TheirFile, VersionOf, Whose,
-};
+use crate::types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose};
 
 /// A page shows no more. Those that steer a tool come first, so none of them hides behind these.
 const SHOWN: usize = 500;
@@ -69,11 +64,6 @@ fn shown(
         text: read.text.text,
         text_cut: read.text.cut,
         author: read.author,
-        stands: match read.stood {
-            Stood::Open => Stands::Open,
-            Stood::Closed => Stands::Closed,
-            Stood::Merged => Stands::Merged,
-        },
         onto: read.onto,
         whose,
         copy,

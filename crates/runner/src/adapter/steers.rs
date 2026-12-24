@@ -15,10 +15,21 @@ pub(super) const CUSTOM: &[&str] = &[".agents", ".agent", "_agents", "_agent"];
 pub(super) const ANTIGRAVITY: &[&str] = &["agents.md", "gemini.md"];
 /// Antigravity could run code from it.
 pub(super) const GEMINI: &str = ".gemini";
-/// Of tools that Orchard does not start. Others read such files too, because many projects have
-/// them.
+/// Of tools that Orchard does not start, each from the tool's own documentation. Others read such
+/// files too, because many projects have them.
 const OTHERS: &[&str] = &[
     GEMINI,
+    "agent.md",
+    "qwen.md",
+    ".qwen",
+    ".rules",
+    ".goosehints",
+    ".kilocode",
+    ".trae",
+    ".amazonq",
+    ".augment",
+    ".augment-guidelines",
+    ".vscode",
     ".cursor",
     ".cursorrules",
     ".windsurf",
@@ -31,11 +42,14 @@ const OTHERS: &[&str] = &[
     ".continue",
     ".opencode",
     "opencode.json",
+    "opencode.jsonc",
     ".aider.conf.yml",
     "copilot-instructions.md",
     ".github/instructions",
     ".github/prompts",
     ".github/agents",
+    ".github/skills",
+    ".github/hooks",
 ];
 
 /// Whether a path of the project has such a name at any depth, also as a folder above it. A disk
