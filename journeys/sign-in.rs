@@ -664,7 +664,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/threads/:id", "thread x"),
     (
         "GET /api/threads/:id/messages",
-        "thread_talk x LogPart { after: None, before: Some(1) }",
+        "thread_talk x LogPart { after: None, before: Some(7) }",
     ),
     (
         "GET /api/threads/:id/log",
