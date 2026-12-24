@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Asks, Model, Phase } from "../api/types.ts";
+import type { Account, Asks, OfferedModel, Phase } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Segmented } from "../components/segmented.tsx";
@@ -87,16 +87,16 @@ function Offered({ group, account, asking, onAsk }: { group: string; account: Ac
 const USUAL = ["low", "medium", "high"];
 
 function Pick({ group, account, asking: { asks, other }, onAsk, models, why }: {
-  group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void; models: Model[]; why?: string;
+  group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void; models: OfferedModel[]; why?: string;
 }) {
   const listed = models.find((one) => one.name === asks.model);
   const writes = other || (asks.model !== undefined && !listed);
   // Without a model it can be any of them, so any effort that one of them has can be asked for.
   const all = [...new Set(models.flatMap((one) => one.efforts ?? []))];
-  const effortsOf = (model: Model | undefined) => model?.efforts ?? (all.length ? all : USUAL);
+  const effortsOf = (model: OfferedModel | undefined) => model?.efforts ?? (all.length ? all : USUAL);
   const efforts = effortsOf(listed);
   const sure = listed ? listed.efforts !== undefined : asks.model === undefined && all.length > 0;
-  const take = (model: Model | undefined) => {
+  const take = (model: OfferedModel | undefined) => {
     const { effort } = asks;
     // It would refuse one that it does not have.
     onAsk({ other: false, asks: { ...(model && { model: model.name }), ...(effort !== undefined && effortsOf(model).includes(effort) && { effort }) } });

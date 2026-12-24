@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Model, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, OfferedModel, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
@@ -59,7 +59,7 @@ export class Mock {
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
   /** The models of an account, by its ID. */
-  readonly offers = new Map<string, Model[]>([
+  readonly offers = new Map<string, OfferedModel[]>([
     ["acc-codex", [
       { name: "gpt-large", title: "GPT Large", efforts: ["low", "medium", "high", "xhigh"] },
       { name: "gpt-small", title: "GPT Small", efforts: ["low", "medium"] },

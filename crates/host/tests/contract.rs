@@ -216,7 +216,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex does not say which models it has.".into()),
     };
     add("Models", vec![json(&models()), json(&unknown)]);
-    add("Model", vec![json(&model()), json(&only_a_name())]);
+    add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {
         accepted_at: None,

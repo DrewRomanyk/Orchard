@@ -1063,9 +1063,9 @@ pub fn project(
     }
 }
 
-pub fn model(model: orchard_runner::Model) -> Model {
+pub fn model(model: orchard_runner::Model) -> OfferedModel {
     let title = Some(model.title).filter(|title| !title.is_empty() && *title != model.name);
-    Model {
+    OfferedModel {
         name: model.name,
         title,
         stands_for: model.stands_for,
