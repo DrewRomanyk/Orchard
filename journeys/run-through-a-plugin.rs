@@ -15,7 +15,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = r#"
-import json, os, signal, subprocess, sys, time
+import json, os, signal, sqlite3, subprocess, sys, time
 from pathlib import Path
 
 PLACE, ORCHARD = Path("PLACE"), "ORCHARD"
@@ -42,7 +42,16 @@ def lives():
         return False
 
 
+def is_recorded(what):
+    # Whoever comes after a Host that dies now has to find this.
+    with sqlite3.connect(f"file:{PLACE}/data/private/orchard.db?mode=ro", uri=True) as store:
+        found = store.execute(f"SELECT {what} FROM plugin_runs WHERE run=?", [ask["run"]])
+        assert found.fetchone() == (1,), f"asked before it was recorded: {what}"
+
+
 def describe():
+    if product.get("gone"):
+        return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
     can |= {"sandbox": "no", "model": "no", "effort": "no", "confirmStop": product["proves"]}
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
@@ -52,12 +61,14 @@ def describe():
 
 
 def prepare():
+    is_recorded("1")
     if not (files / "notes.json").exists():
         note({"ask": ask, "agent": None, "closed": False})
     return {"is": "prepared"}
 
 
 def go():
+    is_recorded("go_at IS NOT NULL")
     with (PLACE / "starts").open("a") as starts:
         starts.write(ask["run"] + "\n")
     demands = notes()["ask"]
@@ -99,6 +110,8 @@ def picture():
 
 
 def look():
+    if product.get("blind"):
+        return {"is": "unseen", "why": "It is dark"}
     end = time.monotonic() + ask["wait"] / 1000
     while True:
         now = picture()
@@ -113,7 +126,8 @@ def stop():
     while lives():
         os.killpg(notes()["agent"], signal.SIGKILL)
         time.sleep(0.02)
-    return {"left": "nothing"} if product["proves"] == "yes" else UNKNOWN
+    is_sure = product["proves"] == "yes" and not product.get("unsure")
+    return {"left": "nothing"} if is_sure else UNKNOWN
 
 
 print(json.dumps({"call": ask["call"], **globals()[ask["call"]]()}), flush=True)
@@ -127,6 +141,10 @@ call save_progress {"note": "Written"}
 call finish_phase {"summary": "Quiet at night", "gaps": []}
 finish
 "#;
+
+fn behaves(place: &Place, product: &Value) {
+    fs::write(place.path("product.json"), product.to_string()).unwrap();
+}
 
 /// Attaches the plugin, and the owner agrees to it and confirms its account.
 struct Workshop {
@@ -153,11 +171,7 @@ impl Workshop {
             "command": ["python3", "-B", "./plugin.py"], "environment": [],
         });
         fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
-        fs::write(
-            place.path("product.json"),
-            json!({ "proves": proves }).to_string(),
-        )
-        .unwrap();
+        behaves(&place, &json!({ "proves": proves }));
 
         let host = Orchard::start(&place);
         let plugin = plugin_when(&host, "attached", |plugin| !plugin.is_null());
@@ -221,11 +235,25 @@ impl Workshop {
 
     fn accept_risk(&self, accept: bool) -> Value {
         let path = format!("/api/accounts/{}/risk", self.account);
-        let mut body = json!({ "accept": accept });
-        if let Some(at) = self.shown()["risk"].get("acceptedAt") {
-            body["acceptedAt"] = at.clone();
-        }
+        let number = &self.shown()["risk"]["number"];
+        let body = json!({ "accept": accept, "number": number });
         self.host.tap(&path, &body)
+    }
+
+    fn stop_tap(&self, task: &str) -> (String, Value) {
+        let view = self.host.task(task);
+        let view = phase(&view, "Implement");
+        let path = format!("/api/phases/{}/stop", text(&view["id"]));
+        (path, json!({ "generation": view["run"]["generation"] }))
+    }
+
+    /// The program of the only agent so far.
+    fn agent(&self) -> String {
+        let notes = self.place.data().join("private/plugin-notes");
+        let run = fs::read_dir(notes).unwrap().next().unwrap().unwrap();
+        let notes = fs::read(run.path().join("notes.json")).unwrap();
+        let notes: Value = serde_json::from_slice(&notes).unwrap();
+        notes["agent"].to_string()
     }
 
     fn until_clean(&self) {
@@ -293,6 +321,26 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     assert_eq!(held["status"], "result", "{held:#}");
     assert_eq!(held["run"]["closing"], true, "its log can still grow");
     assert!(!shop.is_clean());
+    // The result can be accepted, but no other agent of this task joins one that may still work.
+    shop.host.accept(&task, "Implement", false);
+    let next = shop.host.task(&task);
+    let why = text(&phase(&next, "Verify")["handoffBlocked"]);
+    assert!(why.contains("may still be working"), "{why}");
+    let (path, mut verify) = start(&next, "Verify");
+    verify["accountId"] = shop.account.clone().into();
+    let (status, why) = shop.host.refused(&path, &verify);
+    assert_eq!(status, 422);
+    assert!(why.contains("accept that once for its account"), "{why}");
+
+    // The way out stays, also if the plugin promises a proof by now or has another account.
+    behaves(
+        &shop.place,
+        &json!({ "proves": "yes", "unsure": true, "gone": true }),
+    );
+    plugin_when(&shop.host, "gone", |plugin| plugin["accounts"] == json!([]));
+    let risk = shop.shown()["risk"].clone();
+    assert!(text(&risk["says"]).contains("can't prove"), "{risk:#}");
+    behaves(&shop.place, &json!({ "proves": "no" }));
 
     // The yes counts for the one that waits, and at once.
     let accepted = shop.accept_risk(true);
@@ -300,11 +348,10 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     let began = Instant::now();
     shop.until_said(&task, "You accepted that for this account on ");
     assert!(began.elapsed().as_secs() < 10, "the yes did not wake it");
-    shop.host.until_checked(&task, "Implement");
+    shop.until_clean();
     let done = shop.host.task(&task);
     assert!(phase(&done, "Implement")["run"]["closing"].is_null());
-    shop.host.accept(&task, "Implement", false);
-    shop.until_clean();
+    assert!(phase(&done, "Verify")["handoffBlocked"].is_null());
     let ends = shop.place.rows("SELECT why FROM unproven_ends");
     assert_eq!(ends, ["A program can have left the thread"]);
 
@@ -327,11 +374,8 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let words = "settle it in Workshop, in the conversation \"Quiet hours: Implement\" (thread-7). \
                  It asks: May I ring at night?";
     assert!(log.contains(words), "{log}");
-    let view = shop.host.task(&task);
-    let view = phase(&view, "Implement");
-    let stop = format!("/api/phases/{}/stop", text(&view["id"]));
-    let generation = json!({ "generation": view["run"]["generation"] });
-    shop.host.tap(&stop, &generation);
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let view = phase(&view, "Implement");
     assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
@@ -343,26 +387,28 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
 /// What the owner agreed to and confirmed is looked at again at each start, not only on the page.
 #[test]
 fn nothing_starts_that_is_not_what_the_owner_agreed_to() {
-    let shop = Workshop::new("yes", WORKS);
+    let mut shop = Workshop::new("yes", WORKS);
     let project = shop.host.add_project(&shop.place);
     let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.stop();
+    shop.host = Orchard::start_with_old_answers(&shop.place);
     let confirmed = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
     let is_other = |plugin: &Value| !plugin["accounts"][0]["changed"].is_null();
+    plugin_when(&shop.host, "described", confirmed);
     let on_it = |task: &str| {
         let (path, mut body) = start(&shop.host.task(task), "Implement");
         body["accountId"] = shop.account.clone().into();
         (path, body)
     };
 
-    // The plugin says something else about the account since.
-    let product = shop.place.path("product.json");
-    fs::write(&product, r#"{"proves": "yes", "about": "Mallory pays."}"#).unwrap();
-    plugin_when(&shop.host, "another account", is_other);
+    // The plugin says something else about the account since, and only the tap finds that out.
+    let mallory = json!({ "proves": "yes", "about": "Mallory pays." });
+    behaves(&shop.place, &mallory);
     let (path, body) = on_it(&task);
     let (status, why) = shop.host.refused(&path, &body);
     assert_eq!(status, 422);
     assert!(why.contains("before you confirm it again"), "{why}");
-    fs::write(&product, r#"{"proves": "yes"}"#).unwrap();
+    behaves(&shop.place, &json!({ "proves": "yes" }));
     plugin_when(&shop.host, "as before", |plugin| {
         confirmed(plugin) && !is_other(plugin)
     });
@@ -396,11 +442,7 @@ fn a_host_that_goes_leaves_no_agent_behind() {
         let mut shop = Workshop::new("yes", writes);
         let task = shop.begin();
         shop.until_said(&task, "Written.");
-        let notes = shop.place.data().join("private/plugin-notes");
-        let run = fs::read_dir(notes).unwrap().next().unwrap().unwrap();
-        let notes = fs::read(run.path().join("notes.json")).unwrap();
-        let notes: Value = serde_json::from_slice(&notes).unwrap();
-        let agent = notes["agent"].to_string();
+        let agent = shop.agent();
         assert!(lives(&agent));
         if dies {
             shop.host.signal("-KILL");
@@ -418,6 +460,138 @@ fn a_host_that_goes_leaves_no_agent_behind() {
         assert_eq!(starts.lines().count(), 1);
         shop.host.stop();
     }
+}
+
+/// It died right before it asked for the start. Nobody knows that, so nobody asks again.
+#[test]
+fn a_start_that_was_never_sent_is_not_made_up_for() {
+    let mut shop = Workshop::new("yes", WORKS);
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.stop();
+    shop.host = Orchard::start_and_die_at(&shop.place, Some("go recorded"));
+    plugin_when(&shop.host, "described", |one| !one["accounts"][0].is_null());
+    let (path, mut body) = start(&shop.host.task(&task), "Implement");
+    body["accountId"] = shop.account.clone().into();
+    let _ = shop.host.try_tap(&path, &body);
+    shop.host.died();
+    shop.host = Orchard::start(&shop.place);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 0);
+    shop.host.stop();
+}
+
+/// Between getting it ready and starting it, somebody stops it or changes the plugin.
+#[test]
+fn nothing_slips_in_right_before_the_agent_starts() {
+    let mut shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    let (host, hold) = Orchard::start_and_hold_at(&shop.place, "prepared|go recorded");
+    shop.host = host;
+    plugin_when(&shop.host, "described", |one| !one["accounts"][0].is_null());
+
+    // A stop that comes first: the plugin never hears of a start.
+    hold.on();
+    let task = shop.begin_in(&project);
+    hold.until_there();
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    hold.go_on();
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 0);
+
+    // Another program in its place: it gets no call, and nothing waits for it.
+    let script = shop.place.path("runners/workshop/plugin.py");
+    let ran = shop.place.path("other-code-ran");
+    let original = fs::read_to_string(&script).unwrap();
+    hold.on();
+    let task = shop.begin_in(&project);
+    hold.until_there();
+    fs::write(&script, format!("open({ran:?}, 'w').close()\n{original}")).unwrap();
+    hold.go_on();
+    let failed = shop.host.until_status(&task, "Implement", "stopped");
+    let why = text(&phase(&failed, "Implement")["run"]["detail"]).to_owned();
+    let words = "It could not start. You have not agreed to this plugin";
+    assert!(why.contains(words), "{why}");
+    shop.until_clean();
+    assert!(!ran.exists(), "it ran before anybody agreed");
+    fs::write(&script, original).unwrap();
+    plugin_when(&shop.host, "as before", |one| !one["accounts"][0].is_null());
+
+    // The start is on its way already. Then the stop waits for that and ends the agent.
+    hold.on();
+    let task = shop.begin_in(&project);
+    hold.until_there();
+    hold.go_on();
+    hold.on();
+    hold.until_there();
+    let (path, stop) = shop.stop_tap(&task);
+    std::thread::scope(|scope| {
+        let stopping = scope.spawn(|| shop.host.tap(&path, &stop));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!stopping.is_finished(), "the plugin would hear of it first");
+        hold.go_on();
+        stopping.join().unwrap();
+    });
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+/// Hours can lie between the two, and the second one can be the real one.
+#[test]
+fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let lost = "cannot see this agent now";
+    let dark = json!({ "proves": "yes", "blind": true });
+    behaves(&shop.place, &dark);
+    shop.until_said(&task, lost);
+    behaves(&shop.place, &json!({ "proves": "yes" }));
+    shop.until_said(&task, "Orchard sees this agent again.");
+    behaves(&shop.place, &dark);
+    let began = Instant::now();
+    while shop.log(&task).matches(lost).count() < 2 {
+        assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    shop.host.stop();
+}
+
+/// Only its plugin can end the agent that a Host left, so the owner has to bring it back.
+#[test]
+fn an_agent_whose_plugin_is_missing_needs_the_owner() {
+    let mut shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let agent = shop.agent();
+    shop.host.signal("-KILL");
+    shop.host.died();
+    let (there, away) = (shop.place.path("runners"), shop.place.path("away"));
+    let folder = there.join("workshop").canonicalize().unwrap();
+    fs::rename(&there, &away).unwrap();
+
+    shop.host = Orchard::start(&shop.place);
+    shop.until_said(&task, "Start Orchard again with `--runner`");
+    assert_eq!(shop.host.get("/api/inbox")["plugins"], 1);
+    let missing = json!([{ "id": "workshop", "name": "workshop", "folder": folder }]);
+    assert_eq!(shop.host.get("/api/plugins")["missing"], missing);
+    assert!(lives(&agent));
+    shop.host.stop();
+
+    fs::rename(&away, &there).unwrap();
+    shop.host = Orchard::start(&shop.place);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert!(!lives(&agent));
+    assert_eq!(shop.host.get("/api/inbox")["plugins"], 0);
+    assert_eq!(shop.host.get("/api/plugins")["missing"], json!([]));
+    shop.host.stop();
 }
 
 fn lives(process: &str) -> bool {

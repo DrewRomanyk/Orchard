@@ -184,9 +184,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         agreed_at: None,
         sign_in: None,
         why: None,
+        blocked: None,
         ..plugin()
     };
     add("Plugin", vec![json(&plugin()), json(&silent)]);
+    add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
         tool: None,
         why: None,

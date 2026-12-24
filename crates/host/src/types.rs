@@ -689,11 +689,16 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Present if the tool never says who is signed in. The owner has to read it before they
+        /// approve that something starts by itself on it.
+        runs_as: String,
     }
 
-    /// Without a yes to this, a run like that keeps its place and no other worker starts there.
+    /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
     struct Risk {
         says: String,
+        /// Of the newest change, or 0. `AcceptRisk` sends it back.
+        number: i64,
         ;
         /// Since when the owner accepts it for this account. They can take it back.
         accepted_at: String,
@@ -770,7 +775,18 @@ sent! {
     struct Plugins {
         /// These come first, because something is to be done about them.
         refused: Vec<Refused>,
+        /// The same for these. They are not attached, and an agent that only they can end may still
+        /// be working. Starting Orchard with `--runner` and the folder brings one back.
+        missing: Vec<MissingPlugin>,
         attached: Vec<Plugin>,
+    }
+
+    /// A plugin that the owner attached before.
+    struct MissingPlugin {
+        id: Id,
+        name: String,
+        /// Where it was then.
+        folder: String,
     }
 
     /// A program that starts agents, which the owner attached when they started Orchard. It runs only
@@ -806,6 +822,8 @@ sent! {
         sign_in: String,
         /// Why nobody knows its accounts now.
         why: String,
+        /// Why it cannot run now, also if the owner agrees to it. They have to repair that first.
+        blocked: String,
     }
 
     /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
@@ -1359,10 +1377,10 @@ received! {
 
     struct AcceptRisk {
         request_id: RequestId,
-        /// False takes it back. It still counts for the runs that began before.
+        /// False takes it back. It still counts for the runs that are there now.
         accept: bool,
-        /// `Risk.acceptedAt` on screen. Absent if they had not accepted it.
-        accepted_at: Option<String>,
+        /// `Risk.number` on screen, so an old screen changes nothing.
+        number: i64,
     }
 
     struct SetBudget {

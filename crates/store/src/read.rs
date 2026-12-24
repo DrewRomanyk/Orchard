@@ -1352,7 +1352,9 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             AND o.generation=f.generation) AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
-            AND a.state='sent') AS unknown_outcome
+            AND a.state='sent') AS unknown_outcome,
+        EXISTS (SELECT 1 FROM unsettled u WHERE u.space=f.space AND u.task=f.task
+            AND u.phase<>f.phase) AS other_runs
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         LEFT JOIN saves s ON s.space=f.space AND s.phase=f.phase AND s.number=f.save
         LEFT JOIN workers w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
@@ -1375,6 +1377,8 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         };
         // A result or a question waits for the owner, not for another worker.
         let old = old.filter(|_| matches!(facts.status, Status::Stopped | Status::Continue));
+        let may_start = [Status::Ready, Status::Stopped, Status::Continue].contains(&facts.status);
+        let other_runs = may_start && row.try_get("other_runs")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
@@ -1382,13 +1386,14 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
             needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),
-            blocked: old.and_then(|old| {
+            blocked: (old.and_then(|old| {
                 let reviewed = Fenced {
                     reviewed: true,
                     ..old
                 };
                 may_replace(reviewed, Disposition::EligibleForDispatch, true).err()
-            }),
+            }))
+            .or(other_runs.then_some(Blocked::OtherPhaseRuns)),
             runs: runs.remove(&id).unwrap_or_default(),
             save: match facts.files {
                 Some(commit) => Some(SaveView {

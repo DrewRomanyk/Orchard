@@ -15,7 +15,7 @@ use orchard_packs::{Invalid, RunnerPlugin, load_runners};
 use orchard_runner::contract::{
     self, Ability, Bridge, Description, Limit, Pays, Reach as Reached, Ready, Runner,
 };
-use orchard_store::{AccountView, Offered, PluginAccount, Reach, Tap};
+use orchard_store::{AccountView, Offered, PluginAccount, PluginFolder, Reach, Tap};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -98,12 +98,15 @@ struct Told {
     answer: Option<Result<Description, String>>,
 }
 
+pub(super) struct Loaded {
+    pub attached: Vec<Arc<Attached>>,
+    pub refused: Vec<Invalid>,
+    /// The ones that were attached before and are not now.
+    pub missing: Vec<PluginFolder>,
+}
+
 /// Finds the plugins and gives each its ID and its folder. Runs nothing.
-pub(super) async fn load(
-    options: &Options,
-    places: &Places,
-    store: &Store,
-) -> Reply<(Vec<Arc<Attached>>, Vec<Invalid>)> {
+pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> Reply<Loaded> {
     let loaded = load_runners(&options.runners);
     let mut refused = loaded.refused;
     let mut attached = vec![];
@@ -135,7 +138,13 @@ pub(super) async fn load(
             told: Mutex::default(),
         }));
     }
-    Ok((attached, refused))
+    let mut missing = store.plugin_folders(SPACE).await?;
+    missing.retain(|known| attached.iter().all(|one| one.id != known.id));
+    Ok(Loaded {
+        attached,
+        refused,
+        missing,
+    })
 }
 
 impl Found {
@@ -294,6 +303,15 @@ impl Attached {
         })
     }
 
+    /// Whether it answered a moment ago.
+    pub(super) fn is_fresh(&self) -> bool {
+        let told = lock(&self.told);
+        // While it is asked, this is a moment to come.
+        let answered = told.asked.filter(|at| *at <= Instant::now());
+        let is_kept = told.answer.is_some() && !super::fault::answers_age();
+        is_kept && answered.is_some_and(|at| at.elapsed() < FRESH)
+    }
+
     /// Without a true answer, it was looked at a moment ago or somebody does it now.
     fn is_due(&self) -> bool {
         let mut told = lock(&self.told);
@@ -427,8 +445,18 @@ impl Orchard {
             folder: refused.path.display().to_string(),
             why: refused.why.clone(),
         });
+        // Only for a run that waits. Whoever leaves a plugin out otherwise may want that.
+        let missing = self.missing.iter();
+        let missing = missing.filter(|one| self.plugins.holds_agent(&one.id));
         types::Plugins {
             refused: refused.collect(),
+            missing: missing
+                .map(|one| types::MissingPlugin {
+                    id: one.id.clone(),
+                    name: one.name.clone(),
+                    folder: one.folder.clone(),
+                })
+                .collect(),
             attached: self
                 .attached
                 .iter()
@@ -439,8 +467,7 @@ impl Orchard {
 
     /// How many of them only the owner can bring back to an agent that may still be working.
     pub(super) fn holding_plugins(&self) -> usize {
-        let held = |one: &&Arc<Attached>| self.plugins.holds_agent(&one.id);
-        self.attached.iter().filter(held).count()
+        self.plugins.holding()
     }
 
     pub(super) fn show_plugin(&self, one: &Attached) -> types::Plugin {
@@ -449,7 +476,7 @@ impl Orchard {
             let accounts = told.accounts.iter();
             accounts.map(|account| self.show_offered(one, told, account))
         });
-        let (found, _) = one.found();
+        let (found, blocked) = one.found();
         types::Plugin {
             id: one.id.clone(),
             name: one.name.clone(),
@@ -467,6 +494,7 @@ impl Orchard {
             accounts: accounts.collect(),
             sign_in: one.sign_in(),
             why: description.err(),
+            blocked,
         }
     }
 
@@ -579,18 +607,11 @@ impl Orchard {
         known.iter().find(|one| one.account == account).cloned()
     }
 
-    /// The name of the product behind a confirmed account, and the account as it is offered now.
+    /// The name of the product behind a confirmed account, and the account as it is offered now. It
+    /// is the very one that was looked at, so nothing else is handed to the plugin.
     pub(super) fn offers_now(&self, known: &PluginAccount) -> Reply<(String, contract::Account)> {
-        let blocked = |why| types::Refusal::new(types::Problem::Blocked, why);
-        if let Some(why) = self.why_no_plugin(known) {
-            return Err(blocked(why));
-        }
-        let told = self.plugin_called(&known.plugin)?.description();
-        let told = told.map_err(blocked)?;
-        let mut accounts = told.accounts.iter();
-        let account = accounts.find(|account| *account.id == *known.theirs);
-        let account = account.ok_or_else(|| nothing_here("account"))?;
-        Ok((said(&told.name), account.clone()))
+        let fitting = self.fitting(known);
+        fitting.map_err(|why| types::Refusal::new(types::Problem::Blocked, why))
     }
 
     /// Why no worker can start on this account now.
@@ -609,31 +630,38 @@ impl Orchard {
         }
     }
 
-    fn why_no_plugin(&self, known: &PluginAccount) -> Option<String> {
+    pub(super) fn why_no_plugin(&self, known: &PluginAccount) -> Option<String> {
+        self.fitting(known).err()
+    }
+
+    /// Everything here is about one answer of the plugin, because the next one can be different.
+    fn fitting(&self, known: &PluginAccount) -> Result<(String, contract::Account), String> {
         let id = &known.plugin;
-        let Ok(one) = self.plugin_called(id) else {
-            return Some(format!(
+        let one = self.plugin_called(id).map_err(|_| {
+            format!(
                 "The plugin {id} is not attached. Start Orchard with `--runner` and its folder."
-            ));
-        };
-        let told = match one.description() {
-            Ok(told) => told,
-            Err(why) => return Some(why),
-        };
+            )
+        })?;
+        let told = one.description()?;
         let mut accounts = told.accounts.iter();
-        let Some(account) = accounts.find(|account| *account.id == *known.theirs) else {
-            return Some(format!(
+        let account = accounts.find(|account| *account.id == *known.theirs);
+        let account = account.ok_or_else(|| {
+            format!(
                 "The plugin {id} does not offer this account now. If somebody else is signed in, \
                  or somebody else pays, confirm that account on its own."
-            ));
-        };
+            )
+        })?;
         let changed = Facts::of(&told, account).changed(&known.shown);
         let changed = changed.map(|changed| {
             format!("{changed} Nothing starts with it before you confirm it again.")
         });
-        changed
+        let why = changed
             .or_else(|| unfit(account))
-            .or_else(|| not_ready(id, account))
+            .or_else(|| not_ready(id, account));
+        match why {
+            Some(why) => Err(why),
+            None => Ok((said(&told.name), account.clone())),
+        }
     }
 
     /// What the Host itself allows. Each run through a plugin needs its own tap.
@@ -665,8 +693,10 @@ impl Orchard {
             let mut accounts = told.accounts.iter();
             accounts.find(|account| *account.id == *known.theirs)
         });
+        // A run can wait for it although the plugin promised a proof or offers this no longer.
         let proves = account.is_none_or(|account| account.can.confirm_stop == Ability::Yes);
-        if proves && known.risk_accepted_at.is_none() {
+        let is_moot = proves && !self.plugins.waits_for_risk(&known.account);
+        if is_moot && known.risk_accepted_at.is_none() {
             return None;
         }
         let product = told.map_or_else(|| known.plugin.clone(), |told| said(&told.name));
@@ -676,6 +706,7 @@ impl Orchard {
                  started has ended."
             ),
             accepted_at: known.risk_accepted_at.clone(),
+            number: known.risk,
         })
     }
 
@@ -694,6 +725,8 @@ impl Orchard {
         shown.starts = Starts::Ask;
         shown.risk = self.risk(&known);
         shown.plugin = Some(known.plugin.clone());
+        // Nothing starts by itself on it.
+        shown.runs_as = None;
         let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());

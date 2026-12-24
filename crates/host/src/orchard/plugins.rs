@@ -56,6 +56,8 @@ pub(super) struct Plugins {
     all: Mutex<HashMap<String, Arc<Strict<Plugin>>>>,
     /// Runs that only end once Orchard can start their plugin again, each with its ID.
     held: Mutex<HashSet<(String, Worker)>>,
+    /// Runs whose plugin said once that nobody can prove their end, each with its account.
+    unproven: Mutex<HashSet<(String, Worker)>>,
     /// The owner did something that a run can wait for.
     news: watch::Sender<()>,
 }
@@ -74,13 +76,23 @@ impl Plugins {
         lock(&self.held).iter().any(|(plugin, _)| plugin == id)
     }
 
-    /// Returns whether that is news.
-    fn holds(&self, id: &str, worker: &Worker, is_held: bool) -> bool {
-        let one = (id.to_owned(), worker.clone());
-        match is_held {
-            true => lock(&self.held).insert(one),
-            false => lock(&self.held).remove(&one),
-        }
+    /// How many plugins only the owner can bring back to an agent that may still be working.
+    pub(super) fn holding(&self) -> usize {
+        let held = lock(&self.held);
+        held.iter().map(|(id, _)| id).collect::<HashSet<_>>().len()
+    }
+
+    pub(super) fn waits_for_risk(&self, account: &str) -> bool {
+        lock(&self.unproven).iter().any(|(one, _)| one == account)
+    }
+}
+
+/// Returns whether that is news.
+fn note(all: &Mutex<HashSet<(String, Worker)>>, of: &str, worker: &Worker, is: bool) -> bool {
+    let one = (of.to_owned(), worker.clone());
+    match is {
+        true => lock(all).insert(one),
+        false => lock(all).remove(&one),
     }
 }
 
@@ -123,27 +135,28 @@ impl NotYet {
         }
     }
 
-    /// What the plugin said comes last, so nobody takes it for Orchard's own words.
-    fn words(&self, plugin: &str) -> String {
+    /// What the plugin said comes last, so nobody takes it for Orchard's own words. `nobody` says
+    /// what does not start meanwhile.
+    fn words(&self, plugin: &str, nobody: &str) -> String {
         let (what, why) = match self {
             Self::NotAttached => {
                 return format!(
                     "Only the plugin {plugin} can say whether something of this agent still \
-                     runs, and it is not attached. No other worker starts here until it says \
-                     that nothing does."
+                     runs, and it is not attached. Start Orchard again with `--runner` and its \
+                     folder, which the Accounts page names. {nobody} before that."
                 );
             }
             Self::NotStarted(why) if why == NOT_AGREED => {
                 return format!(
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
                      Accounts page. Before that Orchard does not run it and cannot stop this \
-                     agent, which may still be working. No other worker starts here meanwhile."
+                     agent, which may still be working. {nobody} meanwhile."
                 );
             }
             Self::NotStarted(why) => {
                 return format!(
                     "Orchard could not start the plugin {plugin}, so it cannot stop this agent, \
-                     which may still be working. No other worker starts here meanwhile. {}",
+                     which may still be working. {nobody} meanwhile. {}",
                     super::sentence(&said(why))
                 );
             }
@@ -184,9 +197,7 @@ impl NotYet {
             "detached" => " You can accept that once for its account, on the Accounts page.",
             _ => "",
         };
-        let all = format!(
-            "{what} Orchard keeps asking, and no other worker starts here meanwhile.{way_out} {why}"
-        );
+        let all = format!("{what} Orchard keeps asking. {nobody} meanwhile.{way_out} {why}");
         all.trim_end().into()
     }
 }
@@ -289,6 +300,11 @@ impl Orchard {
             run: own(&*run.run)?,
             files: own::<FullPath>(notes.to_string_lossy())?,
         };
+        let account = self.store.account_of(worker).await?;
+        let nobody = match self.standing(worker).await?.task {
+            Some(_) => "Nothing else starts in this task",
+            None => "This Lead does not start again",
+        };
         let mut tail = Tail {
             after: run.after.clone(),
             // After a restart a gap can be said twice. That is harmless.
@@ -318,7 +334,8 @@ impl Orchard {
                     }
                 }
             };
-            let is_held = run.let_go && matches!(left, NotYet::NotStarted(_));
+            let only_owner = matches!(left, NotYet::NotStarted(_) | NotYet::NotAttached);
+            let is_held = run.let_go && only_owner;
             self.is_held(&run.plugin, worker, is_held);
             let accepted = match &left {
                 NotYet::Left(Left::Unknown {
@@ -330,6 +347,13 @@ impl Orchard {
                 }
                 _ => None,
             };
+            // The owner has to find it there until it is over, whatever the plugin says since.
+            if run.let_go
+                && left.kind() == "detached"
+                && note(&self.plugins.unproven, &account, worker, true)
+            {
+                self.everything_changed();
+            }
             let mut is_over = matches!(left, NotYet::Left(Left::Nothing)) || accepted.is_some();
             if is_over && run.let_go {
                 let lines = self.fetch_last_lines(worker, &run.plugin, &ask, &mut tail);
@@ -354,10 +378,13 @@ impl Orchard {
                 if let Some(plugin) = self.plugins.get(&run.plugin) {
                     plugin.forget(&ask.run);
                 }
+                if note(&self.plugins.unproven, &account, worker, false) {
+                    self.everything_changed();
+                }
                 return Ok(());
             }
             if reasons.is_news(left.kind()) {
-                let line = left.words(&run.plugin);
+                let line = left.words(&run.plugin, nobody);
                 self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             tokio::select! {
@@ -459,9 +486,9 @@ impl Orchard {
         Ok(())
     }
 
-    /// Whether a run whose agent may still be working waits for a yes to its plugin.
+    /// Whether a run whose agent may still be working waits until its plugin can be started again.
     pub(super) fn is_held(&self, plugin: &str, worker: &Worker, is_held: bool) {
-        if self.plugins.holds(plugin, worker, is_held) {
+        if note(&self.plugins.held, plugin, worker, is_held) {
             self.everything_changed();
         }
     }

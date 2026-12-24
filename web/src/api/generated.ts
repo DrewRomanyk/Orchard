@@ -7,10 +7,10 @@ export const LONGEST_DESIGN = 100000;
 
 export type AcceptRisk = {
   requestId: string,
-  /** False takes it back. It still counts for the runs that began before. */
+  /** False takes it back. It still counts for the runs that are there now. */
   accept: boolean,
-  /** `Risk.acceptedAt` on screen. Absent if they had not accepted it. */
-  acceptedAt?: string,
+  /** `Risk.number` on screen, so an old screen changes nothing. */
+  number: number,
 };
 
 export type Account = {
@@ -54,6 +54,11 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /**
+   * Present if the tool never says who is signed in. The owner has to read it before they
+   * approve that something starts by itself on it.
+   */
+  runsAs?: string,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -618,6 +623,14 @@ export type Message = {
 
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
 
+/** A plugin that the owner attached before. */
+export type MissingPlugin = {
+  id: string,
+  name: string,
+  /** Where it was then. */
+  folder: string,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,
@@ -848,6 +861,8 @@ export type Plugin = {
   signIn?: string,
   /** Why nobody knows its accounts now. */
   why?: string,
+  /** Why it cannot run now, also if the owner agrees to it. They have to repair that first. */
+  blocked?: string,
 };
 
 /**
@@ -882,6 +897,11 @@ export type PluginAccount = {
 export type Plugins = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
+  /**
+   * The same for these. They are not attached, and an agent that only they can end may still
+   * be working. Starting Orchard with `--runner` and the folder brings one back.
+   */
+  missing: Array<MissingPlugin>,
   attached: Array<Plugin>,
 };
 
@@ -999,9 +1019,11 @@ export type RevisionLine = {
   at: string,
 };
 
-/** Without a yes to this, a run like that keeps its place and no other worker starts there. */
+/** Without a yes to this, a run like that keeps its place and nothing else starts in its task. */
 export type Risk = {
   says: string,
+  /** Of the newest change, or 0. `AcceptRisk` sends it back. */
+  number: number,
   /** Since when the owner accepts it for this account. They can take it back. */
   acceptedAt?: string,
 };
