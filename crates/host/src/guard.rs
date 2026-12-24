@@ -200,6 +200,10 @@ fn name_in(request: &Request) -> Option<&str> {
     target.is_none_or(|t| t.as_str() == host).then_some(host)
 }
 
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    only(headers, &header::AUTHORIZATION)?.strip_prefix("Bearer ")
+}
+
 /// The value of a header that is there exactly once.
 fn only<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
@@ -290,8 +294,7 @@ pub async fn worker<D: WorkerDesk>(
         let message = "This run has ended, or it never existed.";
         Refusal::new(Problem::SignedOut, message)
     };
-    let token = only(headers, &header::AUTHORIZATION).and_then(|v| v.strip_prefix("Bearer "));
-    let token = hash(token.ok_or_else(over)?);
+    let token = hash(bearer(headers).ok_or_else(over)?);
     let call = only(headers, &CALL).and_then(|call| RequestId::try_from(call.to_string()).ok());
     // Before looking at the run, because the call before this one may end it.
     let turn = match is_change(&request) {
