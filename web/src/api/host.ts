@@ -23,8 +23,11 @@ export type Outcome<T> =
 export type Phase =
   | { kind: "opening" }
   | { kind: "unreachable" }
-  /** `ended` says that it did not end here: by itself, or because the owner signed out in another tab. */
-  | { kind: "signed_out"; ended?: "itself" | "elsewhere" }
+  /**
+   * `ended` says that it did not end here: by itself, or because the owner signed out in another tab.
+   * `problem` says why the last code did not sign the owner in, also one from a link.
+   */
+  | { kind: "signed_out"; ended?: "itself" | "elsewhere"; problem?: string }
   /** `session` tells one session from the next, so nothing on screen can outlive its own. */
   | { kind: "signed_in"; owner: string; session: number; demo: boolean };
 
@@ -216,14 +219,15 @@ export class Host {
         if (answer.ok) {
           const session = (await answer.json()) as Session;
           if (session.signedIn) {
-            this.#enter(session);
-            if (code) void this.useUp(code);
+            // First, because a page that loads again takes its key and every request with it.
+            this.#enter((code && await this.#spend(code)) || session);
             return { kind: "done", value: session };
           }
         } else if (answer.status !== 401) {
           throw new Error("No session answer");
         }
         this.#keep.drop(this.#key);
+        this.#key = undefined;
         this.#set({ phase: { kind: "signed_out" }, online: true });
         return code ? await this.#signIn(code) : { kind: "ignored" };
       } catch {
@@ -241,7 +245,19 @@ export class Host {
 
   /** Whoever is signed in already does not need the code, but nobody else should find it working. */
   async useUp(code: string): Promise<void> {
-    await this.#ask("POST", "/api/session", { code }).catch(() => undefined);
+    const began = await this.#spend(code);
+    if (began) this.#enter(began);
+  }
+
+  /** Gives the new session if the one here had ended without this page knowing. */
+  async #spend(code: string): Promise<Session | undefined> {
+    try {
+      const answer = await this.#ask("POST", "/api/session", { code });
+      const session = answer.ok ? (await answer.json()) as Session : undefined;
+      return session?.pageKey === undefined ? undefined : session;
+    } catch {
+      return undefined;
+    }
   }
 
   /** On a page that was there already, perhaps for days. */
@@ -253,21 +269,32 @@ export class Host {
   async #signIn(code: string): Promise<Outcome<Session>> {
     if (this.#busy.has("sign-in")) return { kind: "ignored" };
     this.#busy.add("sign-in");
+    this.#didNotSignIn(undefined);
+    const refused = (refusal: Refusal): Outcome<Session> => {
+      this.#didNotSignIn(refusal.message);
+      return { kind: "refused", refusal };
+    };
     try {
       const answer = await this.#ask("POST", "/api/session", { code });
-      if (!answer.ok) return { kind: "refused", refusal: await refusalOf(answer) };
+      if (!answer.ok) return refused(await refusalOf(answer));
       const session = (await answer.json()) as Session;
-      if (!session.signedIn) {
-        return { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
-      }
+      if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
       this.#tabs?.postMessage("began");
       return { kind: "done", value: session };
     } catch {
+      this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
       return { kind: "unknown" };
     } finally {
       this.#busy.delete("sign-in");
     }
+  }
+
+  #didNotSignIn(problem: string | undefined): void {
+    const { phase } = this.#status;
+    if (phase.kind !== "signed_out") return;
+    const { problem: _, ...rest } = phase;
+    this.#set({ ...this.#status, phase: { ...rest, ...(problem !== undefined && { problem }) } });
   }
 
   async signOut(): Promise<Outcome<undefined>> {

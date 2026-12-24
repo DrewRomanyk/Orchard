@@ -139,6 +139,18 @@ test("without its half of the sign-in the page asks for a code, once, and a new 
   await expect(page.locator("#main")).toBeVisible();
 });
 
+test("a link that does not sign in says why, and a new code works", async ({ page, orchard }) => {
+  await page.goto(`${orchard.url}#code=used-before`);
+  await expect(page.getByRole("alert")).toContainText("does not work");
+  await page.route("**/api/session", (route) => route.request().method() === "POST" ? route.abort() : route.fallback());
+  await page.goto(`${orchard.url}#code=lost-on-the-way`);
+  await expect(page.getByRole("alert")).toContainText("Orchard did not answer.");
+  await page.unroute("**/api/session");
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeVisible();
+});
+
 test("a browser that stores nothing says so, and works until the page loads again", async ({ page, orchard }) => {
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get: () => { throw new DOMException("No", "SecurityError"); } }));
   let loads = 0;

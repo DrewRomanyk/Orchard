@@ -191,9 +191,13 @@ async fn the_cookie_alone_opens_nothing() {
         };
         host.signed(&half)
     };
+    let without = with(&signed, PAGE_KEY, "");
+    let mut empty = without.clone();
+    empty.push((PAGE_KEY, String::new()));
     let strangers = [
-        ("no key", with(&signed, PAGE_KEY, "")),
-        ("an empty one", with_key("")),
+        ("no key", without),
+        ("an empty one", empty),
+        ("a very long one", with_key(&"0".repeat(4000))),
         ("a guess", with_key(&"0".repeat(64))),
         ("the one of another browser", with_key(&other.page_key)),
         ("the one of an ended session", with_key(&gone.page_key)),
@@ -257,6 +261,20 @@ async fn a_page_without_its_key_gets_in_with_a_new_code() {
     );
     let signed = host.signed(&again);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+}
+
+#[tokio::test]
+async fn a_ninth_browser_takes_the_place_of_the_first() {
+    let host = host();
+    let mut owners = vec![];
+    for _ in 0..9 {
+        owners.push(host.sign_in().await);
+    }
+    for (place, status) in [(0, 401), (1, 200), (8, 200)] {
+        let signed = host.signed(&owners[place]);
+        let answer = host.ask("GET", "/api/inbox", &signed, "").await;
+        assert_eq!(answer.status, status, "{place}");
+    }
 }
 
 #[tokio::test]
@@ -953,6 +971,7 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
         "/deep/theirs",
         "/api/theirs.js",
         "/worker/theirs.js",
+        "/sw.js?theirs",
     ] {
         let answer = host.ask("GET", path, &script, "").await;
         assert_eq!(answer.status, 200, "{path}");
@@ -964,6 +983,9 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
             "{path}"
         );
         assert!(answer.body.contains("registration.unregister()"), "{path}");
+        assert_eq!(answer.header("service-worker-allowed"), Some("/"), "{path}");
+        let change = host.ask("POST", path, &script, "{}").await;
+        assert!(!change.body.contains("unregister"), "{path}");
         let asked_plainly = host.ask("GET", path, &own, "").await;
         assert!(!asked_plainly.body.contains("unregister"), "{path}");
     }

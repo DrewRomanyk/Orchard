@@ -520,12 +520,14 @@ test("a browser that stores nothing signs in once and does not load the page in 
   assert.equal(host.staysSignedIn(), false);
   await host.signIn("code");
   await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
   assert.equal(host.status().online, true);
   assert.equal(host.status().old, undefined);
   wire.streams[0]!.drop();
   await settle();
   await settle();
-  assert.equal(host.status().online, true, "it goes on with the key it has");
+  assert.equal(host.status().phase.kind, "signed_in", "it goes on with the key it has");
+  assert.equal(host.status().online, true);
   assert.equal(renewed, 0);
 });
 
@@ -535,6 +537,7 @@ test("emptied storage takes nothing from an open page", async () => {
   wire.streams[0]!.drop();
   await settle();
   await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
   assert.equal(host.status().online, true);
 });
 
@@ -556,6 +559,51 @@ test("a link opened while signed in is used up, and the session goes on", async 
   await settle();
   assert.deepEqual(wire.posts().map((c) => [c.path, c.body]), [["/api/session", { code: "code" }]]);
   assert.equal(host.status().phase.kind, "signed_in");
+});
+
+test("a link opened while signed in costs no session, also when the first request failed and the page loads again", async () => {
+  const wire = new Wire();
+  let renewed = 0;
+  wire.up = false;
+  // The tunnel is back at the second try.
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: async () => { wire.up = true; } });
+  await host.open("code");
+  assert.deepEqual(wire.posts().map((call) => call.headers["x-orchard-page-key"]), ["token"], "with its key the Host leaves the session as it is");
+  assert.equal(renewed, 1);
+  assert.equal(wire.keep.read(), "token");
+});
+
+test("a link opened before the page knows that its session ended signs in", async () => {
+  let renewed = 0;
+  const { host, wire } = await open({ renew: () => void renewed++ });
+  // Orchard started again, and the page still waits to ask.
+  wire.key = "another";
+  await host.useUp("code");
+  assert.equal(wire.keep.read(), "another");
+  assert.equal(renewed, 1);
+});
+
+test("a link that does not sign in says why", async () => {
+  const wire = new Wire();
+  wire.signedOut = true;
+  wire.held.add("POST /api/session");
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  const problem = () => {
+    const { phase } = host.status();
+    return phase.kind === "signed_out" ? phase.problem : phase.kind;
+  };
+  let opening = host.open("used");
+  await settle();
+  assert.equal(problem(), undefined);
+  wire.posts()[0]!.answer(401, { error: "signed_out", message: "This code does not work." });
+  await opening;
+  assert.equal(problem(), "This code does not work.");
+  opening = host.open("lost");
+  await settle();
+  assert.equal(problem(), undefined, "a new try starts without the old words");
+  wire.posts()[1]!.drop();
+  await opening;
+  assert.match(problem()!, /^Orchard did not answer/);
 });
 
 test("the time is the Host's, and nobody knows it while the Host may be gone", async () => {

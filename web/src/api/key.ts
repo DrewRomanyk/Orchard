@@ -13,7 +13,8 @@ export interface Keep {
 }
 
 const KEY = "orchard.page-key";
-const PROBE = "orchard.probe";
+/** Takes as much room as the key, so that storage which is nearly full is noticed too. */
+const PROBE = { name: "orchard.probe-key", value: "0".repeat(64) };
 
 /** A browser can refuse to store anything. The key then lasts as long as the page. */
 export const inBrowser: Keep = {
@@ -21,8 +22,8 @@ export const inBrowser: Keep = {
   write: (key) => void quietly(() => localStorage.setItem(KEY, key)),
   drop: (key) => void quietly(() => { if (key !== undefined && localStorage.getItem(KEY) === key) localStorage.removeItem(KEY); }),
   works: () => quietly(() => {
-    localStorage.setItem(PROBE, "1");
-    localStorage.removeItem(PROBE);
+    localStorage.setItem(PROBE.name, PROBE.value);
+    localStorage.removeItem(PROBE.name);
     return true;
   }) ?? false,
 };

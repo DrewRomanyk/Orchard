@@ -9,12 +9,21 @@ if (location.hostname === "orchard.localhost") fetch("/heard").then(() => { docu
 else location.href = "http://orchard.localhost:" + location.port;
 </script>`;
 
+/** Leaves a script that answers in place of everything here, also of whoever has this port later. */
+const STAYS = `<!doctype html><title>Stranger</title><script>
+navigator.serviceWorker.register("/deep/down/theirs.js", { scope: "/" }).then(() => navigator.serviceWorker.ready).then(() => { document.title = "Stays"; });
+</script>`;
+const LEFT_BEHIND = `addEventListener("install", () => skipWaiting());
+addEventListener("activate", (event) => event.waitUntil(clients.claim()));
+addEventListener("fetch", (event) => { if (event.request.mode === "navigate") event.respondWith(new Response("<!doctype html><title>Still the stranger</title>", { headers: { "content-type": "text/html" } })); });`;
+
 /** Another program of this computer, or one that an agent wrote, with a page that the owner opens. */
-async function stranger() {
+async function stranger(shows = PAGE) {
   const cookies: string[] = [];
   const answer: RequestListener = (asked, reply) => {
     if (asked.url === "/heard") cookies.push(asked.headers.cookie ?? "");
-    reply.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+    if (asked.url?.endsWith(".js")) reply.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/" }).end(LEFT_BEHIND);
+    else reply.writeHead(200, { "content-type": "text/html" }).end(shows);
   };
   const [four, six] = [createServer(answer), createServer(answer)];
   await new Promise<void>((done) => four.listen(0, "127.0.0.1", done));
@@ -55,4 +64,23 @@ test("a program that got the owner's cookie can read nothing, change nothing and
   }
   await page.goto(real.url);
   await expect(page.locator("#main"), "the owner is still signed in").toBeVisible();
+});
+
+test("what a program left behind on Orchard's port is gone after a visit", async ({ page, start }) => {
+  const bad = await stranger(STAYS);
+  try {
+    await page.goto(`http://orchard.localhost:${bad.port}/`);
+    await expect(page).toHaveTitle("Stays");
+  } finally {
+    bad.close();
+  }
+  await page.goto("about:blank");
+  const { url, link } = await start(bad.port);
+  const first = await page.goto(url);
+  expect(first?.fromServiceWorker(), "without it in the way this test shows nothing").toBe(true);
+  await expect(page.getByRole("heading", { level: 1 }), "it goes during the visit").toHaveText("Sign in with your one-time code");
+  const scripts = () => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).flatMap(({ active, waiting, installing }) => [active, waiting, installing]).flatMap((worker) => worker ? [new URL(worker.scriptURL).pathname] : []));
+  await expect.poll(scripts, "only Orchard's own").toEqual(["/sw.js"]);
+  await page.goto(link);
+  await expect(page.locator("#main")).toBeVisible();
 });

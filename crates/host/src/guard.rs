@@ -18,7 +18,7 @@ use crate::{
     crowd::Caller,
     desk::WorkerDesk,
     door::Visitor,
-    proof::{Asked, CALL},
+    proof::{Asked, CALL, is_key},
     secret::hash,
     server::{App, own_name},
     types::{Problem, Refusal, RequestId},
@@ -29,8 +29,11 @@ const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 /// The half of a session that the page keeps. Empty while it has none.
 const PAGE_KEY: HeaderName = HeaderName::from_static("x-orchard-page-key");
 
-/// Every browser sends it with `script` when it asks for a service worker, and no page can.
+/// Every browser sends it with `script` when it asks for a service worker.
 const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
+/// Lets a script stand in front of more than its own folder. A browser asks for it with each
+/// version again, and without it keeps the one that was left behind.
+const SERVICE_WORKER_ALLOWED: HeaderName = HeaderName::from_static("service-worker-allowed");
 const OWN_SERVICE_WORKER: &str = "/sw.js";
 /// Takes the place of the one left behind, goes, and loads its pages again from here.
 const REMOVE_YOURSELF: &str = "addEventListener('install', () => skipWaiting());
@@ -92,9 +95,11 @@ fn is_under(path: &str, prefix: &str) -> bool {
 pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let operation = is_operation(path);
-    let asked = is_under(path, "/worker").then(|| Asked::from(&request, &app.key));
+    let left_behind = is_left_behind(&request, app.port);
+    let asked =
+        (is_under(path, "/worker") && !left_behind).then(|| Asked::from(&request, &app.key));
     let mut response = match right_name(&request, app.port) {
-        _ if is_left_behind(&request, app.port) => remove_yourself(),
+        _ if left_behind => remove_yourself(),
         Ok(()) => next.run(request).await,
         Err(elsewhere) => elsewhere,
     };
@@ -116,14 +121,19 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
 /// owner's browser. That one stands in front of Orchard's page from then on. With each visit the
 /// browser asks here for a newer script of it, whatever its address. An error would let it stay.
 fn is_left_behind(request: &Request, port: u16) -> bool {
-    only(request.headers(), &SERVICE_WORKER) == Some("script")
+    let address = request.uri().path_and_query().map(|all| all.as_str());
+    !is_change(request)
+        && only(request.headers(), &SERVICE_WORKER) == Some("script")
         && name_in(request) == Some(&own_name(port))
-        && request.uri().path() != OWN_SERVICE_WORKER
+        && address != Some(OWN_SERVICE_WORKER)
 }
 
 fn remove_yourself() -> Response {
-    let kind = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
-    (kind, REMOVE_YOURSELF).into_response()
+    let headers = [
+        (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+        (SERVICE_WORKER_ALLOWED, "/"),
+    ];
+    (headers, REMOVE_YOURSELF).into_response()
 }
 
 /// The owner uses Orchard's own name and a worker the plain address, so neither side ever sees
@@ -362,7 +372,7 @@ pub fn cookie_name(port: u16) -> String {
 ///
 /// Another program on this computer can add cookies of the same name, so try each.
 fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
-    let page_key = only(headers, &PAGE_KEY)?;
+    let page_key = only(headers, &PAGE_KEY).filter(|key| is_key(key))?;
     let name = cookie_name(app.port);
     let cookies = headers.get_all(header::COOKIE).iter();
     cookies
