@@ -104,6 +104,23 @@ impl Stopped {
             known,
         }
     }
+
+    /// Adds who is in the group although nobody can tell whose they are. Without that look nobody
+    /// knows whether anything is left. What is known must not get lost then, because the next try
+    /// could not find it again.
+    fn with_last_look(mut self, recorded: &Recorded, table: io::Result<Table>) -> Self {
+        let Ok(table) = table else {
+            self.confirmed = false;
+            return self;
+        };
+        if recorded.state_in(&table) == State::Unsure {
+            let members = table.members(recorded.group).into_iter();
+            let strange = members.filter(|id| !self.known.iter().any(|p| p.id == *id));
+            self.left.extend(strange);
+            self.confirmed &= self.left.is_empty();
+        }
+        self
+    }
 }
 
 impl Seen {
@@ -157,15 +174,18 @@ impl Recorded {
     }
 
     pub fn state(&self) -> io::Result<State> {
-        let table = Table::read()?;
+        Ok(self.state_in(&Table::read()?))
+    }
+
+    fn state_in(&self, table: &Table) -> State {
         let members = table.members(self.group);
-        Ok(match table.0.get(&self.group) {
+        match table.0.get(&self.group) {
             Some(p) if p.group == self.group && p.started == self.started => State::Running,
             // It leads a new group with this number, or none has this number any more.
             Some(p) if p.group == self.group || members.is_empty() => State::Reused,
             None if members.is_empty() => State::Gone,
             _ => State::Unsure,
-        })
+        }
     }
 }
 
@@ -176,18 +196,14 @@ pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io
     let mut tree = Tree {
         group: Some(recorded.group),
         ours: Some(vec![recorded.guard()]),
+        recognized: false,
         outside: known.iter().map(|p| (p.id, p.started.clone())).collect(),
     };
-    let mut stopped = tree.stop(grace, &mut || {})?;
-    if recorded.state()? == State::Unsure {
-        let known: Vec<u32> = stopped.known.iter().map(|p| p.id).collect();
-        let members = Table::read()?.members(recorded.group).into_iter();
-        stopped
-            .left
-            .extend(members.filter(|id| !known.contains(id)));
-        stopped.confirmed = stopped.left.is_empty();
-    }
-    Ok(stopped)
+    let stopped = tree.stop(grace, &mut || {}).unwrap_or_else(|_| Stopped {
+        confirmed: false,
+        ..Stopped::left(tree.outside())
+    });
+    Ok(stopped.with_last_look(recorded, Table::read()))
 }
 
 struct Process {
@@ -489,7 +505,13 @@ pub(crate) struct Tree {
     /// Who was in the group at the last look, if nothing holds its number for us. As long as one of
     /// them is still in it, the system gives the number to nobody else. `None` if this process leads
     /// the group or has not collected its leader.
+    ///
+    /// Known limit: if the last one that we know ends right after it started another one, no look
+    /// sees both, and the other one is not ended but named as one that may still run. The guard and
+    /// the leash normally end last, so this needs one that was ended by force.
     ours: Option<Vec<Seen>>,
+    /// Whether a look found one of `ours` in the group. Until then nobody knows that it is ours.
+    recognized: bool,
     outside: HashMap<u32, String>,
 }
 
@@ -498,6 +520,7 @@ impl Tree {
         Self {
             group: Some(group),
             ours: None,
+            recognized: false,
             outside: HashMap::new(),
         }
     }
@@ -511,7 +534,14 @@ impl Tree {
     fn look_in(&mut self, table: &Table) -> Vec<Seen> {
         let mut members = self.group.map_or(vec![], |group| table.seen_in(group));
         if let Some(ours) = &mut self.ours {
-            if members.iter().any(|member| ours.contains(member)) {
+            let held = members.iter().any(|member| ours.contains(member));
+            self.recognized |= held;
+            if self.recognized {
+                // One can leave the group while its parent ends. Nothing else leads to it then.
+                let away = ours.drain(..).filter(|one| !members.contains(one));
+                self.outside.extend(away.map(|one| (one.id, one.started)));
+            }
+            if held {
                 ours.clone_from(&members);
             } else {
                 self.group = None;
@@ -656,6 +686,7 @@ mod number_tests {
         Tree {
             group: Some(5),
             ours: Some(vec![guard]),
+            recognized: false,
             outside: HashMap::new(),
         }
     }
@@ -683,8 +714,6 @@ mod number_tests {
             table(&[(5, 1, 5, "later"), (8, 5, 5, "later")]),
             // Its leader ended already. Nobody can tell whose these are.
             table(&[(8, 1, 5, "later")]),
-            // The known one is in another group now.
-            table(&[(6, 1, 6, "b"), (8, 1, 5, "later")]),
         ];
         for stranger in strangers {
             let mut tree = tree();
@@ -696,9 +725,52 @@ mod number_tests {
             let back = table(&[(5, 1, 5, "a")]);
             assert_eq!(ids(&tree.look_in(&back)), [0; 0]);
         }
-        let mut tree = tree();
-        let taken = table(&[(5, 1, 5, "later")]);
-        assert_eq!(ids(&tree.look_in(&taken)), [0; 0], "before the first look");
+        for first in [(5, 1, 5, "later"), (5, 1, 9, "a")] {
+            let mut tree = tree();
+            assert_eq!(ids(&tree.look_in(&table(&[first]))), [0; 0]);
+        }
+    }
+
+    #[test]
+    fn one_that_leaves_the_group_while_its_parent_ends_is_not_lost() {
+        let start = table(&[(5, 1, 5, "a"), (6, 5, 5, "b"), (7, 5, 5, "c")]);
+        // Somebody else has the number by now, or one that we know still holds it.
+        for (other, group) in [("later", None), ("c", Some(5))] {
+            let mut tree = tree();
+            tree.look_in(&start);
+            let after = table(&[(6, 1, 6, "b"), (7, 1, 5, other)]);
+            let mut found = ids(&tree.look_in(&after));
+            found.sort_unstable();
+            assert_eq!(found, if group.is_some() { vec![6, 7] } else { vec![6] });
+            assert_eq!((tree.group, ids(&tree.outside())), (group, vec![6]));
+            // Its number was given away.
+            let reused = table(&[(6, 1, 6, "later")]);
+            assert_eq!(ids(&tree.look_in(&reused)), [0; 0]);
+        }
+    }
+
+    #[test]
+    fn what_is_known_is_not_lost_when_the_last_look_fails() {
+        let recorded = Recorded {
+            group: 5,
+            started: "a".into(),
+        };
+        let away = Seen {
+            id: 6,
+            started: "b".into(),
+        };
+        for known in [vec![], vec![away]] {
+            let failed = Err(io::Error::other("no list"));
+            let stopped = Stopped::left(known.clone()).with_last_look(&recorded, failed);
+            assert!(!stopped.confirmed);
+            assert_eq!((stopped.left, stopped.known), (ids(&known), known));
+        }
+        let empty = Stopped::left(vec![]).with_last_look(&recorded, Ok(table(&[])));
+        assert!(empty.confirmed);
+        let strange = Ok(table(&[(8, 1, 5, "later")]));
+        let stopped = Stopped::left(vec![]).with_last_look(&recorded, strange);
+        assert_eq!((stopped.confirmed, stopped.left), (false, vec![8]));
+        assert_eq!(stopped.known, []);
     }
 }
 

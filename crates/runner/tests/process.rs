@@ -596,6 +596,43 @@ fn a_reused_number_is_never_stopped() {
     stranger.wait().unwrap();
 }
 
+/// It leaves the group when it is asked to stop, and its parent ends at the same moment.
+#[test]
+fn one_that_leaves_the_group_at_the_stop_is_stopped_too() {
+    let leaves = "use POSIX; $SIG{TERM} = sub { setsid; exec @ARGV }; $| = 1; print qq($$\\n); \
+                  sleep 1 while 1;";
+    let nap = nap(7519);
+    let mut leader = Command::new("/bin/sh")
+        .args(["-c", &format!("perl -e '{leaves}' {nap} & wait")])
+        .process_group(0)
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(leader.stdout.take().unwrap());
+    let mut id = String::new();
+    out.read_line(&mut id).unwrap();
+    let recorded = Recorded {
+        group: leader.id(),
+        started: started(leader.id()),
+    };
+    // Collected at once, as the system does it after a restart of the Host.
+    let reaper = std::thread::spawn(move || leader.wait());
+    let stopped = stop_recorded(&recorded, &[], SECOND).unwrap();
+    let still = alive(&nap);
+    if still {
+        // Started while TERM was being handled, so it does not get that signal.
+        let _ = Command::new("/bin/kill")
+            .args(["-KILL", id.trim()])
+            .status();
+    }
+    assert!(
+        stopped.confirmed && !still,
+        "{stopped:?}, still there: {still}"
+    );
+    reaper.join().unwrap().unwrap();
+}
+
 #[test]
 fn a_group_without_its_guard_is_left_for_a_person() {
     let mut leader = Command::new("/bin/sh")
