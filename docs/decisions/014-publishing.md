@@ -49,8 +49,8 @@ The tap is written down before anything is sent, with everything that goes into 
 | What happens | What Orchard does |
 |---|---|
 | The same tap again, or from a second page | Shows the first one |
-| The answer to the push is lost | Looks at the branch. If it is at our commit, it goes on. |
-| The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. |
+| The answer to the push is lost, or it runs out of time | Looks at the branch. If it is at our commit, it goes on with the same tap, because nothing is unknown any more. Otherwise the rest needs a tap. |
+| The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. If it finds none, nobody knows yet: GitHub can still be at it. |
 | Orchard is stopped in between, or a step takes longer than its time limit | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
 | A branch of this name has something else, also if somebody made it a moment before the push | Changes nothing there, and offers another name |
 | A pull request from a branch of the same name, but of another commit | Does not count as ours |
