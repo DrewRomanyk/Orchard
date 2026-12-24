@@ -716,6 +716,17 @@ sent! {
         at: String,
         ;
         decision: Decided,
+        /// Absent once it is decided, and if its phase changed no files.
+        test_it: TestIt,
+    }
+
+    /// How the owner gets exactly this commit into a folder of its own, to test it before they
+    /// decide. Orchard only shows these commands and runs neither.
+    struct TestIt {
+        folder: String,
+        take: String,
+        /// For afterwards. Orchard never removes the folder.
+        remove: String,
     }
 
     struct Decided { kind: ResultVerdict, by: String, at: String, ; note: String, }

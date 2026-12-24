@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -1577,8 +1577,19 @@ export class Mock {
 
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
-    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+  }
+
+  #toTest(task: Task, phase: Phase, result: PhaseResult): PhaseResult {
+    if (result.decision || phase.readOnly || result.commit === phase.baseCommit) return result;
+    const { id, repo } = this.project(task.projectId);
+    const [git, folder] = [`git -C ${repo}`, `${repo}-try-${result.commit.slice(0, 7)}`];
+    const copy = `/Users/drew/.orchard/private/projects/${id}.git`;
+    return { ...result, testIt: {
+      folder, remove: `${git} worktree remove ${folder}`,
+      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} -c core.hooksPath=/dev/null worktree add --detach ${folder} ${result.commit}`,
+    } };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {

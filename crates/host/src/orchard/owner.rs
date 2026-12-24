@@ -26,7 +26,7 @@ use super::{
     projects::{check_how_to_try, check_new, real_folder, repository_of},
     runner,
     runs::Why,
-    show::{self, Around},
+    show::{self, Around, Copied},
 };
 use crate::{
     desk::{LogPart, OwnerDesk},
@@ -254,6 +254,10 @@ impl Orchard {
             stuck: lock(&self.stuck).clone(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
+            copied: project.map(|project| Copied {
+                repo: project.repo.clone().into(),
+                copy: self.places.project(&project.id),
+            }),
         })
     }
 
