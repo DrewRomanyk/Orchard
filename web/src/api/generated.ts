@@ -873,7 +873,7 @@ export type PluginAccount = {
   /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
   theirs: string,
   name: string,
-  /** What the plugin works through, with its version. */
+  /** What the plugin works through. The version of that is unknown, `Plugin` has its own. */
   product: string,
   pays: string,
   /** Show this where the owner confirms and again at the first start, and not as a small note. */

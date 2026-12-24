@@ -512,7 +512,7 @@ impl Orchard {
         types::PluginAccount {
             theirs: account.id.to_string(),
             name: account_name(&one.id, account),
-            product: format!("{} {}", said(&told.name), said(&told.version)),
+            product: said(&told.name),
             pays: pays(account.pays),
             reach: reach(account.reach),
             about: said(&account.about),
