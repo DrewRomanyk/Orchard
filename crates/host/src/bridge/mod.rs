@@ -1,5 +1,5 @@
 //! `orchard mcp`: offers tools to a model over the Model Context Protocol, on standard input and
-//! output: those of a run, or the two of a connected tool, which only reads. It decides nothing.
+//! output: those of a run, or the few of a connected tool. It decides nothing.
 //! The Host answers every call.
 //!
 //! It speaks revision 2026-07-28, where every request names its version, and the two before it,

@@ -151,7 +151,7 @@ desk! {
         agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
         /// From then on Orchard can use this account of the plugin, on the owner's tap only.
         confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
-        /// Makes a credential that can only read, in a file that only the owner can open.
+        /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         let_draft(owner: &str, reader: &str, set: LetDraft) -> Vec<Reader>;
