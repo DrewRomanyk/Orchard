@@ -342,6 +342,7 @@ impl WorkerDesk for Desk {
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {
         self.note(format!("brief {:?}", worker.role));
         Ok(Brief {
+            returned: None,
             project: "Orchard".into(),
             task: None,
             phase: "Build".into(),
