@@ -1058,6 +1058,9 @@ CREATE TABLE IF NOT EXISTS members (
 -- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
 -- owns the repository if it was `internal`. `let_be` is 1 if the owner left one as it is that did not
 -- get to the end, until they send it on.
+-- `onto` is the number of the open pull request that gets this as another commit on top of `parent`,
+-- instead of one of its own. `later` is the one that the owner sent after this one was opened. It
+-- counts for the task then, and this one stays as it was.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1091,6 +1094,8 @@ CREATE TABLE IF NOT EXISTS sendings (
     internal INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1)),
     merged_as TEXT,
     let_be INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1)),
+    onto INTEGER,
+    later TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -1100,7 +1105,8 @@ CREATE TABLE IF NOT EXISTS sendings (
     CHECK ((unsure_since IS NOT NULL) = ('maybe' IN (branch_there, request_there)))
 ) STRICT;
 
-CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task) WHERE state <> 'set_aside';
+CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
+    WHERE state <> 'set_aside' AND later IS NULL;
 
 -- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
 -- completed with the same tap, if that dropped it.

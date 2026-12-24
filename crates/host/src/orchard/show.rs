@@ -469,6 +469,19 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
             let has = match (one.there.branch, one.there.request) {
+                (Some(false), _) if what.onto.is_some() => format!(
+                    "Nothing of it is at {there}. The pull request has only what you sent before."
+                ),
+                (Some(true), Some(_)) if what.onto.is_some() => format!(
+                    "The later commit was sent to {there}, and the pull request does not have it."
+                ),
+                (Some(true), None) if what.onto.is_some() => format!(
+                    "The later commit was sent to {there}. Nobody knows whether the pull request \
+                     has it."
+                ),
+                (None, _) if what.onto.is_some() => {
+                    format!("Nobody knows whether the later commit arrived at {there}.")
+                }
                 (Some(false), Some(_)) => format!("Nothing of it is at {there}."),
                 (Some(true), Some(_)) => format!(
                     "The branch was sent to {there}, and no pull request for {base} has this \
@@ -511,8 +524,11 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
             _ => None,
         },
         // Put together here, so that no answer from outside leads the owner anywhere else.
-        address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
-        number,
+        address: number
+            .or(what.onto)
+            .map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        number: number.or(what.onto),
+        onto: what.onto.is_some(),
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),

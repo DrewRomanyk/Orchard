@@ -359,7 +359,7 @@ sent! {
 
     /// What the owner sent of the task.
     struct SentPullRequest {
-        /// Send it back with Finish.
+        /// Send it back with Finish, or with one that comes after it.
         shown: SendingShown,
         state: SendingState,
         /// The accepted result that it has. The task can have a later one.
@@ -380,7 +380,11 @@ sent! {
         /// It was opened, and somebody put something else into it since. Then only a merge commit
         /// shows that the work is in.
         changed: bool,
+        /// It went onto a pull request that was open already, or should. Then `title` is only that
+        /// of the commit.
+        onto: bool,
         ;
+        /// Present if it was opened, or if it goes onto one that is open.
         number: i64,
         /// Where to read it.
         address: String,
@@ -1238,11 +1242,15 @@ sent! {
         ;
         /// Why this title cannot be sent as it is.
         title_problem: String,
-        /// One that did not get to the end, and that this one would replace. Send it back too.
+        /// The one that was sent before: one that did not get to the end and that this one would
+        /// replace, or one that was opened and that this one comes after. Send it back too.
         instead: SendingShown,
         /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
         /// from this one. If not, sending fails.
         programs_unsure: bool,
+        /// Something of this task was merged before, and others changed the same lines since. So
+        /// nobody can tell whether all of it is still there. Say it before the tap.
+        merged_unsure: bool,
         /// The files in which this does not fit together with `base_commit`, so that somebody has to
         /// decide what becomes of them before a merge. It refuses nothing. Absent if git could not
         /// tell, or not in time: then nobody knows.
@@ -1287,6 +1295,11 @@ pub struct Sends {
     pub programs: Vec<String>,
     /// Checks that had not passed when it was accepted.
     pub not_passed: Vec<NotPassed>,
+    /// The number of the open pull request that this goes onto, as another commit on top of what was
+    /// sent before. Its title and text stay as they are at GitHub, so `text` is empty and only the
+    /// commit gets the title. Absent if this opens a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
