@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { audit, expect, sidebar, test } from "./orchard.ts";
 
 /** Chooses one row of a list that narrows another one. */
-async function narrow(page: Page, list: "Project" | "Kind" | "Initiative", to: string): Promise<void> {
+async function narrow(page: Page, list: "Project" | "Kind" | "Initiative", to: string | RegExp): Promise<void> {
   await page.getByRole("button", { name: `${list}: ` }).click();
   await page.getByRole("menu", { name: `${list}: ` }).getByRole("menuitemradio", { name: to, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -71,7 +71,7 @@ test("all work can be narrowed to one initiative or to none, and Back finds it a
   await orchard.open("work");
   const rows = page.getByRole("main").getByRole("listitem");
   const choice = page.getByRole("button", { name: "Initiative: " });
-  await narrow(page, "Initiative", "Nothing is lost when a worker stops");
+  await narrow(page, "Initiative", /^Nothing is lost when a worker stops ?Orchard$/);
   await expect(rows).toHaveCount(3);
   await expect(page.getByRole("main").getByRole("status")).toHaveText("3 tasks");
   await expect(choice).toBeFocused();
@@ -92,15 +92,56 @@ test("all work can be narrowed to one initiative or to none, and Back finds it a
   await expect(rows).toHaveCount(10);
 });
 
+test("two initiatives of the same name can be told apart, and a project without the chosen one says nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [one] = mock.initiatives;
+  const name = one!.name;
+  mock.initiatives.push({ ...one!, id: "i-pack", projectId: "prj-pack", tasks: ["t-council"] }, { ...one!, id: "i-old", tasks: [], state: "completed", confirmedAt: "2026-07-01T09:00:00.000Z" });
+  mock.task("t-council").initiativeId = "i-pack";
+  await orchard.open("work");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("region", { name: "No initiative Orchard" })).toBeVisible();
+  await page.getByRole("button", { name: "Initiative: " }).click();
+  const all = page.getByRole("menuitemradio");
+  await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard, complete`, `${name} Engineering pack`, "No initiative"]);
+  await all.nth(1).click();
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Orchard"]);
+  await expect(main, "nothing stands there for the project after it").not.toContainText(/\d$/);
+  await page.getByRole("button", { name: "Initiative: " }).click();
+  await all.nth(3).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(main.getByRole("listitem")).toHaveText(/Say when a council is worth it/);
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Engineering pack"]);
+  await expect(page.getByRole("button", { name: "Initiative: " })).toHaveAccessibleName(`Initiative: ${name}, Engineering pack`);
+  await audit(page);
+  // Inside one project its name says nothing.
+  await narrow(page, "Project", "Orchard");
+  await page.getByRole("button", { name: "Initiative: " }).click();
+  await expect(all).toHaveText(["Every initiative", name, `${name} Complete`, "No initiative"]);
+});
+
+test("without a task there is nothing to narrow to an initiative", async ({ page, orchard }) => {
+  orchard.mock.world.tasks.length = 0;
+  await orchard.open("work");
+  await expect(page.getByRole("main").getByText("No tasks yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Project: " })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Initiative: " })).toHaveCount(0);
+});
+
 test("no task is listed before it is known where, and without the initiatives the projects still say enough", async ({ page, orchard }) => {
   let go = () => {};
   const free = new Promise<void>((done) => (go = done));
+  const others = Promise.all(["tasks", "inbox", "projects"].map((what) => page.waitForResponse(`**/api/${what}`)));
   await page.route("**/api/initiatives", async (route) => {
     await free;
     await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "internal", message: "Something failed." }) });
   });
   await orchard.open("work");
+  // Everything else is here, as the sidebar shows, and only the initiatives are missing.
+  await others;
+  if (!phone()) await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /^Needs you/ })).toContainText("8");
   await expect(page.getByText("Loading all work…")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
   go();
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(10);
   await expect(page.getByRole("main").getByRole("heading", { level: 3 })).toHaveCount(0);

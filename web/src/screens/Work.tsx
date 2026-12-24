@@ -56,7 +56,7 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
         const tasks = shown(all);
         const mine = its.filter((one) => one.projectId === project.id);
         const byGoal = Map.groupBy(tasks, (task) => partOf(task, mine)?.id);
-        const parts = [...live(mine), undefined, ...mine.filter((one) => one.confirmedAt !== undefined)].map((one) => ({ one, tasks: byGoal.get(one?.id) ?? [] }))
+        const parts = [...live(mine), undefined, ...complete(mine)].map((one) => ({ one, tasks: byGoal.get(one?.id) ?? [] }))
           // One without a task is worth a line only where everything is shown.
           .filter(({ one, tasks }) => tasks.length > 0 || one && which === "all" && one.tasks.length === 0 && (goal ?? one.id) === one.id);
         return {
@@ -71,6 +71,12 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       return { key: one, name: STATES[one], detail: count(tasks.length, "task"), tasks, projects: new Map(from.map((project) => [project.id, project.name])) };
     });
   }, [work, which, group, only, its, goal]);
+  // By project, as below. Two can have the same name, and one that is complete is still worth a look.
+  const goals = (projects ?? []).flatMap((project) => ordered(its?.filter((one) => one.projectId === project.id) ?? []).map(({ id, name, confirmedAt }) => {
+    const where = only === undefined && projects!.length > 1 ? project.name : "";
+    const detail = confirmedAt === undefined ? where : where ? `${where}, complete` : "Complete";
+    return { value: id, name, ...(detail && { detail }) };
+  }));
   const n = groups?.reduce((sum, { tasks }) => sum + tasks.length, 0);
   return (
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
@@ -79,19 +85,21 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
         <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
         {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(next) => choose({ only: next })} />}
-        {its && its.length > 0 && <Choice label="Initiative" all="Every initiative" value={goal} onChange={(next) => choose({ goal: next })}
-          options={[...its.map(({ id, name }) => ({ value: id, name })), { value: NONE, name: "No initiative" }]} />}
+        {goals.length > 0 && work.all.value?.tasks.length !== 0 && <Choice label="Initiative" all="Every initiative" value={goal} onChange={(next) => choose({ goal: next })}
+          options={[...goals, { value: NONE, name: "No initiative" }]} />}
         <p role="status" className="text-sm text-muted-foreground">{n !== undefined && count(n, "task")}</p>
       </div>
       <Wait of={together({ all: work.all, its: its ? { value: its } : {} })} what="all work">
         {({ all: { tasks } }) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
           : n === 0 && !groups?.some((one) => one.parts?.length) ? <p>None. <a href={href(["work"])} className="text-primary">Show all work</a></p>
-          : groups?.map((one) => (one.tasks.length > 0 || one.parts?.length) && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
+          : groups?.map((one) => (one.tasks.length > 0 || (one.parts?.length ?? 0) > 0) && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
       </Wait>
     </div>
   );
 }
 
+const complete = (all: InitiativeSummary[]) => all.filter((one) => one.confirmedAt !== undefined);
+const ordered = (all: InitiativeSummary[]) => [...live(all), ...complete(all)];
 const partOf = (task: TaskSummary, all: InitiativeSummary[]) => all.find(({ id, projectId }) => id === task.initiativeId && projectId === task.projectId);
 
 function doneOf(all: TaskSummary[], states: Map<string, State>): string {
@@ -121,7 +129,7 @@ function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, ab
         <p className="text-sm text-muted-foreground">{detail}</p>
       </div>
       {parts ? parts.map(({ one, tasks }) => (
-        <section key={one?.id ?? NONE} aria-labelledby={`${id}${one?.id ?? NONE}`} className="pt-2">
+        <section key={one?.id ?? NONE} aria-labelledby={`${id}${one?.id ?? NONE} ${id}`} className="pt-2">
           <div className="flex flex-wrap items-baseline gap-x-3">
             <h3 id={`${id}${one?.id ?? NONE}`} className="font-sans text-base font-semibold">
               {one ? <a href={href(["initiatives", one.id])} className="inline-flex items-center text-foreground underline-offset-2 hover:underline touch:min-h-touch"><Inert text={one.name} /></a> : "No initiative"}
