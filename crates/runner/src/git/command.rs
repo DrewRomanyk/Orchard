@@ -188,6 +188,19 @@ impl Git {
         self
     }
 
+    /// Reads the settings of whoever owns the repository too, and signs as they do.
+    pub fn for_its_owner(mut self) -> Self {
+        for orchards in [
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+        ] {
+            self.command.env_remove(orchards);
+        }
+        self
+    }
+
     /// Stronger than what Orchard sets for every call.
     pub fn set(mut self, key: &str, value: &str) -> Self {
         self.settings.push((key.into(), value.into()));
