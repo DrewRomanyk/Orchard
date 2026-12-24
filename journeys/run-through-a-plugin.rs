@@ -163,7 +163,7 @@ impl Workshop {
             .replace("\"PLACE\"", &format!("{:?}", place.path("")))
             .replace(
                 "\"ORCHARD\"",
-                &format!("{:?}", env!("CARGO_BIN_EXE_orchard")),
+                &format!("{:?}", own(env!("CARGO_BIN_EXE_orchard"))),
             );
         fs::write(folder.join("plugin.py"), program).unwrap();
         let manifest = json!({
