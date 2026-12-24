@@ -33,7 +33,7 @@ export function Next({ id, task, phase, done, open }: { id: string; task: Task; 
   return (
     <div id={id} tabIndex={-1} className="note grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p>{done && <><b>{done}</b> </>}<How phase={phase} task={task} /></p>
-      <Button variant="outline" onClick={() => open(phase)}>Go to <Inert text={phase.name} /></Button>
+      <Button variant={begins(phase) ? "default" : "outline"} className="max-w-full" onClick={() => open(phase)}><span>Go to <Inert text={phase.name} /></span></Button>
     </div>
   );
 }

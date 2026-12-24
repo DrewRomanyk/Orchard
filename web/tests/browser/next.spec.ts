@@ -48,6 +48,16 @@ test("an approved design whose phases start by themselves says that instead", as
   await expect(page.getByRole("button", { name: "Build Working" })).toBeFocused();
 });
 
+test("an approved design and its next step fit on a small phone with text twice as large", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  orchard.mock.task("t-guide").phaseDetails[0]!.name = "Untersuchungsausschuss";
+  await orchard.open("tasks/t-guide?show=design");
+  await page.getByRole("button", { name: "Approve r1" }).click();
+  await expect(page.locator("#approved")).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
 test("an approved design whose task waits for another one says what it waits for", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [first] = mock.task("t-logs").phaseDetails;

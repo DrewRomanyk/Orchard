@@ -96,7 +96,7 @@ export function DesignView({ task, project, projectUnread, accounts, revision, s
             {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && <>, written by <Inert text={written.author} />, <When at={written.at} /></>}
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm font-normal">
+        <label className="flex max-w-full items-center gap-2 text-sm font-normal">
           <span className="text-muted-foreground">Revision</span>
           <select value={shown} onChange={(e) => read(Number(e.target.value))} className="min-h-8.5 w-auto min-w-0 rounded-md px-2.5 py-1 font-semibold touch:min-h-touch">
             {[...design.revisions].reverse().map((r) => (

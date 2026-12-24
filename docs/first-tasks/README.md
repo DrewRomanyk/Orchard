@@ -63,8 +63,6 @@ In the settings of Orchard's own project, "Trying a result" gets these values. T
 
 The code belongs in the address. With `/` alone, the page asks for a one-time code that no terminal shows you. The packages come from the [downloads you prepared](#prepare-the-downloads-once).
 
-Tried by hand on a Mac: the mock with this address signs in, in Chrome and with a name such as Orchard gives a try. Not tried yet: this command and address together, started by Orchard.
-
 ### When to run what
 
 Install the web packages once with `mise exec -- pnpm --dir web install --frozen-lockfile`. Then, outside Orchard's sandbox:
