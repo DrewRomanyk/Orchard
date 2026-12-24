@@ -292,6 +292,63 @@ fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
     assert!(first.contains(&set), "{first}");
 }
 
+/// It is only kept. Nothing starts, no check changes, and saving the other settings leaves it alone.
+#[test]
+fn how_the_owner_tries_a_result_is_kept_beside_the_checks() {
+    let settings = Settings::new(&json!([check("Tests", "true")]));
+    let (orchard, path) = (&settings.orchard, format!("{}/how-to-try", settings.path));
+    assert!(settings.project().get("howToTry").is_none());
+    let how = |opens: &str, note: &str| {
+        json!({
+            "command": ["pnpm", "exec", "vite", "--mode", "mock"], "opens": opens, "note": note,
+        })
+    };
+    let first = how("/needs#code=demo", "This shows sample data.");
+    let tap = json!({ "requestId": "how-1", "howToTry": first });
+    let project = orchard.tap(&path, &tap);
+    assert_eq!(project["howToTry"], first);
+    assert_eq!(orchard.tap(&path, &tap)["howToTry"], first, "the same tap");
+    let mut other = tap.clone();
+    other["howToTry"] = how("/", "");
+    let (_, why) = orchard.refused(&path, &other);
+    assert!(why.contains("already sent with something else"), "{why}");
+
+    // A page that does not show the present one takes nothing away.
+    let blind = json!({ "howToTry": how("/other", "") });
+    assert_eq!(orchard.refused(&path, &blind).0, 409);
+    for (opens, note, why) in [
+        ("needs", "", "starts with one"),
+        ("//example.com", "", "starts with one"),
+        ("/\\example.com", "", "starts with one"),
+        ("http://example.com", "", "starts with one"),
+        ("/a b", "", "no spaces"),
+        ("/", "two\nlines", "one line"),
+    ] {
+        let wrong = json!({ "howToTry": how(opens, note), "was": first });
+        let (status, said) = orchard.refused(&path, &wrong);
+        assert_eq!(status, 400, "{opens}");
+        assert!(said.contains(why), "{opens}: {said}");
+    }
+    let nothing = json!({ "howToTry": { "command": [], "opens": "/" }, "was": first });
+    let (_, said) = orchard.refused(&path, &nothing);
+    assert!(said.contains("needs a program"), "{said}");
+
+    let project = settings.save(&json!([check("Tests", "true"), check("Style", "true")]));
+    assert_eq!(project["howToTry"], first);
+    let checks = &project["checks"];
+    let second = json!({ "command": ["./serve"], "opens": " / ", "note": " " });
+    let project = orchard.tap(&path, &json!({ "howToTry": second, "was": first }));
+    let kept = json!({ "command": ["./serve"], "opens": "/" });
+    assert_eq!((&project["howToTry"], &project["checks"]), (&kept, checks));
+
+    let Settings { place, orchard, .. } = settings;
+    assert!(orchard.stop().success());
+    let again = Orchard::start(&place);
+    assert_eq!(again.get("/api/projects")[0]["howToTry"], kept);
+    let project = again.tap(&path, &json!({ "was": kept }));
+    assert!(project.get("howToTry").is_none());
+}
+
 /// The port belongs to this test, so the trial only has to reach it. On Linux none does, and the
 /// result says why.
 #[test]

@@ -11,7 +11,7 @@ use orchard_host::{
     Door, Files, Host, Limits, RunFile, Settings, bridge,
     data::DataFolder,
     link,
-    orchard::{Demo, Options, Orchard},
+    orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
     own_name,
     types::Refusal,
 };
@@ -192,9 +192,13 @@ impl Serve {
     }
 }
 
-/// Browsers leave port 80 out of the address, and the Host compares the address exactly.
+/// Browsers leave port 80 out of the address, and the Host compares the address exactly. The others
+/// belong to pages that an agent wrote.
 fn port(text: &str) -> Result<u16, Stop> {
-    let port = text.parse().ok().filter(|port| *port != 80);
+    let port = text
+        .parse()
+        .ok()
+        .filter(|port| *port != 80 && !PREVIEW_PORTS.contains(port));
     port.ok_or_else(|| Stop::Usage(format!("{text} is not a port Orchard can use.")))
 }
 

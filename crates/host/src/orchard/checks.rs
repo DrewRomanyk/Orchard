@@ -13,7 +13,9 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox, mise_trust};
+use orchard_runner::{
+    Attempt, CheckRoom, Commit, GuardCommand, Network, Project, Sandbox, mise_trust,
+};
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
@@ -243,7 +245,7 @@ impl Orchard {
         let copy = self.copy_of(project).await?;
         let at = Commit::parse(commit)?;
         let checks = self.places.checks();
-        let prepared = self.places.prepared(project);
+        let project = project.to_owned();
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
         let (private, orchard) = (self.places.private(), self.clone());
@@ -265,28 +267,13 @@ impl Orchard {
             // Never the folders of another check, also not of an earlier try of this one.
             let attempt = Attempt::make(&checks)?;
             let run = || {
-                copy.copy(&at, &attempt.copy())?;
-                let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
-                tools.readable.push(extension.folder().canonicalize()?);
-                // Everything that gets these runs inside the sandbox. mise trusts every folder there
-                // as long as `CI` is set, so they only matter to a check that takes that away.
-                tools
-                    .env
-                    .extend(mise_trust(&attempt.copy(), &attempt.scratch()));
-                let room = CheckRoom {
-                    copy: attempt.copy(),
-                    scratch: attempt.scratch(),
-                    output: attempt.output(),
-                    sandbox,
-                    readable: tools.readable,
-                    files: tools.files,
-                    loopback,
-                    path: tools.path,
-                    env: tools.env,
+                let network = match loopback {
+                    true => Network::Loopback,
+                    false => Network::Closed,
                 };
-                if prepared.is_dir() {
-                    room.use_prepared(&prepared)?;
-                }
+                let mut room =
+                    orchard.room_for(&project, &copy, &at, &attempt, sandbox, network)?;
+                room.readable.push(extension.folder().canonicalize()?);
                 in_room(&room, &attempt, program, &extension, &request, &flag)
             };
             let ran = run();
@@ -332,6 +319,41 @@ impl Orchard {
             Outcome::Ended(state, said) => Outcome::Ended(state, told(state, said)),
             left => left,
         })
+    }
+
+    /// Copies the commit into the folders of this try, with the downloads that the owner prepared,
+    /// and makes the room around them. Blocks.
+    pub(super) fn room_for(
+        &self,
+        project: &str,
+        copy: &Project,
+        commit: &Commit,
+        attempt: &Attempt,
+        sandbox: Sandbox,
+        network: Network,
+    ) -> orchard_runner::Result<CheckRoom> {
+        copy.copy(commit, &attempt.copy())?;
+        let mut tools = self.programs.of(&self.options.path, &attempt.copy());
+        // Everything that gets these runs inside the sandbox. mise trusts every folder there as
+        // long as `CI` is set, so they only matter to a check that takes that away.
+        let trust = mise_trust(&attempt.copy(), &attempt.scratch());
+        tools.env.extend(trust);
+        let room = CheckRoom {
+            copy: attempt.copy(),
+            scratch: attempt.scratch(),
+            output: attempt.output(),
+            sandbox,
+            readable: tools.readable,
+            files: tools.files,
+            network,
+            path: tools.path,
+            env: tools.env,
+        };
+        let prepared = self.places.prepared(project);
+        if prepared.is_dir() {
+            room.use_prepared(&prepared)?;
+        }
+        Ok(room)
     }
 
     /// For the owner, when Orchard starts: what keeps checks apart here, or why none can run.

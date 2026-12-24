@@ -191,7 +191,7 @@ impl Workshop {
     }
 
     fn on_it(&self, (path, mut body): (String, Value)) -> Value {
-        body["accountId"] = self.account.clone().into();
+        self.host.choose(&mut body, &self.account);
         self.host.tap(&path, &body)
     }
 
@@ -333,7 +333,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     let why = text(&phase(&next, "Verify")["handoffBlocked"]);
     assert!(why.contains("may still be working"), "{why}");
     let (path, mut verify) = start(&next, "Verify");
-    verify["accountId"] = shop.account.clone().into();
+    shop.host.choose(&mut verify, &shop.account);
     let (status, why) = shop.host.refused(&path, &verify);
     assert_eq!(status, 422);
     assert!(why.contains("accept that once for its account"), "{why}");
@@ -403,7 +403,7 @@ fn nothing_starts_that_is_not_what_the_owner_agreed_to() {
     plugin_when(&shop.host, "described", confirmed);
     let on_it = |task: &str| {
         let (path, mut body) = start(&shop.host.task(task), "Implement");
-        body["accountId"] = shop.account.clone().into();
+        shop.host.choose(&mut body, &shop.account);
         (path, body)
     };
 
@@ -478,7 +478,7 @@ fn a_start_that_was_never_sent_is_not_made_up_for() {
     shop.host = Orchard::start_and_die_at(&shop.place, Some("go recorded"));
     plugin_when(&shop.host, "described", |one| !one["accounts"][0].is_null());
     let (path, mut body) = start(&shop.host.task(&task), "Implement");
-    body["accountId"] = shop.account.clone().into();
+    shop.host.choose(&mut body, &shop.account);
     let _ = shop.host.try_tap(&path, &body);
     shop.host.died();
     shop.host = Orchard::start(&shop.place);
@@ -566,6 +566,26 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
         assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
         std::thread::sleep(Duration::from_millis(100));
     }
+    shop.host.stop();
+}
+
+/// Its product still ends agents, but shows no line of them any more. That holds nobody up for good.
+#[test]
+fn lines_that_never_come_are_told_and_the_work_is_kept() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    behaves(&shop.place, &json!({ "proves": "yes", "blind": true }));
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    shop.until_said(
+        &task,
+        "The last lines of this run may be missing here, and Orchard does not ask for them again.",
+    );
+    shop.until_clean();
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let view = phase(&view, "Implement");
+    assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
     shop.host.stop();
 }
 

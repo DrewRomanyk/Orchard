@@ -2998,32 +2998,40 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
 
 #[tokio::test]
 async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -> Result<()> {
+    const MOST: u32 = 40;
     let team = Team::open().await?;
-    let build = &team.phases[0];
-    let worker = team.start(build).await?;
-    assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
     let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
-    let mut cut = 0;
-    loop {
-        let adding = team
-            .one
-            .log_from_plugin(&worker, None, "2", Some("Gap"), &lines);
-        let finished = cut_short(cut, adding).await;
-        let workers = team.two.repair("home").await?.workers;
-        let after = workers[0].plugin.as_ref().unwrap().after.as_deref();
-        let stored = team.two.log_after("home", build, 0, 9).await?.len();
-        assert!(
-            matches!((after, stored), (None, 0) | (Some("2"), 3)),
-            "cut at {cut}: {after:?} with {stored} lines"
-        );
-        if after.is_some() {
-            break;
+    // How often it pauses before it is stored is up to the computer, so go on until one was cut late.
+    for round in 0..MOST {
+        let (build, worker, _) = fresh_worker(&team).await?;
+        let worker = worker.unwrap();
+        let run = format!("run-{round}");
+        assert!(team.one.record_plugin(&worker, "t3", &run).await?);
+        let mut cut = 0;
+        loop {
+            let adding = team
+                .one
+                .log_from_plugin(&worker, None, "2", Some("Gap"), &lines);
+            let finished = cut_short(cut, adding).await;
+            let workers = team.two.repair("home").await?.workers;
+            let ours = workers.iter().find(|loose| loose.worker == worker);
+            let after = ours.unwrap().plugin.as_ref().unwrap().after.as_deref();
+            let stored = team.two.log_after("home", &build, 0, 9).await?.len();
+            assert!(
+                matches!((after, stored), (None, 0) | (Some("2"), 3)),
+                "cut at {cut}: {after:?} with {stored} lines"
+            );
+            if after.is_some() {
+                break;
+            }
+            assert!(finished.is_none(), "it said so without storing it");
+            cut += 1;
         }
-        assert!(finished.is_none(), "it said so without storing it");
-        cut += 1;
+        if cut > 2 {
+            return Ok(());
+        }
     }
-    assert!(cut > 2, "it was cut {cut} times");
-    Ok(())
+    panic!("in none of {MOST} rounds was it cut more than twice")
 }
 
 /// The version before knew no plugins.

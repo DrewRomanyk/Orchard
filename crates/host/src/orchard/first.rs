@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 use super::{
     Orchard, Reply, brief,
-    merges::{PATIENCE, no_answer},
+    merges::{PATIENCE, StartsWithout, no_answer},
     owner::refused,
     projects::Head,
 };
@@ -28,6 +28,7 @@ pub(super) enum StartedBy {
 /// What a first worker starts with, as it is under the owner's turn.
 pub(super) struct Ready {
     pub view: TaskView,
+    pub position: usize,
     pub account: AccountView,
     pub base: String,
     /// The results that the worker is told about.
@@ -60,10 +61,30 @@ impl Orchard {
             }
             StartedBy::Itself => {
                 let head = self.look_and_read(&view, position, by).await?;
+                // Before the tool, so that it is not asked for nothing again and again.
+                let (view, position) = self.phase_in_task(phase).await?;
+                let start = head.as_ref().and_then(|head| head.commit.as_ref().ok());
+                if let Some(base) = view.phases[position].base.as_ref().or(start) {
+                    self.has_its_merges(&view, position, base).await?;
+                }
                 self.ask_right_now(account).await?;
                 Ok(head)
             }
         }
+    }
+
+    /// Whoever waited for a merge needs its code. So a phase that would start without it does not
+    /// start by itself. If nobody can tell, the owner is asked once, and their tap on Start answers
+    /// for the phases that build on it.
+    pub(super) async fn has_its_merges(
+        &self,
+        view: &TaskView,
+        position: usize,
+        base: &str,
+    ) -> Reply<()> {
+        let project = self.project_view(&view.summary.project).await?;
+        let without = self.without(view, position, base, &project).await?;
+        without.map_or(Ok(()), StartsWithout::may_start_itself)
     }
 
     /// The merges come first. If one is found that came after the page, the base branch is read
@@ -121,6 +142,7 @@ impl Orchard {
         let earlier = told(&view, position)?;
         Ok(Ready {
             view,
+            position,
             account,
             base,
             earlier,

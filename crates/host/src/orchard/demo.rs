@@ -258,6 +258,7 @@ impl Visitor {
         let start = Start {
             request_id: Self::tap(),
             account_id: STAND_IN.into(),
+            signed_in: self.orchard.tools.who(STAND_IN),
             publication: 1,
             plan: 0,
             generation: 0,

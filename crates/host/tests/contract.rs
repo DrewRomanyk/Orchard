@@ -56,6 +56,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "CheckCommand",
         vec![json(&project(None).checks[0]), json(&with_loopback())],
     );
+    let silent = HowToTry {
+        note: None,
+        ..how_to_try()
+    };
+    add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
+    let previews = all(PreviewState::ALL, |state| json(&preview(state)));
+    add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
     let unread = Upstream {
         read_at: None,
@@ -116,6 +123,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let runs = all(Ending::ALL, |ending| json(&ended(ending)));
     add("Run", [vec![json(&run())], runs].concat());
     add("Save", vec![json(&full_phase().save)]);
+    add("WithoutMerge", vec![json(&full_phase().starts_without)]);
     add("Check", checks().iter().map(json).collect());
     add("Evidence", vec![json(&full_phase().evidence[0])]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
@@ -155,8 +163,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             initiatives: 1,
             plugins: 1,
             leads: vec!["project-1".into()],
+            proposals: vec!["project-1".into()],
         })],
     );
+    add(
+        "Proposal",
+        all(ProposalState::ALL, |state| json(&proposal(state))),
+    );
+    let lines = [proposal_line(false), proposal_line(true)];
+    add("ProposalLine", lines.iter().map(json).collect());
+    let waits = [
+        proposal_wait(Some(s("t-1")), None),
+        proposal_wait(None, Some(s("format"))),
+    ];
+    add("ProposalWait", waits.iter().map(json).collect());
+    add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
+    add("ProposalWorkflow", workflows.into());
+    let decision = proposal(ProposalState::Accepted).decision;
+    add("ProposalDecision", vec![json(&decision)]);
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });
@@ -339,6 +364,7 @@ const PARTS: &[&str] = &[
     "WorkflowPhase",
     "SignIn",
     "Stop",
+    "StopPreview",
     "StopTrial",
     "Take",
     "UpstreamAt",
@@ -402,6 +428,8 @@ fn the_host_reads_what_the_client_sends() {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
+            "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
@@ -422,6 +450,9 @@ fn the_host_reads_what_the_client_sends() {
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
+            "LineStart" => reads::<LineStart>(name, &body, required),
+            "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
@@ -440,6 +471,7 @@ fn the_host_reads_what_the_client_sends() {
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
+            "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),

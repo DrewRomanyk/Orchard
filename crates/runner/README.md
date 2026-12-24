@@ -175,11 +175,11 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 
 | Promise | macOS | Linux | Tests that try to break it |
 |---|---|---|---|
-| No network, also not to this computer | A rule | A network of its own, with only its own servers in it. This also closes abstract sockets. Sockets in files are not there. | `there_is_no_network` on macOS, `no_kind_of_socket_leads_out` and `a_check_can_use_its_own_server_and_no_other` on Linux |
+| No network, also not to this computer, or only one port of it | A rule | A network of its own, with only its own servers in it. This also closes abstract sockets. Sockets in files are not there. | `there_is_no_network` and `a_room_with_one_port_reaches_no_other` on macOS, `no_kind_of_socket_leads_out` and `a_check_can_use_its_own_server_and_no_other` on Linux |
 | Writes only in its own three folders | A rule | Everything else can only be read. The leash looks again whether these and all it may read are still the same. | `writes_stay_in_the_room`, `what_a_check_may_read_stays_as_it_is`, `a_link_in_place_of_a_folder_is_refused`, `a_readable_folder_that_becomes_a_link_shows_nothing_else`, `a_folder_that_is_exchanged_meanwhile_is_noticed`, `a_check_cannot_replace_its_own_folders` |
 | No home folder, logins or private folder, not even names or sizes | A rule for each place | Only what is named exists: programs, 21 paths in `/etc` and the given folders. No `/run`, `/var` or `/tmp`. A filter closes the keyrings. | `private_and_personal_files_cannot_be_read`, `names_outside_the_room_cannot_even_be_looked_up`, `logins_beside_tools_and_the_folders_of_programs_stay_closed`, `keyrings_and_new_rights_are_out_of_reach` |
 | No open file that Orchard was started with | The leash closes them | The same | `files_that_orchard_was_started_with_stay_out` |
-| No effect on other programs, and no look into them | Signals only inside the sandbox | Process numbers of its own, no terminal, no more rights than at the start | `other_programs_are_out_of_reach`, `the_owners_terminals_are_out_of_reach`, `a_check_can_neither_disturb_nor_look_into_another_program`, `no_program_gives_a_check_more_rights` |
+| No effect on other programs, and no look into them | Signals only inside the sandbox. A rule hides which others run and where they are connected. | Process numbers of its own, no terminal, no more rights than at the start | `other_programs_are_out_of_reach`, `nobody_in_there_sees_who_else_is_connected`, `the_owners_terminals_are_out_of_reach`, `a_check_can_neither_disturb_nor_look_into_another_program`, `no_program_gives_a_check_more_rights` |
 | No copy of its memory for others | Off, unless the owner switched them on | A limit of 1 byte, which also keeps the program that collects crashes from starting. A check cannot change it. | `a_crash_leaves_no_copy_of_its_memory` |
 | Nothing left running | The leash searches and ends it | The leash is the first process of the room. When it ends, the kernel ends all others. | All of `checks.rs` |
 | Nothing reaches the next check | New folders, no shared memory | The same, and shared memory of its own that ends with it | `no_check_finds_the_folders_of_another`, `nothing_is_left_for_another_check_to_find`, `no_shared_memory_outlives_a_check` |
@@ -189,7 +189,8 @@ A check is code that an agent wrote, so it counts as hostile. `CheckRoom::leashe
 - Temporary files go to `TMPDIR`, also those of `mktemp`. macOS would name the owner's own temporary folder for it, which is closed, so a check cannot ask for that name.
 - Give the command pipes for its output. Node ends at once if its output goes to a file that the sandbox closes.
 - **Every check gets folders of its own.** `Attempt::make` gives new ones each time, and no check ever sees what another one built, cached or left running. Prepared downloads are copied in each time, which took 0.1 seconds for the 5 MB of this repository. A Rust project is built from nothing for each check. Measured here on 2026-12-22, with other work on the Mac: building all tests took 24 seconds instead of 4, and clippy 13 instead of 2.4.
-- `loopback` opens a Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses. On Linux it changes nothing: a check can always use servers that it started itself. The Host says so in a result that did not pass.
+- `Network::Loopback` opens a Mac's own network, which tests of a server need. Those tests could then also reach other local services. macOS does not tell a server for this Mac only from one for the whole network, so other computers can reach a check that listens on all addresses. On Linux it changes nothing: a check can always use servers that it started itself. The Host says so in a result that did not pass.
+- `Network::Port` opens one port of a Mac and nothing else, for a server that the owner opens in a browser. `Attempt::who_listens` tells whether only this try listens on that number. It is one look, and no proof. Each look asks `nettop` and `ps`. Nothing in the Host uses either yet, see [decision 015](../../docs/decisions/015-try-it.md).
 - Multiprocessing in Python and other programs that need `/dev/shm` do not work. Nothing in this repository needs it.
 
 ### Linux
@@ -240,7 +241,7 @@ If the owner's system sets the hard limit for core files to 0, a program without
 
 After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.
 
-**What is left on macOS:** a check may end the inner process, because both are in one sandbox. It then has no result. What it detached before the outer one looked, five times a second, can go on running. It still has no network, cannot read private files, and can write only to its own folders, whose names are never used again. It can use processor time and memory until the computer restarts, and with `loopback` it can reach local servers. `stop` then says that it is not confirmed, although `left` is empty.
+**What is left on macOS:** a check may end the inner process, because both are in one sandbox. It then has no result. What it detached before the outer one looked, five times a second, can go on running. It still has no network, cannot read private files, and can write only to its own folders, whose names are never used again. It can use processor time and memory until the computer restarts, and with `Network::Loopback` it can reach local servers. `stop` then says that it is not confirmed, although `left` is empty.
 
 **On Linux** nothing outlives the inner process. A check can ask it to stop. Then the whole check ends, and its exit code never says that it passed. If the outer one is ended by force, the check ends with it or never starts, but nobody was left to write that down. So `stop` says that it is not confirmed there too.
 
@@ -275,7 +276,7 @@ The files in `node_modules` are copies that share their blocks on disk, not hard
 mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ignored --nocapture
 ```
 
-It reads the commands from that page and runs each as the Host does, without `loopback`. It does not start the Host. `as_a_worker` instead of `as_the_host` runs them in the sandbox that Codex gives a worker, without a model. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
+It reads the commands from that page and runs each as the Host does, with `Network::Closed`. It does not start the Host. `as_a_worker` instead of `as_the_host` runs them in the sandbox that Codex gives a worker, without a model. If the Host changes how it runs a check, change [`tests/self_check.rs`](tests/self_check.rs) too.
 
 ## Packages
 

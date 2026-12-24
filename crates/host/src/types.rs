@@ -120,9 +120,16 @@ words! {
     /// - `completing`: confirmed, and a worker in `running` has not stopped yet.
     enum InitiativeState { Empty, UnderWay, Asks, OpenAgain, Completing, Completed, }
     enum PartKind { Extension, Kind, Connector, Runner, }
+    /// `open` waits for the owner. A newer list of the Lead takes its place.
+    enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
+    /// - `starting`: there is no link yet, or Orchard has to look again whose program answers.
+    /// - `open`: `address` leads to the page.
+    /// - `stopping`: Orchard ends its programs and removes its copy.
+    /// - `ended`: nothing of it runs any more, unless `why` says so.
+    enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
@@ -184,6 +191,8 @@ sent! {
         ;
         /// Where its work goes outside of this computer. Absent means nowhere.
         upstream: Upstream,
+        /// Absent if the owner did not say how.
+        how_to_try: HowToTry,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -207,6 +216,30 @@ sent! {
         state: CheckState,
         ;
         commit: String,
+        output: String,
+    }
+
+    /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
+    /// it stops.
+    struct Preview {
+        id: Id,
+        project_id: Id,
+        /// The name of the project.
+        project: String,
+        task_id: Id,
+        /// Of the task.
+        title: String,
+        phase_id: Id,
+        result_id: Id,
+        commit: String,
+        how_to_try: HowToTry,
+        state: PreviewState,
+        ;
+        /// Only while it is open. Open it in a tab of its own, without `opener`.
+        address: String,
+        /// Why it ended, in plain words.
+        why: String,
+        /// The end of what it printed, once it ended.
         output: String,
     }
 
@@ -585,6 +618,9 @@ sent! {
         waiting: Vec<Message>,
         ;
         blocked_by: String,
+        /// Set if the next worker would start without a merge that this phase waited for, or if
+        /// nobody can tell. Say it beside Start and Continue.
+        starts_without: WithoutMerge,
         /// The branch that Orchard adds this phase's accepted work to the owner's repository as.
         branch: String,
         /// The exact commit the work started from or would start from.
@@ -630,6 +666,13 @@ sent! {
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+
+    struct WithoutMerge {
+        says: String,
+        /// The phase does not start by itself like this. `false` if the owner started an earlier
+        /// phase that it builds on with the same thing on screen. It holds back no tap.
+        asks_first: bool,
+    }
 
     struct Save { number: i64, commit: String, note: String, at: String, }
 
@@ -781,7 +824,91 @@ sent! {
         /// The projects in which a message to the Lead waits for a tap of the owner, because
         /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
         leads: Vec<Id>,
+        /// The projects in which a list of new tasks waits for the owner.
+        /// `GET /api/projects/:id/proposals` has it.
+        proposals: Vec<Id>,
     }
+
+    /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
+    struct Proposal {
+        number: i64,
+        project_id: Id,
+        /// The account that the Lead ran on.
+        account_id: Id,
+        at: String,
+        state: ProposalState,
+        why: String,
+        tasks: Vec<ProposalLine>,
+        /// They will test each line with `approves`, so accepting the list approves them too.
+        checks: Vec<CheckCommand>,
+        /// The project's base branch and the flags that lines wait for, both as they are now.
+        base: String,
+        flags: Vec<AwaitedFlag>,
+        ;
+        decision: ProposalDecision,
+    }
+
+    /// Who decided about a list, and what allowed them to.
+    struct ProposalDecision {
+        /// The person.
+        by: String,
+        /// Their role, `owner`.
+        role: String,
+        /// `own_tap`.
+        permission: String,
+        at: String,
+    }
+
+    struct ProposalLine {
+        /// Its name inside the list.
+        key: String,
+        title: String,
+        outcome: String,
+        workflow: ProposalWorkflow,
+        /// Markdown.
+        design: String,
+        /// Accepting the list approves this design too. Otherwise it becomes a draft.
+        approves: bool,
+        waits: Vec<ProposalWait>,
+        ;
+        initiative_id: Id,
+        flag: String,
+        /// While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
+        /// and absent for a line that asks them first.
+        starts: ProposalStarts,
+        /// The task that it became.
+        task_id: Id,
+    }
+
+    struct ProposalWait {
+        /// The whole sentence is Orchard's. It also says so if this is reached.
+        says: String,
+        why: String,
+        /// It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
+        /// for nothing else can start right after the tap.
+        reached: bool,
+        ;
+        /// The other task if it exists already.
+        on: Id,
+        /// The other line of the list.
+        on_new: String,
+    }
+
+    /// Two packs can each have a workflow with the same name, so the name alone says too little.
+    struct ProposalWorkflow {
+        id: Id,
+        /// The name that a person reads.
+        name: String,
+        pack: String,
+        /// As they were when the Lead sent the list. The tap is refused if they are others now.
+        phases: Vec<WorkflowPhase>,
+        ;
+        /// Absent if the pack is not there any more.
+        pack_from: PackFrom,
+    }
+
+    /// Phases by name. The owner chooses the account, or that the line asks them first.
+    struct ProposalStarts { account_id: Id, phases: Vec<String>, }
 
     struct Account {
         id: Id,
@@ -815,6 +942,9 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
+        /// sends it back with every tap that starts something, now or later. It never shows it.
+        signed_in: String,
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
@@ -1168,6 +1298,32 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// How the owner tries a result of the project themselves, in a browser. It is no check and proves
+/// nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct HowToTry {
+    /// Program and arguments. Never a shell string.
+    pub command: Vec<String>,
+    /// The address to open there, from its first slash, such as `/needs`.
+    pub opens: String,
+    /// The owner's line beside the link, such as what it does not show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// The flag of a task that exists and that a line of a Lead's list waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AwaitedFlag {
+    pub task_id: Id,
+    /// Absent if it has none any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<String>,
+}
+
 /// The newest approval of a task to start by itself: its number, and whether it still held.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1235,6 +1391,15 @@ received! {
         was: Option<UpstreamAt>,
     }
 
+    /// Starts nothing.
+    struct SetHowToTry {
+        request_id: RequestId,
+        /// Absent takes it away.
+        how_to_try: Option<HowToTry>,
+        /// `Project.howToTry` as it was on screen.
+        was: Option<HowToTry>,
+    }
+
     /// The answer comes before anything is sent. Then the task says how far it is.
     struct SendPullRequest {
         request_id: RequestId,
@@ -1287,6 +1452,20 @@ received! {
         /// The newest trial on screen. Absent if there is none.
         newest: Option<Id>,
     }
+
+    /// Starts the project's program from this result, on this computer only. Not a change, so a
+    /// repeat after a restart of Orchard starts it again.
+    struct StartPreview {
+        request_id: RequestId,
+        result_id: Id,
+        commit: String,
+        /// `Project.howToTry` as it was on screen.
+        how_to_try: HowToTry,
+        /// The one that `GET /api/previews` showed. Absent if there was none.
+        newest: Option<Id>,
+    }
+
+    struct StopPreview { request_id: RequestId, preview_id: Id, }
 
     struct StopTrial { request_id: RequestId, trial_id: Id, }
 
@@ -1344,6 +1523,8 @@ received! {
     struct ByItself {
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
     }
@@ -1353,6 +1534,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
         publication: i64,
@@ -1381,6 +1564,8 @@ received! {
     struct Start {
         request_id: RequestId,
         account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         publication: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
@@ -1396,6 +1581,8 @@ received! {
     struct Continue {
         request_id: RequestId,
         account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         publication: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
@@ -1610,6 +1797,8 @@ received! {
         request_id: RequestId,
         version: i64,
         account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
+        signed_in: Option<String>,
         /// The Lead's newest generation on screen, or 0.
         generation: i64,
         /// That run was still going on, so the question goes to it and nothing starts.
@@ -1626,6 +1815,8 @@ received! {
         text: Option<String>,
         /// The Lead's account, which this may start.
         account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
+        signed_in: Option<String>,
         /// The Lead's newest generation on screen, or 0, and whether it was at work.
         generation: i64,
         working: bool,
@@ -1634,6 +1825,27 @@ received! {
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
     }
+
+    /// All tasks of the list on screen, or nothing.
+    struct AcceptProposal {
+        request_id: RequestId,
+        proposal: i64,
+        /// Both from `Proposal`. If one is another one now, the tap is outdated.
+        base: String,
+        flags: Vec<AwaitedFlag>,
+        /// Each line that starts by itself. The others ask the owner first.
+        starts: Vec<LineStart>,
+    }
+
+    struct LineStart {
+        key: String,
+        account_id: Id,
+        /// `Account.kind` and `Account.signedIn` on screen.
+        kind: AccountKind,
+        signed_in: Option<String>,
+    }
+
+    struct DeclineProposal { request_id: RequestId, proposal: i64, }
 
     struct AgreeToPlugin {
         request_id: RequestId,
