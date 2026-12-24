@@ -94,7 +94,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 **Asked for by Drew in [issue 22](https://github.com/DrewRomanyk/Orchard/issues/22). Work starts on one of either tool.**
 
-Such an account belongs to one tool, Claude Code or Codex. It has the address of a gateway or none for the maker's own, the models as they are called there, headers that are no secret, and a command that prints a fresh token.
+[Pay by use](../pay-by-use.md) says how to add and use one. Such an account belongs to one tool, Claude Code or Codex. It has the address of a gateway or none for the maker's own, the models as they are called there, headers that are no secret, and a command that prints a fresh token.
 
 - **Orchard keeps the command, never a token.** It runs the command once before it saves, and does not save if the token stands in the account itself. If the command fails, the owner reads the code of its end and not what it said, because a token can be in there.
 - **Only a terminal adds one,** with `orchard account add`. Orchard runs that command as the owner, so somebody who only has the page, or an agent that has it, cannot bring one in. The command has no shell around it. Whoever needs a pipe writes `sh -c '…'` and sees that.
