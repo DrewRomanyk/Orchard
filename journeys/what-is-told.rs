@@ -1935,7 +1935,7 @@ fn the_owner_learns_that_a_message_waits_for_their_tap() {
     let place = Place::new();
     place.script(
         "lead",
-        "call take_messages {}\ncall reply_to_owner {\"text\": \"Two.\"}\n\
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Two.\"}\n\
          call finish {\"note\": \"Told the owner.\"}\nfinish\n",
     );
     let orchard = Orchard::start(&place);
