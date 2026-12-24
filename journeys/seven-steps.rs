@@ -1263,6 +1263,17 @@ fn about<'a>(pieces: &'a [Value], what: &str) -> Vec<&'a str> {
 fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     let place = Place::new();
     let (orchard, project, task) = lets_the_lead_accept(&place);
+    let before = orchard.task(&task);
+    let phases = before["phaseDetails"].as_array().unwrap().iter();
+    let rules: Vec<_> = phases.map(|one| &one["leadAcceptsIf"]).collect();
+    let checked = json!(["checks_passed"]);
+    assert_eq!(rules, [&checked, &Value::Null, &Value::Null]);
+    let in_inbox = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        let its = items.find(|one| one["taskId"] == task && one["kind"] == "result");
+        its.map(|one| one["section"].clone())
+    };
     orchard.start_phase(&task, "Implement");
     let said = orchard.until_status(&task, "Implement", "result");
     let result = phase(&said, "Implement")["result"]["id"].clone();
@@ -1270,6 +1281,7 @@ fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     let now = orchard.task(&task);
     let expected = json!({ "with": "lead" });
     assert_eq!(phase(&now, "Implement")["result"]["offer"], expected);
+    assert_eq!(in_inbox(&task), Some(json!("waiting")));
     let early = call(&place, &lead, "answer_result", &yes(&result)).unwrap_err();
     assert!(early.contains("nothing was accepted"), "{early}");
 
@@ -1314,6 +1326,12 @@ fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     let decided = &phase(&done, "Implement")["result"]["decision"];
     let expected = json!([STAND_IN, "It does what Scope says."]);
     assert_eq!(json!([decided["by"], decided["leadSaid"]]), expected);
+    let news = orchard.get("/api/news").to_string();
+    assert_eq!(
+        news.matches("The Lead accepted Implement of “Quiet at night”.")
+            .count(),
+        1
+    );
     let branch = place.git(&[
         "branch",
         "--contains",
@@ -1350,6 +1368,8 @@ fn the_lead_accepts_a_result_where_the_owner_lets_it() {
     assert_eq!(phase(&after, "Implement")["status"], "result");
     let result = &phase(&after, "Implement")["result"];
     assert_eq!(result["offer"], Value::Null, "nobody offered it");
+    assert_eq!(phase(&after, "Implement")["leadAcceptsIf"], Value::Null);
+    assert_eq!(in_inbox(&second), Some(json!("needs_you")));
     let (path, yes) = decide(&after, "Implement", "accept");
     let done = orchard.tap(&path, &yes);
     let decided = &phase(&done, "Implement")["result"]["decision"];

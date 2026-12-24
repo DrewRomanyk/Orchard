@@ -1,7 +1,7 @@
 //! The project's Lead: the only worker that starts without a tap, and only through the store's
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
-use orchard_core::{AccountKind, Budget, RoutePolicy};
+use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor};
 use orchard_store::{AccountView, LeadStarted, LeadView, ToOffer, Worker};
 
 use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
@@ -198,8 +198,8 @@ impl Orchard {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
-        if standing.task.is_none() {
-            self.wake_lead(&standing.project).await;
+        if let RunFor::Lead { project } = standing.is_for {
+            self.wake_lead(&project).await;
         }
     }
 }

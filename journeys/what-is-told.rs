@@ -1763,7 +1763,13 @@ fn paid_by_use(orchard: &Orchard) -> Value {
 /// The owner lets the Lead accept, takes a result over from it, and takes the right back.
 fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     let orchard = taps.orchard;
-    let project = orchard.add_project_with(place, &json!([]));
+    place.git(&["branch", "quiet"]);
+    let new = json!({
+        "name": "Quiet bells", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "quiet", "checks": [],
+    });
+    let project = orchard.tap("/api/projects", &new)["id"].clone();
+    let project = text(&project);
     orchard.tap(
         &format!("/api/projects/{project}/lead"),
         &json!({ "accountId": STAND_IN, "startsItself": true }),
@@ -1786,7 +1792,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     let number = &accepts["settings"][0]["number"];
     assert_eq!(number, 2, "sent twice, it is one setting");
 
-    let task = orchard.add_task(&project, "Quiet at noon");
+    let task = orchard.add_task(project, "Quiet at noon");
     orchard.start_phase(&task, "Implement");
     let with = |phase: &Value, who: &str| phase["result"]["offer"]["with"] == who;
     let said = orchard.until(&task, "Implement", |phase| with(phase, "lead"));

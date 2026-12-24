@@ -17,6 +17,7 @@ mod projects;
 mod proposals;
 mod read;
 mod readers;
+mod rebuild;
 mod requests;
 mod results;
 mod runs;
@@ -77,7 +78,8 @@ pub use workers::{
 use std::{path::Path, time::Duration};
 
 use sqlx::{
-    Connection, Executor, Result, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    ConnectOptions, Connection, Executor, Result, Sqlite, SqliteConnection, SqlitePool,
+    Transaction,
     query::Query,
     sqlite::{
         SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
@@ -123,21 +125,15 @@ pub async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> T {
 const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
-/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
+/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
+/// merged takes the next free number.
 const VERSION: i64 = OFFERED;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
 
-/// The version that brought connected tools, which only read. Whoever is merged takes the next free
-/// number.
-const READERS: i64 = 24;
-
-/// The version that brought who accepts what, and what a decision rested on.
-const WHO_ACCEPTS: i64 = READERS + 1;
-
 /// The version that lets the Lead have results.
-const OFFERED: i64 = WHO_ACCEPTS + 1;
+const OFFERED: i64 = 27;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -165,6 +161,7 @@ impl Store {
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true)
             .busy_timeout(FOR_OTHERS);
+        upgrade(&options).await?;
         let pool =
             || SqlitePoolOptions::new().after_release(|conn, _| Box::pin(holds_no_lock(conn)));
         let writing = pool()
@@ -175,111 +172,7 @@ impl Store {
         let reading = pool()
             .connect_with(options.pragma("query_only", "ON"))
             .await?;
-        let store = Self(reading, writing, watch::Sender::new(false));
-        store.upgrade().await?;
-        Ok(store)
-    }
-
-    /// Bring data from an earlier version up to this one, as a whole or not at all. Data of this
-    /// version stays as it is. The error for a newer one is a [`Error::Configuration`] that says
-    /// what to do.
-    async fn upgrade(&self) -> Result<()> {
-        let mut tx = self.write().await?;
-        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
-            .fetch_one(&mut *tx)
-            .await?;
-        if version > VERSION {
-            let why = "A newer Orchard has used this data, and this one could damage it. Nothing \
-                       was changed. Start the newer Orchard instead.";
-            return Err(Error::Configuration(why.into()));
-        }
-        if version < OFFERED {
-            // The queue has results since then, and both only what the Host itself wrote. A view holds
-            // no data.
-            tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
-            tx.execute("DROP VIEW IF EXISTS resting_questions").await?;
-        }
-        if version < 4 {
-            // It moved a task up whenever its merge was read again.
-            tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
-        }
-        if (13..JOINED).contains(&version) {
-            // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
-            // of these, because they came one after the other.
-            let there: Vec<String> =
-                sqlx::query_scalar("SELECT name FROM pragma_table_info('sendings')")
-                    .fetch_all(&mut *tx)
-                    .await?;
-            let columns = [
-                (
-                    "internal",
-                    "INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1))",
-                ),
-                ("merged_as", "TEXT"),
-                (
-                    "let_be",
-                    "INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1))",
-                ),
-                ("onto", "INTEGER"),
-                ("later", "TEXT"),
-                ("joined", "TEXT"),
-            ];
-            for (name, is) in columns {
-                if !there.iter().any(|known| known == name) {
-                    let add = format!("ALTER TABLE sendings ADD COLUMN {name} {is}");
-                    tx.execute(&*add).await?;
-                }
-            }
-            // It allowed no later one beside one that was opened.
-            tx.execute("DROP INDEX IF EXISTS sent_once").await?;
-        }
-        // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
-        // adds only what is missing, so it needs no number.
-        for (table, column, is) in [
-            ("runs", "asked_model", "TEXT"),
-            ("runs", "asked_effort", "TEXT"),
-            ("beforehand", "asked_model", "TEXT"),
-            ("beforehand", "asked_effort", "TEXT"),
-            ("projects", "lead_model", "TEXT"),
-            ("projects", "lead_effort", "TEXT"),
-            (
-                "phases",
-                "review",
-                "INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1))",
-            ),
-            (
-                "results",
-                "review",
-                "TEXT CHECK (review IN ('clear', 'findings'))",
-            ),
-            (
-                "accounts",
-                "by_use",
-                "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
-            ),
-            ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
-        ] {
-            let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
-                .bind(table)
-                .fetch_all(&mut *tx)
-                .await?;
-            // A table that is not there yet gets it with the schema.
-            if !there.is_empty() && !there.iter().any(|known| known == column) {
-                let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
-                tx.execute(&*add).await?;
-            }
-        }
-        if version < JOINED {
-            // Since then the start of the work can move.
-            tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
-        }
-        // Also for this version. One from before there were numbers can have used the data since.
-        tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
-            .await?;
-        tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
-        let number = format!("PRAGMA user_version = {VERSION}");
-        tx.execute(&*number).await?;
-        tx.commit().await
+        Ok(Self(reading, writing, watch::Sender::new(false)))
     }
 
     /// Nobody has looked since the last Host. What a source said counts again once it says it
@@ -426,6 +319,117 @@ impl Store {
             .await?;
         Ok(changed.rows_affected() == 1)
     }
+}
+
+/// Bring data from an earlier version up to this one, as a whole or not at all. Data of this
+/// version stays as it is. The error for a newer one is a [`Error::Configuration`] that says
+/// what to do.
+///
+/// It has a connection of its own, because a transaction cannot turn foreign keys off for itself.
+async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
+    let own = options.clone().foreign_keys(false);
+    let own = own.pragma("legacy_alter_table", "ON");
+    let mut own = own.connect().await?;
+    let mut tx = own.begin_with("BEGIN IMMEDIATE").await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut *tx)
+        .await?;
+    if version > VERSION {
+        let why = "A newer Orchard has used this data, and this one could damage it. Nothing \
+                   was changed. Start the newer Orchard instead.";
+        return Err(Error::Configuration(why.into()));
+    }
+    if version < OFFERED {
+        // The queue has results since then, and both only what the Host itself wrote. A view holds
+        // no data.
+        tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
+        tx.execute("DROP VIEW IF EXISTS resting_questions").await?;
+    }
+    if version < 4 {
+        // It moved a task up whenever its merge was read again.
+        tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
+    }
+    if (13..JOINED).contains(&version) {
+        // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
+        // of these, because they came one after the other.
+        let there: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('sendings')")
+                .fetch_all(&mut *tx)
+                .await?;
+        let columns = [
+            (
+                "internal",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1))",
+            ),
+            ("merged_as", "TEXT"),
+            (
+                "let_be",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1))",
+            ),
+            ("onto", "INTEGER"),
+            ("later", "TEXT"),
+            ("joined", "TEXT"),
+        ];
+        for (name, is) in columns {
+            if !there.iter().any(|known| known == name) {
+                let add = format!("ALTER TABLE sendings ADD COLUMN {name} {is}");
+                tx.execute(&*add).await?;
+            }
+        }
+        // It allowed no later one beside one that was opened.
+        tx.execute("DROP INDEX IF EXISTS sent_once").await?;
+    }
+    // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
+    // adds only what is missing, so it needs no number.
+    for (table, column, is) in [
+        ("runs", "asked_model", "TEXT"),
+        ("runs", "asked_effort", "TEXT"),
+        ("beforehand", "asked_model", "TEXT"),
+        ("beforehand", "asked_effort", "TEXT"),
+        ("projects", "lead_model", "TEXT"),
+        ("projects", "lead_effort", "TEXT"),
+        (
+            "phases",
+            "review",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1))",
+        ),
+        (
+            "results",
+            "review",
+            "TEXT CHECK (review IN ('clear', 'findings'))",
+        ),
+        (
+            "accounts",
+            "by_use",
+            "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
+        ),
+        ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+            .bind(table)
+            .fetch_all(&mut *tx)
+            .await?;
+        // A table that is not there yet gets it with the schema.
+        if !there.is_empty() && !there.iter().any(|known| known == column) {
+            let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
+            tx.execute(&*add).await?;
+        }
+    }
+    if version < JOINED {
+        // Since then the start of the work can move.
+        tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
+    }
+    rebuild::phases(&mut tx).await?;
+    // Also for this version. One from before there were numbers can have used the data since.
+    tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
+        .await?;
+    tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    let number = format!("PRAGMA user_version = {VERSION}");
+    tx.execute(&*number).await?;
+    rebuild::step("upgraded");
+    tx.commit().await?;
+    rebuild::step("committed");
+    own.close().await
 }
 
 /// Whether the database was only too busy, so the same may work later.

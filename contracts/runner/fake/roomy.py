@@ -52,6 +52,7 @@ class Roomy(Runner):
         """Without holding the run, so a stop gets past it."""
         end = time.monotonic() + PATIENCE
         while not self.is_ready(ask) and time.monotonic() < end:
+            self.product.waits.touch()
             time.sleep(0.02)
 
     def go(self, ask):

@@ -227,7 +227,9 @@ impl Store {
         if stored.rows_affected() == 0 || !waits {
             return Ok(false);
         }
-        let project = &found.facts.project;
+        let Some(project) = found.facts.is_for.project() else {
+            return Ok(false);
+        };
         let lead = Lead::read(&mut tx, space, project).await?;
         let because = match (&lead, touched) {
             (None, _) => Some("The project has no Lead.".into()),
@@ -422,7 +424,7 @@ impl Store {
         if to_owner(&mut tx, tap.space, Which::One(result), why).await? == 0 {
             return Ok(Refusal::Outdated.into());
         }
-        tap.record(&mut tx, &what, result, Some(&found.facts.project))
+        tap.record(&mut tx, &what, result, found.facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

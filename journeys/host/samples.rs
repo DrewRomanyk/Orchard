@@ -148,6 +148,7 @@ pub fn phase() -> Phase {
         purpose: s("Make it work"),
         proof: s("The cases"),
         read_only: false,
+        lead_accepts_if: None,
         status: PhaseStatus::Ready,
         base_moved: false,
         needs_review: false,
@@ -225,6 +226,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
 
 pub fn full_phase() -> Phase {
     Phase {
+        lead_accepts_if: Some(AcceptNeed::ALL.to_vec()),
         history: vec![ended(Ending::Stopped)],
         checks: checks(),
         evidence: vec![Evidence {

@@ -39,6 +39,11 @@ class Bench:
     def command(self):
         raise NotImplementedError
 
+    def is_waiting(self, since):
+        """Whether the call that was sent then waits by now. This is only a guess, for a bench
+        that cannot see it."""
+        return time.monotonic() > since + 0.3
+
     def __getattr__(self, name):
         """starts() counts agents ever started, running() all their programs that live now.
         sent() has the exact lines that must arrive, confirmed() those it may forget by now.
@@ -173,6 +178,14 @@ class World:
         end = time.monotonic() + self.bench.patience
         while not self.bench.is_frozen():
             self.case.assertLess(time.monotonic(), end, f"{call} has no effect to stop at")
+            time.sleep(0.01)
+
+    def until_it_waits(self, call):
+        """Or until it has ended, because a broken one may not wait at all."""
+        since = time.monotonic()
+        while not call.ended() and not self.bench.is_waiting(since):
+            late = time.monotonic() > since + self.bench.patience
+            self.case.assertFalse(late, "The runner does not answer, and it does not wait")
             time.sleep(0.01)
 
     def let_go(self):
@@ -324,7 +337,7 @@ class RunnerCases(unittest.TestCase):
     def test_a_go_waits_until_its_room_is_ready(self):
         world = self.without_a_room()
         sent, go = world.talk.now(), world.send("go")
-        time.sleep(0.3)
+        world.until_it_waits(go[1])
         self.assertEqual(world.bench.starts(), 0)
         world.open_room()
         self.assertEqual(world.hear(*go, sent)["is"], "started")
@@ -334,7 +347,7 @@ class RunnerCases(unittest.TestCase):
     def test_a_stop_gets_past_a_go_that_waits_for_its_room(self):
         world = self.without_a_room()
         sent, go = world.talk.now(), world.send("go")
-        time.sleep(0.3)
+        world.until_it_waits(go[1])
         world.end()
         world.open_room()
         self.assertNotEqual(world.hear(*go, sent)["is"], "started")
@@ -442,7 +455,7 @@ class RunnerCases(unittest.TestCase):
         world = self.world().begin()
         place, sent = world.look()["next"], world.talk.now()
         waits = world.send("look", after=place, wait=1000)
-        time.sleep(0.3)
+        world.until_it_waits(waits[1])
         world.end()
         world.hear(*waits, sent)
 

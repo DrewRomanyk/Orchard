@@ -4,23 +4,23 @@
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, path::Path};
 
 use desk::*;
 use orchard_core::{
-    AccountKind, Budget,
+    AccountKind, Budget, RunFor,
     handoff::Blocked,
     phase::{Blocker, Status},
     point::{NotTheirs, Point, Reading, Source, Stage},
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned,
-    Progress, Refusal, Report, Rest, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown,
-    TalkState, Tapped, TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadSaid, LeadShown, LeadStarted, List, NO_RESET, NewWait, Order, Plan,
+    Planned, Progress, Proposed, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsShown,
+    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, WaitView, Worker,
 };
 use serde_json::Value;
-use sqlx::Result;
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 #[tokio::test]
 async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
@@ -1889,6 +1889,307 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     assert_eq!(before.await?, all[1..3]);
     let newest = desk.store.news_before("home", None, 2);
     assert_eq!(newest.await?, all[all.len() - 2..]);
+    Ok(())
+}
+
+/// Everything in a database: the number of its data, what is in it and what makes it.
+type Whole = (i64, BTreeMap<String, Vec<String>>, BTreeMap<String, String>);
+
+async fn whole(file: &Path) -> Result<Whole> {
+    let mut one = SqliteConnectOptions::new().filename(file).connect().await?;
+    let number = sqlx::query_scalar("PRAGMA user_version").fetch_one(&mut one);
+    let number = number.await?;
+    let made = "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL";
+    let made: Vec<(String, String)> = sqlx::query_as(made).fetch_all(&mut one).await?;
+    let mut rows = BTreeMap::new();
+    for (table, _) in made
+        .iter()
+        .filter(|(_, sql)| sql.starts_with("CREATE TABLE"))
+    {
+        let columns = "SELECT group_concat('\"' || name || '\"') FROM pragma_table_info(?)";
+        let columns: String = sqlx::query_scalar(columns)
+            .bind(table)
+            .fetch_one(&mut one)
+            .await?;
+        let all = format!("SELECT json_array({columns}) FROM \"{table}\" ORDER BY rowid");
+        rows.insert(
+            table.clone(),
+            sqlx::query_scalar(&all).fetch_all(&mut one).await?,
+        );
+    }
+    let sound: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&mut one)
+        .await?;
+    assert_eq!(sound, "ok");
+    let broken = sqlx::query("PRAGMA foreign_key_check").fetch_all(&mut one);
+    assert_eq!(broken.await?.len(), 0);
+    one.close().await?;
+    Ok((number, rows, made.into_iter().collect()))
+}
+
+/// Gives data the table of phases in which each had a project, and the number of a version.
+async fn with_older_phases(
+    file: &Path,
+    made: &BTreeMap<String, String>,
+    number: i64,
+) -> Result<()> {
+    let table = made["phases"].replace("project TEXT,", "project TEXT NOT NULL,");
+    let table = table.replace(",\n    CHECK (project IS NOT NULL OR task IS NULL)", "");
+    let owners = made["phase_owners"].replace("coalesce(project, '')", "project");
+    assert!(table != made["phases"] && owners != made["phase_owners"]);
+    let options = SqliteConnectOptions::new().filename(file);
+    let options = options
+        .foreign_keys(false)
+        .pragma("legacy_alter_table", "ON");
+    let mut one = options.connect().await?;
+    sqlx::raw_sql(&format!(
+        "DROP INDEX one_lead; DROP VIEW phase_owners;
+        ALTER TABLE phases RENAME TO newer; {table}; INSERT INTO phases SELECT * FROM newer;
+        DROP TABLE newer; {}; {owners}; PRAGMA user_version = {number};",
+        made["one_lead"]
+    ))
+    .execute(&mut one)
+    .await?;
+    one.close().await
+}
+
+/// Not a case of its own. The next one runs it as a program that dies in the middle.
+#[tokio::test]
+#[ignore = "the next case runs it"]
+async fn opens_what_it_is_given() -> Result<()> {
+    if let Some(file) = std::env::var_os("ORCHARD_OPENS") {
+        Store::open(Path::new(&file)).await?.close().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = (desk.store).set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    desk.task("Designed").await?;
+    let begun = desk.ready("Begun").await?;
+    desk.accept(&begun, 0).await?;
+    done(desk.start(&begun, 1).await?);
+    let accepted = desk.ready("Accepted").await?;
+    desk.accept_all(&accepted).await?;
+    // Nothing here may be what a new column would have by itself.
+    sqlx::raw_sql(
+        "UPDATE phases SET purpose='Why', proof='How', read_only=1, skills='[\"one\"]',
+        redo_after=rowid, review=1 WHERE rowid%2=1",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let kept = "SELECT count(*) FROM phases WHERE review=1 AND redo_after>0 AND task IS NOT NULL";
+    let kept: i64 = sqlx::query_scalar(kept).fetch_one(&desk.raw).await?;
+    assert!(kept > 3, "{kept}");
+    let new = whole(&desk.file).await?;
+    assert!(new.1["phases"].len() > 9 && new.1["runs"].len() > 3 && new.1["results"].len() > 3);
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
+    let old = whole(&desk.file).await?;
+    assert_eq!((old.0, &old.1), (new.0 - 1, &new.1));
+
+    let steps = [
+        ("phases renamed", false),
+        ("phases made", false),
+        ("phases copied", false),
+        ("phases dropped", false),
+        ("phases checked", false),
+        ("upgraded", false),
+        ("committed", true),
+    ];
+    let dir = tempfile::tempdir()?;
+    for (step, is_over) in steps {
+        let file = dir.path().join(step);
+        let mut from = SqliteConnectOptions::new()
+            .filename(&desk.file)
+            .connect()
+            .await?;
+        sqlx::query("VACUUM INTO ?")
+            .bind(file.to_str())
+            .execute(&mut from)
+            .await?;
+        from.close().await?;
+        let died = std::process::Command::new(std::env::current_exe()?)
+            .args(["--ignored", "--exact", "opens_what_it_is_given"])
+            .env("ORCHARD_OPENS", &file)
+            .env("ORCHARD_DIE_AT", step)
+            .output()?;
+        assert_eq!(died.status.signal(), Some(9), "{step}: {died:?}");
+        assert_eq!(
+            whole(&file).await?,
+            *if is_over { &new } else { &old },
+            "{step}"
+        );
+        // The next start does it.
+        Store::open(&file).await?.close().await;
+        assert_eq!(whole(&file).await?, new, "after {step}");
+    }
+
+    // A build that was never merged can have used the number. The table says what it needs.
+    with_older_phases(&desk.file, &new.2, new.0).await?;
+    Store::open(&desk.file).await?.close().await;
+    assert_eq!(whole(&desk.file).await?, new);
+
+    // A reference that was broken before is no reason not to start, and stays as it is.
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
+    let mut one = SqliteConnectOptions::new()
+        .filename(&desk.file)
+        .foreign_keys(false)
+        .connect()
+        .await?;
+    sqlx::query("UPDATE workers SET phase='gone' WHERE rowid=(SELECT max(rowid) FROM workers)")
+        .execute(&mut one)
+        .await?;
+    let broken = "SELECT count(*) FROM pragma_foreign_key_check";
+    let before: i64 = sqlx::query_scalar(broken).fetch_one(&mut one).await?;
+    Store::open(&desk.file).await?.close().await;
+    let after: i64 = sqlx::query_scalar(broken).fetch_one(&mut one).await?;
+    assert!(before > 0 && before == after, "{before}, {after}");
+
+    // It would forget a column that it does not know, so nothing happens.
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
+    sqlx::query("ALTER TABLE phases ADD COLUMN color TEXT NOT NULL DEFAULT 'red'")
+        .execute(&mut one)
+        .await?;
+    let refused = Store::open(&desk.file).await.err().unwrap().to_string();
+    assert!(refused.contains("`color`"), "{refused}");
+    let red = "SELECT count(*) FROM phases WHERE color='red'";
+    let red: i64 = sqlx::query_scalar(red).fetch_one(&mut one).await?;
+    assert_eq!(red, new.1["phases"].len() as i64);
+    let number: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut one)
+        .await?;
+    assert_eq!(number, new.0 - 1);
+    one.close().await
+}
+
+/// Nothing makes one yet. Whoever does finds a place for it, and nobody takes it for a Lead.
+#[tokio::test]
+async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = (desk.store).set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let phase = |id: &str, project: &str, task: &str, position: i64| {
+        format!(
+            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills)
+            VALUES ('home','{id}',{project},{task},{position},'','','',0,'[]')"
+        )
+    };
+    for id in ["one", "two"] {
+        sqlx::query(&phase(id, "NULL", "NULL", 0))
+            .execute(&desk.raw)
+            .await?;
+    }
+    let task = desk.task("Volume").await?;
+    let (projects, tasks) = (
+        desk.store.projects("home").await?,
+        desk.store.tasks("home").await?,
+    );
+    let homeless = phase("three", "NULL", &format!("'{task}'"), 9);
+    let refused = sqlx::query(&homeless).execute(&desk.raw).await.unwrap_err();
+    assert!(refused.to_string().contains("CHECK"), "{refused}");
+
+    let before: i64 = sqlx::query_scalar("SELECT max(seq) FROM changes")
+        .fetch_one(&desk.raw)
+        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+        VALUES ('home','one',1,'active',0,0);
+        INSERT INTO runs(space,phase,generation,account,publication,base)
+        VALUES ('home','one',1,'codex',0,'base');
+        INSERT INTO worker_sessions(hash,space,phase,generation)
+        VALUES (printf('%064d',1),'home','one',1);",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let worker = Worker {
+        space: "home".into(),
+        phase: "one".into(),
+        generation: 1,
+    };
+    let store = &desk.store;
+    let standing = store.standing(&worker).await?.unwrap();
+    assert_eq!(standing.is_for, RunFor::Thread);
+    assert_eq!(store.place("home", "two").await?, Some(RunFor::Thread));
+    let found = store.admitted(&format!("{:064}", 1)).await?;
+    assert_eq!(found, Some((worker.clone(), Role::Thread)));
+    // It is a change of the whole space.
+    let changes = "SELECT DISTINCT space, project, task FROM changes WHERE seq>?";
+    let changes: Vec<(String, String, String)> = sqlx::query_as(changes)
+        .bind(before)
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(changes, [("home".into(), String::new(), String::new())]);
+
+    // Nothing makes a result for it, but the triggers can bear one.
+    sqlx::raw_sql(
+        "INSERT INTO saves(space,phase,number,generation,files,handled,note)
+        VALUES ('home','one',9,1,'files','','');
+        INSERT INTO results(space,id,phase,generation,publication,save,files,summary,gaps)
+        VALUES ('home','r','one',1,1,9,'files','','[]');
+        UPDATE results SET superseded=1 WHERE id='r'; DELETE FROM results WHERE id='r';
+        DELETE FROM saves WHERE phase='one';",
+    )
+    .execute(&desk.raw)
+    .await?;
+
+    // What only a Lead does is refused, and its end gives nobody's questions away.
+    let list = List {
+        why: String::new(),
+        tasks: vec![],
+    };
+    let none = BTreeMap::new();
+    let proposed = store.propose(&worker, "call", &list, &none).await?;
+    assert_eq!(proposed, Proposed::WrongRole);
+    let saving = Saving {
+        after: 0,
+        files: "notes",
+        handled: &[],
+        note: "",
+    };
+    let finished = store.finish_lead(&worker, saving).await?;
+    assert_eq!(finished, Progress::WrongRole);
+    assert!(store.end_run(&worker, Ending::Finished, "", None).await?);
+    assert_eq!(store.projects("home").await?, projects);
+    assert_eq!(store.tasks("home").await?, tasks);
+    Ok(())
+}
+
+/// A Lead's limits are not for a run beside it that belongs to no project.
+#[tokio::test]
+async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (shown, says) = (TalkShown::default(), Some("Plan it."));
+    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
+    sqlx::raw_sql(
+        "INSERT INTO phases(space,id,position,name,purpose,proof,read_only,skills)
+        VALUES ('home','one',0,'','','',0,'[]');
+        INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+        VALUES ('home','one',1,'active',0,0);
+        INSERT INTO runs(space,phase,generation,account,publication,base)
+        VALUES ('home','one',1,'codex',0,'base');
+        UPDATE runs SET started_at='2000-01-01T00:00:00.000Z';
+        DELETE FROM run_deadlines;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let alone = Worker {
+        phase: "one".into(),
+        ..lead.clone()
+    };
+    assert_eq!(
+        store.hand_up_overdue("home").await?,
+        std::slice::from_ref(&lead)
+    );
+    assert!(!store.is_active(&lead).await?);
+    assert!(store.is_active(&alone).await? && store.is_active(&begun.worker).await?);
     Ok(())
 }
 

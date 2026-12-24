@@ -313,6 +313,11 @@ pub trait Reader: Send {
     fn answered(&mut self) -> Option<Answered> {
         None
     }
+    /// What is news besides the output. It is asked often, and a last time with `over` when nothing
+    /// of the run is left, or nobody knows.
+    fn besides(&mut self, _over: bool) -> Vec<LogLine> {
+        vec![]
+    }
     /// Called once, after the last line, unless Orchard stopped the run.
     fn end(&mut self, exit: Exit) -> Ending;
 }

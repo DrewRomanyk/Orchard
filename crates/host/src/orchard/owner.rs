@@ -8,7 +8,9 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
+use orchard_core::{
+    Budget as Spending, RunFor, handoff::Blocked, phase::Blocker, question::Refused,
+};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadSetting, LeadShown,
@@ -319,11 +321,13 @@ impl Orchard {
         Ok(self.show_project(&view, needs_review))
     }
 
-    /// The task of a phase. A Lead's phase has none, and nothing here is about one.
+    /// The task of a phase. Nothing here is about one that has none.
     pub(super) async fn task_of(&self, phase: &str) -> Reply<String> {
         let place = self.store.place(SPACE, phase).await?;
-        let task = place.and_then(|place| place.task);
-        task.ok_or_else(|| nothing_here("phase"))
+        match place {
+            Some(RunFor::Task { task, .. }) => Ok(task),
+            Some(RunFor::Lead { .. } | RunFor::Thread) | None => Err(nothing_here("phase")),
+        }
     }
 
     /// The same with the phase's place among the others.

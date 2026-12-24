@@ -157,7 +157,7 @@ impl Desk {
     /// The messages the page shows as waiting for the next worker.
     async fn waiting(&self, phase: &str) -> Result<Vec<i64>> {
         let place = self.two.place("home", phase).await?.unwrap();
-        let task = self.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let task = self.two.task("home", place.task().unwrap()).await?.unwrap();
         let phase = task.phases.into_iter().find(|p| p.id == phase).unwrap();
         Ok(phase.waiting.iter().map(|message| message.id).collect())
     }
@@ -527,7 +527,7 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
     };
     let told = async || {
         let place = desk.two.place("home", &build).await?.unwrap();
-        let task = desk.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let task = desk.two.task("home", place.task().unwrap()).await?.unwrap();
         let waiting = task.phases[0].waiting.iter();
         let told = waiting.map(|m| [&*m.text, &*m.commit, &*m.output].map(str::to_owned));
         Ok::<_, sqlx::Error>(told.collect::<Vec<_>>())
@@ -594,7 +594,7 @@ async fn an_accepted_phase_hears_how_a_check_ended_now() -> Result<()> {
         assert!(ended.await?);
 
         let place = desk.two.place("home", &build).await?.unwrap();
-        let task = desk.two.task("home", &place.task.unwrap()).await?.unwrap();
+        let task = desk.two.task("home", place.task().unwrap()).await?.unwrap();
         let waiting = task.phases[0].waiting.iter();
         let told: Vec<_> = waiting.map(|m| (&*m.text, &*m.output)).collect();
         assert_eq!(told, [(word, "Now.")]);

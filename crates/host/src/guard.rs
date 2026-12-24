@@ -205,6 +205,10 @@ fn name_in(request: &Request) -> Option<&str> {
     target.is_none_or(|t| t.as_str() == host).then_some(host)
 }
 
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    only(headers, &header::AUTHORIZATION)?.strip_prefix("Bearer ")
+}
+
 /// The value of a header that is there exactly once.
 fn only<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
@@ -347,8 +351,7 @@ fn comes_from_a_browser(headers: &HeaderMap) -> bool {
 }
 
 fn token_hash(headers: &HeaderMap) -> Option<String> {
-    let token = only(headers, &header::AUTHORIZATION)?;
-    token.strip_prefix("Bearer ").map(hash)
+    bearer(headers).map(hash)
 }
 
 /// The connection has shown who it is, so strangers cannot push it out.
