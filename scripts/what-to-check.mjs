@@ -38,7 +38,8 @@ const TABLE = [
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
-  [/^scripts\/check-repo\.mjs$/, {}],
+  // These always run.
+  [/^scripts\/(check-repo|callers(\.test)?)\.mjs$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],

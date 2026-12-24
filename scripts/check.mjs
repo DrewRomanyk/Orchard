@@ -73,6 +73,7 @@ const step = (name, command, more = {}) => steps.push({ name, command, after: []
 const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
+step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);

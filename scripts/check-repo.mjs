@@ -147,6 +147,7 @@ function checkChoice() {
     [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],
     [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["killed"]],
     [["contracts/waits/cases.json"], all, ["contracts"]],
+    [["scripts/callers.mjs"], [], [], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
