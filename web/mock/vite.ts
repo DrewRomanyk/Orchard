@@ -8,6 +8,7 @@ export function mock(): Plugin {
     apply: "serve",
     configureServer(server) {
       const host = new Mock({ live: true });
+      host.proposes();
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith("/api")) return next();
         host.handle(req, res).catch(next);

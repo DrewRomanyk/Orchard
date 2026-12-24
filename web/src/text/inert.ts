@@ -49,6 +49,11 @@ export function plain(text: string): string {
   return pieces(text).map((p) => p.value).join("");
 }
 
+/** The same without those characters. */
+export function seen(text: string): string {
+  return pieces(text).filter((p) => p.kind === "text").map((p) => p.value).join("");
+}
+
 export type Inline = { kind: "text" | "strong" | "em" | "code"; value: string };
 
 export type Block =

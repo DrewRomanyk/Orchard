@@ -11,8 +11,8 @@ import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
-import { instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { chosenAccount, instructions, notReady, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
@@ -311,7 +311,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       {starts && account && <Through account={account} who="Lead" />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
-          version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,
+          version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), reviewed,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,

@@ -14,6 +14,8 @@ use crate::{
 };
 
 const SENDING: Duration = Duration::from_secs(300);
+/// GitHub gives no longer ones. A full one can have left something out.
+const PAGE: usize = 100;
 
 /// Everything that goes into the commit. The same makes the same commit, with the same ID.
 #[derive(Debug, Clone)]
@@ -219,7 +221,7 @@ impl Project {
 
     /// Brings the commit there, or finds the pull request of an earlier try. `got` is how far that
     /// one came. If there is none yet, write down that the branch arrived and then call
-    /// [`Request::open`]. After a stop, a second one could be opened otherwise.
+    /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise.
     pub fn bring(&self, one: &Request, mut got: Got) -> std::result::Result<Option<Opened>, Half> {
         // Until something new is known, what an earlier try left still counts.
         let half = |got, error: crate::Error| Half {
@@ -324,6 +326,37 @@ impl Project {
         }
     }
 
+    /// Opens the pull request for the branch that [`Project::bring`] left there, if that still has
+    /// our commit. After that look somebody can change it within the same second, and then this
+    /// says what was opened.
+    pub fn ask_for(&self, one: &Request, mut got: Got) -> std::result::Result<Opened, Half> {
+        got.branch = Known::Yes;
+        let why = match self.branch_at(one) {
+            Ok(At::Ours) => None,
+            Ok(at) => Some(one.somebody_changed(at)),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(why) = why {
+            return Err(Half { got, why });
+        }
+        let NotOpened { error, refused } = match one.ask_to_open() {
+            Ok(listed) => return one.as_opened(&listed, got),
+            Err(why) => why,
+        };
+        // Only the answer was lost, or GitHub refuses it because the one before arrived. By then
+        // somebody can have gone on with the branch.
+        if (!refused || got.request == Known::Maybe)
+            && let Ok(Found::Ours(opened)) = one.find(true)
+        {
+            return Ok(opened);
+        }
+        if !refused {
+            got.request = Known::Maybe;
+        }
+        let why = error.to_string();
+        Err(Half { got, why })
+    }
+
     fn branch_at(&self, one: &Request) -> Result<At> {
         let branch = format!("refs/heads/{}", one.branch);
         let said = self
@@ -397,28 +430,60 @@ impl Request {
         let owner = repository.split('/').next().unwrap_or_default();
         let head = format!("head={owner}:{}", self.branch);
         let all: Vec<Listed> = self.list("pulls", &["state=all", &head])?;
-        let ours = |one: &&Listed| one.head.sha == self.commit.as_str();
-        let found = self.for_our_base(all.iter().filter(ours));
-        if !sent || found != Found::Nothing {
-            return Ok(found);
-        }
         // The same owner can have a copy of the repository, with a branch of the same name.
         let is_here = |whose: &Whose| whose.full_name.eq_ignore_ascii_case(repository);
-        let here = |one: &&Listed| one.head.repo.as_ref().is_some_and(is_here);
-        let (mut ours, mut another) = (Vec::new(), Found::Nothing);
-        for one in all.iter().filter(here) {
-            // Also of one that was merged as something else and whose branch was removed.
-            let parts: Vec<Part> = self.list(&format!("pulls/{}/commits", one.number), &[])?;
-            if parts.iter().any(|part| part.sha == self.commit.as_str()) {
-                ours.push(one);
-            } else if another == Found::Nothing {
-                another = Found::Another { number: one.number };
+        let here = all.iter();
+        let here = here.filter(|one| one.head.repo.as_ref().is_some_and(is_here));
+        let here: Vec<_> = here.collect();
+        let exactly = here.iter().copied();
+        let exactly = exactly.filter(|one| one.head.sha == self.commit.as_str());
+        let mut found = self.for_our_base(exactly);
+        if sent && found == Found::Nothing {
+            found = self.by_its_commits(&here)?;
+        }
+        if !matches!(found, Found::Ours(_)) && all.len() >= PAGE {
+            return refused(format!(
+                "{repository} has too many pull requests from {} to look through, so nobody knows \
+                 whether one of them is yours.",
+                self.branch
+            ));
+        }
+        Ok(found)
+    }
+
+    /// Also one that was merged as something else and whose branch was removed.
+    fn by_its_commits(&self, all: &[&Listed]) -> Result<Found> {
+        let (mut ours, mut another, mut unknown) = (Vec::new(), Found::Nothing, None);
+        for one in all {
+            match self.has_ours(one.number) {
+                Ok(true) => ours.push(*one),
+                Ok(false) if another == Found::Nothing => {
+                    another = Found::Another { number: one.number };
+                }
+                Ok(false) => {}
+                Err(error) => unknown = Some(error),
             }
         }
-        Ok(match self.for_our_base(ours.into_iter()) {
-            Found::Nothing => another,
-            found => found,
-        })
+        match (self.for_our_base(ours.into_iter()), unknown) {
+            (Found::Ours(found), _) => Ok(Found::Ours(found)),
+            (_, Some(error)) => Err(error),
+            (Found::Nothing, None) => Ok(another),
+            (found, None) => Ok(found),
+        }
+    }
+
+    /// Whether our commit is one of those of a pull request.
+    fn has_ours(&self, number: u64) -> Result<bool> {
+        let parts: Vec<Part> = self.list(&format!("pulls/{number}/commits"), &[])?;
+        let has = parts.iter().any(|part| part.sha == self.commit.as_str());
+        if !has && parts.len() >= PAGE {
+            return refused(format!(
+                "Pull request #{number} at {} has too many commits to look through, so nobody \
+                 knows whether yours is one of them.",
+                self.place.repository
+            ));
+        }
+        Ok(has)
     }
 
     /// A list about the repository.
@@ -450,28 +515,7 @@ impl Request {
         elsewhere
     }
 
-    /// Opens the pull request for the branch that [`Project::bring`] left there.
-    pub fn open(&self, mut got: Got) -> std::result::Result<Opened, Half> {
-        got.branch = Known::Yes;
-        let NotOpened { error, refused } = match self.ask_to_open() {
-            Ok(opened) => return Ok(opened),
-            Err(why) => why,
-        };
-        // Only the answer was lost, or GitHub refuses it because the one before arrived. By then
-        // somebody can have gone on with the branch.
-        if (!refused || got.request == Known::Maybe)
-            && let Ok(Found::Ours(opened)) = self.find(true)
-        {
-            return Ok(opened);
-        }
-        if !refused {
-            got.request = Known::Maybe;
-        }
-        let why = error.to_string();
-        Err(Half { got, why })
-    }
-
-    fn ask_to_open(&self) -> std::result::Result<Opened, NotOpened> {
+    fn ask_to_open(&self) -> std::result::Result<Listed, NotOpened> {
         let what = json!({
             "title": self.title,
             "body": self.text,
@@ -497,10 +541,40 @@ impl Request {
                 refused,
             });
         }
-        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
+        serde_json::from_slice(&answer.stdout).map_err(|_| {
             let why = "The answer about the pull request has an unknown form";
-            return Err(lost(crate::Error::Failed(why.into())));
+            lost(crate::Error::Failed(why.into()))
+        })
+    }
+
+    /// What was opened, if it has our commit. Between the last look and the opening somebody can
+    /// have put something else in its place.
+    fn as_opened(&self, one: &Listed, got: Got) -> std::result::Result<Opened, Half> {
+        let opened = one.opened(&self.commit);
+        if opened.as_sent {
+            return Ok(opened);
+        }
+        let (number, repository) = (one.number, &self.place.repository);
+        let (request, why) = match self.has_ours(number) {
+            Ok(true) => return Ok(opened),
+            Ok(false) => (
+                Known::No,
+                format!(
+                    "Somebody put something else into the branch {} just before pull request \
+                     #{number} at {repository} was opened from it. That one was opened as you, and \
+                     it does not have your commit. Close it there if nobody should merge it.",
+                    self.branch
+                ),
+            ),
+            Err(error) => (
+                Known::Maybe,
+                format!(
+                    "Pull request #{number} at {repository} was opened, but somebody changed its \
+                     branch, and nobody knows what is in it now: {error}"
+                ),
+            ),
         };
-        Ok(one.opened(&self.commit))
+        let got = Got { request, ..got };
+        Err(Half { got, why })
     }
 }

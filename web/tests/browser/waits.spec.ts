@@ -179,6 +179,25 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   expect(mock.task("t-late").waitedForBy).toEqual([]);
 });
 
+test("a later phase that waits for a merge is said to go on without the merged code", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "Refuse late saves from a stopped worker");
+  const row = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
+  const says = row.getByText("Review goes on from the result before it, so it may not get the merged code. Only Build starts from the base branch.");
+  await expect(row.getByLabel("Until")).toHaveValue("merged");
+  await expect(says).toHaveCount(0);
+  await row.getByLabel("What waits").selectOption("Review");
+  await expect(says).toBeVisible();
+  await audit(page);
+  await row.getByLabel("Until").selectOption("It is accepted");
+  await expect(says).toHaveCount(0);
+  await row.getByLabel("Until").selectOption("done");
+  await expect(says).toBeVisible();
+  await row.getByLabel("What waits").selectOption("Merging, which you do");
+  await expect(says).toHaveCount(0);
+});
+
 test("a list that cannot be is refused in the Host's words, and stays as the owner wrote it", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs");
@@ -423,6 +442,20 @@ test("a word whose answer was lost is recognized, and nothing says that it is no
   await expect(merged.getByRole("heading", { name: "Is it merged?" })).toBeFocused();
   // The browser itself repeats a request whose connection broke.
   expect(new Set(orchard.sent().map(({ body }) => body.requestId)).size).toBe(1);
+});
+
+test("the focus stays on the task if the result is taken back while the owner writes about it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await merged.getByText("Say it by hand").click();
+  await merged.getByLabel("Note (optional)").fill("Squashed");
+  task.stage = "open";
+  task.phaseDetails.at(-1)!.status = "result";
+  mock.changed(["t-index"]);
+  await expect(merged).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeFocused();
 });
 
 test("the search for a task finds words inside a title, tells the projects apart and offers nothing that is over", async ({ page, orchard }) => {

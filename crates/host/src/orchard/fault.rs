@@ -52,6 +52,17 @@ fn hold(name: &str) {
 #[cfg(not(debug_assertions))]
 pub fn point(_: &str) {}
 
+/// Whether everything that takes a while took it, because `ORCHARD_WAITED` names a file that is there.
+#[cfg(debug_assertions)]
+pub fn waited() -> bool {
+    std::env::var_os("ORCHARD_WAITED").is_some_and(|file| std::path::Path::new(&file).exists())
+}
+
+#[cfg(not(debug_assertions))]
+pub fn waited() -> bool {
+    false
+}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

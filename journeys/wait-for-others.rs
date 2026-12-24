@@ -1080,6 +1080,16 @@ async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
     let renamed = store.plan(&lead, &d, flag(5, "new", &stricter)).await?;
     assert_eq!(renamed, Planned::OwnerDecides);
 
+    // Once another task waits for a flag, only the owner names another one, also for a draft.
+    let e = desk.task("E").await?;
+    let named = store.plan(&lead, &e, flag(0, "old", &[])).await?;
+    assert_eq!(named, Planned::Set(1));
+    let waits = [until(&e, Point::FlagEveryone)];
+    done(desk.set(&d, Some("own"), &waits).await?.unwrap());
+    let renamed = store.plan(&lead, &e, flag(1, "new", &[])).await?;
+    assert_eq!(renamed, Planned::OwnerDecides);
+    done(desk.set(&e, Some("new"), &[]).await?.unwrap());
+
     // A task's worker is no Lead, and a Lead has only its own project.
     let worker = done(desk.start(&a, 0).await?).worker;
     assert_eq!(

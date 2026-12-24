@@ -1,34 +1,53 @@
 import { useState } from "react";
-import type { Changes, FileKind } from "../api/types.ts";
+import type { ChangedName, Changes, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
 const BECOMES: Record<FileKind, string> = {
-  program: "It can be run now.",
-  ordinary: "It cannot be run any more, and is an ordinary file.",
-  link: "It is a link to another file now.",
+  program: "can be run now",
+  ordinary: "cannot be run any more",
+  link: "is a link now",
 };
 
-export function Files({ changes: { files, more, moreBecome } }: { changes: Changes }) {
+/** `closed` shows the names only, until one opens a file. */
+export function Files({ changes: { files, more }, closed = false }: { changes: Changes; closed?: boolean }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
-      <p className="text-muted-foreground">{count(files.length + more, "file")} changed</p>
+      <p className="text-muted-foreground">{count(files.length + more.length, "file")} changed</p>
       {files.map((file) => (
-        <details key={file.path} open={files.length <= 4} className="overflow-clip rounded-md border border-border">
+        <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <Inert text={file.path} />
-            <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span></span>
+            <Much of={file} />
           </Summary>
-          {file.becomes && <p className="px-3 pb-2.5">{BECOMES[file.becomes]}</p>}
           {file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
             : <Patch text={file.patch} />}
         </details>
       ))}
-      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.{moreBecome !== undefined && ` ${moreBecome} of them can be run from now on, or not any more, or became a link.`}</p>}
+      {more.length > 0 && <More all={more} />}
     </div>
+  );
+}
+
+function Much({ of }: { of: ChangedName }) {
+  return <span className="ml-2.5 text-sm font-normal"><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span>{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
+}
+
+/** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */
+function More({ all }: { all: ChangedName[] }) {
+  const [open, setOpen] = useState(false);
+  const become = all.filter((file) => file.becomes).length;
+  return (
+    <details className="overflow-clip rounded-md border border-border" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
+        {count(all.length, "more file")} changed
+        <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
+      </Summary>
+      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><Inert text={file.path} /><Much of={file} /></li>)}</ul>}
+    </details>
   );
 }
 

@@ -28,18 +28,18 @@ The last column is the gap. A cookie belongs to a name and not to a port, and `S
 | `fetch` to Orchard, to read or to change | Refused: another origin |
 | Orchard in a frame | Not shown |
 | `window.open` on Orchard | The handle is cut at once |
-| A cookie of the same name as Orchard's | Can be set after the jump. By its code the Host then tries each and finds the real one. That was not tried here. |
+| A cookie of the same name as Orchard's | Can be set after the jump. If it stands beside the real one, by its code the Host tries each and finds the real one. It can also take the place of the real one, and then the owner is signed out. That was not tried here. |
 
 **What the page can do besides:**
 
-- **Sign the owner out,** with the header `Clear-Site-Data` after the jump. That is a nuisance, not a danger.
+- **Sign the owner out,** with the header `Clear-Site-Data` after the jump, or by overwriting the cookie. It can also set so many large cookies that Orchard refuses every request until the owner clears them. That is a nuisance, not a danger. [Decision 004](004-host-access.md) says what to do then.
 - **Stay behind.** Its service worker stays at `orchard.localhost:<its port>`. When a real Orchard started on that port later, both browsers showed the stranger's page in its place. Of three ways that were tried, only a script that removes itself got rid of it in both. So Orchard answers with one when a browser asks for a newer version of a script that is not its own.
 
 ### What repairs it
 
 1. **The cookie alone opens nothing.** Signing in gives the page a second value. The page keeps it in `localStorage`, which belongs to the name **and the port**. Both browsers showed nothing of it to another port. The Host asks for it with every request of the owner, also to read, and never gives it out again. This is today's `X-Orchard-CSRF`, which now comes with every `GET /api/session` and is asked only for changes. The page already loads everything with `fetch`, so no link or picture gets lost.
 2. **The program reaches no port but its own.** Then a stolen cookie could not even be tried. The sandbox of macOS can do this: Orchard's port, the internet and listening on another port were refused.
-3. **Ports of their own,** such as 21800 to 21899, on which `orchard serve` refuses to start. So nothing that stays behind meets an Orchard.
+3. **Ports of their own,** such as 21800 to 21899, on which `orchard serve` refuses to start. The room can also connect to its own number, so nothing may listen there before a start. So nothing that stays behind meets an Orchard.
 4. **A new name for each try,** `try-<random>.localhost`. It shares no cookies with the owner's other local programs, as `localhost` would, and none with an earlier try. The link opens a tab of its own, without `opener`.
 
 The first is what protects. The others keep small what is left. The owner can still be fooled by a page that looks like Orchard, so the address is all that tells them apart.
@@ -68,11 +68,13 @@ An answer on the port proves nothing.
 - Everything that listens on this number, at any address, is a process of this try.
 - It listens at `127.0.0.1` or `::1` only. A program that listens on all addresses would show itself to the whole network, so Orchard stops it and says why.
 
-On macOS, `netstat -anv -p tcp` names the process of each port, also for programs of other users, which `lsof` leaves out. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger. That the record is quick enough for a server is still to be shown, in step 2.
+On macOS, `nettop` names the process of each port, also for programs of other users, which `lsof` leaves out. `netstat` does so in a terminal, but below a program without a developer's signature, as Cargo makes Orchard, macOS 27.2 shows it an empty list and no error. A list that Orchard cannot read, or without the server, gives no link. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger. The record alone comes about 0.1 seconds late, also for a server that never left the group, so Orchard looks at the processes again itself whenever it asks. Then 36 of 36 servers were known at once, in the group or in one of their own, as long as what started them stayed for 0.3 seconds. **A server that detaches itself while its parent ends at once is mostly taken for a stranger:** 11 of 12. It gets no link. The same holds for one that hands its socket to a child and ends, because `nettop` goes on naming the one that is gone. So the command has to stay in the foreground, and the page should say so when a try ends because of a stranger.
 
 Between two looks, a tab can meet a stranger. That is another program of this computer, and after the first repair the tab gives it no sign-in that opens anything.
 
-So Orchard may simply pick a number and start. If the number is taken by then, the program ends or a stranger is seen, and the owner reads that.
+**One look can fail for a moment.** A program anywhere on the computer with a line break in its name makes the list unreadable, and `nettop` can take too long. So a failed look takes the link away at once, and the try ends only if a second one fails too.
+
+So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that.
 
 ## The smallest first version
 

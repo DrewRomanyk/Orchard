@@ -7,7 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Quote, When } from "../ui/parts.tsx";
 import { counts, heard, outside, ownerSays, type About, type Outside } from "../ui/points.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useWords, VoiceContext } from "../ui/use.ts";
+import { focusOn, useChange, useHandsOver, useWords, VoiceContext } from "../ui/use.ts";
 import { list, short } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
 import { ToTask, useOthers } from "./Waits.tsx";
@@ -57,14 +57,20 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
 
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. Orchard merges nothing itself. */
 export function Merged({ task }: { task: Task }) {
+  const resultId = delivered(task);
+  return resultId !== undefined && <Accepted task={task} resultId={resultId} />;
+}
+
+function Accepted({ task, resultId }: { task: Task; resultId: string }) {
   const id = useId();
+  // It goes if the result is taken back, also in another window.
+  const box = useRef<HTMLElement>(null);
+  useHandsOver(box, "overview");
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
-  const resultId = delivered(task);
-  if (resultId === undefined) return null;
   const { words, flag } = task.plan;
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
+    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
       <h3 id={id} tabIndex={-1} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">

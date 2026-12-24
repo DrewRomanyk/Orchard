@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -64,6 +64,12 @@ export class Mock {
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
   noBranch: string | undefined;
+  /** What differs in what would be sent to GitHub, or why nothing can be. */
+  wouldSend: Partial<PullRequest> | string = {};
+  /** What GitHub says to one that is sent. `lost` is an answer that never came. */
+  github: "takes" | "lost" | "refuses" = "takes";
+  /** Whether ten minutes went by since an answer was lost. Until then nothing asks the owner. */
+  waitedLong = false;
   /** Whether Claude does not say at the moment who is signed in. */
   nobodyNamed = false;
   /** Whether it says that it is a demo. */
@@ -177,6 +183,16 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** The Lead sends a list of new tasks, which takes the place of the one before. */
+  proposes(more: Partial<Proposal> = {}): Proposal {
+    const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
+    const { proposals } = this.world;
+    list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
+    proposals.unshift(list);
+    this.changed([], [list.projectId]);
+    return list;
+  }
+
   /** Only a Lead that looked has read what waits, some time after its start. */
   leadReads(projectId: string): void {
     for (const one of this.#talk(projectId)) if (one.state === "waits") one.state = "with_lead";
@@ -205,6 +221,7 @@ export class Mock {
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
+    if (!body.working) this.#samePerson(body.accountId, body.signedIn);
     const { lead } = this.project(projectId);
     if (!lead) throw new Refused("blocked", "This project has no Lead.");
     const talk = this.#talk(projectId);
@@ -258,7 +275,7 @@ export class Mock {
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
-      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
+      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { id?: string; title?: string }) =>
         items.push({ id: `${task.id} ${items.length}`, title: task.title, taskId: task.id, project, ...item });
       if (!publication || edit) {
         add({
@@ -292,6 +309,11 @@ export class Mock {
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation")) {
         add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
       }
+      const sent = task.pullRequest;
+      const merged = task.plan.words.findLast((w) => w.point === "merged" && w.resultId === this.#delivered(task))?.reached;
+      if (sent?.state === "half" && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
+        add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
+      }
       if (task.phaseDetails.every((p) => p.status === "done")) {
         add({ section: "settled", kind: "done", detail: "Every phase is accepted.", at: task.updatedAt });
       }
@@ -314,28 +336,30 @@ export class Mock {
     try {
       const method = req.method ?? "GET";
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-      const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
+      const given = req.headers["x-orchard-page-key"];
+      const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
+      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) } : { signedIn: false });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false });
         if (method === "DELETE") {
+          if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
           if (cookie) this.#sessions.delete(cookie);
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
-        if (csrf) return reply(200, { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) });
+        if (given === undefined) throw new Refused("forbidden", "This page is older than Orchard. Load it again and sign in there. Your code was not used.");
+        if (signedIn) return reply(200, session);
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
-        const session = randomUUID();
-        const token = randomUUID();
-        this.#sessions.set(session, token);
-        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token, ...(this.demo && { demo: true }) }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+        const [token, pageKey] = [randomUUID(), randomUUID()];
+        this.#sessions.set(token, pageKey);
+        return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
-      if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
+      if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
       if (method === "GET") return reply(200, this.#read(path, url.searchParams));
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
-      if (req.headers["x-orchard-csrf"] !== csrf) throw new Refused("forbidden", "This did not come from Orchard’s own page.");
       if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
@@ -372,7 +396,9 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart() };
+    // Only the newest list of a project can wait.
+    const waits = (list: Proposal) => list.state === "open" && this.proposals(list.projectId)[0] === list;
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -384,15 +410,17 @@ export class Mock {
       this.project(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
+      if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
-      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
       const task = this.task(id);
       if (!part) return this.#full(task);
+      if (part === "pull-request") return this.#proposed(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -407,7 +435,7 @@ export class Mock {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: 0 };
+    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -429,6 +457,10 @@ export class Mock {
     if (kind === "projects" && part === "trials") {
       if (!repeat) more === "stop" ? this.#stopTrial(id, body) : this.#tryCheck(id, body);
       return this.trials(id);
+    }
+    if (kind === "projects" && part === "proposals") {
+      if (!repeat) more === "accept" ? this.#acceptList(id, body) : this.#declineList(id, body);
+      return this.proposals(id);
     }
     if (kind === "projects" && part === "lead" && more === "messages") {
       if (!repeat) this.#writeToLead(id, body);
@@ -477,7 +509,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : this.#send(task, body)) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -560,10 +592,68 @@ export class Mock {
     const task = this.task(id);
     if (task.stage !== "on_its_way") return;
     task.stage = "done";
-    task.plan.words.push({ number: this.#nextWord(task), by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof: "The base branch contains its commit." });
+    const { pullRequest } = task;
+    const proof = pullRequest ? `${pullRequest.base} has ${pullRequest.commit}` : "The base branch contains its commit.";
+    task.plan.words.push({ number: this.#nextWord(task), by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof });
     task.updatedAt = iso();
     this.#stand(task);
     this.changed([id], [task.projectId]);
+  }
+
+  /** What was sent for each task. */
+  #texts = new Map<string, { title: string; text: string }>();
+
+  #proposed(task: Task): PullRequest {
+    if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
+    const { upstream } = this.project(task.projectId);
+    const last = task.phaseDetails.at(-1)!;
+    if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
+    const { host, repository, branch } = upstream;
+    const earlier = task.pullRequest;
+    if (earlier && earlier.state !== "half") throw new Refused("blocked", `Pull request #${earlier.number} was opened for this task already. Orchard cannot send a later result to it yet.`);
+    const own = `orchard/${task.id}`;
+    const { sends, ...more } = this.wouldSend;
+    const before = earlier?.resultId === last.result.id ? this.#texts.get(task.id) : undefined;
+    return {
+      sends: {
+        resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
+        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
+      },
+      baseCommit: NEWEST,
+      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
+      title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
+    };
+  }
+
+  #send(task: Task, { requestId, sends, instead, title, text }: SendPullRequest): void {
+    // Less than the Host knows, but enough that no page can leave it out.
+    const does = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d+|@\w+|\[(?:skip|no) ci\]/i.exec(title)?.[0];
+    if (!title || title !== title.trim() || /\s{2}|[\n\t]/.test(title)) throw new Refused("invalid", "The title has to be one line of plain text.");
+    if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
+    const now = this.#proposed(task);
+    if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
+    const { host, repository, base, branch } = sends;
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    this.#texts.set(task.id, { title, text });
+    this.#later(3, () => this.sent(task));
+  }
+
+  #finish(task: Task, { shown }: FinishPullRequest): void {
+    const one = task.pullRequest;
+    if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
+    delete one.problem;
+    Object.assign(one, { state: "sending", shown: { ...shown, tries: shown.tries + 1 } });
+    this.#later(3, () => this.sent(task));
+  }
+
+  /** GitHub answered, or not. */
+  sent(task: Task): void {
+    const one = found(task.pullRequest);
+    if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
+    else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
+    this.changed([task.id], [task.projectId]);
   }
 
   /** Also what completing it now would mean. */
@@ -778,6 +868,106 @@ export class Mock {
     return project;
   }
 
+  proposals(projectId: string): Proposal[] {
+    const { base } = this.project(projectId);
+    return this.world.proposals.filter((one) => one.projectId === projectId).slice(0, 1).map((one) => Object.assign(one, { base }));
+  }
+
+  #openList(projectId: string, number: number): Proposal {
+    const lists = this.proposals(projectId);
+    const list = lists.find((one) => one.number === number);
+    if (!list) throw new Refused("not_found", "Orchard has no such list.");
+    if (list !== lists[0] || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    return list;
+  }
+
+  /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
+  #fittingList(projectId: string, { proposal, base, flags, starts }: AcceptProposal): Proposal {
+    const list = this.#openList(projectId, proposal);
+    const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
+    for (const { key, accountId, signedIn } of starts) {
+      const line = list.tasks.find((one) => one.key === key);
+      if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
+      const account = this.world.accounts.find(({ id }) => id === accountId);
+      if (!account) throw new Refused("not_found", "Orchard has no such account.");
+      if (account.plugin) throw no(`“${line.title}” cannot start by itself on this account of a plugin, because each run there needs a tap of its own.`);
+      const cannot = (why: string) => no(`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
+      const unpaid = this.#maySpend(account);
+      if (unpaid) throw cannot(unpaid);
+      this.#samePerson(accountId, signedIn);
+      if (!account.available && !account.limit) throw cannot("This account cannot be used now.");
+      if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
+    }
+    if (new Set(starts.map(({ key }) => key)).size !== starts.length) throw new Refused("invalid", "A task of the list is named twice.");
+    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
+      throw outdated("This has changed since the page showed it. Look at it again.");
+    }
+    const again = "since the Lead made this list. Ask it for a new one.";
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    for (const { workflow } of list.tasks) {
+      if (JSON.stringify(flows.find(({ id }) => id === workflow.id)?.phases) !== JSON.stringify(workflow.phases)) throw no(`The workflow ${workflow.name} has changed ${again}`);
+    }
+    if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) throw no(`The checks of this project have changed ${again}`);
+    for (const { title, initiativeId, waits } of list.tasks) {
+      const into = this.initiatives.find(({ id }) => id === initiativeId);
+      if (into?.confirmedAt) throw no(`“${title}” cannot go into “${into.name}”, because that initiative is complete.`);
+      const dropped = waits.flatMap(({ on }) => this.world.tasks.filter(({ id, stage }) => id === on && stage === "dropped"))[0];
+      if (dropped) throw no(`“${title}” waits for “${dropped.title}”, which was dropped.`);
+    }
+    const draft = list.tasks.find((line) => starts.some(({ key }) => key === line.key) && !(line.approves && line.starts));
+    if (draft) throw no(`“${draft.title}” cannot start by itself, because the list does not have its design approved or names no phase.`);
+    return list;
+  }
+
+  /** All of its tasks or none. What waits here says so only, because the story's tasks reach nothing. */
+  #acceptList(projectId: string, tap: AcceptProposal): void {
+    const list = this.#fittingList(projectId, tap);
+    const flows = this.world.packs.flatMap((pack) => pack.workflows);
+    for (const line of list.tasks) {
+      const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
+      const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint }).id);
+      line.taskId = task.id;
+      task.plan.version = 1;
+      if (line.flag !== undefined) Object.assign(task.plan, { flag: line.flag, flagByOwner: true });
+      if (line.initiativeId) {
+        task.initiativeId = line.initiativeId;
+        this.initiative(line.initiativeId).tasks.push(task.id);
+      }
+    }
+    // A line can wait for a later one, so every task is there first.
+    for (const line of list.tasks) {
+      const task = this.task(found(line.taskId));
+      const holding = line.waits.filter(({ reached }) => !reached);
+      task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), says }));
+      const start = tap.starts.find(({ key }) => key === line.key);
+      const phaseIds = task.phaseDetails.filter(({ name }) => line.starts?.phases.includes(name)).map(({ id }) => id);
+      if (start && line.starts) line.starts.accountId = start.accountId;
+      else delete line.starts;
+      if (line.approves) {
+        this.#approve(task, {
+          requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
+          ...(start && { startsItself: { accountId: start.accountId, phaseIds, ...(start.signedIn !== undefined && { signedIn: start.signedIn }), before: { number: 0, holds: false } } }),
+        });
+      }
+    }
+    Object.assign(list, { state: "accepted", decision: this.#decision() } satisfies Partial<Proposal>);
+    this.changed([], [projectId]);
+  }
+
+  #decision(): NonNullable<Proposal["decision"]> {
+    return { by: this.world.owner, role: "owner", permission: "own_tap", at: iso() };
+  }
+
+  #samePerson(accountId: string, shown: string | undefined): void {
+    if (this.#account(accountId).signedIn === shown) return;
+    throw outdated(shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
+  }
+
+  #declineList(projectId: string, { proposal }: DeclineProposal): void {
+    Object.assign(this.#openList(projectId, proposal), { state: "declined", decision: this.#decision() } satisfies Partial<Proposal>);
+    this.changed([], [projectId]);
+  }
+
   #newTask(projectId: string, body: NewTask): Task {
     const project = this.project(projectId);
     const flow = found(this.world.packs.flatMap((p) => p.workflows).find((f) => f.id === body.workflow));
@@ -873,12 +1063,13 @@ export class Mock {
     else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
   }
 
-  #startsItself(task: Task, { accountId, phaseIds, before }: ByItself): void {
+  #startsItself(task: Task, { accountId, phaseIds, signedIn, before }: ByItself): void {
     const known = task.startsBefore ?? { number: 0, holds: false };
     if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
     const account = this.#account(accountId);
     const unpaid = this.#maySpend(account);
     if (unpaid) throw new Refused("blocked", unpaid);
+    this.#samePerson(accountId, signedIn);
     if (this.nobodyNamed && account.kind === "claude") throw new Refused("blocked", "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
     if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.run)) throw outdated("One of these phases has started since.");
     const number = known.number + 1;
@@ -997,6 +1188,7 @@ export class Mock {
       lead.waiting.push({ id: `m-${r.id}`, kind: "question", text: r.ask, at: iso() });
       return;
     }
+    this.#samePerson(lead.accountId, body.signedIn);
     if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
     r.with = "lead";
     r.version++;
@@ -1144,6 +1336,7 @@ export class Mock {
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
+      this.#samePerson(b.accountId, b.signedIn);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       return this.#begin(phase, task, account);

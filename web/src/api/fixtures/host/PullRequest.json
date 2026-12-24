@@ -17,8 +17,14 @@
         }
       ],
       "from": "c0",
-      "more": 3,
-      "moreBecome": 1,
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
       "of": "c1",
       "to": "c1"
     },
@@ -40,6 +46,7 @@
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
+      "internal": true,
       "notPassed": [
         {
           "name": "Test",
@@ -76,8 +83,14 @@
         }
       ],
       "from": "c0",
-      "more": 3,
-      "moreBecome": 1,
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
       "of": "c1",
       "to": "c1"
     },
@@ -94,6 +107,7 @@
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
+      "internal": true,
       "notPassed": [
         {
           "name": "Test",
