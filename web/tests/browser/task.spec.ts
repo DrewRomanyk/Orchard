@@ -243,6 +243,23 @@ test("every card of a task fits on a small phone with text twice as large", asyn
   }
 });
 
+test("a log of another day fits on a small phone with text twice as large, at any hour", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  // Never today, so each time has its day too. This is the longest name of a month.
+  orchard.mock.world.logs.get("t-drafts-build")!.forEach((line, i) => { line.at = `2026-09-28T1${i % 10}:51:00Z`; });
+  await orchard.open("tasks/t-drafts?show=log");
+  const log = page.getByRole("tabpanel", { name: "Log" });
+  await expect(log.getByText(/^28 Sept/).first()).toBeVisible();
+  await audit(page);
+  // Neither is cut or stands over the other.
+  const apart = await log.getByRole("listitem").evaluateAll((all) => all.every((line) => {
+    const [time, word] = [...line.children].map((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect(); });
+    return time!.right <= word!.left && word!.right <= line.getBoundingClientRect().right + 1;
+  }));
+  expect(apart).toBe(true);
+});
+
 test("a quick tap on Go to the end is not taken back by what the tap before it wanted", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   await expect(page.getByRole("button", { name: "Open its log" })).toBeVisible();

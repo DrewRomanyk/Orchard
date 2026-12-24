@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use orchard_core::{
@@ -12,11 +12,13 @@ use orchard_core::{
     wait::{StartsFrom, Step, Without},
 };
 use orchard_runner::Commit;
-use orchard_store::{AcceptedCommit, ProjectView, Report, StartTap, Taken, TaskView, WaitView};
+use orchard_store::{
+    AcceptedCommit, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView, WaitView,
+};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::{
-    Orchard, Reply, SPACE,
+    Orchard, Reply, SPACE, fault,
     first::StartedBy,
     lock, runner,
     show::{self, Around},
@@ -25,7 +27,61 @@ use super::{
 use crate::types::{Problem, Refusal, WithoutMerge};
 
 /// How long a start waits for all the repositories that it asks.
-pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How old what was read for an earlier try may be when the next one begins.
+const STILL_NEW: Duration = Duration::from_secs(60);
+
+pub(super) fn patience() -> Duration {
+    fault::patience().unwrap_or(PATIENCE)
+}
+
+/// When something was read.
+#[derive(Clone, Copy)]
+pub struct Done {
+    pub began: Instant,
+    pub ended: Instant,
+    /// The other clock stands still while the computer sleeps.
+    ended_at: SystemTime,
+    worked: bool,
+}
+
+impl Done {
+    pub(super) fn now(began: Instant, worked: bool) -> Self {
+        Self {
+            began,
+            ended: Instant::now(),
+            ended_at: SystemTime::now(),
+            worked,
+        }
+    }
+
+    /// Whether it counts for a try that a repository is too slow for. See [`Attempt::earlier`].
+    pub(super) fn counts_for(self, attempt: &Attempt) -> bool {
+        let limit = STILL_NEW + attempt.began.elapsed();
+        self.worked
+            && attempt.earlier.is_some_and(|earlier| self.began >= earlier)
+            && self.ended.elapsed() <= limit
+            // It is an error if that is in the future, because somebody set the clock.
+            && self.ended_at.elapsed().is_ok_and(|ago| ago <= limit)
+    }
+}
+
+/// A look for merges that ended, and the settings that it was made by.
+pub struct Look {
+    done: Done,
+    base: String,
+    upstream: Option<UpstreamView>,
+}
+
+/// One try to start something of a task.
+pub(super) struct Attempt {
+    of: (String, StartedBy),
+    began: Instant,
+    /// When the try before this one began, if a repository was too slow for it. Each try reads
+    /// anew. Only if that takes too long again, what was read since then counts. Otherwise a
+    /// repository that is always slower than the limit would never let anything start.
+    earlier: Option<Instant>,
+}
 
 /// How long a start or a page waits for git to compare a few commits. It takes some milliseconds,
 /// and not a second with many thousands of commits in between.
@@ -38,8 +94,6 @@ pub struct Looked {
     /// The branches and where they were.
     head: String,
     commits: BTreeSet<(String, String)>,
-    /// When the last look began.
-    began: Option<Instant>,
 }
 
 /// A merge that a phase waited for is not where it starts, or nobody can tell.
@@ -211,7 +265,8 @@ impl Orchard {
     ///
     /// Only for a tap it asks about pull requests too. What starts by itself tries again after each
     /// change, and the look once a minute makes one of a merge.
-    pub(super) async fn look_before_start(&self, view: &TaskView, by: StartedBy) -> Reply<()> {
+    pub(super) async fn look_before_start(&self, view: &TaskView, attempt: &Attempt) -> Reply<()> {
+        let by = attempt.of.1;
         let waits = view.summary.plan.waits.iter();
         let others = waits.filter(|wait| wait.wait.until >= Point::Merged);
         let others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
@@ -224,8 +279,7 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         let projects = projects.into_iter().filter(|one| of.contains(&one.id));
         let looks = projects.map(|project| {
-            let name = project.name.clone();
-            let others = others.clone();
+            let (of, others) = (project.clone(), others.clone());
             let look = |orchard: Self| async move {
                 let pull_requests = async {
                     if let StartedBy::Tap = by {
@@ -235,16 +289,49 @@ impl Orchard {
                 tokio::join!(pull_requests, orchard.ask_upstream_now(&project));
                 orchard.look_for_merges(&project).await;
             };
-            (name, self.spawn(look))
+            (of, self.spawn(look))
         });
-        let until = Instant::now() + PATIENCE;
-        for (name, look) in looks.collect::<Vec<_>>() {
-            // It goes on without us, and the next try may find it done.
-            if timeout_at(until, look).await.is_err() {
-                return Err(no_answer(&name));
+        let until = Instant::now() + patience();
+        for (project, look) in looks.collect::<Vec<_>>() {
+            // It goes on without us, and can count for the next try.
+            if timeout_at(until, look).await.is_err()
+                && !(self.last_look(&project)).is_some_and(|done| done.counts_for(attempt))
+            {
+                return Err(self.no_answer(attempt, &project.name));
             }
         }
         Ok(())
+    }
+
+    /// Begins a try. Its end forgets the one before it, unless [`Self::no_answer`] is that end.
+    pub(super) fn attempt(&self, view: &TaskView, by: StartedBy) -> Attempt {
+        let of = (view.summary.id.clone(), by);
+        let earlier = lock(&self.too_slow).remove(&of);
+        Attempt {
+            of,
+            began: Instant::now(),
+            earlier,
+        }
+    }
+
+    /// The refusal of a try for which a repository was too slow.
+    pub(super) fn no_answer(&self, attempt: &Attempt, project: &str) -> Refusal {
+        let since = attempt.earlier.unwrap_or(attempt.began);
+        lock(&self.too_slow).insert(attempt.of.clone(), since);
+        let why = format!(
+            "The repository of {project} did not answer within {} seconds, so nobody knows what is \
+             merged there. Nothing was started. Orchard goes on reading it. Try again in a moment.",
+            patience().as_secs()
+        );
+        Refusal::new(Problem::Blocked, why)
+    }
+
+    /// Nothing if the last one was made by other settings.
+    fn last_look(&self, project: &ProjectView) -> Option<Done> {
+        let looks = lock(&self.looks);
+        let look = looks.get(&project.id)?;
+        let same = look.base == project.base && look.upstream == project.upstream;
+        same.then_some(look.done)
     }
 
     /// What each phase that can get another worker would start without, by phase.
@@ -373,21 +460,25 @@ impl Orchard {
             .clone();
         let mut looked = turn.lock().await;
         // Everybody who waited takes the first look that began after they wanted it.
-        if looked.began.is_some_and(|began| began >= wanted) {
+        if (self.last_look(project)).is_some_and(|done| done.began >= wanted) {
             return;
         }
-        looked.began = Some(Instant::now());
-        if self.look(project, &mut looked).await.is_err() {
-            *looked = Looked {
-                began: looked.began,
-                ..Looked::default()
-            };
+        let began = Instant::now();
+        let worked = self.look(project, &mut looked).await.is_ok();
+        if !worked {
+            *looked = Looked::default();
             let source = Source::Repository;
             let unread = self.store.cannot_read(SPACE, source, &project.id, None);
             if let Err(error) = unread.await {
                 eprintln!("What is merged in {} is not known: {error}", project.name);
             }
         }
+        let look = Look {
+            done: Done::now(began, worked),
+            base: project.base.clone(),
+            upstream: project.upstream.clone(),
+        };
+        lock(&self.looks).insert(project.id.clone(), look);
         drop(looked);
         self.changed();
     }
@@ -426,7 +517,6 @@ impl Orchard {
         if looked.head != head {
             *looked = Looked {
                 head: head.clone(),
-                began: looked.began,
                 ..Looked::default()
             };
         }
@@ -514,20 +604,49 @@ impl Orchard {
     }
 }
 
-pub(super) fn no_answer(project: &str) -> Refusal {
-    let why = format!(
-        "The repository of {project} did not answer within {} seconds, so nobody knows what is \
-         merged there. Nothing was started. Try again in a moment.",
-        PATIENCE.as_secs()
-    );
-    Refusal::new(Problem::Blocked, why)
-}
-
 #[cfg(test)]
 mod tests {
     use orchard_core::wait::Wait;
 
     use super::*;
+
+    #[test]
+    fn what_was_read_for_an_earlier_try_counts_for_a_minute() {
+        let now = Instant::now();
+        let ago = |seconds| now - Duration::from_secs(seconds);
+        let done = |began, ended| Done {
+            began: ago(began),
+            ended: ago(ended),
+            ended_at: SystemTime::now() - Duration::from_secs(ended),
+            worked: true,
+        };
+        // It has waited for ten seconds already.
+        let counts = |done: Done, earlier: Option<u64>| {
+            done.counts_for(&Attempt {
+                of: (String::new(), StartedBy::Tap),
+                began: ago(10),
+                earlier: earlier.map(ago),
+            })
+        };
+        // It took much longer than any try waits.
+        assert!(counts(done(600, 65), Some(600)));
+        assert!(!counts(done(600, 75), Some(600)), "it is old");
+        assert!(!counts(done(20, 5), Some(19)), "it began before");
+        assert!(!counts(done(20, 5), None), "no try was refused for it");
+        let failed = Done {
+            worked: false,
+            ..done(20, 5)
+        };
+        assert!(!counts(failed, Some(20)));
+        let hour = Duration::from_secs(3600);
+        for ended_at in [SystemTime::now() - hour, SystemTime::now() + hour] {
+            let slept = Done {
+                ended_at,
+                ..done(20, 5)
+            };
+            assert!(!counts(slept, Some(20)), "{ended_at:?}");
+        }
+    }
 
     fn wait(on: &str, step: u32, until: Point, reads: Reading) -> WaitView {
         WaitView {
