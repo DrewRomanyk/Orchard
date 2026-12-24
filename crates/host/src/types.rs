@@ -1249,6 +1249,9 @@ sent! {
         /// Orchard removes none.
         leaves: Vec<LeftBranch>,
         ;
+        /// What one reads now at the pull request that it goes onto. This tap does not change it, so
+        /// say that the owner should look if it still fits.
+        stays: StaysThere,
         /// Why this title cannot be sent as it is.
         title_problem: String,
         /// The one that was sent before: one that did not get to the end and that this one would
@@ -1265,6 +1268,9 @@ sent! {
         /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
     }
+
+    /// The words of a pull request at GitHub. Somebody else can have written them.
+    struct StaysThere { title: String, text: String, }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
