@@ -2,16 +2,23 @@
 
 use std::collections::BTreeMap;
 
-use orchard_core::{point::Point as Reached, wait::Step};
+use orchard_core::{
+    point::Point as Reached,
+    wait::{Step, Wait},
+};
 use orchard_packs::Pack;
 use orchard_store::{
-    Line, LineWait, List, Misfit, On, Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
+    Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
+    Workflow, WorkflowPhase,
 };
 
-use super::{brief, plans};
+use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
-    types::{Problem, Refusal, StepKind},
+    types::{
+        Problem, Proposal, ProposalLine, ProposalStarts, ProposalState, ProposalWait, Refusal,
+        StepKind,
+    },
 };
 
 /// By what the lines call each.
@@ -114,26 +121,136 @@ fn no_such_phase(title: &str, name: &str) -> String {
 
 /// Why the store did not take the list, for the Lead.
 pub fn not_proposed(why: &Misfit, list: &List, all: &Workflows, tasks: &[TaskLine]) -> Refusal {
-    nothing_kept(&misfit(why, list, all, tasks))
+    let names = Names {
+        list,
+        workflows: all,
+        tasks,
+    };
+    nothing_kept(&misfit(why, &names))
 }
 
-/// What does not fit, in a sentence. `tasks` are those that exist.
-fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) -> String {
-    let find = |key: &str| list.tasks.iter().find(|line| line.key == key);
-    let title = |on: &On| match on {
-        On::Task(id) => plans::title_of(tasks, id),
-        On::New(key) => find(key).map_or("", |line| &line.title),
-    };
-    let phase = |on: &On, place: u32| match on {
-        On::Task(id) => plans::phase_of(tasks, id, place),
-        On::New(key) => {
-            let workflow = find(key).and_then(|line| workflows.get(&line.workflow));
-            let phase = workflow.and_then(|one| one.phases.get(place as usize - 1));
-            phase.map_or("A phase", |phase| &phase.name)
+/// Why the owner's tap created nothing.
+pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) -> Refusal {
+    let again = "since the Lead made this list. Ask it for a new one.";
+    let words = match why {
+        NotAccepted::Misfit(why) => misfit(why, &Names::of(view, tasks)),
+        NotAccepted::WorkflowChanged(id) => {
+            let name = view.workflows.get(id).map_or(id, |one| &one.name);
+            format!("The workflow {name} has changed {again}")
         }
+        NotAccepted::ChecksChanged => format!("The checks of this project have changed {again}"),
     };
+    Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
+}
+
+pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
+    let names = Names::of(&view, tasks);
+    let lines = view.list.tasks.iter().map(|line| names.line(line, &view));
+    let tasks = lines.collect();
+    let decision = view.decision;
+    Proposal {
+        number: view.number,
+        tasks,
+        state: match &decision {
+            None => ProposalState::Open,
+            Some(decision) if decision.accepted => ProposalState::Accepted,
+            Some(_) => ProposalState::Declined,
+        },
+        project_id: view.project,
+        account_id: view.account,
+        at: view.at,
+        why: view.list.why,
+        checks: view.checks.iter().map(show::check_command).collect(),
+        decided_by: decision.as_ref().map(|decision| decision.who.clone()),
+        decided_at: decision.map(|decision| decision.at),
+    }
+}
+
+/// What the lines and the tasks beside them are called.
+struct Names<'a> {
+    list: &'a List,
+    workflows: &'a Workflows,
+    /// Those that exist.
+    tasks: &'a [TaskLine],
+}
+
+impl<'a> Names<'a> {
+    fn of(view: &'a ProposalView, tasks: &'a [TaskLine]) -> Self {
+        Self {
+            list: &view.list,
+            workflows: &view.workflows,
+            tasks,
+        }
+    }
+
+    fn find(&self, key: &str) -> Option<&'a Line> {
+        self.list.tasks.iter().find(|line| line.key == key)
+    }
+
+    fn title(&self, on: &On) -> &'a str {
+        match on {
+            On::Task(id) => plans::title_of(self.tasks, id),
+            On::New(key) => self.find(key).map_or("", |line| &line.title),
+        }
+    }
+
+    fn phase(&self, on: &On, place: u32) -> &'a str {
+        let key = match on {
+            On::Task(id) => return plans::phase_of(self.tasks, id, place),
+            On::New(key) => key,
+        };
+        let workflow = self
+            .find(key)
+            .and_then(|line| self.workflows.get(&line.workflow));
+        let phase = workflow.and_then(|one| one.phases.get(place as usize - 1));
+        phase.map_or("A phase", |phase| &phase.name)
+    }
+
+    fn line(&self, line: &Line, view: &ProposalView) -> ProposalLine {
+        let own = On::New(line.key.clone());
+        let waits = line.waits.iter().map(|wait| {
+            let step = plans::step_name(wait.step, |place| self.phase(&own, place));
+            let kept = Wait {
+                step: wait.step,
+                on: wait.on.clone(),
+                until: wait.until,
+            };
+            let (on, on_new) = match &wait.on {
+                On::Task(id) => (Some(id.clone()), None),
+                On::New(key) => (None, Some(key.clone())),
+            };
+            ProposalWait {
+                says: plans::says(step, &kept, |on| self.title(on)),
+                why: wait.why.clone(),
+                on,
+                on_new,
+            }
+        });
+        let became = view.decision.as_ref();
+        ProposalLine {
+            waits: waits.collect(),
+            key: line.key.clone(),
+            title: line.title.clone(),
+            outcome: line.outcome.clone(),
+            workflow: (self.workflows.get(&line.workflow))
+                .map_or_else(|| line.workflow.clone(), |one| one.name.clone()),
+            design: line.design.clone(),
+            approves: line.accept,
+            initiative_id: line.initiative.clone(),
+            flag: line.flag.clone(),
+            starts: line.starts.as_ref().map(|starts| ProposalStarts {
+                account_id: starts.account.clone(),
+                phases: starts.phases.clone(),
+            }),
+            task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
+        }
+    }
+}
+
+/// What does not fit, in a sentence.
+fn misfit(why: &Misfit, names: &Names) -> String {
     let own = On::New(why.line.clone());
-    let its = title(&own);
+    let its = names.title(&own);
     match &why.why {
         Unfit::SameKey => format!("Two tasks of this list have the key {}.", why.line),
         Unfit::NoSuchWorkflow => format!("“{its}” names a workflow that Orchard does not have."),
@@ -151,7 +268,7 @@ fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) 
         }
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
-            plans::title_of(tasks, id)
+            plans::title_of(names.tasks, id)
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {
@@ -161,6 +278,7 @@ fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) 
             format!("“{its}” waits for the task {id}, which does not exist.")
         }
         Unfit::Wait(why) => {
+            let (title, phase) = (|on: &On| names.title(on), |on: &On, at| names.phase(on, at));
             let words = plans::refused(why, &own, title, phase);
             format!("The waits of “{its}” do not fit. {words}")
         }
@@ -168,6 +286,14 @@ fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) 
             "“{its}” cannot start by itself, because the list does not have its design approved \
              or names no phase."
         ),
-        Unfit::Start(_) => format!("“{its}” cannot start by itself now."),
+        Unfit::Start(why) => cannot_start(its, &refused(why.clone())),
     }
+}
+
+/// The owner can repair the reason, or let this line ask first.
+pub fn cannot_start(title: &str, why: &Refusal) -> String {
+    format!(
+        "“{title}” cannot start by itself. {} Or choose “Ask me first” for it.",
+        why.message
+    )
 }

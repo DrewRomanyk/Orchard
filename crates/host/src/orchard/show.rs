@@ -747,7 +747,7 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
-fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+pub fn check_command(check: &store::ProjectCheck) -> CheckCommand {
     CheckCommand {
         name: check.name.clone(),
         command: check.command.clone(),

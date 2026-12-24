@@ -1,0 +1,117 @@
+[
+  {
+    "accountId": "claude",
+    "at": "2026-12-21T22:20:00Z",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "number": 4,
+    "projectId": "project-1",
+    "state": "open",
+    "tasks": [
+      {
+        "approves": false,
+        "design": "## Outcome",
+        "key": "button",
+        "outcome": "Somebody can export a month.",
+        "title": "Export button",
+        "waits": [
+          {
+            "onNew": "format",
+            "says": "Implement waits until “Write a month as CSV” is merged.",
+            "why": "It calls that code."
+          }
+        ],
+        "workflow": "Build a change"
+      }
+    ],
+    "why": "Times can leave Tide."
+  },
+  {
+    "accountId": "claude",
+    "at": "2026-12-21T22:20:00Z",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "decidedAt": "2026-12-21T22:20:00Z",
+    "decidedBy": "Drew",
+    "number": 4,
+    "projectId": "project-1",
+    "state": "accepted",
+    "tasks": [
+      {
+        "approves": true,
+        "design": "## Outcome",
+        "flag": "new-export",
+        "initiativeId": "i-1",
+        "key": "button",
+        "outcome": "Somebody can export a month.",
+        "starts": {
+          "accountId": "claude",
+          "phases": [
+            "Implement"
+          ]
+        },
+        "taskId": "t-1",
+        "title": "Export button",
+        "waits": [
+          {
+            "onNew": "format",
+            "says": "Implement waits until “Write a month as CSV” is merged.",
+            "why": "It calls that code."
+          }
+        ],
+        "workflow": "Build a change"
+      }
+    ],
+    "why": "Times can leave Tide."
+  },
+  {
+    "accountId": "claude",
+    "at": "2026-12-21T22:20:00Z",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "decidedAt": "2026-12-21T22:20:00Z",
+    "decidedBy": "Drew",
+    "number": 4,
+    "projectId": "project-1",
+    "state": "declined",
+    "tasks": [
+      {
+        "approves": false,
+        "design": "## Outcome",
+        "key": "button",
+        "outcome": "Somebody can export a month.",
+        "title": "Export button",
+        "waits": [
+          {
+            "onNew": "format",
+            "says": "Implement waits until “Write a month as CSV” is merged.",
+            "why": "It calls that code."
+          }
+        ],
+        "workflow": "Build a change"
+      }
+    ],
+    "why": "Times can leave Tide."
+  }
+]

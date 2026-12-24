@@ -117,6 +117,8 @@ words! {
     /// - `completing`: confirmed, and a worker in `running` has not stopped yet.
     enum InitiativeState { Empty, UnderWay, Asks, OpenAgain, Completing, Completed, }
     enum PartKind { Extension, Kind, Connector, Runner, }
+    /// `open` waits for the owner. A newer list of the Lead takes its place.
+    enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
@@ -681,7 +683,61 @@ sent! {
         /// The projects in which a message to the Lead waits for a tap of the owner, because
         /// nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
         leads: Vec<Id>,
+        /// The projects in which a list of new tasks waits for the owner.
+        /// `GET /api/projects/:id/proposals` has it.
+        proposals: Vec<Id>,
     }
+
+    /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
+    struct Proposal {
+        number: i64,
+        project_id: Id,
+        /// The account that the Lead ran on.
+        account_id: Id,
+        at: String,
+        state: ProposalState,
+        why: String,
+        tasks: Vec<ProposalLine>,
+        /// They will test each line with `approves`, so accepting the list approves them too.
+        checks: Vec<CheckCommand>,
+        ;
+        decided_by: String,
+        decided_at: String,
+    }
+
+    struct ProposalLine {
+        /// Its name inside the list.
+        key: String,
+        title: String,
+        outcome: String,
+        /// The name that a person reads.
+        workflow: String,
+        /// Markdown.
+        design: String,
+        /// Accepting the list approves this design too. Otherwise it becomes a draft.
+        approves: bool,
+        waits: Vec<ProposalWait>,
+        ;
+        initiative_id: Id,
+        flag: String,
+        starts: ProposalStarts,
+        /// The task that it became.
+        task_id: Id,
+    }
+
+    struct ProposalWait {
+        /// The whole sentence is Orchard's.
+        says: String,
+        why: String,
+        ;
+        /// The other task if it exists already.
+        on: Id,
+        /// The other line of the list.
+        on_new: String,
+    }
+
+    /// What the Lead suggests to start by itself. The owner chooses the account, or that it asks first.
+    struct ProposalStarts { account_id: Id, phases: Vec<String>, }
 
     struct Account {
         id: Id,
@@ -1405,6 +1461,18 @@ received! {
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
     }
+
+    /// All tasks of the list on screen, or nothing.
+    struct AcceptProposal {
+        request_id: RequestId,
+        proposal: i64,
+        /// Each line that starts by itself. The others ask the owner first.
+        starts: Vec<LineStart>,
+    }
+
+    struct LineStart { key: String, account_id: Id, }
+
+    struct DeclineProposal { request_id: RequestId, proposal: i64, }
 
     struct AgreeToPlugin {
         request_id: RequestId,

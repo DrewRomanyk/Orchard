@@ -66,6 +66,8 @@ desk! {
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
+        /// The newest list of new tasks, or nothing.
+        proposals(project: &str) -> Vec<Proposal>;
         feedback(project: &str) -> Vec<Feedback>;
         accounts() -> Vec<Account>;
         packs() -> Vec<Pack>;
@@ -86,6 +88,8 @@ desk! {
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
+        accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
+        decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
@@ -353,7 +357,12 @@ told! {
         initiatives: Vec<PlannedInitiative>,
         workflows: Vec<OfferedWorkflow>,
         accounts: Vec<OfferedAccount>,
+        /// The newest list of new tasks that a Lead proposed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_list: Option<SentList>,
     }
+
+    struct SentList { proposal: i64, state: ProposalState, why: String, titles: Vec<String>, }
 
     struct PlannedTask {
         id: Id,

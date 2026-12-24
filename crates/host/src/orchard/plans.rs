@@ -142,6 +142,24 @@ pub fn point(point: Point) -> Reached {
     }
 }
 
+/// Such as: Implement of “A” waits until “B” is merged. `step` is the part before the verb.
+pub fn says<'a, Id: PartialEq>(
+    step: &str,
+    wait: &Wait<Id>,
+    title: impl Fn(&Id) -> &'a str,
+) -> String {
+    sentence(step, &[(wait, Reading::NotYet)], title).unwrap_or_default()
+}
+
+/// What of a task waits. `phase` gives the name of one of its phases, counted from 1.
+pub fn step_name<'a>(step: Step, phase: impl Fn(u32) -> &'a str) -> &'a str {
+    match step {
+        Step::Designing => "Designing",
+        Step::Merging => "Merging",
+        Step::Phase(place) => phase(place),
+    }
+}
+
 /// Why these waits are not possible. `title` gives the title of a task, and `phase` the name of one of
 /// its phases, counted from 1.
 pub fn refused<'a, Id: PartialEq>(
@@ -150,15 +168,9 @@ pub fn refused<'a, Id: PartialEq>(
     title: impl Fn(&Id) -> &'a str,
     phase: impl Fn(&Id, u32) -> &'a str,
 ) -> String {
-    // Such as: Implement of “A” waits until “B” is merged.
     let says = |task: &Id, wait: &Wait<Id>| {
-        let step = match wait.step {
-            Step::Designing => "Designing",
-            Step::Merging => "Merging",
-            Step::Phase(place) => phase(task, place),
-        };
-        let step = format!("{step} of “{}”", title(task));
-        sentence(&step, &[(wait, Reading::NotYet)], &title).unwrap_or_default()
+        let step = step_name(wait.step, |place| phase(task, place));
+        says(&format!("{step} of “{}”", title(task)), wait, &title)
     };
     match why {
         Refused::Itself => "A task cannot wait for itself.".into(),

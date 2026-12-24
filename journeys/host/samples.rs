@@ -880,11 +880,61 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         (
+            "AcceptProposal",
+            json!({"requestId": "1", "proposal": 4, "starts": [{"key": "format", "accountId": "a"}]}),
+        ),
+        ("LineStart", json!({"key": "format", "accountId": "a"})),
+        ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
+        (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
             "working": false, "waiting": ["m1"], "reviewed": true}),
         ),
     ])
+}
+
+pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
+    ProposalWait {
+        says: s("Implement waits until “Write a month as CSV” is merged."),
+        why: s("It calls that code."),
+        on,
+        on_new,
+    }
+}
+
+pub fn proposal_line(full: bool) -> ProposalLine {
+    ProposalLine {
+        key: s("button"),
+        title: s("Export button"),
+        outcome: s("Somebody can export a month."),
+        workflow: s("Build a change"),
+        design: s("## Outcome"),
+        approves: full,
+        waits: vec![proposal_wait(None, Some(s("format")))],
+        initiative_id: full.then(|| s("i-1")),
+        flag: full.then(|| s("new-export")),
+        starts: full.then(|| ProposalStarts {
+            account_id: s("claude"),
+            phases: vec![s("Implement")],
+        }),
+        task_id: full.then(|| s("t-1")),
+    }
+}
+
+pub fn proposal(state: ProposalState) -> Proposal {
+    let decided = state != ProposalState::Open;
+    Proposal {
+        number: 4,
+        project_id: s("project-1"),
+        account_id: s("claude"),
+        at: s(AT),
+        state,
+        why: s("Times can leave Tide."),
+        tasks: vec![proposal_line(state == ProposalState::Accepted)],
+        checks: project(None).checks,
+        decided_by: decided.then(|| s("Drew")),
+        decided_at: decided.then(|| s(AT)),
+    }
 }
 
 pub fn feedback() -> Feedback {

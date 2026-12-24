@@ -5,6 +5,14 @@
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 
+/** All tasks of the list on screen, or nothing. */
+export type AcceptProposal = {
+  requestId: string,
+  proposal: number,
+  /** Each line that starts by itself. The others ask the owner first. */
+  starts: Array<LineStart>,
+};
+
 export type AcceptRisk = {
   requestId: string,
   /** False takes it back. It still counts for the runs that are there now. */
@@ -326,6 +334,11 @@ export type Decided = {
   note?: string,
 };
 
+export type DeclineProposal = {
+  requestId: string,
+  proposal: number,
+};
+
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
 export type Delivery = {
   state: DeliveryState,
@@ -509,6 +522,11 @@ export type Inbox = {
    * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
    */
   leads: Array<string>,
+  /**
+   * The projects in which a list of new tasks waits for the owner.
+   * `GET /api/projects/:id/proposals` has it.
+   */
+  proposals: Array<string>,
 };
 
 export type InboxItem = {
@@ -625,6 +643,11 @@ export type LeadShown = {
 };
 
 export type LeadStatus = "idle" | "working" | "stopped";
+
+export type LineStart = {
+  key: string,
+  accountId: string,
+};
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
 
@@ -970,6 +993,60 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+};
+
+/** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
+export type Proposal = {
+  number: number,
+  projectId: string,
+  /** The account that the Lead ran on. */
+  accountId: string,
+  at: string,
+  state: ProposalState,
+  why: string,
+  tasks: Array<ProposalLine>,
+  /** They will test each line with `approves`, so accepting the list approves them too. */
+  checks: Array<CheckCommand>,
+  decidedBy?: string,
+  decidedAt?: string,
+};
+
+export type ProposalLine = {
+  /** Its name inside the list. */
+  key: string,
+  title: string,
+  outcome: string,
+  /** The name that a person reads. */
+  workflow: string,
+  /** Markdown. */
+  design: string,
+  /** Accepting the list approves this design too. Otherwise it becomes a draft. */
+  approves: boolean,
+  waits: Array<ProposalWait>,
+  initiativeId?: string,
+  flag?: string,
+  starts?: ProposalStarts,
+  /** The task that it became. */
+  taskId?: string,
+};
+
+/** What the Lead suggests to start by itself. The owner chooses the account, or that it asks first. */
+export type ProposalStarts = {
+  accountId: string,
+  phases: Array<string>,
+};
+
+/** `open` waits for the owner. A newer list of the Lead takes its place. */
+export type ProposalState = "open" | "accepted" | "declined";
+
+export type ProposalWait = {
+  /** The whole sentence is Orchard's. */
+  says: string,
+  why: string,
+  /** The other task if it exists already. */
+  on?: string,
+  /** The other line of the list. */
+  onNew?: string,
 };
 
 export type Publication = {

@@ -1,6 +1,6 @@
 # The Lead's list of new tasks, format 1
 
-The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead sends it with `propose_tasks`. The owner's taps and the page are not built, so nobody can accept one yet. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
+The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead sends it with `propose_tasks`. The Host shows it to the owner at `GET /api/projects/:id/proposals` and takes both taps. The page is not built. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
 
 **Format 1 only adds tasks.** To change, split, move or drop one that exists comes later, each with what it does to a running worker. Until then the Host refuses those fields.
 
@@ -30,7 +30,7 @@ A project has at most one open proposal, and a newer one replaces it. Each has a
 ## What the owner taps
 
 ```json
-{ "requestId": "r1", "proposal": 4, "starts": { "format": "claude" } }
+{ "requestId": "r1", "proposal": 4, "starts": [{ "key": "format", "accountId": "claude" }] }
 ```
 
 `starts` has each line that starts by itself, with its account. A line that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is the owner's choice and no part of the work. Phases, texts and waits change only with a new list from the Lead.
@@ -50,7 +50,7 @@ In one step the Host then
 
 Nothing starts inside the tap. What may start by itself does so afterwards by the rules of decision 003. The same tap twice works once. Its waits count as the owner's from then on, so loosening one needs the owner.
 
-**Declining** is a tap with the number too. It closes the proposal. What should be different goes to the Lead as a message.
+**Declining** is a tap with the number too. The Lead sees with `read_plan` what became of its last list. It closes the proposal. What should be different goes to the Lead as a message.
 
 ## What is stored about the decision
 
@@ -64,12 +64,31 @@ Nothing starts inside the tap. What may start by itself does so afterwards by th
 
 The last two are stored and not taken for granted. Today the database allows no other value, and the Host takes them from the session and never from the request. An approval of a design in the list keeps the proposal's number, so a task can say where it comes from.
 
+## When the tap is refused
+
+Nothing is created, and the list stays open unless it is another one now. The page shows the sentence as it comes.
+
+| Reason | Problem | Sentence |
+|---|---|---|
+| A newer list, or somebody decided already | `outdated` | This has changed since the page showed it. Look at it again. |
+| No such list in this project | `not_found` | Orchard has no such list. |
+| The account of a line has no budget | `blocked` | Nothing was created. “…” cannot start by itself. Decide first what Claude may spend. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
+| Its budget is used up | `blocked` | Nothing was created. “…” cannot start by itself. Claude has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
+| Its tool does not say who is signed in | `blocked` | Nothing was created. “…” cannot start by itself. This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start. Or choose “Ask me first” for it. |
+| An account of a plugin | `blocked` | Nothing was created. “…” cannot start by itself on this account of a plugin, because each run there needs a tap of its own. |
+| An account for a line that suggests no start | `blocked` | Nothing was created. “…” cannot start by itself, because the list does not have its design approved or names no phase. |
+| A workflow changed | `blocked` | Nothing was created. The workflow Build a change has changed since the Lead made this list. Ask it for a new one. |
+| The checks changed | `blocked` | Nothing was created. The checks of this project have changed since the Lead made this list. Ask it for a new one. |
+| An initiative was completed | `blocked` | Nothing was created. “…” cannot go into “…”, because that initiative is complete. |
+| A task that a line waits for was dropped | `blocked` | Nothing was created. “…” waits for “…”, which was dropped. |
+| Its waits no longer fit, for example with a circle | `blocked` | Nothing was created. The waits of “…” do not fit. And then the reason, as when the owner sets waits. |
+
 ## A case that fails
 
 The list above is on screen as number 4. The budget of “claude” is taken away in another window. The owner taps “Accept 2 tasks”.
 
 - No task is created, not even “Export button”, which starts nothing. The proposal stays open.
-- The page says: “Nothing was created. “Write a month as CSV” cannot start by itself with Claude: it has no budget. Set one, or choose “Ask me first” for it.”
+- The page says: “Nothing was created. “Write a month as CSV” cannot start by itself. Decide first what Claude may spend. Until then nothing starts by itself on it. Or choose “Ask me first” for it.”
 - After “Ask me first” the same list can be accepted. The Lead does not have to run again.
 
 If the Lead sent number 5 meanwhile, a tap on 4 creates nothing and the page shows 5.

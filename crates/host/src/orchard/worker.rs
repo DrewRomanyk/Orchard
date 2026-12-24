@@ -604,7 +604,15 @@ impl WorkerDesk for Orchard {
         let initiatives = self.store.initiatives(SPACE).await?;
         let (_, packs) = self.all_packs().await?;
         let accounts = self.store.accounts(SPACE).await?;
+        let last = self.store.newest_proposal(SPACE, &project).await?;
+        let last = last.map(|view| lists::shown(view, &tasks));
         Ok(ProjectPlan {
+            last_list: last.map(|list| SentList {
+                proposal: list.number,
+                state: list.state,
+                why: list.why,
+                titles: list.tasks.into_iter().map(|line| line.title).collect(),
+            }),
             tasks: open.into_iter().map(planned).collect(),
             tasks_left_out,
             finished: (finished.into_iter())

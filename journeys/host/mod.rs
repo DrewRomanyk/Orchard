@@ -177,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![], proposals: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -195,6 +195,7 @@ impl OwnerDesk for Desk {
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
@@ -202,6 +203,8 @@ impl OwnerDesk for Desk {
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
+        tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -423,6 +426,7 @@ impl WorkerDesk for Desk {
             finished_left_out: 0,
             initiatives: vec![],
             workflows: vec![],
+            last_list: None,
             accounts: vec![OfferedAccount {
                 id: "stand-in".into(),
                 name: "Stand-in".into(),

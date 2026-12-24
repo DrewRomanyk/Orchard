@@ -481,6 +481,13 @@ impl Orchard {
         found.ok_or_else(|| nothing_here("project"))
     }
 
+    /// The Lead's list with this number, if it is for this project.
+    async fn proposal_of(&self, project: &str, number: i64) -> Reply<orchard_store::ProposalView> {
+        let view = self.store.proposal(SPACE, number).await?;
+        let view = view.filter(|view| view.project == project);
+        view.ok_or_else(|| nothing_here("list"))
+    }
+
     async fn account_names(&self) -> Reply<BTreeMap<String, String>> {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
