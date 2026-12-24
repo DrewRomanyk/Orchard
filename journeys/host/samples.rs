@@ -923,11 +923,27 @@ pub fn plugin() -> Plugin {
             account: Some(s("plugin-t3-code")),
             confirmed_at: Some(s("2026-12-23T09:30:00Z")),
             changed: Some(s("Who pays has changed.")),
+            room: Some(closed_room()),
         }],
         agreed_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
         blocked: Some(s("runner.json is missing.")),
+    }
+}
+
+pub fn closed_room() -> ClosedRoom {
+    ClosedRoom {
+        command: s("/opt/agent/host --in-a-room"),
+        readable: vec![RoomPath {
+            path: s("/home/drew/.codex/auth.json"),
+            sign_in: Some(s("Your sign-in to Codex is in here.")),
+        }],
+        servers: vec![RoomServer {
+            name: s("agents.example.com:443"),
+            place: s("This server is in your own network."),
+        }],
+        warnings: vec![s("Whoever runs this server can steer the program.")],
     }
 }
 
