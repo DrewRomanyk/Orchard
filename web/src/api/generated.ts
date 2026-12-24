@@ -598,11 +598,9 @@ export type InPause = {
 export type Inbox = {
   items: Array<InboxItem>,
   /**
-   * How many initiatives ask whether they are complete. They need the owner like the items
-   * under `needs_you`, but belong to no task.
+   * The initiatives that ask whether they are complete. They need the owner like the items
+   * under `needs_you`, but belong to no task. One in a paused project is not among them.
    */
-  initiatives: number,
-  /** Which ones. One in a paused project is not among them. */
   asks: Array<string>,
   /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
   plugins: number,

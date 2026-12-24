@@ -67,9 +67,9 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const many = (shown?.length ?? 0) + lists.length + talks.length + completes.length;
   const about = [(shown?.length || lists.length) && "Task", talks.length && "Lead", completes.length && "Initiative"].filter((one) => typeof one === "string");
   // Only the inbox says how many initiatives ask. Until their list is here, nobody can say that there is nothing of a kind.
-  const all = inbox.value !== undefined && (inbox.value.initiatives === 0 || work.initiatives.value !== undefined);
+  const all = inbox.value !== undefined && (inbox.value.asks.length === 0 || work.initiatives.value !== undefined);
   const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section === "waiting") ?? [];
-  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.initiatives ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.asks.length ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
@@ -111,7 +111,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
                 <AsksComplete initiatives={completes} projects={work.projects} />
               </Things>
             ) : all && n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
-            {inbox.value!.initiatives > 0 && !work.initiatives.value && <Wait of={work.initiatives} what="initiatives">{() => null}</Wait>}
+            {inbox.value!.asks.length > 0 && !work.initiatives.value && <Wait of={work.initiatives} what="initiatives">{() => null}</Wait>}
             <Lead items={lead.filter((item) => (kind === undefined || kind === "question") && fitsProject(item))} tasks={tasks} />
           </>);
         }}

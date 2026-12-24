@@ -1370,7 +1370,6 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
     let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
     Inbox {
         items,
-        initiatives: count(asks.len()),
         asks,
         plugins: count(more.plugins),
         leads: more.leads,

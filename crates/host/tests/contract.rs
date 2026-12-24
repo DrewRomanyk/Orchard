@@ -165,7 +165,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Inbox",
         vec![json(&Inbox {
             items,
-            initiatives: 1,
             asks: vec!["i-1".into()],
             plugins: 1,
             leads: vec!["project-1".into()],

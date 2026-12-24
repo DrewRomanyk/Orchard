@@ -144,6 +144,36 @@ test("of a long list the first five stand there, and the button counts and sends
   expect((orchard.sent()[0]!.body as { starts: unknown[] }).starts).toHaveLength(8);
 });
 
+test("the button counts only what can start, and the rest stands there with its reason", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  approved(orchard, "t-names");
+  mock.task("t-names").startsItself!.accountId = "acc-demo";
+  const demo = mock.world.accounts.find(({ id }) => id === "acc-demo")!;
+  demo.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false };
+  mock.pause("prj-orchard");
+  await orchard.open("projects/prj-orchard");
+  await expect(card(page)).toContainText("One agent starts as soon as you tap,");
+  await expect(card(page)).toContainText(/Also approved, but not ready to start:\s*Build of Name branches the same way everywhere, on Stand-in, approved .*\. Stand-in has reached its limit for now\./);
+  const one = card(page).getByRole("button", { name: "Go on and start 1 agent" });
+  await expect(one).toBeEnabled();
+  await audit(page);
+  // Less than the owner read needs no second tap. More does.
+  delete demo.limit;
+  mock.changed(["t-names"]);
+  await expect(changed(card(page))).toContainText("what starts then");
+  await card(page).getByRole("button", { name: "I read what changed" }).click();
+  const both = card(page).getByRole("button", { name: "Go on and start 2 agents" });
+  await expect(both).toBeEnabled();
+  for (const id of ["acc-demo", "acc-codex"]) mock.world.accounts.find((one) => one.id === id)!.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false };
+  mock.changed(["t-names"]);
+  await expect(card(page)).toContainText("Nothing starts right then. What is approved starts as soon as it can.");
+  await expect(changed(card(page))).toHaveCount(0);
+  await card(page).getByRole("button", { name: "Go on", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
+  expect((orchard.sent()[0]!.body as { starts: unknown[] }).starts).toHaveLength(2);
+});
+
 test("with nobody at work, pausing asks nothing more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack");
   await page.getByRole("button", { name: "Pause this project" }).click();

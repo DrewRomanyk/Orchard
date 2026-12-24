@@ -3297,10 +3297,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     // It is all that its initiative has, so the owner is asked whether that is complete.
     let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
     let made = orchard.tap(&format!("/api/projects/{project}/initiatives"), &new);
-    assert_eq!(orchard.get("/api/inbox")["initiatives"], 0);
+    assert_eq!(orchard.get("/api/inbox")["asks"], json!([]));
     let to = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("/api/tasks/{task}/initiative"), &to);
-    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
+    assert_eq!(orchard.get("/api/inbox")["asks"], json!([made["id"]]));
     orchard.stop();
     // The next Host looks at once, so its git waits until the page was read.
     let marker = place.path("unread");

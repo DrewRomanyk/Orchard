@@ -908,10 +908,8 @@ sent! {
 
     struct Inbox {
         items: Vec<InboxItem>,
-        /// How many initiatives ask whether they are complete. They need the owner like the items
-        /// under `needs_you`, but belong to no task.
-        initiatives: i64,
-        /// Which ones. One in a paused project is not among them.
+        /// The initiatives that ask whether they are complete. They need the owner like the items
+        /// under `needs_you`, but belong to no task. One in a paused project is not among them.
         asks: Vec<Id>,
         /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
         plugins: i64,

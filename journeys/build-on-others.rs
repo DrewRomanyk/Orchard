@@ -162,7 +162,10 @@ fn a_task_waits_for_a_merge_and_its_initiative_ends() {
     orchard.stop();
     let orchard = Orchard::start(&place);
     until("all of it is done", || orchard.get(&it)["state"] == "asks");
-    assert_eq!(orchard.get("/api/inbox")["initiatives"], 1);
+    assert_eq!(
+        orchard.get("/api/inbox")["asks"],
+        json!([orchard.get(&it)["id"]])
+    );
     let ended = orchard.tap(&format!("{it}/complete"), &completing(&orchard.get(&it)));
     assert!(
         ["completing", "completed"].contains(&text(&ended["state"])),

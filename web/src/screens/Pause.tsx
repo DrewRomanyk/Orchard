@@ -137,7 +137,7 @@ function Starts({ list }: { list: Pausing["starts"] }) {
       {list.map((next) => (
         <li key={next.phaseId}>
           <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <Inert text={accountName(accounts, next.accountId)} />, approved <When at={next.at} />
-          {next.detail !== undefined && <>. <b>Not at once:</b> <Inert text={next.detail} /></>}
+          {next.detail !== undefined && <>. <Inert text={next.detail} /></>}
         </li>
       ))}
     </ul>
@@ -147,24 +147,32 @@ function Starts({ list }: { list: Pausing["starts"] }) {
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
 function Ends({ project, paused, starts }: { project: Project; paused: Paused; starts: Pausing["starts"] }) {
   const change = useChange(PLACE);
-  const shown = useShown({ pause: paused.number, starts }, { pause: "the pause", starts: "what starts then" });
-  const more = starts.slice(AT_ONCE);
+  const shown = useShown({ pause: paused.number, starts }, {
+    pause: "the pause",
+    // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
+    starts: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
+      ? "what starts then" : undefined),
+  });
+  const now = starts.filter(({ detail }) => detail === undefined);
+  const later = starts.filter(({ detail }) => detail !== undefined);
+  const more = now.slice(AT_ONCE);
   return (
     <>
-      {starts.length > 0 && (
+      {now.length > 0 && (
         <div>
-          <p><b>{starts.length === 1 ? "One agent starts" : `${starts.length} agents start`} as soon as you tap,</b> because you approved that before:</p>
-          <Starts list={starts.slice(0, AT_ONCE)} />
+          <p><b>{now.length === 1 ? "One agent starts" : `${now.length} agents start`} as soon as you tap,</b> because you approved that before:</p>
+          <Starts list={now.slice(0, AT_ONCE)} />
           {more.length > 0 && <More title={`and ${more.length} more`}>{() => <Starts list={more} />}</More>}
         </div>
       )}
+      {later.length > 0 && <div><p>{now.length > 0 ? "Also approved, but not ready to start:" : "Approved, but not ready to start:"}</p><Starts list={later} /></div>}
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
           pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
         }, { say: `${project.name} goes on`, focus: "ask-pause" })}>
-        Go on{starts.length > 0 && ` and start ${count(starts.length, "agent")}`}
+        Go on{now.length > 0 && ` and start ${count(now.length, "agent")}`}
       </Act>
-      {starts.length === 0 && <p className="text-sm text-muted-foreground">Nothing starts then.</p>}
+      {now.length === 0 && <p className="text-sm text-muted-foreground">{later.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
     </>
   );
 }
