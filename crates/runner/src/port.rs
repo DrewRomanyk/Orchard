@@ -63,7 +63,7 @@ impl Attempt {
         if record.clean || record.leash.state()? != State::Running {
             return failed("The leash of this try does not run");
         }
-        let mut tree = Tree::with(record.leash.group, &record.seen);
+        let mut tree = Tree::with(&record.leash, &record.seen);
         Ok(tree.look()?.into_iter().map(|one| one.id).collect())
     }
 }
