@@ -266,6 +266,24 @@ pub fn news(news: store::NewsView) -> NewsLine {
     }
 }
 
+pub fn talk(message: store::TalkView) -> LeadMessage {
+    LeadMessage {
+        n: message.seq,
+        from: match message.state {
+            Some(_) => With::Owner,
+            None => With::Lead,
+        },
+        by: message.by,
+        at: message.at,
+        text: message.says,
+        state: message.state.map(|state| match state {
+            store::TalkState::Waits => TalkState::Waits,
+            store::TalkState::WithLead => TalkState::WithLead,
+            store::TalkState::Answered => TalkState::Answered,
+        }),
+    }
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {
@@ -849,7 +867,11 @@ pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
         Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
-        Blocked::NotStopped => "Orchard has not confirmed yet that the last worker stopped.",
+        Blocked::NotStopped => {
+            "Orchard has not confirmed yet that the last worker stopped. If this takes longer than \
+             a minute, the end of its log says what may still run. End that, or restart your \
+             computer."
+        }
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::NotReviewed => {
             "The last worker had its own logins. Look at what it did and say so first."
