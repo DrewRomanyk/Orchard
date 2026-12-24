@@ -91,8 +91,17 @@ Each is one small or medium pull request.
 1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
 2. What would be sent, only to read, with every refusal. Built, except for the refusals about an earlier pull request of the same task, which need the record of step 3.
 3. The tap: record, commit, push, pull request, and going on after a stop. Built, without a later result for a pull request that is there. That is refused for now and comes after the page. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
-4. The page.
+4. The page: a card in the task that shows all of it before the tap, and how it went after it. Built, and tested against the mock only. Orchard's other work never makes the open card ask GitHub again. It does so when somebody opens it, taps "Look again", or when this task's result, its pull request or the project's place changed.
 5. Merges by squash, and the state of the pull request.
+
+## The first real pull request
+
+Everything up to here ran against a folder and a stand-in for `gh`. So the first one goes to Orchard's own private repository, with the owner's tap, and somebody looks at this:
+
+1. **Before the tap:** is the repository shown as private, and is the author the one that the owner expects?
+2. **The answers of the real `gh`:** does a look end without a problem, and is the pull request found again by its branch? If something is missing, keep the exact text that Orchard shows.
+3. **At GitHub:** one commit, with the ID that Orchard shows, the right author and time, and the same files with the same modes. The text looks as written, and closes no issue.
+4. **After the merge:** with a merge commit the task says "Merged" by itself. After a squash with the branch removed, does `pulls/N/commits` still list our commit? Recognizing our pull request after a lost answer rests on that, and so does step 5.
 
 ## Questions for Drew
 

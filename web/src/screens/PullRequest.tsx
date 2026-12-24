@@ -38,7 +38,7 @@ export function PullRequestPart({ task, project, ...open }: Looking & { task: Ta
     <Card>
       <p>Everything of this task is accepted. Orchard can send it to <Name of={project.upstream.repository} /> as one commit on a branch of its own.</p>
       <Button className="justify-self-start" onClick={() => { open.look(true); focusOn(HEAD); }}>Open a pull request…</Button>
-      <p className="text-sm text-muted-foreground">First you see all that would be sent. Nothing leaves this computer before you send it.</p>
+      <p className="text-sm text-muted-foreground">First you see all that would be sent. None of it leaves this computer before you send it.</p>
     </Card>
   );
 }
@@ -149,7 +149,7 @@ function Proposed({ task, of, leave }: { task: Task; of: PullRequest; leave: () 
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem && "Change the title first."} late="Still asking GitHub…" onAct={(was) =>
             void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: written.title ?? was.title, text: written.text ?? was.text }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
-            })}>Send it to <Inert text={sends.repository} /></Act>
+            })}><span>Send it to <Inert text={sends.repository} /></span></Act>
           <Button variant="outline" onClick={leave}>Not now</Button>
         </div>
       </div>
