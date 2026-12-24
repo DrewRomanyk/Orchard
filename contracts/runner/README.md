@@ -102,7 +102,7 @@ Some products cannot promise `nothing`, because what they started can outlive th
 
 **Always, and never the owner's own:** a network with nothing but itself, terminals, devices, a temporary folder and the home folder above. Beside them are the system's programs, the run's own folders and Orchard's tools. Where a computer cannot give that, nothing starts. A runner that needs a program of the system, such as `tmux`, looks for it in `describe` and says in `ready` that it is missing.
 
-**No way out but the servers.** Each is one name with one port.
+**No way out but the servers.** Each is one name with one port. The owner also confirms where it is: on the internet, in their own network, or on this computer. If the name leads elsewhere later, Orchard does not connect. Programs in the room find the way out through the usual variables for a proxy, such as `HTTPS_PROXY`. A program that ignores them reaches nothing.
 
 **Nothing of the owner's can be written to.** That holds for a sign-in too, and a runner has to keep to two rules about it. A program that renews a sign-in uses up the old one, puts a new file in its place, and fails at that in a room. Then the owner has to sign in again. So a runner names the file only to read, and never the server that renews it. Orchard cannot know which server that is, so nothing here checks it. Before a start it makes sure that the sign-in still lasts. [Decision 008](../../docs/decisions/008-runner-contract.md#a-room-that-the-host-holds) has what was tried.
 

@@ -9,6 +9,7 @@ import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { ConnectedToolsPage } from "./screens/ConnectedTools.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
@@ -42,6 +43,7 @@ const ROUTES = [
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
   route("accounts", () => <AccountsPage />),
+  route("connected-tools", () => <ConnectedToolsPage />),
   route("packs", (_, query) => <PacksPage params={query} />),
   route("settings", () => <SettingsPage />),
 ];

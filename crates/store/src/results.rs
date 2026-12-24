@@ -153,7 +153,7 @@ impl Store {
             return Ok(Finished::Already(id));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
         let is_review: bool =
@@ -282,7 +282,7 @@ impl Store {
         } else {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         }
-        tap.record(&mut tx, &what, decide.result, Some(&facts.project))
+        tap.record(&mut tx, &what, decide.result, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -454,7 +454,7 @@ impl Store {
             tell_design(&mut tx, space, found.task(), &found.phase).await?;
         }
         settle(&mut tx, space, &[found.task()], New::default()).await?;
-        tap.record(&mut tx, &what, result, Some(&facts.project))
+        tap.record(&mut tx, &what, result, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -476,7 +476,7 @@ impl Store {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Refusal::Missing.into());
         };
         if facts.publication != publication {
@@ -495,7 +495,7 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         tell_note(&mut tx, tap, phase, publication, text).await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -514,7 +514,7 @@ impl Store {
             return Ok(Attached::Fenced);
         }
         let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Attached::WrongRole);
         };
         let saved: bool = sqlx::query_scalar(
@@ -573,7 +573,7 @@ struct Proposal {
 
 impl Proposal {
     fn task(&self) -> &str {
-        let task = self.facts.task.as_deref();
+        let task = self.facts.is_for.task();
         task.expect("a result belongs to a task")
     }
 

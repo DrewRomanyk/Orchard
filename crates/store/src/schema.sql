@@ -149,14 +149,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
--- A phase without a task is the project's Lead. When earlier work is reopened, `redo_after` is
+-- A phase is one of a task, or a project's Lead, which has no task, or a thread, which has no
+-- project either. `is_for` in the store reads which. When earlier work is reopened, `redo_after` is
 -- the last worker whose saves and results were built on the old work and no longer count. `review`
 -- is 1 if the workflow marks the phase as the independent review. It is 0 for every task from before
 -- a review had to end with a word, so those go on as they were.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
-    project TEXT NOT NULL,
+    project TEXT,
     task TEXT,
     position INTEGER NOT NULL,
     name TEXT NOT NULL,
@@ -170,7 +171,8 @@ CREATE TABLE IF NOT EXISTS phases (
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),
-    CHECK ((task IS NULL) = (position = 0))
+    CHECK ((task IS NULL) = (position = 0)),
+    CHECK (project IS NOT NULL OR task IS NULL)
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
@@ -851,9 +853,9 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project.
+-- What happens in a Lead's phase is a change of its project, and in a thread one of the space.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT space, id AS phase, iif(task IS NULL, project, '') AS project, coalesce(task, '') AS task
+SELECT space, id AS phase, iif(task IS NULL, coalesce(project, ''), '') AS project, coalesce(task, '') AS task
 FROM phases;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
@@ -922,7 +924,7 @@ CREATE TRIGGER IF NOT EXISTS results_update AFTER UPDATE ON results BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
     INSERT INTO changes (space, project) SELECT space, project FROM phases
-        WHERE space = new.space AND id = new.phase;
+        WHERE space = new.space AND id = new.phase AND project IS NOT NULL;
 END;
 
 CREATE TRIGGER IF NOT EXISTS checks_update AFTER UPDATE ON checks BEGIN
