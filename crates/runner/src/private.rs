@@ -68,12 +68,14 @@ impl RunFolder {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        OpenOptions::new()
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&new)?
-            .write_all(bytes)?;
+            .open(&new)?;
+        file.write_all(bytes)?;
+        // Or a power failure could leave the name with nothing in it.
+        file.sync_all()?;
         fs::rename(&new, &path)?;
         Ok(path)
     }

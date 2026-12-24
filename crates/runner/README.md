@@ -55,7 +55,7 @@ A small step of the `orchard` program sets both limits for itself and then becom
 
 On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
-The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+The `orchard` program needs five subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, `room` calls `orchard_runner::in_room::main` in the same way, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract
 
@@ -170,6 +170,18 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **While a command runs, empty files stand in the worker's folder** on Linux, one for each name that is forbidden and not there. Two are Orchard's, `.claude` and `.mcp.json`, in every spelling only where the disk takes them for the same name, and ten the package adds, such as `.bashrc` and `.idea`. Orchard writes all twelve into `.git/info/exclude` of the worker's copy, so `git status` and `git add .` pass over them. If a later version forbids more names, `git add .` fails there again until they are added to `FORBIDDEN`. A save knows such a file by its look: at the top of the folder, empty, with exactly the mode `0444`. It passes over one of the twelve names if nothing was there before. If something was, the worker may have removed or emptied it, so the save keeps the old one and names it. Any other new name is left out and named, and any other file that held something is saved as empty.
 - Its temporary files go to the run's own folder, because `/tmp` and `/private/var/folders` are closed to its commands. If its commands fail at once in the first run, look here first.
 - The first run Drew starts is also the first test of all this. The log says so if another MCP server was loaded or Orchard's was not reached.
+
+## A closed room for an agent
+
+`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.
+
+- **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
+- **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes its number into `room.json` in the run's private folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used.
+- **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
+- **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without the note there never was a room. With a note or a guard's record that cannot be read it fails, and then nobody may take the place.
+- **It is weaker than the room of a check,** because an agent makes namespaces of its own. There is no filter for system calls, `/proc` can be written to as far as the system lets an ordinary user, and programs that crash can be collected outside.
+
+`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end.
 
 ## Checks
 

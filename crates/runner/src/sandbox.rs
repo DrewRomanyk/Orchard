@@ -23,9 +23,10 @@ mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
+pub(crate) use linux::{SERVERS, SETTINGS, SYSTEM};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
+pub(crate) use system::{Id, Ids, id};
 
 /// What keeps checks apart on this computer. There is only one that was tried, and a
 /// [`CheckRoom`] is built exactly like it. So its notice is always about the same sandbox.
@@ -48,6 +49,31 @@ impl Sandbox {
         // Before anything is written there or compared with it.
         real(private)?;
         system::try_out(private)
+    }
+
+    /// See [`crate::AgentRoom::try_out`].
+    pub(crate) fn for_agents(private: &Path) -> Result<Self> {
+        let tried = Self::try_out(private).and_then(|sandbox| {
+            system::try_agent(&sandbox)?;
+            Ok(sandbox)
+        });
+        tried.or_else(|error| {
+            let why = error.to_string();
+            let why = why.strip_prefix("Checks cannot run: ").unwrap_or(&why);
+            refused(format!("Orchard cannot give an agent a closed room: {why}"))
+        })
+    }
+
+    /// Bubblewrap with everything up to the program in the room. Each of `shown` is there at its
+    /// own path, from the outside in, and the last part says what it was.
+    pub(crate) fn around_agent(
+        &self,
+        shown: &[(&'static str, &Path)],
+        folder: &Path,
+    ) -> Result<(PathBuf, Vec<String>, Ids)> {
+        let (program, args, ids) = system::agent_command(shown, self, folder)?;
+        let args: Result<_> = args.iter().map(|path| text(path)).collect();
+        Ok((program, args?, ids))
     }
 }
 
@@ -245,7 +271,7 @@ impl CheckRoom {
     }
 }
 
-fn text(path: &Path) -> Result<String> {
+pub(crate) fn text(path: &Path) -> Result<String> {
     match path.to_str() {
         Some(path) => Ok(path.into()),
         None => refused("Every path must be plain text"),

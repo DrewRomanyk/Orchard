@@ -328,6 +328,25 @@ DEVICES = "/dev/null /dev/zero /dev/full /dev/random /dev/urandom".split()
 LINKS = {"/dev/fd": "", "/dev/stdin": "/0", "/dev/stdout": "/1", "/dev/stderr": "/2"}
 
 
+def programs_and_settings():
+    all = []
+    for path in SYSTEM:
+        link = os.path.islink(path)
+        all += ["--symlink", os.readlink(path), path] if link else ["--ro-bind-try", path, path]
+    for path in SETTINGS:
+        all += ["--ro-bind-try", path, path]
+    return all + ["--ro-bind", place + "/hosts", "/etc/hosts"]
+
+
+def room_for_an_agent(bwrap):
+    """Such a room is for the program of a plugin. An agent in it builds a second one for its commands."""
+    all = "--unshare-user --unshare-all --cap-drop ALL --new-session --die-with-parent".split()
+    all += programs_and_settings()
+    all += "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp".split()
+    all += ["--ro-bind", bwrap, bwrap, "--remount-ro", "/", "--chdir", "/", "--", bwrap]
+    return [bwrap, *all, *"--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true".split()]
+
+
 def room(bwrap, own_list, close):
     """The arguments for bubblewrap, and the open filter that it reads."""
     all = "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp".split()
@@ -335,12 +354,7 @@ def room(bwrap, own_list, close):
         file.write(filter)
     handle = os.open(place + "/filter", os.O_RDONLY)
     all += [str(handle), "--as-pid-1"]
-    for path in SYSTEM:
-        link = os.path.islink(path)
-        all += ["--symlink", os.readlink(path), path] if link else ["--ro-bind-try", path, path]
-    for path in SETTINGS:
-        all += ["--ro-bind-try", path, path]
-    all += ["--ro-bind", place + "/hosts", "/etc/hosts"]
+    all += programs_and_settings()
     all += ["--proc", "/proc", "--remount-ro", "/proc"] if own_list else ["--ro-bind", "/proc", "/proc"]
     all += ["--tmpfs", "/dev"]
     for path in DEVICES:
@@ -474,6 +488,13 @@ finally:
         # It ends when nothing is left in the room that could still write.
         if one.stdout and not one.stdout.closed:
             one.stdout.read()
+tried = run(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
+problem = tried.communicate()[1].strip()
+if tried.returncode == 0 and own_list:
+    print("works   A closed room for an agent. Only plugins that ask for one need it.")
+else:
+    print("missing A closed room for an agent. Only plugins that ask for one need it, and they start nothing here.")
+    print("        Bubblewrap said:", problem.splitlines()[0] if problem else "nothing. The process list is not its own.")
 print("Something is broken. Do not run checks here." if broken else "Everything was kept.")
 sys.exit(1 if broken else 0)
 OUTSIDE

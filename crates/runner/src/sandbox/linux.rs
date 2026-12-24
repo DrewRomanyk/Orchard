@@ -260,7 +260,7 @@ pub(super) fn command(
         all.push("--as-pid-1".into());
     }
     all.extend(system(*way, &written.hosts));
-    all.extend(room.folders(*way));
+    all.extend(folders(&room.shown(), &room.sandbox.private, *way));
     all.extend(ending(*way).map(Into::into));
     all.extend(["--chdir".into(), room.copy.clone()]);
     all.extend(["--".into(), program.into()]);
@@ -284,8 +284,8 @@ fn flags() -> impl Iterator<Item = &'static str> {
 /// For everything that does not end by itself at once.
 const WITH_PARENT: &str = "--die-with-parent";
 
-/// What is the same for every check.
-fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
+/// The system's programs and settings, for every room.
+fn programs(hosts: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
     for folder in SYSTEM {
         all.extend(match fs::read_link(folder) {
@@ -294,10 +294,16 @@ fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
         });
     }
     all.extend(["--ro-bind".into(), hosts.into(), "/etc/hosts".into()]);
-    let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
     for path in SETTINGS {
-        add(&["--ro-bind-try", path, path]);
+        all.extend(["--ro-bind-try", path, path].map(PathBuf::from));
     }
+    all
+}
+
+/// What is the same for every check.
+fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
+    let mut all = programs(hosts);
+    let mut add = |words: &[&str]| all.extend(words.iter().map(PathBuf::from));
     match way {
         Way::Whole => add(&["--proc", "/proc", "--remount-ro", "/proc"]),
         _ => add(&["--ro-bind", "/proc", "/proc"]),
@@ -319,6 +325,70 @@ fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
     add(closed(way));
     add(&["/dev"]);
     all
+}
+
+/// An agent brings a sandbox of its own for its commands, so it needs what a check does not get:
+/// it may make namespaces, and its process list is not closed to changes. It has terminals, all of
+/// them its own. There is no filter for system calls, because that would forbid all this.
+const AGENT: &str = "--unshare-user --unshare-all --cap-drop ALL --new-session --die-with-parent";
+
+const AGENT_OWN: &str = "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp";
+/// What an agent does for its commands, to see whether that works.
+const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true";
+
+/// Bubblewrap's arguments for a room around an agent, up to the program in it.
+fn agent(shown: &[(&'static str, &Path)], sandbox: &Sandbox, folder: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = AGENT.split(' ').map(Into::into).collect();
+    all.extend(programs(&sandbox.how.written.hosts));
+    // Before the folders, because one of them can lie in there.
+    all.extend(AGENT_OWN.split(' ').map(PathBuf::from));
+    all.extend(folders(shown, &sandbox.private, Way::Whole));
+    all.extend(ending(Way::Whole).map(PathBuf::from));
+    all.extend(["--chdir".into(), folder.into(), "--".into()]);
+    all
+}
+
+/// The program that builds the room, its arguments, and what each path in it was made of.
+pub(super) fn agent_command(
+    shown: &[(&'static str, &Path)],
+    sandbox: &Sandbox,
+    folder: &Path,
+) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
+    let ids: Result<_> = shown
+        .iter()
+        .map(|(_, path)| Ok(((*path).into(), at(path)?)))
+        .collect();
+    Ok((sandbox.program.clone(), agent(shown, sandbox, folder), ids?))
+}
+
+/// Builds such a room and a second one in it, as an agent does.
+pub(super) fn try_agent(sandbox: &Sandbox) -> Result<()> {
+    if sandbox.how.way != Way::Whole {
+        return refused("this container does not let it have a process list of its own.");
+    }
+    let bwrap = &sandbox.program;
+    let output = spawning(
+        Command::new(bwrap)
+            .args(agent(&[("--ro-bind", bwrap)], sandbox, Path::new("/")))
+            .arg(bwrap)
+            .args(SECOND_ROOM.split(' '))
+            .env_clear()
+            .current_dir("/")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    )?
+    .wait_with_output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said.lines().next().unwrap_or("nothing").trim();
+    refused(format!(
+        "an agent has to close in its own commands there, and this system does not let it. \
+         Bubblewrap said: {said}"
+    ))
 }
 
 /// How to close a folder in memory once it is filled.
@@ -360,6 +430,8 @@ fn at(path: &Path) -> Result<Id> {
 
 /// The disk and the number on it.
 pub(crate) type Id = (u64, u64);
+/// Each path with what was there.
+pub(crate) type Ids = Vec<(PathBuf, Id)>;
 
 pub(crate) fn id(facts: &fs::Metadata) -> Id {
     (facts.dev(), facts.ino())
@@ -412,46 +484,45 @@ impl CheckRoom {
             .chain(own.into_iter().map(|path| ("--bind", path)))
             .collect()
     }
+}
 
-    fn folders(&self, way: Way) -> Vec<PathBuf> {
-        let private = &self.sandbox.private;
-        let shown = self.shown();
-        let mut all: Vec<PathBuf> = Vec::new();
-        let mut empty: Vec<PathBuf> = Vec::new();
-        // Closed although the folder around them is part of the system.
-        let servers = SERVERS.map(PathBuf::from).into_iter();
-        let closed = servers.chain(env::home_dir());
-        let closed = closed.chain(env::var_os("CARGO_HOME").map(Into::into));
-        for closed in closed.filter_map(|path| fs::canonicalize(path).ok()) {
-            if closed.starts_with("/usr") && closed.is_dir() {
-                all.extend(["--perms", "0111", "--tmpfs"].map(Into::into));
-                all.push(closed.clone());
-                empty.push(closed);
-            }
+/// Puts each in its place, and closes what lies inside the system's folders.
+fn folders(shown: &[(&'static str, &Path)], private: &Path, way: Way) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    let mut empty: Vec<PathBuf> = Vec::new();
+    // Closed although the folder around them is part of the system.
+    let servers = SERVERS.map(PathBuf::from).into_iter();
+    let closed = servers.chain(env::home_dir());
+    let closed = closed.chain(env::var_os("CARGO_HOME").map(Into::into));
+    for closed in closed.filter_map(|path| fs::canonicalize(path).ok()) {
+        if closed.starts_with("/usr") && closed.is_dir() {
+            all.extend(["--perms", "0111", "--tmpfs"].map(Into::into));
+            all.push(closed.clone());
+            empty.push(closed);
         }
-        // Tools look up every folder on the way to a file. They can enter these and list nothing.
-        let above: BTreeSet<&Path> = shown
-            .iter()
-            .flat_map(|(_, p)| p.ancestors().skip(1))
-            .collect();
-        for path in above.into_iter().skip(1).filter(|p| !p.starts_with("/usr")) {
-            all.extend(["--perms", "0111", "--dir"].map(Into::into));
-            all.push(path.into());
-        }
-        for (how, path) in &shown {
-            all.extend([PathBuf::from(how), path.into(), path.into()]);
-        }
-        if shown.iter().any(|(_, path)| private.starts_with(path)) || private.starts_with("/usr") {
-            all.extend(["--perms", "0000", "--tmpfs"].map(Into::into));
-            all.push(private.clone());
-            empty.push(private.clone());
-        }
-        if way != Way::TheirListAndOpenMemory {
-            let empty = empty.into_iter();
-            all.extend(empty.flat_map(|path| ["--remount-ro".into(), path]));
-        }
-        all
     }
+    // Tools look up every folder on the way to a file. They can enter these and list nothing.
+    let above: BTreeSet<&Path> = shown
+        .iter()
+        .flat_map(|(_, p)| p.ancestors().skip(1))
+        .collect();
+    for path in above.into_iter().skip(1).filter(|p| !p.starts_with("/usr")) {
+        all.extend(["--perms", "0111", "--dir"].map(Into::into));
+        all.push(path.into());
+    }
+    for (how, path) in shown {
+        all.extend([PathBuf::from(how), path.into(), path.into()]);
+    }
+    if shown.iter().any(|(_, path)| private.starts_with(path)) || private.starts_with("/usr") {
+        all.extend(["--perms", "0000", "--tmpfs"].map(Into::into));
+        all.push(private.into());
+        empty.push(private.into());
+    }
+    if way != Way::TheirListAndOpenMemory {
+        let empty = empty.into_iter();
+        all.extend(empty.flat_map(|path| ["--remount-ro".into(), path]));
+    }
+    all
 }
 
 #[cfg(test)]
@@ -532,6 +603,9 @@ mod tests {
             .collect();
         let same = SYSTEM.iter().chain(&SETTINGS).chain(&SERVERS);
         let same = same.chain(&DEVICES).copied();
+        for line in [AGENT, AGENT_OWN, SECOND_ROOM] {
+            assert!(script.contains(line), "{line} is missing");
+        }
         for word in same
             .chain([WITH_PARENT])
             .chain(flags().filter(|word| *word != "9"))

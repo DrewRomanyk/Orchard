@@ -85,6 +85,7 @@ fn main() -> ExitCode {
         Some(orchard_runner::limits::LIMITED) => {
             return orchard_runner::limits::main(&args.collect::<Vec<_>>());
         }
+        Some("room") => return orchard_runner::in_room::main(&args.collect::<Vec<_>>()),
         Some("leash") => return orchard_runner::leash::main(&args.collect::<Vec<_>>()),
         Some(word) if asks_for_help(word) => {
             println!("{}", usage());
