@@ -1080,7 +1080,7 @@ fn no_agent_starts_on_a_sign_in_that_changed_while_it_was_prepared() {
     let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "codex".into();
+    orchard.choose(&mut body, "codex");
     let ran = place.path("ran");
     says(&format!(
         "echo \"$1\" >> '{}'\necho Logged in using an API key",
@@ -1150,7 +1150,7 @@ fn a_stop_counts_until_the_agent_starts() {
     let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "codex".into();
+    orchard.choose(&mut body, "codex");
     hold.on();
     let shown = orchard.tap(&path, &body);
     hold.until_there();

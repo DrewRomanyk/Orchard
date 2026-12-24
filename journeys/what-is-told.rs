@@ -1735,7 +1735,7 @@ finish
     let task = orchard.until_status(&id, BUILD, "asks");
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
     let ask = json!({
-        "version": 1, "accountId": STAND_IN, "generation": 0, "working": false, "waiting": [],
+        "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "reviewed": false,
     });
     let path = format!("{question}/ask-lead");
@@ -1979,7 +1979,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     orchard.add_lead(&project);
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
-        "text": "I want to export a month.", "accountId": STAND_IN, "generation": 0,
+        "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
         "working": false, "newest": 0, "reviewed": false,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
@@ -2270,7 +2270,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     orchard.add_lead(&project);
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
-        "text": "I want to export a month.", "accountId": STAND_IN, "generation": 0,
+        "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
         "working": false, "newest": 0, "reviewed": false,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
@@ -2394,7 +2394,7 @@ hang
     let path = format!("/api/projects/{project}/lead/messages");
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
-            "text": text, "accountId": STAND_IN, "generation": generation, "working": false,
+            "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
             "newest": newest, "reviewed": false,
         })
     };
@@ -2469,7 +2469,7 @@ fn the_owner_learns_that_a_message_waits_for_their_tap() {
     let path = format!("/api/projects/{project}/lead/messages");
     let newest = orchard.get(&path)[0]["n"].clone();
     let start = json!({
-        "accountId": STAND_IN, "generation": 0, "working": false, "newest": newest,
+        "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "newest": newest,
         "reviewed": false,
     });
     orchard.tap(&path, &start);
@@ -2517,7 +2517,7 @@ finish
 
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     let ask = json!({
-        "version": 1, "accountId": STAND_IN, "generation": 0, "working": false, "waiting": [],
+        "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "reviewed": false,
     });
     place.sql("UPDATE accounts SET budget='spent'");

@@ -96,13 +96,20 @@ impl Orchard {
         Ok(())
     }
 
-    /// The tap is for the person whom the page knew. Orchard records them only if it still knows the
-    /// same one.
+    /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
+    /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
+    /// screen.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
-        match self.tools.who(account) == *shown {
-            true => Ok(()),
-            false => Err(outdated("Another person is signed in to this account now.")),
+        let now = self.tools.who(account);
+        if now == *shown {
+            return Ok(());
         }
+        if shown.is_some() {
+            return Err(outdated("Another person is signed in to this account now."));
+        }
+        // A page from before an update never says whom it knew.
+        let why = "This page does not know who is signed in to this account. Load it again.";
+        Err(Refusal::new(Problem::Outdated, why))
     }
 
     /// What the owner's tap says about starting by itself, for the store.

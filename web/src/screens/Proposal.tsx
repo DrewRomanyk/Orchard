@@ -14,7 +14,7 @@ import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, list as both } from "../ui/words.ts";
 import { Kept, RunsAs } from "./AskAgain.tsx";
 import { whyNotItself } from "./ByItself.tsx";
-import { accountsChanged, terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Line } from "./Needs.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
@@ -307,7 +307,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           proposal: was.list.number, base: was.base, flags: was.flags,
           starts: lines.flatMap(({ line, accountId }) => {
             const on = was.accounts.find((a) => a.id === accountId);
-            return on ? [{ key: line.key, accountId, kind: on.kind, ...(on.signedIn !== undefined && { signedIn: on.signedIn }) }] : [];
+            return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on) }] : [];
           }),
         }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), focus: "title" })}>{all}</Act>
       <Decline list={list} change={declining} off={change.busy && "Off while the list is being accepted."} />

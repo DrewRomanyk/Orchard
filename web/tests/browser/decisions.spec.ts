@@ -96,6 +96,11 @@ const CASES: Record<string, Case> = {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card. Each run costs money."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
+  "start, when another person signs in to the tool": {
+    at: "tasks/t-logs", ready: pick(/Claude Code/), button: "Start with Claude Code",
+    change: (o) => (o.mock.world.accounts.find((a) => a.id === "acc-claude")!.signedIn = "somebody-2"),
+    says: /who is signed in to Claude Code/, sends: { accountId: "acc-claude", signedIn: "somebody-2" },
+  },
   "start, when it would start from another commit": {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
     change: (o) => (o.mock.phase("t-logs-build")[0].baseCommit = "bbbbbbb12345"), says: /commit.*a4576e1.*bbbbbbb/, sends: { baseCommit: "bbbbbbb12345" },

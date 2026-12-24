@@ -11,7 +11,7 @@ import { useChange } from "../ui/use.ts";
 import { accountName, list } from "../ui/words.ts";
 import { Kept } from "./AskAgain.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, designChanged, notReady, terms, type Terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, notReady, terms, type Terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { Unseen, useUnseen } from "./Waits.tsx";
 
@@ -49,7 +49,7 @@ export function starting(was: ReturnType<typeof useStartingFacts>, chosen: Chose
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined) return undefined;
-  return { accountId, ...(account.signedIn !== undefined && { signedIn: account.signedIn }), phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
+  return { ...chosenAccount(account), phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
 }
 
 const PLUGIN = "Nothing starts by itself on an account of a plugin.";

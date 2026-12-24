@@ -63,6 +63,9 @@ export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | 
 export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, asking, limit, risk }: Account): Terms =>
   ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
 
+/** The account of a tap, for whoever was signed in on screen. */
+export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });
+
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));

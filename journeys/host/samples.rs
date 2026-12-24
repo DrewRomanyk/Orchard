@@ -854,12 +854,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1, "generation": 0,
+            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
         ),
         (
             "Continue",
-            json!({"requestId": "1", "accountId": "a", "publication": 1, "plan": 1,
+            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
         ),
         (
@@ -901,7 +901,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "WriteToLead",
-            json!({"requestId": "1", "text": "What is left?", "accountId": "codex",
+            json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         (
@@ -916,7 +916,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
             "AskLead",
-            json!({"requestId": "1", "version": 1, "accountId": "codex", "generation": 2,
+            json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
             "working": false, "waiting": ["m1"], "reviewed": true}),
         ),
     ])

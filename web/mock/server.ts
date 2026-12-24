@@ -214,6 +214,7 @@ export class Mock {
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
+    if (!body.working) this.#samePerson(body.accountId, body.signedIn);
     const { lead } = this.project(projectId);
     if (!lead) throw new Refused("blocked", "This project has no Lead.");
     const talk = this.#talk(projectId);
@@ -865,7 +866,8 @@ export class Mock {
   }
 
   #samePerson(accountId: string, shown: string | undefined): void {
-    if (this.#account(accountId).signedIn !== shown) throw outdated("Another person is signed in to this account now. Look at it again.");
+    if (this.#account(accountId).signedIn === shown) return;
+    throw outdated(shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
   }
 
   #declineList(projectId: string, { proposal }: DeclineProposal): void {
@@ -1093,6 +1095,7 @@ export class Mock {
       lead.waiting.push({ id: `m-${r.id}`, kind: "question", text: r.ask, at: iso() });
       return;
     }
+    this.#samePerson(lead.accountId, body.signedIn);
     if (lead.needsReview && !body.reviewed) throw new Refused("blocked", "Look at what the Lead did first.");
     r.with = "lead";
     r.version++;
@@ -1240,6 +1243,7 @@ export class Mock {
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
+      this.#samePerson(b.accountId, b.signedIn);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       return this.#begin(phase, task, account);

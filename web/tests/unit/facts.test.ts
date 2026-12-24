@@ -34,6 +34,8 @@ test("the first answer of a tool is no change, but everything the owner could re
   assert.equal(changed([ready], [asked]), says);
   assert.equal(changed([asked], []), says);
   assert.equal(changed([asked, { ...ready, id: "b", name: "Other" }], [ready, { ...missing, id: "b", name: "Other" }]), "what Other costs or may do");
+  assert.equal(changed([{ ...ready, signedIn: "m1" }], [{ ...ready, signedIn: "m2" }]), "who is signed in to Codex");
+  assert.equal(changed([asked], [{ ...ready, signedIn: "m1" }]), undefined);
   // What an account that is not chosen costs is read when it is chosen.
   const chosen = (id: string) => accountsChanged([ready, { ...ready, id: "b", name: "Other" }].map(terms), [ready, { ...missing, id: "b", name: "Other" }].map(terms), id);
   assert.deepEqual([chosen("a"), chosen("b"), chosen("")], [undefined, "what Other costs or may do", undefined]);
