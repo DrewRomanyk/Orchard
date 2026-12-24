@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Model } from "../api/types.ts";
+import type { Account, OfferedModel } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Wait } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
@@ -22,7 +22,7 @@ function List({ account }: { account: Account }) {
   );
 }
 
-function Line({ model: { name, title, standsFor, efforts } }: { model: Model }) {
+function Line({ model: { name, title, standsFor, efforts } }: { model: OfferedModel }) {
   return (
     <>
       <p className="wrap-anywhere"><Inert text={title ?? name} />{title !== undefined && <> <code><Inert text={name} /></code></>}{standsFor !== undefined && <>, now <code><Inert text={standsFor} /></code></>}</p>
