@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use orchard_core::{
     delivery::{DECISION, DESIGN, INTERPRETATION, NOTE},
     phase::Status,
+    review::{Misfit, Word, may_end},
 };
 use serde::Serialize;
 use sqlx::{Result, Row, SqliteConnection};
@@ -29,6 +30,8 @@ pub enum Finished {
     Already(String),
     /// Nothing was saved or proposed.
     NotSaved(Progress),
+    /// The same, because a review has to end with a word that fits, and nothing else may have one.
+    Misfit(Misfit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,29 +117,33 @@ pub const MOST_EVIDENCE: i64 = 50;
 
 impl Store {
     /// A worker saves its work and proposes it as the phase's result. Its run ends with that.
+    /// `review` is the word that a review has to end with.
     pub async fn finish(
         &self,
         worker: &Worker,
         saving: Saving<'_>,
         summary: &str,
         gaps: &[String],
+        review: Option<Word>,
     ) -> Result<Finished> {
         let Worker {
             space,
             phase,
             generation,
         } = worker;
+        let open = gaps.len();
         let gaps = json(gaps);
         let mut tx = self.write().await?;
         let before: Option<String> = sqlx::query_scalar(
             "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
-            AND summary=? AND gaps=?",
+            AND summary=? AND gaps=? AND review IS ?",
         )
         .bind(space)
         .bind(phase)
         .bind(generation)
         .bind(summary)
         .bind(&gaps)
+        .bind(review.map(Word::name))
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(id) = before
@@ -148,6 +155,15 @@ impl Store {
         let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
+        let is_review: bool =
+            sqlx::query_scalar("SELECT review FROM phases WHERE space=? AND id=?")
+                .bind(space)
+                .bind(phase)
+                .fetch_one(&mut *tx)
+                .await?;
+        if let Err(misfit) = may_end(is_review, review, open) {
+            return Ok(Finished::Misfit(misfit));
+        }
         let progress = save_in(&mut tx, worker, saving).await?;
         let Progress::Saved(save) = progress else {
             return Ok(Finished::NotSaved(progress));
@@ -157,8 +173,8 @@ impl Store {
         }
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
-            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps)
-            VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+            review) VALUES (?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -169,6 +185,7 @@ impl Store {
         .bind(facts.publication)
         .bind(summary)
         .bind(&gaps)
+        .bind(review.map(Word::name))
         .execute(&mut *tx)
         .await?;
         close_run(&mut tx, worker, Ending::Finished, "", None).await?;

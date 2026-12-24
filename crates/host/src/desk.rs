@@ -262,6 +262,9 @@ told! {
         /// What must be shown before the phase can finish.
         proof: String,
         read_only: bool,
+        /// Only for the independent review: how its result has to end.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -560,6 +563,7 @@ taken! {
     struct FinishPhase {
         summary: String,
         gaps: Vec<String>,
+        review: Option<ReviewWord>,
         #[serde(default)]
         handled: Vec<Id>,
     }

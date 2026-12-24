@@ -432,6 +432,54 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// It is what the reviewer says, so the page gets it with the run that said it.
+#[test]
+fn a_review_ends_with_a_word_that_fits_what_it_found() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    place.script("default", "hang\n");
+    place.script("review", "hang\n");
+    let begin = |name: &str| phase(&orchard.start_phase(&task, name), name).clone();
+    let finish = |phase: &Value, word: Option<&str>, gaps: &[&str]| {
+        let mut given = json!({ "summary": "Done", "gaps": gaps });
+        if let Some(word) = word {
+            given["review"] = word.into();
+        }
+        call(&place, phase, "finish_phase", &given)
+    };
+    for name in [BUILD, "Verify"] {
+        let now = begin(name);
+        let brief = call(&place, &now, "get_brief", &json!({})).unwrap();
+        assert_eq!(brief["review"], Value::Null);
+        let why = finish(&now, Some("clear"), &[]).unwrap_err();
+        assert!(why.contains("Leave `review` out"), "{why}");
+        finish(&now, None, &["No phone"]).unwrap();
+        let done = orchard.until_status(&task, name, "result");
+        assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
+        orchard.accept(&task, name, true);
+    }
+    let review = begin("Review");
+    let brief = call(&place, &review, "get_brief", &json!({})).unwrap();
+    assert!(text(&brief["review"]).contains("`clear`"), "{brief:#}");
+    for (word, gaps, says) in [
+        (None, &[][..], "`review` is missing"),
+        (None, &["No phone"], "`review` is missing"),
+        (Some("clear"), &["No phone"], "keep the gaps"),
+        (Some("findings"), &[], "`gaps` is empty"),
+        (Some("fine"), &[], "must be one of"),
+    ] {
+        let why = finish(&review, word, gaps).unwrap_err();
+        assert!(why.contains(says), "{word:?}: {why}");
+        assert!(why.contains("Nothing was"), "{word:?}: {why}");
+    }
+    let now = orchard.task(&task);
+    assert_eq!(phase(&now, "Review")["status"], "working");
+    finish(&review, Some("findings"), &["It rings at night"]).unwrap();
+    let done = orchard.until_status(&task, "Review", "result");
+    let expected = json!({ "word": "findings", "generation": 1 });
+    assert_eq!(phase(&done, "Review")["result"]["review"], expected);
+    orchard.stop();
+}
+
 /// Whoever waits hears it while Orchard still answers. How the run ended is recorded once the
 /// database is free, and nothing is left for the next start.
 #[test]
@@ -2533,6 +2581,12 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (&json!("Drew"), &json!("owner"), &json!("own_tap"))
     );
     assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    // However a task is made, its review needs its word.
+    let marked = "phases WHERE review = 1 AND name = 'Review'";
+    assert_eq!(
+        (count("tasks"), count(marked)),
+        (vec!["4".into()], vec!["4".into()])
+    );
     let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
     orchard.until_status(format, BUILD, "working");
     let button = orchard.task(button);

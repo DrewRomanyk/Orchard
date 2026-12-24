@@ -1179,6 +1179,8 @@ export type PhaseResult = {
   decision?: Decided,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
+  /** Present if its phase is the independent review. */
+  review?: Reviewed,
 };
 
 /**
@@ -1607,6 +1609,19 @@ export type ResultDecision = {
 };
 
 export type ResultVerdict = "accepted" | "sent_back";
+
+/**
+ * - `clear`: nothing has to be repaired before going on.
+ * - `findings`: something has to be, or could not be checked. `gaps` names each one.
+ */
+export type ReviewWord = "clear" | "findings";
+
+/** What one worker says, and never a check that passed. So show who said it. */
+export type Reviewed = {
+  word: ReviewWord,
+  /** Its run in the phase. */
+  generation: number,
+};
 
 export type RevisionLine = {
   number: number,
