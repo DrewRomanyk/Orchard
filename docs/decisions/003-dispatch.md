@@ -84,8 +84,8 @@ This is a third thing that may start by itself. It needs all of the following. D
 - **The owner reads that a message waits for their tap.** `GET /api/inbox` has these projects as `leads`. It leaves out a Lead that is at work, still stops, or has a question that starts it or goes to the owner in a moment.
 - **A question that the last Host left** wakes the Lead when a Host starts, by the rule for questions above. On a Claude subscription, or if the owner did not allow it, it goes to the owner at once.
 - **A Lead that starts for a worker's question,** by the project's own setting, reads and answers a waiting message too.
-- **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
-- **The Lead writes only when the owner wrote.** "With the Lead" means that this run read the message, and an answer settles only what it read. After 10 messages in one run it may finish without an answer, and the message waits. Its words approve, answer and start nothing. Neither do the owner's: a message is no approval of a design and no answer to a question.
+- **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer. If more than 20 wait, it gets the oldest 20 of them first and reads how many more there are.
+- **The Lead writes only when the owner wrote.** "With the Lead" means that this run read the message, and is only for the page. An answer names the last message that it answers and settles that one and the earlier ones, because a message that Orchard sent can still get lost on the way. After 10 messages in one run it may finish without an answer, and the message waits. Its words approve, answer and start nothing. Neither do the owner's: a message is no approval of a design and no answer to a question.
 - **A usage limit that comes after the tap** is not looked for again right before the agent starts. The provider tells the agent then, and the owner may start one at a limit anyway.
 - **Not built yet:** a list of tasks that the Lead proposes and the owner approves with one tap.
 

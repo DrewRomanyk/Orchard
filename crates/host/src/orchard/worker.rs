@@ -23,7 +23,7 @@ use crate::{
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
-/// How much of its conversation with the owner a Lead gets. One without an answer is never left out.
+/// How much of its conversation with the owner a Lead gets beside what waits for an answer.
 const LEAD_TALK: i64 = 20;
 
 /// What a save answers beside what the store knows.
@@ -489,7 +489,10 @@ impl WorkerDesk for Orchard {
     }
 
     async fn reach(&self, worker: &Worker) -> Reply<()> {
-        self.store.reach(&holder(worker)).await?;
+        let worker = holder(worker);
+        // Also if the database does not take it, because then the call is refused and not missing.
+        self.live.called(&worker);
+        self.store.reach(&worker).await?;
         Ok(())
     }
 
@@ -509,14 +512,15 @@ impl WorkerDesk for Orchard {
             let news = self.store.news_for_lead(&holder, LEAD_NEWS).await?;
             let (news, news_left_out) = news.ok_or_else(over)?;
             let talk = self.store.talk_for_lead(&holder, LEAD_TALK).await?;
-            let (talk, conversation_left_out) = talk.ok_or_else(over)?;
+            let talk = talk.ok_or_else(over)?;
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
-                conversation: talk.into_iter().map(show::talk).collect(),
-                conversation_left_out,
+                conversation: talk.lines.into_iter().map(show::talk).collect(),
+                conversation_left_out: talk.left_out,
+                conversation_more: talk.more,
             });
         }
         let standing = self.standing(&holder).await?;
@@ -551,6 +555,7 @@ impl WorkerDesk for Orchard {
             news_left_out: 0,
             conversation: vec![],
             conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -626,8 +631,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("asked");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &standing.project);
+        let made = self.just_made(&worker, call).await?;
         asked(&made)
     }
 
@@ -701,8 +707,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("finished");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &written.standing.project);
+        let made = self.just_made(&worker, call).await?;
         proposed(&made)
     }
 
@@ -802,15 +809,18 @@ impl WorkerDesk for Orchard {
     ) -> Reply<Replied> {
         // The message keeps the call itself, so there is nothing to begin.
         let worker = holder(worker);
-        let said = self.store.reply_to_owner(&worker, call, &reply.text);
+        let said = self
+            .store
+            .reply_to_owner(&worker, call, reply.answers, &reply.text);
         let message = match said.await? {
             LeadSaid::Kept(message) => message,
             LeadSaid::Fenced => return Err(over()),
             LeadSaid::NotAsked => {
                 return Err(refuse(
                     Problem::Blocked,
-                    "The owner wrote nothing that waits for you. If something needs the owner, \
-                     pass up the question it belongs to.",
+                    "`answers` names no message of the owner that waits. Nothing was sent. Call \
+                     take_messages and use the `n` of the last one you answer. If the owner wrote \
+                     nothing, pass up the question that needs them.",
                 ));
             }
             LeadSaid::TooMany => {

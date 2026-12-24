@@ -20,6 +20,10 @@ use crate::{
 /// How often one run may write to the owner.
 const MOST: i64 = 10;
 
+/// How many messages without an answer a Lead gets at once. Each has a limited length, so this
+/// limits the whole.
+const AT_ONCE: i64 = 20;
+
 /// What the owner saw of the Lead and of the conversation when they wrote.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TalkShown {
@@ -58,7 +62,7 @@ pub struct TalkView {
 pub enum Said {
     /// Its number.
     Kept(i64),
-    /// The owner wrote nothing that this run has read, so there is nothing to answer.
+    /// The number names no message of the owner that waits, or that this run answered before.
     NotAsked,
     TooMany,
     Fenced,
@@ -85,6 +89,16 @@ fn view((seq, by, says, at, state): Row) -> TalkView {
             _ => TalkState::Waits,
         }),
     }
+}
+
+/// What a Lead reads of the conversation, oldest first.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TalkForLead {
+    pub lines: Vec<TalkView>,
+    /// How many older ones it does not get.
+    pub left_out: i64,
+    /// How many newer ones of the owner wait until it answered these.
+    pub more: i64,
 }
 
 impl Store {
@@ -188,10 +202,17 @@ impl Store {
         Ok(Tapped::Done(handed))
     }
 
-    /// The Lead answers the owner. That settles every message of the owner that this run read. It
+    /// The Lead answers the owner. That settles the message with the number `answers` and those
+    /// before it. A later one may never have reached the Lead, even if Orchard sent it. It
     /// is a word and nothing more: it approves, answers and starts nothing. The same call again
     /// writes nothing new.
-    pub async fn reply_to_owner(&self, lead: &Worker, call: &str, says: &str) -> Result<Said> {
+    pub async fn reply_to_owner(
+        &self,
+        lead: &Worker,
+        call: &str,
+        answers: i64,
+        says: &str,
+    ) -> Result<Said> {
         let Worker {
             space,
             phase,
@@ -215,12 +236,17 @@ impl Store {
             return Ok(Said::Kept(before));
         }
         let (asked, wrote): (bool, i64) = sqlx::query_as(
-            "SELECT coalesce(max(speaker='owner'),0), coalesce(sum(speaker='lead'),0)
-            FROM lead_messages WHERE space=? AND phase=? AND generation=?",
+            "SELECT EXISTS (SELECT 1 FROM lead_messages m
+                LEFT JOIN lead_messages a ON a.seq=m.answer
+                WHERE m.space=?1 AND m.phase=?2 AND m.seq=?4 AND m.speaker='owner'
+                AND (m.answer IS NULL OR a.generation=?3)),
+            (SELECT count(*) FROM lead_messages WHERE space=?1 AND phase=?2 AND generation=?3
+                AND speaker='lead')",
         )
         .bind(space)
         .bind(phase)
         .bind(generation)
+        .bind(answers)
         .fetch_one(&mut *tx)
         .await?;
         if !asked {
@@ -244,53 +270,79 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE lead_messages SET answer=? WHERE space=? AND phase=? AND generation=?
+            "UPDATE lead_messages SET answer=? WHERE space=? AND phase=? AND seq<=?
             AND speaker='owner' AND answer IS NULL",
         )
         .bind(seq)
         .bind(space)
         .bind(phase)
-        .bind(generation)
+        .bind(answers)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(Said::Kept(seq))
     }
 
-    /// What a Lead reads: the last `limit` messages and every one without an answer, oldest first,
-    /// and how many it does not get. From now on this run has them. `None` means it was fenced.
-    pub async fn talk_for_lead(
-        &self,
-        lead: &Worker,
-        limit: i64,
-    ) -> Result<Option<(Vec<TalkView>, i64)>> {
+    /// What a Lead reads: the last `limit` messages and every one without an answer. If too many
+    /// wait, it gets the oldest first and nothing after them. The page shows from now on that this
+    /// run read them. `None` means it was fenced.
+    pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
         let mut tx = self.write().await?;
         if !may_act(&mut tx, lead).await? {
             tx.commit().await?;
             return Ok(None);
         }
-        gets_talk(&mut tx, lead).await?;
+        let (last, waits): (i64, i64) = sqlx::query_as(
+            "SELECT coalesce((SELECT seq-1 FROM lead_messages
+                    WHERE space=?1 AND phase=?2 AND speaker='owner' AND answer IS NULL
+                    ORDER BY seq LIMIT 1 OFFSET ?3),
+                (SELECT max(seq) FROM lead_messages WHERE space=?1 AND phase=?2), 0),
+            (SELECT count(*) FROM lead_messages WHERE space=?1 AND phase=?2 AND speaker='owner'
+                AND answer IS NULL)",
+        )
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(AT_ONCE)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE lead_messages SET generation=?1 WHERE space=?2 AND phase=?3
+            AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
+        )
+        .bind(lead.generation)
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(last)
+        .execute(&mut *tx)
+        .await?;
         allow_time(&mut tx, lead).await?;
-        let all: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM lead_messages WHERE space=? AND phase=?")
-                .bind(&lead.space)
-                .bind(&lead.phase)
-                .fetch_one(&mut *tx)
-                .await?;
+        let all: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM lead_messages WHERE space=? AND phase=? AND seq<=?",
+        )
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(last)
+        .fetch_one(&mut *tx)
+        .await?;
         let rows: Vec<Row> = sqlx::query_as(&format!(
-            "{TALK} WHERE m.space=?1 AND m.phase=?2 AND ((m.speaker='owner' AND m.answer IS NULL)
+            "{TALK} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
+            AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM lead_messages WHERE space=?1 AND phase=?2
-                    ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 ORDER BY seq DESC LIMIT ?3))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(limit.max(0))
+        .bind(last)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let left_out = all - rows.len() as i64;
-        Ok(Some((rows.into_iter().map(view).collect(), left_out)))
+        Ok(Some(TalkForLead {
+            left_out: all - rows.len() as i64,
+            lines: rows.into_iter().map(view).collect(),
+            more: (waits - AT_ONCE).max(0),
+        }))
     }
 
     /// The projects in which a message of the owner has no answer, and only their tap starts the
@@ -358,20 +410,6 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(view).collect())
     }
-}
-
-/// From now on this run has read every message of the owner that nobody answered.
-async fn gets_talk(tx: &mut SqliteConnection, lead: &Worker) -> Result<()> {
-    sqlx::query(
-        "UPDATE lead_messages SET generation=?1 WHERE space=?2 AND phase=?3 AND speaker='owner'
-        AND answer IS NULL AND generation IS NOT ?1",
-    )
-    .bind(lead.generation)
-    .bind(&lead.space)
-    .bind(&lead.phase)
-    .execute(tx)
-    .await?;
-    Ok(())
 }
 
 /// A message of the owner has no answer, whether this run read it or not, and it may still write.

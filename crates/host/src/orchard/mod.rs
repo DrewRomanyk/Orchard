@@ -163,6 +163,10 @@ async fn runner<T: Send + 'static>(
 
 impl From<orchard_store::Error> for Refusal {
     fn from(error: orchard_store::Error) -> Self {
+        if orchard_store::is_busy(&error) {
+            let why = "Orchard was too busy to write this down. Try the same again in a minute.";
+            return Self::new(Problem::Busy, why);
+        }
         let message = match error {
             // It says itself what to do.
             orchard_store::Error::Configuration(why) => why.to_string(),
@@ -269,6 +273,11 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    /// Orchard stops. Requests that wait for the database hear that, before their time is up.
+    pub fn hurry(&self) {
+        self.store.hurry();
     }
 
     /// Stops every agent and check, keeps unfinished edits and lets go of the database. False

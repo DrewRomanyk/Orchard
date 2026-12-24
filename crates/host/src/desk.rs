@@ -306,6 +306,9 @@ told! {
         /// How many older ones are left out.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_left_out: i64,
+        /// How many newer ones of the owner wait until these are answered.
+        #[serde(skip_serializing_if = "is_zero")]
+        conversation_more: i64,
     }
 
     struct Handed {
@@ -441,7 +444,7 @@ taken! {
         reworded: Option<Reworded>,
     }
 
-    struct ReplyToOwner { text: String, }
+    struct ReplyToOwner { answers: i64, text: String, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {

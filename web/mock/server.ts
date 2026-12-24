@@ -7,7 +7,7 @@ import type {
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
-  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
+  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
 class Refused extends Error {
@@ -755,6 +755,7 @@ export class Mock {
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
       Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "You stopped it." });
+      delete phase.run!.lastSign;
       phase.status = "stopped";
       phase.needsReview = true;
       this.#log(phase.id, "orchard", "You stopped the worker.");
@@ -893,6 +894,7 @@ export class Mock {
     steps.forEach(([kind, text], i) => this.#later(3 * (i + 1), () => {
       if (phase.status !== "working" || phase.run?.generation !== generation) return;
       this.#log(phase.id, kind, text);
+      phase.run.lastSign = iso();
       if (i === steps.length - 1) this.finish(phase, task);
       this.changed([task.id]);
     }));
@@ -901,6 +903,7 @@ export class Mock {
   finish(phase: Phase, task: Task): void {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
+    delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };

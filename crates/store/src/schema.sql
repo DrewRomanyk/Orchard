@@ -877,8 +877,8 @@ CREATE TABLE IF NOT EXISTS lead_news (
 
 -- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
 -- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
--- owner is answered once a run that read it wrote back, and `answer` is the first message it wrote
--- then.
+-- owner is answered once a Lead wrote back and named it or a later one, and `answer` is what it
+-- wrote.
 CREATE TABLE IF NOT EXISTS lead_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,

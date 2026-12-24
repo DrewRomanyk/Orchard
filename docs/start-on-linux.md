@@ -6,11 +6,11 @@ You need a normal user who may use `sudo`, and `ssh` from the laptop to the mach
 
 ## 1. Install what is missing
 
-A compiler, git, `jq`, which Antigravity needs, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
+A compiler, git, `jq`, which Antigravity needs, `socat`, without which Claude Code's own sandbox does not start, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential curl git jq bubblewrap apparmor-profiles
+sudo apt install -y build-essential curl git jq socat bubblewrap apparmor-profiles
 sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
@@ -61,6 +61,8 @@ Then open the link that Orchard printed in Chrome on the laptop. It works once, 
 ## 5. Your first task
 
 Go on with [your own project](../README.md#use-it-on-a-project-of-yours). The project is a folder on the machine, not on the laptop. Codex, Antigravity and Claude Code have to be installed and signed in there, by the same user and before Orchard starts. Orchard keeps its data in `~/.local/share/orchard`.
+
+**Checks that need a server** have to start it themselves. On Linux a check has a network of its own, and nothing opens the one of the machine to it, also not "May use this computer's own network" in the project's settings.
 
 **With Codex on Linux,** scripts of your project that start other programs through Node's `execSync` can fail with `EPERM` while a worker runs them. It is [a known problem of Codex](https://github.com/openai/codex/issues/41175), up to 0.180.0 at least. Orchard tells the worker about it, and its own checks do not have it.
 

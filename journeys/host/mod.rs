@@ -38,6 +38,8 @@ pub struct Desk {
     pub slow: Mutex<Duration>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
+    /// So many calls find the Host too busy before one is taken.
+    pub busy: Mutex<u32>,
     /// Counts the edits in the worker's folder.
     pub edits: Mutex<u32>,
     pub kept: Mutex<Kept>,
@@ -304,6 +306,11 @@ impl WorkerDesk for Desk {
     }
 
     async fn reach(&self, _worker: &Worker) -> Reply<()> {
+        let mut busy = self.busy.lock().unwrap();
+        if *busy > 0 {
+            *busy -= 1;
+            return Err(Refusal::new(Problem::Busy, "Too busy. Try again."));
+        }
         Ok(())
     }
 
@@ -339,6 +346,7 @@ impl WorkerDesk for Desk {
             news_left_out: 0,
             conversation: vec![],
             conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -441,7 +449,7 @@ impl WorkerDesk for Desk {
 
     async fn reply_to_owner(&self, by: &Worker, call: &str, reply: ReplyToOwner) -> Reply<Replied> {
         self.change(by, call, Tool::ReplyToOwner, |_| {
-            self.note(format!("reply {}", reply.text));
+            self.note(format!("reply {} {}", reply.answers, reply.text));
             Ok(Replied { message: 1 })
         })
         .await

@@ -8,7 +8,7 @@
     "worker-tools/finish_phase.schema.json": {"summary": "s", "gaps": []},
     "worker-tools/answer_question.schema.json": {"requestId": "q", "version": 1, "note": "n", "basis": "b"},
     "worker-tools/pass_up.schema.json": {"requestId": "q", "version": 1, "reworded": {"goal": "g", "situation": "s", "ask": "a", "safeDefault": "d"}},
-    "worker-tools/reply_to_owner.schema.json": {"text": "t"}
+    "worker-tools/reply_to_owner.schema.json": {"answers": 1, "text": "t"}
   },
   "limits": [
     {"schema": "request-help/input.schema.json", "field": "goal", "kind": "text", "most": 1200},
@@ -55,6 +55,7 @@
     {"schema": "worker-tools/pass_up.schema.json", "field": "reworded.safeDefault", "kind": "text", "most": 1200},
     {"schema": "worker-tools/pass_up.schema.json", "field": "reworded.recommendation", "kind": "text", "most": 1200},
     {"schema": "worker-tools/pass_up.schema.json", "field": "reworded.options", "kind": "options", "least": 2, "most": 4},
+    {"schema": "worker-tools/reply_to_owner.schema.json", "field": "answers", "kind": "number", "least": 1, "most": 9007199254740991},
     {"schema": "worker-tools/reply_to_owner.schema.json", "field": "text", "kind": "text", "most": 4000}
   ]
 }
