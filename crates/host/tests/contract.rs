@@ -78,6 +78,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Downloads", vec![json(&downloads())]);
+    let unknown = Incoming {
+        author: None,
+        copy: None,
+        ..incoming()
+    };
+    add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -254,6 +260,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         blocked: None,
         ..plugin()
     };
+    let unused = Reader {
+        last_used_at: None,
+        cut_off: true,
+        ..reader()
+    };
+    add("Reader", vec![json(&reader()), json(&unused)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
@@ -378,12 +390,15 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "Answered",
     "Preparing",
+    "TheirFile",
+    "VersionOf",
     "CompletionWarning",
     "Corrected",
     "Decided",
     "HelpOption",
     "LeadShown",
     "NotPassed",
+    "Reviewed",
     "Sends",
     "SendingShown",
     "StaysThere",
@@ -495,8 +510,11 @@ fn the_host_reads_what_the_client_sends() {
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "AllowReader" => reads::<AllowReader>(name, &body, required),
+            "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
+            "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
@@ -512,6 +530,7 @@ fn the_host_reads_what_the_client_sends() {
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
+            "PaidByUse" => reads::<PaidByUse>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),

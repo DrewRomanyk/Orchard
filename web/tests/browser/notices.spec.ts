@@ -12,6 +12,17 @@ test.use({
 // One after the other: with several of these browsers at once, notifications sometimes vanish.
 test.describe.configure({ mode: "default" });
 
+// Chrome forgets a notification if somebody asks for the list while it is being shown. The page does one after the
+// other, and a test looks whenever it likes. So here both take turns, over all windows.
+test.beforeEach(({ context }) => context.addInitScript(() => {
+  if (!navigator.serviceWorker) return; // Such as an empty page.
+  const { prototype } = ServiceWorkerRegistration;
+  const { getNotifications, showNotification } = prototype;
+  const inTurn = <T,>(call: () => Promise<T>) => navigator.locks.request("test.notifications", call) as Promise<T>;
+  prototype.getNotifications = function (...asked) { return inTurn(() => getNotifications.apply(this, asked)); };
+  prototype.showNotification = function (...what) { return inTurn(() => showNotification.apply(this, what)); };
+}));
+
 const choices = (page: Page) => page.getByRole("radiogroup", { name: "Notifications" });
 /** What the system shows of Orchard now, without the test. */
 const shown = (page: Page) => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
@@ -259,8 +270,7 @@ test("an Orchard that is away for minutes is told once, and that goes when it an
   // What came up meanwhile is told as usual.
   const question = ask(orchard);
   await back();
-  await expect.poll(async () => (await shown(page)).join()).toContain(question);
-  expect(await shown(page)).toHaveLength(1);
+  await expect.poll(() => shown(page)).toEqual([expect.stringContaining(question)]);
 
   // A restart is no news.
   cut();

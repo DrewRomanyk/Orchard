@@ -16,7 +16,7 @@ pub struct Since {
     pub design: bool,
     /// The waits or the flag, also if they got stricter.
     pub waits: bool,
-    /// A phase of the task got a worker on another account.
+    /// A phase of the task got a worker on another account, or the owner took this one away.
     pub account: bool,
     /// Its tool did not say that the same person is signed in as at the approval.
     pub signed_in: bool,
@@ -41,7 +41,7 @@ impl Ended {
             Self::LeftOut => "you went on without it",
             Self::Design => "its design changed",
             Self::Waits => "its flag or what it waits for changed",
-            Self::Account => "a phase started on another account",
+            Self::Account => "its account was taken away, or a phase started on another one",
             Self::SignedIn => "its tool does not say that the same person is signed in",
         }
     }

@@ -39,7 +39,7 @@ pub fn is_another_spelling(name: &[u8]) -> bool {
 
 /// The name as a disk reads it that ignores letter case, and signs that nobody sees, as older Macs
 /// do. Git guards `.git` against the same.
-fn as_read(name: &[u8]) -> String {
+pub fn as_read(name: &[u8]) -> String {
     let name = String::from_utf8_lossy(name);
     let seen = name.chars().filter(|c| {
         !matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')

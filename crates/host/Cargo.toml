@@ -43,6 +43,10 @@ name = "sign-in"
 path = "../../journeys/sign-in.rs"
 
 [[test]]
+name = "connected-tool"
+path = "../../journeys/connected-tool.rs"
+
+[[test]]
 name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 
@@ -89,6 +93,10 @@ path = "../../journeys/project-settings.rs"
 [[test]]
 name = "try-a-result"
 path = "../../journeys/try-a-result.rs"
+
+[[test]]
+name = "review-a-pull-request"
+path = "../../journeys/review-a-pull-request.rs"
 
 [[test]]
 name = "right-repository"

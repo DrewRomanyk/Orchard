@@ -30,7 +30,7 @@ impl Deref for Host {
     }
 }
 
-fn done<T>(tapped: Tapped<T>) -> T {
+pub fn done<T>(tapped: Tapped<T>) -> T {
     match tapped {
         Tapped::Done(done) => done,
         Tapped::Repeat(_) | Tapped::Refused(_) => panic!("the setup was refused"),
@@ -90,6 +90,7 @@ impl Host {
             purpose: "",
             proof: "",
             read_only: false,
+            review: false,
             skills: &[],
         };
         let task = NewTask {

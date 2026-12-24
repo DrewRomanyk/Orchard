@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
     LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, folded, installed,
-    instructions_stay_inside, probe, ran, reached_out, spellings, text,
+    instructions_stay_inside, probe, ran, reached_out, spellings,
+    steers::{ANTIGRAVITY, CUSTOM, GEMINI},
+    text,
 };
 use crate::{
     error::{Result, refused},
@@ -21,8 +23,6 @@ pub struct Antigravity {
     pub home: PathBuf,
 }
 
-/// Folders where it looks for customizations.
-const CUSTOM: &[&str] = &[".agents", ".agent", "_agents", "_agent"];
 /// What may be in one of them. Hooks, MCP servers, plugins and lists that point to other
 /// folders can start programs outside the sandbox, and it runs them without asking.
 const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_Store"];
@@ -110,7 +110,7 @@ impl Antigravity {
         // Otherwise a worker could plant a hook here, and the tool would run it unsandboxed. The
         // disk may take .AGENTS for .agents, and the tool does not say that its rules do.
         let folder = text(&assignment.folder);
-        let names = CUSTOM.iter().chain(&[".gemini"]);
+        let names = CUSTOM.iter().chain(&[GEMINI]);
         deny.extend(
             names
                 .flat_map(|name| spellings(name))
@@ -433,7 +433,7 @@ fn customized(folder: &Path) -> Result<()> {
             if name == ".git" {
                 continue;
             }
-            if name == ".gemini" {
+            if name == GEMINI {
                 return refused(format!(
                     "The project has {shown}, which Antigravity could run code from"
                 ));
@@ -452,7 +452,7 @@ fn customized(folder: &Path) -> Result<()> {
         Ok(())
     }
     walk(folder, folder)?;
-    instructions_stay_inside(folder, &[CUSTOM, &["agents.md", "gemini.md"]].concat())
+    instructions_stay_inside(folder, &[CUSTOM, ANTIGRAVITY].concat())
 }
 
 fn harmless(custom: &Path, shown: &str) -> Result<()> {

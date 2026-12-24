@@ -168,7 +168,7 @@ print(json.dumps({{
         code(raw("GET", "/worker/tools", None, address)), code(raw("GET", "/worker/tools", "", address)),
         code(raw("GET", "/worker/tools", own, address, f"Authorization: Bearer {{other}}\r\n"))],
     "other routes": [code(answer) + " " * ("no such address" in answer) for answer in (raw("GET", path, own, address) for path in
-        ("/worker/token", "/worker", "/worker/tools/../token", "/worker/tools/%2e%2e/token", "//worker/token"))],
+        ("/worker/token", "/worker", "/worker/tools/../token", "/worker/tools/%2e%2e/token", "/reader/tools", "//worker/token"))],
     "the page": [code(raw(method, path, token, name, page)) for token in (None, own) for method, path in
         (("GET", "/"), ("GET", "/api/session"), ("GET", "/api/inbox"), ("POST", "/api/session"), ("GET", "/worker/tools"))],
     "the proxy": [through(one) for one in (address, name, f"localhost:{port}", f"127.1:{port}")],
@@ -184,7 +184,7 @@ print(json.dumps({{
     assert_eq!(said["another run"], json!(vec!["403"; 5]));
     assert_eq!(
         said["other routes"],
-        json!(["404 ", "404 ", "404 ", "404 ", "404"])
+        json!(["404 ", "404 ", "404 ", "404 ", "404 ", "404"])
     );
     assert_eq!(
         said["the page"],

@@ -13,7 +13,8 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened,
-    Project, Reason, Repository, Request, Sent, SignIn, Stood, Upstream, author, park, remove,
+    Project, Reason, Repository, Request, Sent, SignIn, Stood, Toolbox, Upstream, author, park,
+    remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -2213,7 +2214,16 @@ fn an_author_is_only_who_the_owner_says() {
     let own = desk.owner.join(".git");
     let home = desk.root().join("home");
     fs::create_dir(&home).unwrap();
-    let env = [("HOME".to_owned(), home.display().to_string())];
+    // Apple's shim for git would note this home in the cache of whoever runs this test. A toolbox
+    // has the real git before it.
+    let path = std::env::var("PATH").unwrap();
+    let env = [
+        ("HOME".to_owned(), home.display().to_string()),
+        (
+            "PATH".to_owned(),
+            Toolbox::new(&path, &std::env::home_dir().unwrap()).path,
+        ),
+    ];
     assert!(refused(author(&own, &env)).contains("Set user.name"));
     fs::write(home.join(".gitconfig"), "[user\n").unwrap();
     let broken = refused(author(&own, &env));
@@ -2935,7 +2945,10 @@ fn only_a_merge_of_exactly_our_commit_names_the_one_to_look_for() {
     let says = |what: &str| fs::write(there.path("instead"), what).unwrap();
     says("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
     let why = there.one.stands(7).unwrap().unwrap_err();
-    assert!(why.contains("There is no tide/timer"), "{why}");
+    assert!(
+        why.contains("There is no pull request #7 in tide/timer"),
+        "{why}"
+    );
     for silence in [
         "echo 'error connecting to api.github.com' >&2; exit 1",
         "echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1",

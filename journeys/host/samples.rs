@@ -193,6 +193,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             take: s("git …"),
             remove: s("git …"),
         }),
+        review: decision.map(|kind| Reviewed {
+            word: match kind {
+                ResultVerdict::Accepted => ReviewWord::Clear,
+                ResultVerdict::SentBack => ReviewWord::Findings,
+            },
+            generation: 1,
+        }),
     }
 }
 
@@ -634,6 +641,41 @@ pub fn downloads() -> Downloads {
     }
 }
 
+pub fn incoming() -> Incoming {
+    let file = |path, was, holds, steers| TheirFile {
+        path: s(path),
+        was,
+        holds,
+        steers,
+    };
+    Incoming {
+        host: s("github.com"),
+        id: VersionOf {
+            scope: s("tide/timer"),
+            name: s("12"),
+        },
+        version: "a1".repeat(20),
+        read_at: s("2026-12-24T10:00:00.000Z"),
+        link: s("https://github.com/tide/timer/pull/12"),
+        title: s("Ring later on Sundays"),
+        text: s("Nobody wants to wake up then."),
+        text_cut: false,
+        onto: s("next"),
+        base: "b2".repeat(20),
+        whose: Whose::OthersCopy,
+        files: vec![
+            file("AGENTS.md", FileWas::Changed, FileHolds::Ordinary, true),
+            file("ring.sh", FileWas::Added, FileHolds::Program, false),
+            file("old", FileWas::Removed, FileHolds::Link, false),
+            file("sounds", FileWas::Added, FileHolds::Submodule, false),
+        ],
+        more: 0,
+        steering: 1,
+        author: Some(s("sam")),
+        copy: Some(s("sam/timer")),
+    }
+}
+
 pub fn trial(state: CheckState) -> Trial {
     let ended = state != CheckState::Running;
     Trial {
@@ -743,6 +785,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        by_use: available.then(|| PaidByUse {
+            mark: s("m2"),
+            number: 3,
+        }),
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
@@ -825,6 +871,22 @@ pub fn missing_plugin() -> MissingPlugin {
         id: s("workshop"),
         name: s("workshop"),
         folder: s("/Users/drew/runners/workshop"),
+    }
+}
+
+pub fn reader() -> Reader {
+    Reader {
+        id: s("e1"),
+        name: s("Claude Code"),
+        allowed_at: s("2026-07-28T10:00:00.000Z"),
+        command: vec![
+            s("/usr/local/bin/orchard"),
+            s("mcp"),
+            s("--reader"),
+            s("/Users/drew/.orchard/private/readers/e1"),
+        ],
+        cut_off: false,
+        last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
     }
 }
 
@@ -912,6 +974,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
         (
+            "AllowReader",
+            json!({"requestId": "1", "name": "Claude Code"}),
+        ),
+        ("TakeBackReader", json!({"requestId": "1"})),
+        (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
@@ -920,6 +987,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "accept": false, "number": 3}),
         ),
         ("AskTool", json!({"requestId": "1"})),
+        (
+            "SetStarts",
+            json!({"requestId": "1", "starts": "balanced", "byUse": {"mark": "m2", "number": 3}}),
+        ),
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
@@ -1057,6 +1128,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"taskId": "t-1", "flag": "new-export"}),
         ),
         ("StartsShown", json!({"number": 1, "holds": true})),
+        ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},

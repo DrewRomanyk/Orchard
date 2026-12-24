@@ -16,7 +16,9 @@ use crate::{
     by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
-    types::{Account, AccountKind, KeptAnswer, Models, OfferedModel, Starts, UsageLimit},
+    types::{
+        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Starts, UsageLimit,
+    },
 };
 
 /// Tools change rarely, and asking one takes up to half a minute.
@@ -126,15 +128,32 @@ struct Tool {
     reach: String,
     pays: String,
     how: How,
-    /// Only for an account that is paid by use.
-    token: Option<Vec<String>>,
-    /// Those that the owner named for such an account. Nobody asks its tool then.
+    by_use: Option<Bill>,
+    /// Those that the owner named for an account that is paid by use. Nobody asks its tool then.
     named: Vec<String>,
     /// Held while the tool is asked, so that never happens twice at a time.
     asking: Mutex<()>,
     answer: Mutex<Known>,
     /// Held while the tool is asked for them.
     listed: Mutex<Option<Listed>>,
+}
+
+struct Bill {
+    /// The command for a token.
+    token: Vec<String>,
+    /// Another one as soon as anything about the account is another.
+    mark: String,
+}
+
+/// What the store has to know about a tool.
+pub struct ToKnow<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub kind: Plan,
+    /// Whether it may start by itself at first.
+    pub itself: bool,
+    /// The mark of an account that is paid by use.
+    pub by_use: Option<&'a str>,
 }
 
 enum How {
@@ -200,7 +219,7 @@ impl Tools {
                 reach: CODEX.into(),
                 pays: "Your ChatGPT plan, within its limits.".into(),
                 how: installed("codex", Arc::new(Codex::installed(path))),
-                token: None,
+                by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
@@ -213,7 +232,7 @@ impl Tools {
                 reach: ANTIGRAVITY.into(),
                 pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
-                token: None,
+                by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
@@ -228,7 +247,7 @@ impl Tools {
                        you approved that beforehand."
                     .into(),
                 how: installed("claude", Arc::new(Claude::installed(path))),
-                token: None,
+                by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
@@ -257,15 +276,23 @@ impl Tools {
         Self { known }
     }
 
-    /// Every tool to register: ID, name, plan and whether it may start by itself at first.
-    pub fn all(&self) -> impl Iterator<Item = (&str, &str, Plan, bool)> {
+    pub fn all(&self) -> impl Iterator<Item = ToKnow<'_>> {
         let known = self.known.iter();
         // Decision 003: only what the owner approved beforehand starts by itself on a Claude plan.
-        // The others do more by default, once the owner sets a budget.
-        known.map(|tool| {
-            let itself = tool.kind != Plan::Claude && tool.token.is_none();
-            (&*tool.id, &*tool.name, tool.kind, itself)
+        // The others do more by default, once the owner sets a budget. Each run that is paid by use
+        // costs money, so there the owner allows it first.
+        known.map(|tool| ToKnow {
+            id: &tool.id,
+            name: &tool.name,
+            kind: tool.kind,
+            itself: tool.kind != Plan::Claude && tool.by_use.is_none(),
+            by_use: tool.by_use.as_ref().map(|by_use| &*by_use.mark),
         })
+    }
+
+    /// The mark of all settings, if the account is paid by use.
+    pub fn by_use(&self, id: &str) -> Option<&str> {
+        self.find(id)?.by_use.as_ref().map(|by_use| &*by_use.mark)
     }
 
     /// The tools that have to be asked now. Asking one can take long and says nothing about the
@@ -463,7 +490,7 @@ impl Tools {
 
     /// Prints a token for this account, if it is paid by use.
     pub fn token(&self, id: &str) -> Option<&[String]> {
-        self.find(id)?.token.as_deref()
+        Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
     /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
@@ -501,7 +528,10 @@ impl Tools {
     /// the two holds.
     pub fn policy(&self, account: &AccountView) -> RoutePolicy {
         RoutePolicy {
-            route: account.kind.route(),
+            route: match self.by_use(&account.id) {
+                Some(_) => account.kind.route_by_use(),
+                None => account.kind.route(),
+            },
             source_allowed: true,
             provider_allowed: self.why_not(&account.id).is_none(),
             data_allowed: true,
@@ -526,6 +556,8 @@ impl Tools {
         let why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
         let tool = self.find(&account.id);
         let kind = show::plan(account.kind);
+        let by_use = account.by_use.as_ref();
+        let by_use = by_use.filter(|_| self.by_use(&account.id).is_some());
         Account {
             id: account.id.clone(),
             name: account.name.clone(),
@@ -534,7 +566,7 @@ impl Tools {
             reach: tool.map_or("", |tool| &tool.reach).into(),
             pays: tool.map_or("", |tool| &tool.pays).into(),
             budget: show::budget(account.budget),
-            starts: if account.balanced && kind != AccountKind::Claude {
+            starts: if account.balanced && (kind != AccountKind::Claude || by_use.is_some()) {
                 Starts::Balanced
             } else {
                 Starts::Ask
@@ -552,6 +584,10 @@ impl Tools {
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
                 .then_some(true),
+            by_use: by_use.map(|known| PaidByUse {
+                mark: known.mark.clone(),
+                number: known.number,
+            }),
             signed_in: self.who(&account.id),
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
@@ -640,7 +676,10 @@ impl Tool {
                  {models}. The first one does the work if you choose none."
             ),
             how,
-            token: Some(account.command.clone()),
+            by_use: Some(Bill {
+                token: account.command.clone(),
+                mark: hash(&account.for_runs().id),
+            }),
             named: account.models.clone(),
             asking: Mutex::default(),
             answer: Mutex::default(),
@@ -655,7 +694,7 @@ impl Tool {
             kind: Plan::StandIn,
             reach: "Its own copy of the project. It follows a script and asks no model.".into(),
             pays: "Nobody. It costs nothing.".into(),
-            token: None,
+            by_use: None,
             named: vec![],
             how: How::Script {
                 program: program.into(),
@@ -809,7 +848,7 @@ mod tests {
 
     #[test]
     fn the_stand_in_exists_only_when_asked_for() {
-        let ids = |tools: &Tools| tools.all().map(|t| t.0.to_owned()).collect::<Vec<_>>();
+        let ids = |tools: &Tools| tools.all().map(|t| t.id.to_owned()).collect::<Vec<_>>();
         let plain = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         assert_eq!(ids(&plain), ["codex", "antigravity", "claude"]);
         assert!(plain.why_not(STAND_IN).is_some());
@@ -820,6 +859,8 @@ mod tests {
             &[],
         );
         assert_eq!(demo.why_not(STAND_IN), None);
+        // An ID that begins like this is always an account that is paid by use.
+        assert!(demo.all().all(|tool| !tool.id.starts_with(BY_USE)));
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
         assert_eq!(ids(&demo), [STAND_IN]);
     }
@@ -827,7 +868,7 @@ mod tests {
     #[test]
     fn only_a_claude_plan_is_never_balanced() {
         let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
-        let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
+        let balanced = tools.all().filter(|tool| tool.itself).map(|tool| tool.id);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
     }
 
@@ -841,6 +882,8 @@ mod tests {
                 kind: Plan::StandIn,
                 budget: Spending::NoLimit,
                 balanced: false,
+                by_use: None,
+                plugin: None,
                 limit: Some(AtLimit {
                     said: said.into(),
                     until: "2026-12-27T09:30:00Z".into(),

@@ -109,13 +109,36 @@ impl Orchard {
         Ok(())
     }
 
+    /// The store ends an approval at the start if it was for somebody else, or for other settings of
+    /// an account that is paid by use. This says so before.
+    pub(super) fn why_not_as_approved(
+        &self,
+        one: &ToStart,
+        account: &AccountView,
+    ) -> Option<String> {
+        if one.signed_in.is_none() || one.signed_in == self.tools.who(&account.id) {
+            return None;
+        }
+        let name = &account.name;
+        Some(match account.by_use {
+            Some(_) => format!("{name} was changed since you approved this, so it asks you again."),
+            None => format!(
+                "Another person is signed in to {name} than when you approved this, so it asks you \
+                 again."
+            ),
+        })
+    }
+
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
     /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
-    /// screen.
+    /// screen. For an account of a plugin it is about the confirmation that was on screen.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
-        let now = self.tools.who(account);
-        if now == *shown {
+        if self.mark_of(account) == *shown {
             return Ok(());
+        }
+        if self.of_plugin(account).is_some() {
+            let why = "You confirmed this account again since this page showed it.";
+            return Err(outdated(why));
         }
         if shown.is_some() {
             return Err(outdated("Another person is signed in to this account now."));

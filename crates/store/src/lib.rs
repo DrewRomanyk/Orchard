@@ -15,6 +15,7 @@ mod plugins;
 mod projects;
 mod proposals;
 mod read;
+mod readers;
 mod requests;
 mod results;
 mod runs;
@@ -50,6 +51,7 @@ pub use proposals::{
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
+pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
@@ -118,11 +120,14 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 21;
+const VERSION: i64 = READERS;
 
-/// The version that brought the start of the work that can move. Whoever is merged takes the next
-/// free number, because data with a higher one would skip this step.
+/// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
+
+/// The version that brought connected tools, which only read. Whoever is merged takes the next free
+/// number.
+const READERS: i64 = 24;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -216,14 +221,31 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        // What the owner asks a tool for. It adds only what is missing, so it needs no number.
-        for (table, column) in [
-            ("runs", "asked_model"),
-            ("runs", "asked_effort"),
-            ("beforehand", "asked_model"),
-            ("beforehand", "asked_effort"),
-            ("projects", "lead_model"),
-            ("projects", "lead_effort"),
+        // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
+        // adds only what is missing, so it needs no number.
+        for (table, column, is) in [
+            ("runs", "asked_model", "TEXT"),
+            ("runs", "asked_effort", "TEXT"),
+            ("beforehand", "asked_model", "TEXT"),
+            ("beforehand", "asked_effort", "TEXT"),
+            ("projects", "lead_model", "TEXT"),
+            ("projects", "lead_effort", "TEXT"),
+            (
+                "phases",
+                "review",
+                "INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1))",
+            ),
+            (
+                "results",
+                "review",
+                "TEXT CHECK (review IN ('clear', 'findings'))",
+            ),
+            (
+                "accounts",
+                "by_use",
+                "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
+            ),
+            ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
                 .bind(table)
@@ -231,7 +253,7 @@ impl Store {
                 .await?;
             // A table that is not there yet gets it with the schema.
             if !there.is_empty() && !there.iter().any(|known| known == column) {
-                let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+                let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
                 tx.execute(&*add).await?;
             }
         }
