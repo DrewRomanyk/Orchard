@@ -1,20 +1,27 @@
 import { useSyncExternalStore } from "react";
 import { KEY, kept, knownLook, parse, wear, type Look } from "./look.ts";
+import type { Notify } from "./notices.ts";
 import { clock } from "./words.ts";
 
-// What the owner chose for how the page looks. The Host has no place for it yet, so it stays in this
+// What the owner chose for how the page looks and what it tells them. The Host has no place for it yet, so it stays in this
 // browser, also after signing out. Only this module and look.ts, which reads it, know where. Once the
 // Host keeps settings, only `read` and `choose` change.
 
 /** As the system, Orchard's own theme and this browser's way to write the time, unless one is chosen. */
 export interface Settings extends Look {
   hours?: 12 | 24;
+  /** Without it Orchard shows no notifications. */
+  notify?: Notify;
 }
 
 /** Only values known here count. */
 export function known(text: string | null): Settings {
   const all = parse(text);
-  return { ...knownLook(all), ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}) };
+  return {
+    ...knownLook(all),
+    ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}),
+    ...(all.notify === "all" || all.notify === "bare" ? { notify: all.notify } : {}),
+  };
 }
 
 const read = () => known(kept());
