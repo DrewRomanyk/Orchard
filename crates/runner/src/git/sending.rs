@@ -2,7 +2,6 @@
 //! here. See decision 014.
 
 use std::{
-    collections::BTreeSet,
     fs,
     path::Path,
     process::{Command, Output},
@@ -15,6 +14,8 @@ use super::{
     Commit, Project, SignIn, Upstream,
     command::{Git, output_within, said},
     files::shown,
+    newer::{Conflicts, by_git},
+    taken::{Names, words},
 };
 use crate::{
     error::{Result, failed, refused},
@@ -227,34 +228,6 @@ impl Project {
         Ok(conflicts.is_empty() && tree == self.tree(there)?)
     }
 
-    /// The newest commit that both have. `None` if they have nothing in common.
-    pub fn common(&self, one: &Commit, other: &Commit) -> Result<Option<Commit>> {
-        let said = self
-            .git()
-            .args(["merge-base", one.as_str(), other.as_str()])
-            .output(b"")?;
-        match said.status.code() {
-            Some(0) => Commit::parse(String::from_utf8_lossy(&said.stdout).trim()).map(Some),
-            Some(1) => Ok(None),
-            _ => failed(format!("git: {}", self::said(&said.stderr, 300))),
-        }
-    }
-
-    /// Whether `there`, which has the commit `sent` in its history, lacks some of its work since
-    /// `parent`, because somebody took that out again. `None` if others went on with the same lines:
-    /// then git cannot tell. Git ends after `limit`, and that is an error.
-    pub fn was_taken_back(
-        &self,
-        limit: Duration,
-        parent: &Commit,
-        there: &Commit,
-        sent: &Commit,
-    ) -> Result<Option<bool>> {
-        let (tree, conflicts) = self.together(limit, Some(parent), there, sent)?;
-        let there = self.tree(there)?;
-        Ok(conflicts.is_empty().then(|| tree != there))
-    }
-
     /// The files in which one commit with `work`, made on top of `parent`, does not fit together
     /// with `there`, which has `parent`. Git ends after `limit`, and that is an error.
     ///
@@ -271,8 +244,7 @@ impl Project {
         Ok(conflicts)
     }
 
-    /// The tree of both together, and the files that do not fit. Git writes that tree and the files
-    /// in it, and nobody needs them afterwards. So they go into a folder of their own.
+    /// The tree of both together, and the files that do not fit.
     fn together(
         &self,
         limit: Duration,
@@ -280,6 +252,14 @@ impl Project {
         there: &Commit,
         work: &Commit,
     ) -> Result<(String, Vec<String>)> {
+        self.to_ask(|objects| {
+            let (tree, conflicts) = self.merge(limit, Some(objects), from, there, work)?;
+            Ok((tree, words(&conflicts.real)))
+        })
+    }
+
+    /// Gives a folder for what git writes to answer a question, because nobody needs that afterwards.
+    pub(super) fn to_ask<T>(&self, ask: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         let objects = self.scratch("merge");
         let made = fs::create_dir_all(objects.join("info"))
             .and_then(|()| {
@@ -291,13 +271,13 @@ impl Project {
                 fs::write(objects.join("info/alternates"), [&own[..], b"\n"].concat())
             })
             .map_err(Into::into)
-            .and_then(|()| self.merge(limit, Some(&objects), from, there, work));
+            .and_then(|()| ask(&objects));
         let _ = fs::remove_dir_all(&objects);
         made
     }
 
-    /// The same, and what git writes goes into `objects`, or stays here. Marks for a conflict name
-    /// the two commits.
+    /// The tree of both together, and the files that do not fit. What git writes goes into `objects`,
+    /// or stays here. Marks for a conflict name the two commits.
     pub(super) fn merge(
         &self,
         limit: Duration,
@@ -305,7 +285,7 @@ impl Project {
         from: Option<&Commit>,
         there: &Commit,
         work: &Commit,
-    ) -> Result<(String, Vec<String>)> {
+    ) -> Result<(String, Conflicts)> {
         let mut git = self.git();
         if let Some(objects) = objects {
             git = git.env("GIT_OBJECT_DIRECTORY", objects);
@@ -323,20 +303,15 @@ impl Project {
         }
         let mut parts = both.stdout.split(|b| *b == 0).filter(|one| !one.is_empty());
         let tree = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
-        // A file in the way of a folder gets the name of its side at the end.
-        let sides = [there, work].map(|side| format!("~{side}"));
-        let names = parts.map(|name| {
-            let ends = sides
-                .iter()
-                .find_map(|side| name.strip_suffix(side.as_bytes()));
-            shown(ends.unwrap_or(name))
-        });
-        let names: Vec<_> = names.collect::<BTreeSet<_>>().into_iter().collect();
+        let sides = [there.as_str(), work.as_str()];
+        let raw: Names = parts.map(<[u8]>::to_vec).collect();
+        let real = raw.iter().map(|name| by_git(name, &sides).unwrap_or(name));
+        let real: Names = real.map(<[u8]>::to_vec).collect();
         // Silence about a conflict would look as if there were none.
-        if names.is_empty() == (both.status.code() == Some(1)) {
+        if raw.is_empty() == (both.status.code() == Some(1)) {
             return failed("Git did not say which files do not fit together");
         }
-        Ok((tree, names))
+        Ok((tree, Conflicts { raw, real }))
     }
 
     pub fn programs(&self, from: &Commit, to: &Commit) -> Result<Programs> {

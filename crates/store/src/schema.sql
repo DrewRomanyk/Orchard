@@ -621,7 +621,8 @@ WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
 
 -- A newer commit of the base branch came into the work on a phase, as the save of this number. From
 -- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
--- `conflicts` a list of the files that did not fit.
+-- `conflicts` a list of the files that did not fit. `taken_back` lists files whose work was merged
+-- before and taken out of the base branch again, and so out of this work too.
 CREATE TABLE IF NOT EXISTS joined (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -630,6 +631,7 @@ CREATE TABLE IF NOT EXISTS joined (
     start TEXT NOT NULL,
     into_work TEXT NOT NULL,
     conflicts TEXT NOT NULL CHECK (json_valid(conflicts)),
+    taken_back TEXT NOT NULL CHECK (json_valid(taken_back)),
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     by TEXT NOT NULL,
     PRIMARY KEY (space, phase, save),

@@ -198,6 +198,14 @@ fn stood(row: &SqliteRow) -> Result<Stood> {
     Ok(known.map_or(Stood::Open, |(stood, _)| *stood))
 }
 
+/// One that was opened, or that went onto one that was open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrived {
+    pub what: NewSending,
+    /// The commit that the place made of it.
+    pub merged_as: Option<String>,
+}
+
 fn opened_before(row: &SqliteRow) -> Result<Before> {
     Ok(Before {
         id: row.try_get("id")?,
@@ -716,7 +724,7 @@ impl Store {
     }
 
     /// All that was opened for a task or went onto one that was open, the newest first.
-    pub async fn opened_so_far(&self, space: &str, task: &str) -> Result<Vec<NewSending>> {
+    pub async fn opened_so_far(&self, space: &str, task: &str) -> Result<Vec<Arrived>> {
         let all = sqlx::query(
             "SELECT * FROM sendings WHERE space=? AND task=? AND state='opened'
             ORDER BY rowid DESC",
@@ -725,7 +733,13 @@ impl Store {
         .bind(task)
         .fetch_all(&self.0)
         .await?;
-        all.iter().map(what).collect()
+        let arrived = |row: &SqliteRow| {
+            Ok(Arrived {
+                what: what(row)?,
+                merged_as: row.try_get("merged_as")?,
+            })
+        };
+        all.iter().map(arrived).collect()
     }
 
     /// The other pull requests of the task of `id`, each as it was sent last, besides those that were

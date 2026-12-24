@@ -3,7 +3,12 @@
 
 use std::time::Duration;
 
-use super::{Commit, Project, command::said, files::shown};
+use super::{
+    Commit, Project, Sent,
+    command::said,
+    files::shown,
+    taken::{Names, words},
+};
 use crate::error::{Result, failed, refused};
 
 /// The work of a task and a newer commit of the base branch in one commit.
@@ -12,53 +17,141 @@ pub struct Joined {
     /// Its first parent is the work. It is the newer one itself if there was no work yet.
     pub commit: Commit,
     /// The files that did not fit. Where lines of a text differ, it has both sides, between marks
-    /// that name the two commits. Of other files it has one side.
+    /// that name the two commits. Of other files it has one side. If one name is a file on one side
+    /// and a folder or a link on the other, git gives the file another name: see [`by_git`].
     pub conflicts: Vec<String>,
+    /// Files whose work was merged into the base branch and taken out there again. That is taken
+    /// out of the work too, and git calls it no conflict.
+    pub taken_back: Vec<String>,
+}
+
+/// Work and a newer commit that did not fit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Apart {
+    pub work: Commit,
+    pub newer: Commit,
+    /// As in [`Joined`].
+    pub conflicts: Vec<String>,
+    /// Somebody looked at the files since, and handed them in.
+    pub settled: bool,
+}
+
+/// The files that do not fit in a merge.
+pub(super) struct Conflicts {
+    /// As they are called in the tree of the merge.
+    pub raw: Names,
+    /// As the project calls them.
+    pub real: Names,
+}
+
+/// The name that a file has in the project, if git added one of these commits at its end. It does
+/// that with a file in the way of a folder, and a number follows if that name is taken too.
+pub(super) fn by_git<'a>(name: &'a [u8], sides: &[&str]) -> Option<&'a [u8]> {
+    let digits = name.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let numbered = name[..name.len() - digits].strip_suffix(b"_");
+    let numbered = numbered.filter(|_| digits > 0);
+    [Some(name), numbered]
+        .into_iter()
+        .flatten()
+        .find_map(|name| {
+            let ends = |side: &&str| name.strip_suffix(side.as_bytes())?.strip_suffix(b"~");
+            sides.iter().find_map(ends)
+        })
 }
 
 impl Project {
-    /// `None` if the work has the newer one already. Git ends after `limit`, and that is an error.
-    /// It writes a commit and moves nothing.
+    /// `None` if the work has the newer one already. The work began at `start`, and `sent` is what
+    /// was sent of it, the newest first. Git ends after `limit`, and that is an error. It writes a
+    /// commit and moves nothing.
     pub fn join(
         &self,
         limit: Duration,
-        work: &Commit,
+        (start, work): (&Commit, &Commit),
         newer: &Commit,
+        sent: &[Sent],
         note: &str,
     ) -> Result<Option<Joined>> {
         if self.is_ancestor(newer, work)? {
             return Ok(None);
         }
-        if self.is_ancestor(work, newer)? {
-            return Ok(Some(Joined {
-                commit: newer.clone(),
-                conflicts: vec![],
-            }));
-        }
-        if self.common(work, newer)?.is_none() {
-            return refused(
-                "Git finds no commit that both have, so Orchard cannot bring them together. If the \
-                 history in your folder is cut off, run git fetch --unshallow there.",
-            );
-        }
-        let (tree, conflicts) = self.merge(limit, None, None, work, newer)?;
-        let commit = self.commit_on(&tree, &[work, newer], note)?;
-        Ok(Some(Joined { commit, conflicts }))
+        self.goes_on(start, newer)?;
+        let (commit, conflicts) = if self.is_ancestor(work, newer)? {
+            (newer.clone(), Names::new())
+        } else {
+            let (tree, conflicts) = self.merge(limit, None, None, work, newer)?;
+            (self.commit_on(&tree, &[work, newer], note)?, conflicts.real)
+        };
+        let lost = self.differ(None, work.as_str(), commit.as_str())?;
+        let (mut taken, _) = self.gone(limit, sent, newer, (newer, start, work))?;
+        taken.retain(|name| lost.contains(name) && !conflicts.contains(name));
+        Ok(Some(Joined {
+            commit,
+            conflicts: words(&conflicts),
+            taken_back: words(&taken),
+        }))
     }
 
-    /// The files that still have marks of [`Project::join`] with one of these commits. Other lines
-    /// that look like marks do not count.
-    pub fn marks_left(&self, commit: &Commit, joined: &[Commit]) -> Result<Vec<String>> {
-        if joined.is_empty() {
+    /// Everything since the start counts as the task's own work. So a base branch without the start
+    /// would make what others did look like that.
+    fn goes_on(&self, start: &Commit, newer: &Commit) -> Result<()> {
+        match self.contained(std::slice::from_ref(start), newer)?.first() {
+            Some(Some(true)) => Ok(()),
+            Some(Some(false)) => refused(
+                "The base branch does not have the commit any more that this work began at, \
+                 because somebody rewrote its history. So Orchard cannot bring it in: it could not \
+                 tell this task's work from what others did. Make a new task that starts there.",
+            ),
+            _ => refused(
+                "The history in your folder is cut off, so Orchard cannot tell whether the base \
+                 branch still has the commit that this work began at. Run git fetch --unshallow \
+                 there.",
+            ),
+        }
+    }
+
+    /// The files in which a conflict of [`Project::join`] is not solved. They have marks with one of
+    /// the commits, a name that git made, or a line between two sides that neither side had. Other
+    /// lines that look like marks do not count.
+    pub fn unsolved(&self, commit: &Commit, all: &[Apart]) -> Result<Vec<String>> {
+        if all.is_empty() {
             return Ok(vec![]);
         }
-        let ids: Vec<_> = joined.iter().map(Commit::as_str).collect();
+        let sides = all.iter().flat_map(|one| [&one.work, &one.newer]);
+        let sides: Vec<_> = sides.map(Commit::as_str).collect();
         // Where a file has two names, the name comes after the commit.
-        let marks = format!("^(<{{7,}}|>{{7,}}) ({})(:|\r?$)", ids.join("|"));
+        let marks = format!("^(<{{7,}}|>{{7,}}) ({})(:|\r?$)", sides.join("|"));
+        let mut left = self.with_line(commit, &marks, &[])?;
+
+        let names = self
+            .git()
+            .args(["ls-tree", "-r", "-z", "--name-only", commit.as_str()])
+            .run(b"")?;
+        let names = names.split(|b| *b == 0);
+        let made = names.filter(|name| by_git(name, &sides).is_some());
+        left.extend(made.map(shown));
+
+        let open = |one: &&Apart| !one.settled && !one.conflicts.is_empty();
+        for one in all.iter().filter(open) {
+            let between = |commit| self.with_line(commit, "^={7}\r?$", &one.conflicts);
+            let mut has = between(commit)?;
+            if !has.is_empty() {
+                let had = [between(&one.work)?, between(&one.newer)?].concat();
+                has.retain(|name| !had.contains(name));
+            }
+            left.extend(has);
+        }
+        left.sort_unstable();
+        left.dedup();
+        Ok(left)
+    }
+
+    /// The files with such a line, only of these if any are named.
+    fn with_line(&self, commit: &Commit, line: &str, files: &[String]) -> Result<Vec<String>> {
         let found = self
             .git()
             .args(["grep", "--files-with-matches", "--full-name", "-z", "-E"])
-            .args(["-e", &marks, commit.as_str(), "--"])
+            .args(["-e", line, commit.as_str(), "--"])
+            .args(files.iter().map(|file| format!(":(literal){file}")))
             .output(b"")?;
         match found.status.code() {
             Some(0) => {}

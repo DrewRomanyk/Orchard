@@ -3,15 +3,17 @@
 //! decision 014.
 
 use orchard_core::phase::Status;
-use orchard_runner::{Commit, Joined};
-use orchard_store::{JoinedView, Joins, LogKind, TaskView, Worker};
+use orchard_runner::{Apart, Commit, Joined, Sent};
+use orchard_store::{JoinedView, Joins, LogKind, PhaseView, TaskView, Worker};
 use tokio::time::timeout;
 
 use super::{
     Orchard, Reply, fault,
     merges::{Attempt, COMPARING, patience},
     projects::Head,
-    runner, upstream,
+    runner,
+    sending::sent_before,
+    upstream::{self, Wants},
 };
 use crate::{
     desk::NewerBase,
@@ -34,12 +36,13 @@ impl Together {
             branch: &self.branch,
             files: self.joined.commit.as_str(),
             conflicts: &self.joined.conflicts,
+            taken_back: &self.joined.taken_back,
             note: &self.note,
         }
     }
 }
 
-fn listed(files: &[String]) -> String {
+pub(super) fn listed(files: &[String]) -> String {
     let more = files.len().saturating_sub(NAMED);
     let named = files[..files.len() - more].join(", ");
     match more {
@@ -63,13 +66,20 @@ pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
         && matches!(line.status, Status::Stopped | Status::Continue)
 }
 
+/// A second one would hide what the first one left to do.
+fn is_open(full: &PhaseView) -> bool {
+    full.joined.as_ref().is_some_and(|joined| !joined.settled)
+}
+
 /// What the brief says as long as no result was handed in since.
 pub(super) fn told(joined: &JoinedView) -> NewerBase {
     let JoinedView {
         branch,
         commit,
+        work,
         conflicts,
-        ..
+        taken_back,
+        settled: _,
     } = joined;
     let first = if conflicts.is_empty() {
         "Orchard merged the newest commit of the base branch into the work on this task. No file \
@@ -79,18 +89,30 @@ pub(super) fn told(joined: &JoinedView) -> NewerBase {
         format!(
             "Orchard merged the newest commit of the base branch into the work on this task, and \
              the files under conflicts did not fit. Solve these first. In a text, both sides stand \
-             between lines that begin with <<<<<<< and >>>>>>>. The side of the base branch ends \
-             with {commit}. Keep what both wanted, and take these lines out. A file without such \
-             lines was removed on one side, or is not text, and has one side only. Read the other \
-             one with git show."
+             between lines that begin with <<<<<<< and >>>>>>>, with a line ======= in the middle. \
+             The side of the base branch ends with {commit}. Keep what both wanted, and take all \
+             three lines out. A file without them was removed or got another name on one side, or \
+             it is not text. Compare both sides with git show: the work is {work}, and the base \
+             branch is {commit}. After two different new names, both files are there. Where one \
+             side has a file and the other one a folder or a link of the same name, git added ~ and \
+             a commit to the name of the file. Decide what should be there, and leave no such name."
         )
+    };
+    let gone = match &taken_back[..] {
+        [] => "",
+        _ => {
+            " Somebody took work of this task out of the base branch again, in the files under \
+             takenBack. So it is not in your files any more either, and that is no conflict for \
+             git. Find out why with git log, and bring back what this task still needs."
+        }
     };
     NewerBase {
         branch: branch.clone(),
         commit: commit.clone(),
         conflicts: conflicts.clone(),
+        taken_back: taken_back.clone(),
         to_do: format!(
-            "{first} Read what came in since the work began, with git log and git diff. Then check \
+            "{first}{gone} Read what came in since the work began, with git log and git diff. Then check \
              that everything still builds and that all of this task still works, also where nothing \
              conflicted. Change what no longer fits."
         ),
@@ -104,7 +126,7 @@ impl Orchard {
         project: &orchard_store::ProjectView,
         attempt: &Attempt,
     ) -> Reply<Head> {
-        self.ask_upstream_now(project).await;
+        self.ask_upstream_soon(project, Wants::Anew).await;
         let (orchard, of) = (self.clone(), project.clone());
         // It goes on without us if it takes long, and can count for the next try.
         let read = tokio::spawn(async move { orchard.read_heads(&of).await });
@@ -115,6 +137,10 @@ impl Orchard {
                 .head_for(project, attempt)
                 .ok_or_else(|| self.no_answer(attempt, &project.name)),
         }
+    }
+
+    async fn sent_so_far(&self, task: &str) -> Reply<Vec<Sent>> {
+        sent_before(&self.store.opened_so_far(super::SPACE, task).await?)
     }
 
     /// Brings together what the owner saw. This can take long, so call it before any lock. The store
@@ -136,6 +162,12 @@ impl Orchard {
                 view.summary.phases[0].name
             )));
         }
+        if is_open(&view.phases[position]) {
+            return Err(blocked(
+                "The base branch came into this work already, and no worker handed in a result \
+                 since. Continue without it first. Then you can bring in what is newer.",
+            ));
+        }
         let outdated = |why: &str| Refusal::new(Problem::Outdated, why);
         let project = self.project_view(&view.summary.project).await?;
         let head = self.newest_base(&project, attempt).await?;
@@ -154,18 +186,26 @@ impl Orchard {
         };
         let work = work.filter(|_| number == shown.save);
         let work = work.ok_or_else(|| outdated("This phase has another save now. Look again."))?;
-        let (work, start) = (Commit::parse(work)?, Commit::parse(newer)?);
+        let start = full.base.as_ref().unwrap_or(work);
+        let [start, work, newer] = [start, work, newer].map(|one| Commit::parse(one));
+        let (start, work, newer) = (start?, work?, newer?);
+        let sent = self.sent_so_far(&view.summary.id).await?;
         let said = format!("Brought in the newest {branch}.");
         let (copy, note) = (self.copy_of(&project.id).await?, said.clone());
         let limit = fault::patience().unwrap_or(COMPARING);
-        let joined = runner(move || copy.join(limit, &work, &start, &note)).await?;
+        let joined =
+            runner(move || copy.join(limit, (&start, &work), &newer, &sent, &note)).await?;
         let Some(joined) = joined else {
             return Err(outdated("This work has the newest base branch already."));
         };
-        let note = match &joined.conflicts[..] {
-            [] => said,
-            files => format!("{said} This did not fit: {}.", listed(files)),
-        };
+        let mut note = said;
+        if !joined.conflicts.is_empty() {
+            note += &format!(" This did not fit: {}.", listed(&joined.conflicts));
+        }
+        if !joined.taken_back.is_empty() {
+            let files = listed(&joined.taken_back);
+            note += &format!(" Somebody took work of this task out there again: {files}.");
+        }
         Ok(Some(Together {
             branch,
             joined,
@@ -191,18 +231,25 @@ impl Orchard {
         if joined.is_empty() {
             return Ok(());
         }
-        let sides = joined.iter().flat_map(|(work, newer)| [work, newer]);
-        let sides = sides.map(|one| Commit::parse(one));
-        let sides = sides.collect::<orchard_runner::Result<Vec<_>>>()?;
+        let apart = joined.into_iter().map(|one| {
+            Ok(Apart {
+                work: Commit::parse(&one.work)?,
+                newer: Commit::parse(&one.commit)?,
+                conflicts: one.conflicts,
+                settled: one.settled,
+            })
+        });
+        let apart = apart.collect::<orchard_runner::Result<Vec<_>>>()?;
         let (copy, commit) = (self.copy_of(project).await?, Commit::parse(commit)?);
-        let left = runner(move || copy.marks_left(&commit, &sides)).await?;
+        let left = runner(move || copy.unsolved(&commit, &apart)).await?;
         if left.is_empty() {
             return Ok(());
         }
         Err(blocked(format!(
             "Both sides of a conflict are still in {}. Nothing was proposed, and your run goes on. \
-             Decide what each place should say, take out the lines with <<<<<<<, ======= and \
-             >>>>>>>, check that everything works, and then finish.",
+             Decide what each place should say, and take out the lines with <<<<<<<, ======= and \
+             >>>>>>>. Leave no file whose name ends with ~ and a commit. Check that everything \
+             works, and then finish.",
             listed(&left)
         )))
     }

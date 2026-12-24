@@ -263,6 +263,10 @@ told! {
         commit: String,
         /// The files that did not fit.
         conflicts: Vec<String>,
+        /// Files whose work was merged before and taken out of the base branch again. It is not in
+        /// the worker's files any more either.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        taken_back: Vec<String>,
         to_do: String,
     }
 

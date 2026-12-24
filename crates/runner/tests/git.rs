@@ -12,8 +12,8 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened, Project,
-    Reason, Repository, Request, SignIn, Stood, Upstream, author, park, remove,
+    Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened,
+    Project, Reason, Repository, Request, Sent, SignIn, Stood, Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1968,7 +1968,9 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
         git(&desk.owner, &["commit", "-qm", "On GitHub"]);
         project.fetch_base(&desk.owner, "main").unwrap()
     };
-    let join = |work: &Commit, newer: &Commit| project.join(LONG, work, newer, "Newest main");
+    let join = |work: &Commit, newer: &Commit| {
+        project.join(LONG, (&desk.base, work), newer, &[], "Newest main")
+    };
     let bare = desk.root().join("private/project.git");
     let show = |what: &str| git(&bare, &["show", what]);
 
@@ -1991,15 +1993,28 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
 
     there("gone.txt", "theirs\n");
     let apart = there("b.txt", "theirs\n");
-    let both = join(&both.commit, &apart).unwrap().unwrap();
+    let into = both.commit;
+    let both = join(&into, &apart).unwrap().unwrap();
     assert_eq!(both.conflicts, ["b.txt", "gone.txt"]);
     let sides = show(&format!("{}:b.txt", both.commit));
     assert!(sides.contains("mine\n=======\ntheirs\n>>>>>>> "), "{sides}");
     assert!(sides.contains(apart.as_str()), "{sides}");
-    let left = |of: &Commit, joined: &[Commit]| project.marks_left(of, joined).unwrap();
-    let joined = [apart.clone()];
+    let left =
+        |of: &Commit, joined: &Apart| project.unsolved(of, std::slice::from_ref(joined)).unwrap();
+    let joined = Apart {
+        work: into.clone(),
+        newer: apart.clone(),
+        conflicts: both.conflicts.clone(),
+        settled: false,
+    };
     assert_eq!(left(&both.commit, &joined), ["b.txt"]);
-    assert!(left(&both.commit, &[fits]).is_empty());
+    let another = Apart {
+        work: work.clone(),
+        newer: fits,
+        conflicts: vec![],
+        settled: false,
+    };
+    assert!(left(&both.commit, &another).is_empty());
     // One half of them left is still too much.
     let half = sides.replace("=======\ntheirs\n", "");
     let folder = desk.root().join("work/next");
@@ -2010,13 +2025,121 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     };
     assert_eq!(left(&save(&half).commit, &joined), ["b.txt"]);
     assert!(left(&save("both\n").commit, &joined).is_empty());
-    assert!(left(&save(looks).commit, &joined).is_empty());
+    // The line in the middle names no commit. It counts until a result was handed in, and only
+    // where neither side had one.
+    assert_eq!(left(&save("mine\n=======\n").commit, &joined), ["b.txt"]);
+    assert_eq!(left(&save(looks).commit, &joined), ["b.txt"]);
+    let settled = Apart {
+        settled: true,
+        ..joined
+    };
+    assert!(left(&save(looks).commit, &settled).is_empty());
 
-    assert!(project.join(Duration::ZERO, &work, &apart, "").is_err());
+    // Git gives a file another name if the other side has a folder there.
+    fs::create_dir(desk.owner.join("place")).unwrap();
+    let folder_there = there("place/x.txt", "theirs\n");
+    let work = save("both\n").commit;
+    fs::write(folder.join("place"), "mine\n").unwrap();
+    let work = project.write_save(&folder, &work, "Save").unwrap().commit;
+    let both = join(&work, &folder_there).unwrap().unwrap();
+    assert_eq!(both.conflicts, ["place"], "as the project calls it");
+    let joined = Apart {
+        work: work.clone(),
+        newer: folder_there.clone(),
+        conflicts: both.conflicts,
+        settled: false,
+    };
+    assert_eq!(left(&both.commit, &joined), [format!("place~{work}")]);
+    assert_eq!(show(&format!("{}:place~{work}", both.commit)), "mine\n");
+
+    let from = (&desk.base, &into);
+    let slow = project.join(Duration::ZERO, from, &folder_there, &[], "");
+    assert!(slow.is_err());
     git(&desk.owner, &["checkout", "-q", "--orphan", "other"]);
     git(&desk.owner, &["commit", "-qm", "Another history"]);
     let other = project.fetch_base(&desk.owner, "other").unwrap();
-    assert!(refused(join(&work, &other)).contains("--unshallow"));
+    let why = refused(join(&work, &other));
+    assert!(why.contains("rewrote its history"), "{why}");
+}
+
+/// What was merged and taken out again is said, if the next commit would not bring it. What was
+/// out already where the work goes on from, and what the task took out itself, is not.
+#[test]
+fn work_that_was_taken_out_again_is_told_from_what_was_out_before() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join("theirs.txt"), "base\n").unwrap();
+        fs::write(owner.join("three.txt"), "a\nb\nc\nd\ne\nf\n").unwrap();
+    });
+    let project = &desk.project;
+    let bare = desk.root().join("private/project.git");
+    let there = |does: &dyn Fn()| {
+        does();
+        git(&desk.owner, &["add", "-A"]);
+        git(&desk.owner, &["commit", "-qm", "On GitHub"]);
+        project.fetch_base(&desk.owner, "main").unwrap()
+    };
+    let merges = |commit: &Commit| {
+        let from = ["fetch", "-q", bare.to_str().unwrap(), commit.as_str()];
+        git(&desk.owner, &from);
+        let merge = ["merge", "-q", "--no-ff", "-m", "It", "FETCH_HEAD"];
+        git(&desk.owner, &merge);
+        project.fetch_base(&desk.owner, "main").unwrap()
+    };
+    let removes = |name: &str| there(&|| fs::remove_file(desk.owner.join(name)).unwrap());
+    desk.write("one.txt", "mine\n");
+    desk.write("two.txt", "mine\n");
+    desk.write("three.txt", "a\nb\nc\nMine\nd\ne\nf\n");
+    let first = desk.save();
+    let sent = |began: &Commit, commit: &Commit| Sent {
+        began: began.clone(),
+        commit: commit.clone(),
+        merged_as: None,
+    };
+    let sevens = [sent(&desk.base, &first)];
+    let gone = |sent: &[Sent], there: &Commit, start: &Commit| {
+        let gone = project.taken_back(LONG, sent, there, (start, start));
+        let gone = gone.unwrap();
+        assert!(!gone.unsure, "{gone:?}");
+        gone.files
+    };
+
+    // One file is out when the base comes in. Later another one goes, and a line of a third.
+    merges(&first);
+    let start = removes("one.txt");
+    assert!(gone(&sevens, &start, &start).is_empty());
+    let newer = removes("two.txt");
+    assert_eq!(gone(&sevens, &newer, &start), ["two.txt"]);
+    let third = desk.owner.join("three.txt");
+    let newer = there(&|| fs::write(&third, "a\nb\nc\nd\ne\nf\n").unwrap());
+    assert_eq!(gone(&sevens, &newer, &start), ["three.txt", "two.txt"]);
+    // What the task itself took out later is not missed.
+    let folder = desk.root().join("work/next");
+    project.copy(&start, &folder).unwrap();
+    fs::remove_file(folder.join("two.txt")).unwrap();
+    fs::write(folder.join("more.txt"), "more\n").unwrap();
+    let second = project.write_save(&folder, &start, "Save").unwrap().commit;
+    let both = [sent(&start, &second), sevens[0].clone()];
+    assert_eq!(gone(&both, &newer, &start), ["three.txt"]);
+
+    // The newest one is there too, and only the older one is taken back.
+    let there_too = merges(&second);
+    let reached = project.taken_back(LONG, &both, &there_too, (&second, &start));
+    assert_eq!(reached.unwrap().files, ["three.txt"]);
+    // Others can do what they like with their own files.
+    let others = there(&|| fs::write(desk.owner.join("theirs.txt"), "new\n").unwrap());
+    assert_eq!(gone(&both, &others, &start), ["three.txt"]);
+
+    // Bringing it in takes the same out of the work. Git finds no conflict in that.
+    let joined = project.join(LONG, (&start, &second), &others, &both, "Newest");
+    let joined = joined.unwrap().unwrap();
+    assert_eq!((joined.commit, joined.conflicts.len()), (others, 0));
+    assert_eq!(joined.taken_back, ["three.txt"]);
+    fs::write(folder.join("more.txt"), "more and more\n").unwrap();
+    let open = project.write_save(&folder, &start, "Save").unwrap().commit;
+    let joined = project.join(LONG, (&start, &open), &newer, &sevens, "Newest");
+    let joined = joined.unwrap().unwrap();
+    assert!(joined.conflicts.is_empty(), "{joined:?}");
+    assert_eq!(joined.taken_back, ["three.txt"]);
 }
 
 /// GitHub gets one commit on top of where the task started, and knows of no save before it.
