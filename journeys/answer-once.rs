@@ -2633,7 +2633,8 @@ async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Res
         route: claude.route(),
         ..OPEN
     };
-    let asked = (team.one).ask(&worker, saving(0, "c"), &asking("?"), plan);
+    let question = asking("?");
+    let asked = (team.one).ask(&worker, saving(0, "c"), &question, plan);
     let Asked::New(id) = asked.await? else {
         panic!()
     };

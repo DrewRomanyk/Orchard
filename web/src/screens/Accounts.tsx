@@ -36,9 +36,9 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   const { ready: _, ...rests } = terms(account);
   const shown = useShown(rests, {
     id: "the account", name: "the name", pays: "who pays",
-    reach: "what it can reach", budget: "the budget", starts: "how it starts",
-    // None of these says anything about what it may spend.
-    risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined,
+    reach: "what it can reach", budget: "the budget",
+    // None of these says anything about what it may spend. Only the owner changes how it starts.
+    starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
@@ -51,8 +51,8 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
 function StartsItself({ account }: { account: Account }) {
   const change = useChange();
   const { id, name, pays, starts, budget, byUse } = account;
-  const shown = useShown({ id, name, pays, starts, budget, byUse }, {
-    id: "the account", name: "the name", pays: "who pays", starts: "how it starts", budget: "the budget", byUse: "the settings of the account",
+  const shown = useShown({ id, name, pays, starts, byUse }, {
+    id: "the account", name: "the name", pays: "who pays", starts: "how it starts", byUse: "the settings of the account",
   });
   const may = starts === "balanced";
   return (
@@ -104,7 +104,7 @@ function Row({ account }: { account: Account }) {
         </>
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Remove “no limit”</Budget>}
-      {account.byUse !== undefined && <StartsItself account={account} />}
+      {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
     </li>
   );
 }

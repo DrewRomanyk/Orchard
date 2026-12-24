@@ -758,7 +758,10 @@ finish
     let (status, why) = host.refused(&starts, &old);
     assert_eq!(
         (status, &*why),
-        (409, "The settings of this account are other ones now.")
+        (
+            409,
+            "The settings of this account are other ones now. Look at it again."
+        )
     );
     assert_eq!(host.tap(&starts, &yes)["starts"], "balanced");
     assert_eq!(because(&host, "Two"), Value::Null);
