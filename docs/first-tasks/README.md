@@ -50,6 +50,7 @@ Give Orchard's own project these checks.
 | `build-on-others` | The same |
 | `private-tools` | The same |
 | `real` | A real agent tool. Only started by hand. |
+| `as-a-service` | A systemd that runs for you, where it makes units of its own. Only started by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
