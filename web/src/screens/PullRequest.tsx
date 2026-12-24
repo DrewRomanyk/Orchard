@@ -202,7 +202,7 @@ function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }
           <p>You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what {one ? "this file" : "each of them"} should say. GitHub calls that a conflict.</p>
         </>
       ) : <p><b>Nobody knows whether this fits together with <Name of={sends.base} />,</b> because git did not say it in time. You can still send it. If it does not fit, GitHub says so, and somebody has to solve that before the merge.</p>}
-      <p className="text-sm text-muted-foreground">This is about <Name of={sends.base} /> as Orchard read it <When at={baseReadAt} />.</p>
+      <p className="text-sm text-muted-foreground">Orchard last read <Name of={sends.base} />: <When at={baseReadAt} />.</p>
     </div>
   );
 }
