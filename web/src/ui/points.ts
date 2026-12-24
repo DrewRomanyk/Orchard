@@ -1,4 +1,4 @@
-import type { Point, Word } from "../api/types.ts";
+import type { Point, PointRead, Word } from "../api/types.ts";
 
 // Which points outside Orchard a task has, who said what about them, and what a word of the owner sets. The same rules
 // as in crates/core/src/point.rs, held to contracts/waits/cases.json. The Host decides; the page has to show this first.
@@ -25,6 +25,10 @@ export function noes<W extends Said>(words: W[], about: About, point: Outside): 
   const yes = all.find((w) => w.by === "owner" && w.reached);
   return all.filter((w) => !w.reached && (!yes || w.number >= yes.number));
 }
+
+/** What everything that was said about `point` alone adds up to. A yes counts only while its source can be read, and a no always. */
+export const counts = (words: (Said & Pick<Word, "fresh">)[], about: About, point: Outside): Extract<PointRead, "reached" | "not_yet" | "unknown"> =>
+  (noes(words, about, point).length ? "not_yet" : heard(words, about, point).some((w) => w.reached && w.fresh) ? "reached" : "unknown");
 
 /** What one tap says: a yes also to every point before it, and a no also to every later one. */
 export function ownerSays<W extends Said>(words: W[], about: About, point: Outside, reached: boolean): { sets: Outside[]; overrules: W[] } {

@@ -2,7 +2,7 @@
 // contracts/waits/cases.json, like the ones of the Host.
 
 import type { NewWait, Point, PointRead, Task, Word } from "../src/api/types.ts";
-import { heard, noes, outside, type Outside } from "../src/ui/points.ts";
+import { counts, outside } from "../src/ui/points.ts";
 
 const POINTS: Point[] = ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"];
 const at = (point: Point) => POINTS.indexOf(point);
@@ -18,15 +18,10 @@ export interface Known {
   words: Pick<Word, "number" | "by" | "name" | "point" | "reached" | "resultId" | "fresh" | "flag">[];
 }
 
-function said({ words, result, flag }: Known, point: Outside): PointRead {
-  const about = { resultId: result!, flag };
-  return noes(words, about, point).length ? "not_yet" : heard(words, about, point).some((w) => w.reached && w.fresh) ? "reached" : "unknown";
-}
-
 function alive(task: Known, point: Point): PointRead {
   if (task.flag === undefined && ofFlag(point)) return "no_flag";
   if (!task.approved || (at(point) >= at("accepted") && task.result === undefined)) return "not_yet";
-  const all = outside(task.flag).filter((p) => at(p) <= at(point)).map((p) => said(task, p));
+  const all = outside(task.flag).filter((p) => at(p) <= at(point)).map((p) => counts(task.words, { resultId: task.result!, flag: task.flag }, p));
   return all.includes("not_yet") ? "not_yet" : all.includes("unknown") ? "unknown" : "reached";
 }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, stepOf, type Known, type Waits } from "../../mock/waits.ts";
-import { outside, ownerSays, type Outside } from "../../src/ui/points.ts";
+import { counts, outside, ownerSays, type Outside } from "../../src/ui/points.ts";
 import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
 
 interface Listed { on: string; step?: StepKind; phase?: string; until?: Point }
@@ -74,4 +74,12 @@ test("the page says before the tap what the owner's word sets and which no it ov
     assert.deepEqual(means.sets, sets, name);
     assert.deepEqual(means.overrules.map((w) => `${w.name}: ${w.point}`), overrules, name);
   }
+});
+
+test("all owners speak with one voice, and a no of theirs outlasts a later yes of anybody else", () => {
+  const said = (at: number, by: string, name: string, yes: boolean) => ({ ...heardAs([{ by, point: "merged", yes, result: "r1", at }])[0]!, name });
+  const about = { resultId: "r1", flag: undefined };
+  assert.equal(counts([said(1, "owner", "Sam", false), said(2, "owner", "Kim", true)], about, "merged"), "reached");
+  assert.equal(counts([said(1, "owner", "Sam", true), said(2, "owner", "Kim", false)], about, "merged"), "not_yet");
+  assert.equal(counts([said(1, "owner", "Sam", false), said(2, "repository", "", true)], about, "merged"), "not_yet");
 });
