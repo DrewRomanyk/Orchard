@@ -43,6 +43,12 @@ impl Settings {
         }
     }
 
+    fn restarted(self) -> Self {
+        self.orchard.stop();
+        let orchard = Orchard::start(&self.place);
+        Self { orchard, ..self }
+    }
+
     fn project(&self) -> Value {
         self.orchard.get("/api/projects")[0].clone()
     }
@@ -213,6 +219,40 @@ fn a_command_is_tried_like_a_check_and_leaves_nothing() {
         repo.display()
     );
     assert!(text(&gone["output"]).starts_with(&why), "{gone:#}");
+}
+
+/// The owner of a new project reads which checks could still surprise them after a worker's work.
+#[test]
+fn a_check_is_named_until_it_passed_or_failed_once() {
+    let checks = json!([
+        check("Works", "true"),
+        check("Breaks", "exit 1"),
+        check("Waits", "true # w")
+    ]);
+    let settings = Settings::new(&checks);
+    let unseen = || settings.project()["unseenChecks"].clone();
+    assert_eq!(unseen(), json!(["Works", "Breaks", "Waits"]));
+    // One that never ran says nothing about it, and one of another command neither.
+    settings.try_on("nowhere", check("Works", "true"));
+    settings.try_command("true # another");
+    assert_eq!(unseen(), json!(["Works", "Breaks", "Waits"]));
+    settings.try_on("main", check("Works", "true"));
+    settings.try_on("main", check("Breaks", "exit 1"));
+    assert_eq!(unseen(), json!(["Waits"]));
+
+    // From here on the results of a task say it, also after Orchard forgot what was tried.
+    let project = settings.project();
+    let task = (settings.orchard).add_task(project["id"].as_str().unwrap(), "Quiet hours");
+    settings.orchard.start_phase(&task, BUILD);
+    settings.orchard.until_checked(&task, BUILD);
+    let settings = settings.restarted();
+    let unseen = || settings.project()["unseenChecks"].clone();
+    assert_eq!(unseen(), Value::Null);
+    settings.save(&json!([
+        check("Works", "true # new"),
+        check("Breaks", "exit 1")
+    ]));
+    assert_eq!(unseen(), json!(["Works"]), "it has another command now");
 }
 
 #[test]

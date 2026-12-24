@@ -284,8 +284,9 @@ impl Orchard {
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {
         let prepared = self.places.prepared(&view.id);
-        let running = self.running_check(&view.id);
-        show::project(view, needs_review, &self.asked(view), &prepared, running)
+        let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
+        let asked = self.asked(view);
+        show::project(view, needs_review, &asked, &prepared, unseen, running)
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {

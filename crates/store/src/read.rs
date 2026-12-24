@@ -73,6 +73,8 @@ pub struct ProjectView {
     /// Where its work goes outside of this computer.
     pub upstream: Option<UpstreamView>,
     pub checks: Vec<ProjectCheck>,
+    /// The names of those that never passed or failed for any task, as they are now.
+    pub unseen: Vec<String>,
     pub how_to_try: Option<HowToTry>,
     /// Tasks under way that keep the checks from before the owner changed them, oldest first.
     pub older: Vec<OlderChecks>,
@@ -656,6 +658,7 @@ impl Store {
             let older = older_checks(&mut tx, space, &id).await?;
             projects.push(ProjectView {
                 older,
+                unseen: unseen_checks(&mut tx, space, &id).await?,
                 upstream: upstream(&mut tx, space, &id).await?,
                 how_to_try: how_to_try(&mut tx, space, &id).await?,
                 name: row.try_get("name")?,
@@ -1019,6 +1022,23 @@ async fn revision(
         .bind(number)
         .fetch_optional(tx)
         .await
+}
+
+async fn unseen_checks(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Vec<String>> {
+    // Without a record of the command, the project's checks never changed.
+    let names = sqlx::query_scalar(
+        "SELECT json_extract(c.value,'$[0]') FROM projects j, json_each(j.checks) c
+        WHERE j.space=? AND j.id=? AND NOT EXISTS (
+            SELECT 1 FROM checks k LEFT JOIN check_commands m USING(space,project,files,name)
+            WHERE k.space=j.space AND k.project=j.id AND k.name=json_extract(c.value,'$[0]')
+            AND k.state IN ('pass','fail') AND coalesce(m.item, c.value)=c.value)
+        ORDER BY c.key",
+    );
+    names.bind(space).bind(project).fetch_all(tx).await
 }
 
 async fn older_checks(

@@ -79,6 +79,9 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",
@@ -168,6 +171,9 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",
@@ -240,6 +246,9 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "unseenChecks": [
+      "test"
+    ],
     "upstream": {
       "branch": "main",
       "host": "github.com",

@@ -1222,6 +1222,11 @@ export type Project = {
    */
   olderChecks?: Array<OlderChecks>,
   /**
+   * The names of the checks that never passed or failed, neither for a task nor when the
+   * owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+   */
+  unseenChecks?: Array<string>,
+  /**
    * The one check that runs in the project now. Those of its other tasks wait for it. Absent
    * if none runs.
    */
