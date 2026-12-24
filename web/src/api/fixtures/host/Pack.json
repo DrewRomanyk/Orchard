@@ -20,10 +20,18 @@
         "name": "Build a change",
         "phases": [
           {
+            "accept": {
+              "by": "lead_when_sure",
+              "needs": [
+                "checks_passed",
+                "independent_review"
+              ]
+            },
             "name": "Build",
             "proof": "The cases",
             "purpose": "Make it work",
             "readOnly": false,
+            "review": true,
             "skills": [
               "review"
             ]
@@ -54,10 +62,18 @@
         "name": "Build a change",
         "phases": [
           {
+            "accept": {
+              "by": "lead_when_sure",
+              "needs": [
+                "checks_passed",
+                "independent_review"
+              ]
+            },
             "name": "Build",
             "proof": "The cases",
             "purpose": "Make it work",
             "readOnly": false,
+            "review": true,
             "skills": [
               "review"
             ]
@@ -88,10 +104,18 @@
         "name": "Build a change",
         "phases": [
           {
+            "accept": {
+              "by": "lead_when_sure",
+              "needs": [
+                "checks_passed",
+                "independent_review"
+              ]
+            },
             "name": "Build",
             "proof": "The cases",
             "purpose": "Make it work",
             "readOnly": false,
+            "review": true,
             "skills": [
               "review"
             ]

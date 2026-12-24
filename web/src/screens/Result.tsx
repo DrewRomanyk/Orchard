@@ -153,6 +153,7 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
+      {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
       {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
@@ -160,6 +161,14 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
     </div>
   );
+}
+
+/** Only if they are not the ones that stand above. */
+function ChecksThen({ then, now }: { then: SeenCheck[]; now: Check[] }) {
+  const stands = (was: SeenCheck) => now.some((c) => c.name === was.name && c.state === was.state && c.attempt === was.attempt);
+  if (then.length === now.length && then.every(stands)) return null;
+  const said = then.map((c) => `${c.name} (${ended(c).toLowerCase()})`);
+  return <p className="text-sm text-muted-foreground">{then.length ? <>The checks at that moment: <Inert text={list(said)} />.</> : "This task had no checks at that moment."}</p>;
 }
 
 type States = SeenCheck[];

@@ -86,7 +86,7 @@ const STATES: [(CheckState, &str); 7] = [
 ];
 
 impl CheckState {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         let found = STATES.iter().find(|(known, _)| *known == self);
         found.expect("every state is listed").1
     }
@@ -239,7 +239,7 @@ impl Store {
             return Ok(earlier.into());
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Refusal::Missing.into());
         };
         let kept: bool = sqlx::query_scalar(
@@ -266,12 +266,12 @@ impl Store {
             (SELECT name FROM check_states WHERE space=?1 AND phase=?4)",
         )
         .bind(tap.space)
-        .bind(&facts.project)
+        .bind(facts.is_for.project())
         .bind(commit)
         .bind(phase)
         .execute(&mut *tx)
         .await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

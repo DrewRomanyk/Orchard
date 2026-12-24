@@ -38,7 +38,7 @@ A workflow can suggest who approves the design and who accepts each result. A ph
 "accept": { "decides": "lead_when_sure", "needs": ["checks_passed"] }
 ```
 
-**It is only a suggestion, and nothing acts on it yet.** The owner decides everything today. Later it counts once the owner confirmed it for a project. [Decision 012](../../docs/decisions/012-who-decides.md) has the rules.
+**It is only a suggestion, and nothing acts on it yet.** The owner decides everything today, and "Packs and bundles" shows what a workflow suggests for the results. Later it counts once the owner confirmed it for a project. [Decision 012](../../docs/decisions/012-who-decides.md) has the rules.
 
 | `decides` | |
 |---|---|

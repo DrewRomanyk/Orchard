@@ -105,7 +105,7 @@ fn the_packs_in_this_repository_load() {
     assert_eq!(engineering.lead_skill(), None);
     let lead = orchard.lead_skill().unwrap();
     assert_eq!(lead.name, "project-lead");
-    for tool in ["answer_question", "pass_up"] {
+    for tool in ["answer_question", "pass_up", "read_result", "answer_result"] {
         assert!(lead.text.contains(tool), "{tool}");
     }
 }
