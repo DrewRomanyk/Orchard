@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useId, useMemo, useRef, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
@@ -9,6 +9,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
+import { useKeepPlace } from "../ui/use.ts";
 import { count, initiativeWord, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
 
@@ -78,8 +79,31 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
     return { value: id, name, ...(detail && { detail }) };
   }));
   const n = groups?.reduce((sum, { tasks }) => sum + tasks.length, 0);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepPlace(
+    box,
+    (el) => {
+      const task = el.getAttribute("data-task");
+      if (!task || !box.current) return undefined;
+      const order = [...box.current.querySelectorAll("a[data-task]")].map((row) => row.getAttribute("data-task")!);
+      return { task, order };
+    },
+    ({ task, order }) => {
+      const page = box.current;
+      if (!page) return undefined;
+      const rows = new Map([...page.querySelectorAll<HTMLElement>("a[data-task]")].map((row) => [row.dataset.task!, row]));
+      const index = order.indexOf(task);
+      for (let distance = 0; distance < order.length; distance++) {
+        const next = order[index + distance];
+        const previous = order[index - distance];
+        const row = (next && rows.get(next)) || (previous && rows.get(previous));
+        if (row) return row;
+      }
+      return page.querySelector<HTMLElement>("h1");
+    },
+  );
   return (
-    <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+    <div ref={box} className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <Title name="All work" className="font-sans text-xl font-bold tracking-normal">All work</Title>
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
@@ -157,7 +181,7 @@ export function WorkRow({ task, project, state, about }: { task: TaskSummary; pr
       ? "lg:grid-cols-[1rem_minmax(0,1.4fr)_minmax(0,1fr)_auto]" : "lg:grid-cols-[1rem_minmax(0,.7fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"}`}>
       <span className="flex h-5 items-center"><Glyph state={state} /></span>
       {project !== undefined && <p className="col-start-2 text-sm leading-5 text-muted-foreground lg:text-foreground"><span className="line-clamp-2"><Inert text={project} /></span></p>}
-      <a href={href(["tasks", task.id])}
+      <a href={href(["tasks", task.id])} data-task={task.id}
         className="col-start-2 lg:col-start-auto font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
         <Inert text={task.title} />
       </a>
