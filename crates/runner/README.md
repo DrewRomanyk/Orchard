@@ -55,7 +55,7 @@ A small step of the `orchard` program sets both limits for itself and then becom
 
 On Linux, processes are read from `/proc`. `ps` works out the start of a process from the clock, so after the clock was set, the guard would no longer be recognized and its group would count as gone.
 
-The `orchard` program needs four subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
+The `orchard` program needs five subcommands: `limited` calls `orchard_runner::limits::main` with the rest of its arguments, `guard` calls `orchard_runner::guard::main` and `leash` calls `orchard_runner::leash::main`, both with the rest of their arguments, `room` calls `orchard_runner::in_room::main` in the same way, and `stand-in` calls `orchard_runner::stand_in::main`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract
 
@@ -170,6 +170,32 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **While a command runs, empty files stand in the worker's folder** on Linux, one for each name that is forbidden and not there. Two are Orchard's, `.claude` and `.mcp.json`, in every spelling only where the disk takes them for the same name, and ten the package adds, such as `.bashrc` and `.idea`. Orchard writes all twelve into `.git/info/exclude` of the worker's copy, so `git status` and `git add .` pass over them. If a later version forbids more names, `git add .` fails there again until they are added to `FORBIDDEN`. A save knows such a file by its look: at the top of the folder, empty, with exactly the mode `0444`. It passes over one of the twelve names if nothing was there before. If something was, the worker may have removed or emptied it, so the save keeps the old one and names it. Any other new name is left out and named, and any other file that held something is saved as empty.
 - Its temporary files go to the run's own folder, because `/tmp` and `/private/var/folders` are closed to its commands. If its commands fail at once in the first run, look here first.
 - The first run Drew starts is also the first test of all this. The log says so if another MCP server was loaded or Orchard's was not reached.
+
+## A closed room for an agent
+
+`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.
+
+- **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
+- **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
+- **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
+- **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
+- **The end has a grace.** When the Host stops a run or is gone itself, the guard tells everything in the room to end, and the room stays until its program has ended or the time is over. `end_room` does not ask. If another Host still holds the room, it waits for the grace and then ends it by force.
+- **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes.
+- **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without a note there never was a room, and now none can start. With a note of another run, or evidence that cannot be read, it fails, and then nobody may take the place. Whatever is from before the computer started has ended.
+- **Only the Host calls these two,** for a run that it holds. Nothing here checks who asks. Once the run's folder is removed, nothing remembers that the run had a room.
+
+**The kernel refuses an agent the same as a check:** the keyrings, which the room would inherit from the Host, all sockets but Unix, IP and the list of networks, and `bpf`, `io_uring`, `perf` and `userfaultfd`. An agent also cannot change a firewall the old way, through an option of a socket. Two things are open that a check does not get, because Codex 0.180.0 needs them for its own sandbox: it may make namespaces, and set its limit for copies of memory. On a processor whose filter Orchard does not know there is no room.
+
+What stays open:
+
+- `/proc` can be written to as far as the system lets an ordinary user, and `/proc/keys` shows the names of the owner's keys, not what is in them. An agent mounts it again for its own commands, so covering it here would not help.
+- A closed folder that is mounted a second time is recognized, and so is the home folder. A folder from inside a closed one, mounted elsewhere, is not. The owner confirms each path.
+- In namespaces of its own, an agent reaches more of the kernel than a check does.
+- A program that sets its limit for copies of memory to 0 and then crashes can be collected by the system outside.
+- `/tmp` is memory and has no limit of its own. Bubblewrap can set one only from 0.7.0 on, and the rest works with older ones.
+- If the guard is killed in the first milliseconds, bubblewrap's other half can stay behind. It waits forever and starts nothing, but `end_room` cannot tell. It says that something may be left, and the place stays taken until somebody ends that process.
+
+`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts.
 
 ## Checks
 

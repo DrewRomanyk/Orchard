@@ -326,7 +326,7 @@ impl Ending {
     }
 
     /// For a tool that ended without saying how.
-    fn unexplained(exit: Exit, last_error: &str) -> Self {
+    pub(crate) fn unexplained(exit: Exit, last_error: &str) -> Self {
         let how = match (exit.code, exit.signal) {
             // The guard reports a signal as 128 and its number.
             (Some(code @ 129..=159), _) => format!("It was ended by signal {}", code - 128),
