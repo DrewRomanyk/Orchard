@@ -10,22 +10,21 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
-use orchard_core::phase::Status;
 use orchard_runner::{
     Attempt, Commit, GuardCommand, Listening, Network, Project, Sandbox, Served, free_port,
 };
 use tokio::runtime::Handle;
 
 use super::{
-    Orchard, Reply, blocking, checks, lock, nothing_here,
+    Orchard, Reply, SPACE, blocking, checks, fault, lock, nothing_here,
     owner::{outdated, sent_before},
     show,
 };
 use crate::{
-    secret::{Deadline, random},
+    secret::random,
     types::{Preview, PreviewState, Problem, Refusal, StartPreview},
 };
 
@@ -69,7 +68,6 @@ struct One {
 struct Wanted {
     id: String,
     project: String,
-    phase: String,
     result: String,
     commit: Commit,
     command: Vec<String>,
@@ -81,8 +79,9 @@ struct Wanted {
 #[derive(Debug, PartialEq, Eq)]
 enum Look {
     Open,
-    NotYet,
-    /// Nobody can say now. So there is no link, and the next look decides.
+    /// Nobody listens.
+    Silent,
+    /// Nobody can say now.
     Unsure(String),
     Over(String),
 }
@@ -122,11 +121,10 @@ impl Orchard {
         }
         let (view, position) = self.phase_in_task(phase).await?;
         let in_task = &view.summary.phases[position];
-        let result = in_task.result.as_ref().filter(|_| waits(in_task.status));
-        let same = |of: &orchard_store::ResultView| {
-            of.id == start.result_id && of.commit == start.commit && of.decision.is_none()
-        };
-        if !result.is_some_and(same) {
+        let result = in_task.result.as_ref();
+        let shown = result.is_some_and(|result| result.id == start.result_id);
+        let (id_shown, commit) = (&start.result_id, &start.commit);
+        if !shown || !(self.store.waits_for_owner(SPACE, id_shown, commit)).await? {
             return Err(outdated("This result does not wait for you any more."));
         }
         let project = self.project_view(&view.summary.project).await?;
@@ -137,7 +135,6 @@ impl Orchard {
         let wanted = Wanted {
             id: id.clone(),
             project: project.id.clone(),
-            phase: phase.into(),
             result: start.result_id.clone(),
             commit: Commit::parse(&start.commit)?,
             command: how.command,
@@ -168,10 +165,14 @@ impl Orchard {
 
     /// The owner stops the one on screen. One that has ended is what they wanted.
     pub(super) fn end_preview(&self, id: &str) -> Reply<()> {
-        let one = lock(&self.previews.0);
-        let one = one.as_ref().filter(|one| one.preview.id == id);
+        let mut one = lock(&self.previews.0);
+        let one = one.as_mut().filter(|one| one.preview.id == id);
         let one = one.ok_or_else(|| nothing_here("page to stop"))?;
         one.stop.store(true, Ordering::SeqCst);
+        if goes_on(&one.preview) {
+            one.preview.state = PreviewState::Stopping;
+            one.preview.address = None;
+        }
         Ok(())
     }
 
@@ -186,7 +187,7 @@ impl Orchard {
             Err(refusal) => Err(refusal),
         };
         let (why, output) = ended.unwrap_or_else(|refusal| (refusal.message, String::new()));
-        self.set_preview(&id, &project, |preview| {
+        self.set_preview(&id, &project, |preview, _| {
             preview.state = PreviewState::Ended;
             preview.address = None;
             preview.why = Some(why);
@@ -201,7 +202,10 @@ impl Orchard {
         copy: &Project,
         here: &Handle,
     ) -> orchard_runner::Result<(String, String)> {
-        // Before anything is made for one that cannot run.
+        // Before anything is made for one that cannot run, or that nobody wants any more.
+        if let Err(why) = self.still_wanted(wanted, here) {
+            return Ok((why, String::new()));
+        }
         let sandbox = Sandbox::try_out(&self.places.private())?;
         let Some(port) = free_port(PREVIEW_PORTS)? else {
             let why = "Every port that Orchard may use for this is taken.";
@@ -225,9 +229,14 @@ impl Orchard {
             // It finds the program on the room's own path.
             let env = std::path::Path::new("/usr/bin/env");
             let held = room.leashed(&attempt, &leash, env, &wanted.command)?;
+            fault::point("preview prepared");
+            if let Err(why) = self.still_wanted(wanted, here) {
+                return Ok((why, String::new()));
+            }
             let mut program = Served::start(&held)?;
+            fault::point("preview started");
             let why = self.watch_preview(wanted, &attempt, &mut program, port, here);
-            self.set_preview(&wanted.id, &wanted.project, |preview| {
+            self.set_preview(&wanted.id, &wanted.project, |preview, _| {
                 preview.state = PreviewState::Stopping;
                 preview.address = None;
             });
@@ -255,68 +264,77 @@ impl Orchard {
         // No earlier page has this name, so none left anything for it in the browser.
         let name = random::<8>();
         let link = format!("http://try-{name}.localhost:{port}{}", wanted.opens);
-        let (end, patience) = (Deadline::after(LONGEST), Deadline::after(PATIENCE));
-        let (mut was_open, mut is_open, mut unsure) = (false, false, false);
+        let began = Began::now();
+        let mut course = Course::default();
         loop {
-            if !self.goes_on_for(if is_open { LOOK } else { SOON }, &wanted.stop) {
-                return BY_OWNER.into();
-            }
-            if end.passed() {
-                return TOO_LONG.into();
-            }
-            let look = match here.block_on(self.still_waits(wanted)) {
-                Ok(true) => match program.ended() {
-                    Ok(Some(status)) => Look::Over(ended_by_itself(status)),
-                    Ok(None) => judge(attempt.who_listens(port), was_open),
-                    Err(error) => Look::Unsure(error.to_string()),
-                },
-                Ok(false) => Look::Over(DECIDED.into()),
-                Err(refusal) => Look::Unsure(refusal.message),
+            self.pause(if course.is_open { LOOK } else { SOON }, &wanted.stop);
+            // This one can take seconds.
+            let mut look = match program.ended() {
+                Ok(Some(status)) => Look::Over(ended_by_itself(status)),
+                Ok(None) => judge(attempt.who_listens(port)),
+                Err(error) => Look::Unsure(error.to_string()),
             };
-            let opens = look == Look::Open;
-            match look {
-                Look::Over(why) => return why,
-                Look::Unsure(why) if unsure => return why,
-                Look::NotYet if patience.passed() => return NO_ANSWER.into(),
-                Look::Unsure(_) => unsure = true,
-                Look::Open | Look::NotYet => unsure = false,
+            if look == Look::Open {
+                fault::point("preview answers");
             }
-            if opens != is_open {
-                (was_open, is_open) = (true, opens);
-                self.set_preview(&wanted.id, &wanted.project, |preview| {
-                    preview.state = match opens {
-                        true => PreviewState::Open,
-                        false => PreviewState::Starting,
-                    };
-                    preview.address = opens.then(|| link.clone());
+            // The owner decides nothing between this look and the link.
+            let turn = (look == Look::Open).then(|| here.block_on(self.owner_turn.lock()));
+            look = here.block_on(self.not_wanted(wanted)).unwrap_or(look);
+            let next = course.after(look, began.ago());
+            if let Next::Show | Next::Hide = next {
+                let opens = next == Next::Show;
+                self.set_preview(&wanted.id, &wanted.project, |preview, stopped| {
+                    if !stopped {
+                        preview.address = opens.then(|| link.clone());
+                        preview.state = match opens {
+                            true => PreviewState::Open,
+                            false => PreviewState::Starting,
+                        };
+                    }
                 });
             }
+            drop(turn);
+            if let Next::End(why) = next {
+                return why;
+            }
         }
     }
 
-    /// False as soon as the owner or Orchard wants it to end.
-    fn goes_on_for(&self, time: Duration, stop: &AtomicBool) -> bool {
+    /// Ends early if the owner or Orchard wants it to end.
+    fn pause(&self, time: Duration, stop: &AtomicBool) {
         let until = Instant::now() + time;
-        while Instant::now() < until {
-            if stop.load(Ordering::SeqCst) || self.is_closing() {
-                return false;
-            }
+        while Instant::now() < until && !stop.load(Ordering::SeqCst) && !self.is_closing() {
             thread::sleep(TICK);
         }
-        true
     }
 
-    async fn still_waits(&self, wanted: &Wanted) -> Reply<bool> {
-        let (view, position) = self.phase_in_task(&wanted.phase).await?;
-        let phase = &view.summary.phases[position];
-        let result = phase.result.as_ref().filter(|_| waits(phase.status));
-        Ok(result.is_some_and(|of| of.id == wanted.result && of.decision.is_none()))
+    /// Why it must not go on, whatever its program does.
+    async fn not_wanted(&self, wanted: &Wanted) -> Option<Look> {
+        // Nobody reads the words when Orchard closes.
+        if wanted.stop.load(Ordering::SeqCst) || self.is_closing() {
+            return Some(Look::Over(BY_OWNER.into()));
+        }
+        let waits = (self.store).waits_for_owner(SPACE, &wanted.result, wanted.commit.as_str());
+        match waits.await {
+            Ok(true) => None,
+            Ok(false) => Some(Look::Over(DECIDED.into())),
+            Err(error) => Some(Look::Unsure(Refusal::from(error).message)),
+        }
     }
 
-    fn set_preview(&self, id: &str, project: &str, set: impl FnOnce(&mut Preview)) {
+    /// For something that is made or started only if it is still wanted.
+    fn still_wanted(&self, wanted: &Wanted, here: &Handle) -> Result<(), String> {
+        match here.block_on(self.not_wanted(wanted)) {
+            Some(Look::Over(why) | Look::Unsure(why)) => Err(why),
+            _ => Ok(()),
+        }
+    }
+
+    /// `set` also hears whether the owner stopped it. Stopping waits for the same lock.
+    fn set_preview(&self, id: &str, project: &str, set: impl FnOnce(&mut Preview, bool)) {
         let mut one = lock(&self.previews.0);
         if let Some(one) = one.as_mut().filter(|one| one.preview.id == id) {
-            set(&mut one.preview);
+            set(&mut one.preview, one.stop.load(Ordering::SeqCst));
         }
         drop(one);
         self.tell_project(project);
@@ -327,21 +345,70 @@ fn goes_on(preview: &Preview) -> bool {
     preview.state != PreviewState::Ended
 }
 
-/// A question can come with a result, and the page may help to answer it.
-fn waits(status: Status) -> bool {
-    matches!(status, Status::Result | Status::Asks)
-}
-
-fn judge(who: orchard_runner::Result<Listening>, was_open: bool) -> Look {
+fn judge(who: orchard_runner::Result<Listening>) -> Look {
     match who {
         Ok(Listening::Ours) => Look::Open,
-        Ok(Listening::Nobody) if was_open => Look::Unsure(SILENT.into()),
-        Ok(Listening::Nobody) => Look::NotYet,
+        Ok(Listening::Nobody) => Look::Silent,
         Ok(Listening::Stranger) => Look::Over(STRANGER.into()),
         Ok(Listening::OursForEveryone) => Look::Over(FOR_EVERYONE.into()),
         Err(error) => Look::Unsure(format!(
             "Orchard could not find out whose program answers. {error}."
         )),
+    }
+}
+
+/// What the earlier looks said.
+#[derive(Default)]
+struct Course {
+    is_open: bool,
+    was_open: bool,
+    /// The last look gave no answer.
+    unsure: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Show,
+    Hide,
+    Stay,
+    End(String),
+}
+
+impl Course {
+    /// `ago` is how long it runs.
+    fn after(&mut self, look: Look, ago: Duration) -> Next {
+        let silent = || Look::Unsure(SILENT.into());
+        let look = match look {
+            Look::Silent if self.was_open => silent(),
+            look => look,
+        };
+        let opens = look == Look::Open;
+        match look {
+            Look::Over(why) => return Next::End(why),
+            _ if ago >= LONGEST => return Next::End(TOO_LONG.into()),
+            Look::Unsure(why) if self.unsure => return Next::End(why),
+            Look::Silent if ago >= PATIENCE => return Next::End(NO_ANSWER.into()),
+            Look::Unsure(_) => self.unsure = true,
+            Look::Open | Look::Silent => self.unsure = false,
+        }
+        if opens == self.is_open {
+            return Next::Stay;
+        }
+        (self.is_open, self.was_open) = (opens, true);
+        if opens { Next::Show } else { Next::Hide }
+    }
+}
+
+/// The steady clock stops while a Mac sleeps, and the other one can be set back.
+struct Began(Instant, SystemTime);
+
+impl Began {
+    fn now() -> Self {
+        Self(Instant::now(), SystemTime::now())
+    }
+
+    fn ago(&self) -> Duration {
+        self.0.elapsed().max(self.1.elapsed().unwrap_or_default())
     }
 }
 
@@ -356,20 +423,67 @@ fn ended_by_itself(status: ExitStatus) -> String {
 mod tests {
     use super::*;
 
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn end(why: &str) -> Next {
+        Next::End(why.into())
+    }
+
+    fn unsure(why: &str) -> Look {
+        Look::Unsure(why.into())
+    }
+
+    fn open() -> Course {
+        let mut course = Course::default();
+        assert_eq!(course.after(Look::Open, SECOND), Next::Show);
+        assert_eq!(course.after(Look::Open, SECOND), Next::Stay);
+        course
+    }
+
     #[test]
-    fn only_a_look_that_finds_nobody_else_gives_a_link() {
-        assert_eq!(judge(Ok(Listening::Ours), false), Look::Open);
-        assert_eq!(judge(Ok(Listening::Nobody), false), Look::NotYet);
-        assert!(matches!(
-            judge(Ok(Listening::Nobody), true),
-            Look::Unsure(_)
-        ));
-        let failed = || Err(orchard_runner::Error::Failed("No list".into()));
-        for was_open in [false, true] {
-            assert!(matches!(judge(failed(), was_open), Look::Unsure(_)));
-            for who in [Listening::Stranger, Listening::OursForEveryone] {
-                assert!(matches!(judge(Ok(who), was_open), Look::Over(_)));
-            }
+    fn only_a_look_that_finds_nobody_else_is_open() {
+        assert_eq!(judge(Ok(Listening::Ours)), Look::Open);
+        assert_eq!(judge(Ok(Listening::Nobody)), Look::Silent);
+        let failed = Err(orchard_runner::Error::Failed("No list".into()));
+        assert!(matches!(judge(failed), Look::Unsure(_)));
+        for who in [Listening::Stranger, Listening::OursForEveryone] {
+            assert!(matches!(judge(Ok(who)), Look::Over(_)));
         }
+    }
+
+    #[test]
+    fn one_failed_look_takes_the_link_away_and_a_second_one_ends_it() {
+        let mut course = open();
+        assert_eq!(course.after(unsure("a"), SECOND), Next::Hide);
+        assert_eq!(course.after(Look::Open, SECOND), Next::Show);
+        assert_eq!(course.after(unsure("b"), SECOND), Next::Hide);
+        assert_eq!(course.after(unsure("c"), SECOND), end("c"));
+        // A server that was there and is gone is the same.
+        let mut course = open();
+        assert_eq!(course.after(Look::Silent, SECOND), Next::Hide);
+        assert_eq!(course.after(Look::Silent, SECOND), end(SILENT));
+        assert_eq!(open().after(Look::Over("d".into()), SECOND), end("d"));
+    }
+
+    #[test]
+    fn a_program_has_two_minutes_to_answer() {
+        let mut course = Course::default();
+        let almost = PATIENCE - SECOND;
+        assert_eq!(course.after(Look::Silent, almost), Next::Stay);
+        assert_eq!(course.after(unsure("a"), almost), Next::Stay);
+        assert_eq!(course.after(Look::Silent, PATIENCE), end(NO_ANSWER));
+        assert_eq!(open().after(Look::Open, PATIENCE), Next::Stay);
+        assert_eq!(PATIENCE.as_secs(), 120);
+    }
+
+    #[test]
+    fn nothing_runs_longer_than_an_hour() {
+        let mut course = open();
+        assert_eq!(course.after(Look::Open, LONGEST - SECOND), Next::Stay);
+        assert_eq!(course.after(Look::Open, LONGEST), end(TOO_LONG));
+        assert_eq!(LONGEST.as_secs(), 60 * 60);
+        // As after a night in which the computer slept.
+        let yesterday = SystemTime::now() - LONGEST;
+        assert!(Began(Instant::now(), yesterday).ago() >= LONGEST);
     }
 }

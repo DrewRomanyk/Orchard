@@ -204,10 +204,8 @@ impl Store {
         };
         let facts = &found.facts;
         let current = facts.status == Status::Result
-            && found.is_open
-            && found.files == decide.commit
-            && found.publication == decide.publication
-            && facts.publication == decide.publication;
+            && found.waits(decide.commit)
+            && found.publication == decide.publication;
         let mut checks = required_checks(&mut tx, space, &found.phase, decide.commit).await?;
         checks.sort();
         if !current || checks != shown {
@@ -244,6 +242,21 @@ impl Store {
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+
+    /// Whether the owner could still decide this result, for exactly this commit. An open question
+    /// beside it only comes first.
+    pub async fn waits_for_owner(&self, space: &str, result: &str, commit: &str) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        if Touches::Result(result)
+            .refused(&mut tx, space)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let found = Proposal::read(&mut tx, space, result).await?;
+        Ok(found.is_some_and(|found| found.waits(commit)))
     }
 
     /// The owner wants this accepted result added to the repository now, as `branch`. If it is not
@@ -513,6 +526,14 @@ impl Proposal {
     fn task(&self) -> &str {
         let task = self.facts.task.as_deref();
         task.expect("a result belongs to a task")
+    }
+
+    /// It is for the approval that holds now, and nobody decided it.
+    fn waits(&self, commit: &str) -> bool {
+        matches!(self.facts.status, Status::Result | Status::Asks)
+            && self.is_open
+            && self.files == commit
+            && self.publication == self.facts.publication
     }
 
     async fn read(tx: &mut SqliteConnection, space: &str, result: &str) -> Result<Option<Self>> {

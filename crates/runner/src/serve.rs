@@ -41,16 +41,20 @@ impl Served {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut leash = spawning(&mut command)?;
-        let printed = Arc::default();
-        let out = leash.stdout.take().map(|out| read(out, &printed));
-        let err = leash.stderr.take().map(|err| read(err, &printed));
-        Ok(Self {
-            leash,
+        // Whatever fails from here on, dropping this ends it.
+        let mut served = Self {
+            leash: spawning(&mut command)?,
             ended: None,
-            readers: out.into_iter().chain(err).collect(),
-            printed,
-        })
+            printed: Arc::default(),
+            readers: Vec::new(),
+        };
+        if let Some(out) = served.leash.stdout.take() {
+            served.readers.push(read(out, &served.printed)?);
+        }
+        if let Some(err) = served.leash.stderr.take() {
+            served.readers.push(read(err, &served.printed)?);
+        }
+        Ok(served)
     }
 
     /// How it ended, or `None` while it runs.
@@ -106,9 +110,12 @@ impl Drop for Served {
     }
 }
 
-fn read(mut from: impl Read + Send + 'static, to: &Arc<Mutex<Vec<u8>>>) -> JoinHandle<()> {
+fn read(
+    mut from: impl Read + Send + 'static,
+    to: &Arc<Mutex<Vec<u8>>>,
+) -> io::Result<JoinHandle<()>> {
     let to = Arc::clone(to);
-    thread::spawn(move || {
+    thread::Builder::new().spawn(move || {
         let mut part = [0; 4096];
         loop {
             match from.read(&mut part) {
@@ -124,4 +131,37 @@ fn read(mut from: impl Read + Send + 'static, to: &Arc<Mutex<Vec<u8>>>) -> JoinH
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::{Recorded, State, Table};
+
+    #[test]
+    fn dropping_it_ends_it_and_the_last_words_stay_until_then() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = "seq 5000; echo Ready. >&2; exec sleep 600";
+        let held = Launch {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            folder: folder.path().into(),
+            stdin: None,
+        };
+        let mut served = Served::start(&held).unwrap();
+        let group = served.leash.id();
+        let started = Table::read().unwrap().started(group).unwrap().to_owned();
+        let recorded = Recorded { group, started };
+        let end = Instant::now() + Duration::from_secs(10);
+        while !(served.printed().contains("Ready.") && served.printed().contains("\n5000\n")) {
+            assert!(Instant::now() < end, "{}", served.printed());
+            thread::sleep(TICK);
+        }
+        assert!(served.printed().len() <= LONGEST + 3 && !served.printed().contains("\n1\n"));
+        assert_eq!(served.ended().unwrap(), None);
+        assert_eq!(recorded.state().unwrap(), State::Running);
+        drop(served);
+        assert_ne!(recorded.state().unwrap(), State::Running);
+    }
 }

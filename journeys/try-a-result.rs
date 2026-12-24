@@ -25,6 +25,11 @@ append quiet.txt Nothing rings.
 call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}
 finish
 ";
+    const ASK: &str = "\
+call take_messages {}
+call request_help {\"kind\": \"clarification\", \"goal\": \"Test it\", \"situation\": \"One file.\", \"ask\": \"Where?\", \"blocking\": true, \"safeDefault\": \"Wait.\"}
+finish
+";
     /// Shows a file of the result. The second word is the address, the third another port.
     const SERVE: &str = "const [at, port] = process.argv.slice(1);\
         require('node:http').createServer((_, answer) => answer.end(require('node:fs')\
@@ -49,6 +54,18 @@ finish
             let place = Place::new();
             place.script("implement", FINISH);
             let orchard = Orchard::start(&place);
+            Self::on(place, orchard, how)
+        }
+
+        /// The same, and Orchard waits at these points once it is told to.
+        fn held(points: &str) -> (Self, Hold) {
+            let place = Place::new();
+            place.script("implement", FINISH);
+            let (orchard, hold) = Orchard::start_and_hold_at(&place, points);
+            (Self::on(place, orchard, serve(&["127.0.0.1"])), hold)
+        }
+
+        fn on(place: Place, orchard: Orchard, how: Value) -> Self {
             let project = orchard.add_project_with(&place, &json!([]));
             Self::of(place, orchard, &project, how)
         }
@@ -113,6 +130,29 @@ finish
             let tries = fs::read_dir(self.place.data().join("checks")).unwrap();
             assert_eq!(tries.count(), 0);
             text(&ended["why"]).into()
+        }
+
+        /// The same for one that never gets a link. A link stays for two seconds at least.
+        fn why_no_link(&self) -> String {
+            let began = Instant::now();
+            loop {
+                let now = self.orchard.get("/api/previews")[0].clone();
+                assert!(now["state"] != "open", "{now:#}");
+                assert!(now.get("address").is_none(), "{now:#}");
+                if now["state"] == "ended" {
+                    return self.why();
+                }
+                assert!(began.elapsed().as_secs() < 30, "{now:#}");
+                sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn task_path(&self, what: &str) -> String {
+            format!("/api/tasks/{}/{what}", text(&self.task["id"]))
+        }
+
+        fn accept(&self) {
+            self.orchard.accept(text(&self.task["id"]), BUILD, false);
         }
     }
 
@@ -217,6 +257,85 @@ finish
         assert_eq!(shown.orchard.refused(&path, &body).0, 409);
     }
 
+    #[test]
+    fn a_result_of_a_dropped_task_is_not_shown() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.tap();
+        shown.until("open", 30);
+        let drop = dropping(&shown.task);
+        shown.orchard.tap(&shown.task_path("drop"), &drop);
+        let why = shown.why();
+        assert!(why.contains("is decided"), "{why}");
+        let (path, body) = shown.start();
+        assert_eq!(shown.orchard.refused(&path, &body).0, 409);
+    }
+
+    /// The question comes from the worker for the new design. Nobody can decide the old result.
+    #[test]
+    fn a_result_for_an_older_design_is_not_shown() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        let orchard = &shown.orchard;
+        let asks = format!("{FINISH}\n== run 2\n{ASK}");
+        shown.place.script("implement", &asks);
+        let id = text(&shown.task["id"]);
+        let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+        orchard.tap(&shown.task_path("design"), &edit);
+        let approve = approval(&orchard.task(id));
+        orchard.tap(&shown.task_path("approve"), &approve);
+        let (path, body) = shown.start();
+        assert_eq!(orchard.refused(&path, &body).0, 409);
+        orchard.until(id, BUILD, |phase| {
+            phase["status"] == "continue" && phase["run"].get("closing").is_none()
+        });
+        orchard.resume(id, BUILD);
+        orchard.until_status(id, BUILD, "asks");
+        let now = phase(&orchard.task(id), BUILD)["result"]["id"].clone();
+        assert_eq!(now, body["resultId"], "it is still on screen");
+        assert_eq!(orchard.refused(&path, &body).0, 409);
+    }
+
+    /// Orchard looked who listens, and the owner taps before it says so.
+    #[test]
+    fn no_link_comes_after_a_stop_or_a_decision() {
+        for stops in [true, false] {
+            let (shown, hold) = Shown::held("preview answers");
+            hold.on();
+            shown.tap();
+            hold.until_there();
+            match stops {
+                true => shown.stop(),
+                false => shown.accept(),
+            }
+            hold.go_on();
+            let why = shown.why_no_link();
+            let known = if stops {
+                "You stopped it."
+            } else {
+                "This result is decided"
+            };
+            assert!(why.starts_with(known), "{why}");
+        }
+    }
+
+    #[test]
+    fn nothing_starts_once_nobody_wants_it_any_more() {
+        for stops in [true, false] {
+            let (shown, hold) = Shown::held("preview prepared|preview started");
+            hold.on();
+            shown.tap();
+            hold.until_there();
+            match stops {
+                true => shown.stop(),
+                false => shown.accept(),
+            }
+            // Orchard would wait again after it started the program.
+            hold.on();
+            hold.go_on();
+            shown.why_no_link();
+            assert!(!hold.is_there());
+        }
+    }
+
     /// The owner's own server answers on that port, and would be taken for the result.
     #[test]
     fn a_program_that_ignores_its_port_gets_no_link() {
@@ -224,7 +343,7 @@ finish
         let port = own.local_addr().unwrap().port().to_string();
         let shown = Shown::new(serve(&["127.0.0.1", &port]));
         shown.tap();
-        let why = shown.why();
+        let why = shown.why_no_link();
         assert_eq!(why, "The program ended by itself with exit code 1.");
         let ended = shown.orchard.get("/api/previews")[0].clone();
         assert!(text(&ended["output"]).contains("EPERM"), "{ended:#}");
@@ -234,7 +353,7 @@ finish
     fn a_program_for_the_whole_network_gets_no_link() {
         let shown = Shown::new(serve(&["0.0.0.0"]));
         shown.tap();
-        let why = shown.why();
+        let why = shown.why_no_link();
         assert!(why.contains("listens on all addresses"), "{why}");
     }
 
