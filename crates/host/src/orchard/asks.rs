@@ -2,7 +2,7 @@
 //! Orchard never puts another one in the place of what they chose.
 
 use orchard_runner::{Effort, contract::Ability, is_a_model};
-use orchard_store as store;
+use orchard_store::{self as store, AccountView};
 
 use super::{Orchard, Reply, blocking};
 use crate::types::*;
@@ -26,12 +26,29 @@ fn no(why: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
+/// When somebody finds out that a tool does not take what it is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum For {
+    /// Right away, because the owner taps on a start. A name that is not in the tool's list goes to
+    /// the tool as it is, because the list can be older than the model.
+    Tap,
+    /// Later, while nobody looks on: the owner approves such a start now. A name that is not in the
+    /// list could be a mistake then. Without a list nobody knows, and the tool decides.
+    Later,
+    /// It is such a start. Only a list from this moment counts, because a model can have gone since.
+    Start,
+}
+
 impl Orchard {
-    /// Whether this can be asked of the account, as far as anybody knows. A name that is not in the
-    /// tool's list goes to the tool as it is, because the list can be older than the model. An
-    /// effort does not: Codex passes any word on, and Claude Code goes on without it. This may ask
-    /// the tool, so call it before any lock.
-    pub(super) async fn can_ask(&self, account: &str, asks: &store::Asks) -> Reply<()> {
+    /// Whether this can be asked of the account, as far as anybody knows. An effort that is not in
+    /// the tool's list starts nothing: Codex passes any word on, and Claude Code goes on without it.
+    /// This may ask the tool, so call it before any lock.
+    pub(super) async fn can_ask(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+        when: For,
+    ) -> Reply<()> {
         if *asks == store::Asks::NOTHING {
             return Ok(());
         }
@@ -41,37 +58,41 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         }
-        if let Some(known) = self.of_plugin(account) {
+        if let Some(known) = self.of_plugin(&account.id) {
             let can = self.offers_now(&known)?.1.can;
             return by_plugin(can.model, can.effort, asks).map_or(Ok(()), |why| Err(no(why)));
         }
-        let (orchard, account) = (self.clone(), account.to_owned());
-        let offered = blocking(move || orchard.tools.models(&account)).await?;
-        misfit(&offered.models, asks).map_or(Ok(()), |why| Err(no(why)))
+        let unfit = unfit(account, asks, when != For::Tap);
+        let (orchard, id) = (self.clone(), account.id.clone());
+        let look = move || {
+            let offered = match when {
+                For::Tap | For::Later => orchard.tools.models(&id),
+                For::Start => orchard.tools.models_for_a_start(&id, &unfit),
+            };
+            unfit(&offered.models)
+        };
+        blocking(look).await?.map_or(Ok(()), |why| Err(no(why)))
     }
 
-    /// The same for work that starts while nobody looks on. A name that is not in the tool's list
-    /// could be a mistake then, so it starts only with a tap. Without a list nobody knows, and the
-    /// tool decides.
-    pub(super) async fn has_what_is_asked(&self, account: &str, asks: &store::Asks) -> Reply<()> {
-        self.can_ask(account, asks).await?;
-        let Some(name) = &asks.model else {
-            return Ok(());
-        };
-        let (orchard, id) = (self.clone(), account.to_owned());
-        // Its answer was kept a moment ago.
-        let offered = blocking(move || orchard.tools.models(&id)).await?;
-        if offered.models.is_empty() || offered.models.iter().any(|model| model.name == *name) {
+    /// The same for a start that nobody taps, from what the tool said last. Look at this first, or a
+    /// start that waits for its model asks the tool again and again.
+    pub(super) async fn is_known_to_have(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+    ) -> Reply<()> {
+        if *asks == store::Asks::NOTHING {
             return Ok(());
         }
-        let by = self.account(account).await?.name;
-        Err(no(format!(
-            "{by} does not list the model {name}. You can still try it with a tap on Start."
-        )))
+        let unfit = unfit(account, asks, true);
+        let (orchard, id) = (self.clone(), account.id.clone());
+        let why = blocking(move || orchard.tools.known_misfit(&id, unfit)).await?;
+        why.map_or(Ok(()), |why| Err(no(why)))
     }
 
-    /// The same for the tap that approves such work. One that was made before only shows what it did.
-    pub(super) async fn can_ask_alone(
+    /// Before the tap that approves work which starts by itself. One that was made before only shows
+    /// what it did.
+    pub(super) async fn can_ask_later(
         &self,
         tap: store::Tap<'_>,
         account: &str,
@@ -80,7 +101,29 @@ impl Orchard {
         if *asks == store::Asks::NOTHING || self.store.was_made(tap).await? {
             return Ok(());
         }
-        self.has_what_is_asked(account, asks).await
+        self.can_ask(&self.account(account).await?, asks, For::Later)
+            .await
+    }
+}
+
+/// Why a tool that offers these cannot be asked for this. `listed` if its list has to have the model.
+fn unfit(
+    account: &AccountView,
+    asks: &store::Asks,
+    listed: bool,
+) -> impl Fn(&[OfferedModel]) -> Option<String> + use<> {
+    let (by, asks) = (account.name.clone(), asks.clone());
+    move |offered| {
+        let missing = || {
+            let name = asks.model.as_ref().filter(|_| listed)?;
+            let there = offered.is_empty() || offered.iter().any(|model| model.name == *name);
+            (!there).then(|| {
+                format!(
+                    "{by} does not list the model {name}. You can still try it with a tap on Start."
+                )
+            })
+        };
+        misfit(offered, &asks).or_else(missing)
     }
 }
 

@@ -26,6 +26,11 @@ const FRESH: Duration = Duration::from_secs(60);
 /// notice that it is somebody else, with other models.
 const LISTED: Duration = Duration::from_secs(60 * 60);
 
+/// How long a start that nobody taps waits before the tool is asked again for a model that it did not
+/// list. Only a question shows that the model is back, and on a plan nothing is asked often in the
+/// background.
+const MISSED: Duration = Duration::from_secs(10 * 60);
+
 /// How long Orchard waits before it asks a tool again that said nothing definite: after the first
 /// time, the second and so on. The last one stays.
 const AGAIN: [Duration; 4] = [
@@ -81,6 +86,9 @@ struct Listed {
     asked: Instant,
     /// `None` if it did not say.
     models: Option<Vec<orchard_runner::Model>>,
+    /// The owner asked the tool about itself since. Then the list is too old for a start that nobody
+    /// taps.
+    owner_asked: bool,
 }
 
 impl Listed {
@@ -91,6 +99,17 @@ impl Listed {
                 Some(_) => by.1.is_some() || age < LISTED,
                 None => age < FRESH,
             }
+    }
+
+    /// The same for a start that nobody taps. `is_missed` if the list stands in its way.
+    fn counts_for_a_start(&self, is_missed: bool) -> bool {
+        let counts = if is_missed { MISSED } else { FRESH };
+        !self.owner_asked && self.asked.elapsed() < counts
+    }
+
+    fn shown(&self) -> Vec<OfferedModel> {
+        let models = self.models.iter().flatten();
+        models.cloned().map(show::model).collect()
     }
 }
 
@@ -372,6 +391,48 @@ impl Tools {
     /// Which models there are on this account. Asks its tool, unless the present version said so
     /// already to whoever is signed in now. Blocks.
     pub fn models(&self, id: &str) -> Models {
+        self.models_if(id, |_| true)
+    }
+
+    /// The same right before a start that nobody taps. `unfit` says why it could not go with these.
+    pub fn models_for_a_start(
+        &self,
+        id: &str,
+        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
+    ) -> Models {
+        self.models_if(id, |listed| {
+            listed.counts_for_a_start(unfit(&listed.shown()).is_some())
+        })
+    }
+
+    /// Why such a start could not go, from what the tool said last. Asks nobody, but waits for whoever
+    /// asks it at this moment. Blocks.
+    pub fn known_misfit(
+        &self,
+        id: &str,
+        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
+    ) -> Option<String> {
+        let tool = self.find(id)?;
+        if !tool.named.is_empty() {
+            return unfit(&tool.named());
+        }
+        let listed = lock(&tool.listed);
+        let listed = listed.as_ref()?;
+        let counts = listed.counts(&tool.by()?) && listed.counts_for_a_start(true);
+        unfit(&listed.shown()).filter(|_| counts)
+    }
+
+    /// The owner asked this tool about itself, so whatever waits for a model may look again. Blocks.
+    pub fn owner_asked(&self, id: &str) {
+        let Some(tool) = self.find(id) else {
+            return;
+        };
+        if let Some(listed) = lock(&tool.listed).as_mut() {
+            listed.owner_asked = true;
+        }
+    }
+
+    fn models_if(&self, id: &str, counts: impl Fn(&Listed) -> bool) -> Models {
         let unknown = |why: String| Models {
             models: vec![],
             why: Some(why),
@@ -383,22 +444,13 @@ impl Tools {
             return unknown("This Orchard was started without it.".into());
         };
         if !tool.named.is_empty() {
-            let named = tool.named.iter().map(|name| OfferedModel {
-                name: name.clone(),
-                title: None,
-                stands_for: None,
-                efforts: None,
-            });
             return Models {
-                models: named.collect(),
+                models: tool.named(),
                 why: None,
             };
         }
-        match tool.models() {
-            Some(models) => Models {
-                models: models.into_iter().map(show::model).collect(),
-                why: None,
-            },
+        match tool.models(counts) {
+            Some(models) => Models { models, why: None },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
     }
@@ -672,20 +724,41 @@ impl Tool {
         known.shown() != was
     }
 
-    fn models(&self) -> Option<Vec<orchard_runner::Model>> {
+    fn named(&self) -> Vec<OfferedModel> {
+        let named = self.named.iter().map(|name| OfferedModel {
+            name: name.clone(),
+            title: None,
+            stands_for: None,
+            efforts: None,
+        });
+        named.collect()
+    }
+
+    /// Whose list it would be: the version, and who is signed in.
+    fn by(&self) -> Option<(Option<String>, Option<String>)> {
+        let known = lock(&self.answer).definite.clone()?;
+        Some((known.version, known.who))
+    }
+
+    /// `counts` says whether a list that is still right for this sign-in is new enough.
+    fn models(&self, counts: impl Fn(&Listed) -> bool) -> Option<Vec<OfferedModel>> {
         let How::Installed(adapter) = &self.how else {
             return None;
         };
         let mut listed = lock(&self.listed);
         // Before the question, so that a list never counts for somebody who signs in meanwhile.
-        let known = lock(&self.answer).definite.clone()?;
-        let by = (known.version, known.who);
-        if !listed.as_ref().is_some_and(|listed| listed.counts(&by)) {
+        let by = self.by()?;
+        if !(listed.as_ref()).is_some_and(|listed| listed.counts(&by) && counts(listed)) {
             let asked = Instant::now();
-            let models = adapter.models();
-            *listed = Some(Listed { by, asked, models });
+            *listed = Some(Listed {
+                by,
+                asked,
+                models: adapter.models(),
+                owner_asked: false,
+            });
         }
-        listed.as_ref()?.models.clone()
+        let listed = listed.as_ref()?;
+        listed.models.as_ref().map(|_| listed.shown())
     }
 }
 
@@ -970,6 +1043,80 @@ mod tests {
         assert_eq!(times(), 5);
     }
 
+    /// Nobody would see a mistake there, and nobody asks a tool often in the background.
+    #[test]
+    fn a_start_that_nobody_taps_looks_at_a_new_list_and_waits_long_for_a_model_that_is_gone() {
+        let (tools, tool) = told();
+        let times = || *lock(&tool.listed);
+        let offers = |name: &str| {
+            *lock(&tool.offers) = Some(vec![orchard_runner::Model {
+                name: name.into(),
+                title: name.into(),
+                stands_for: None,
+                efforts: vec![],
+            }]);
+        };
+        let older = |age: Duration| {
+            let mut listed = lock(&tools.known[0].listed);
+            let listed = listed.as_mut().unwrap();
+            listed.asked = listed.asked.checked_sub(age).unwrap();
+        };
+        let unfit = |offered: &[OfferedModel]| {
+            let there = offered.is_empty() || offered.iter().any(|one| one.name == "big");
+            (!there).then(|| "gone".to_owned())
+        };
+        let known = || tools.known_misfit("codex", unfit);
+        // Whether it goes, as somebody who starts it would find out.
+        let goes = || unfit(&tools.models_for_a_start("codex", unfit).models).is_none();
+        *lock(&tool.who) = Some("me".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(known(), None, "nobody asked yet");
+
+        // For the page and for a tap, a list counts as long as this version and sign-in do.
+        offers("big");
+        assert_eq!(tools.models("codex").models[0].name, "big");
+        older(Duration::from_secs(50));
+        assert!(goes());
+        assert_eq!(times(), 1, "from a moment ago");
+        offers("small");
+        older(Duration::from_secs(10));
+        assert_eq!(tools.models("codex").models[0].name, "big");
+        assert_eq!((times(), known()), (1, None));
+        assert!(!goes());
+        assert_eq!((times(), known()), (2, Some("gone".into())));
+
+        // It is back, and nobody notices for ten minutes.
+        offers("big");
+        older(MISSED - Duration::from_secs(5));
+        assert!(!goes());
+        assert_eq!((times(), known()), (2, Some("gone".into())));
+        older(Duration::from_secs(5));
+        assert_eq!(known(), None);
+        assert!(goes());
+        assert_eq!(times(), 3);
+
+        // The owner asked the tool, or somebody else is signed in: then at once.
+        offers("small");
+        tools.owner_asked("codex");
+        assert!(!goes());
+        offers("big");
+        assert_eq!((times(), known()), (4, Some("gone".into())));
+        tools.owner_asked("codex");
+        assert_eq!((times(), known()), (4, None));
+        assert!(goes());
+        offers("small");
+        older(FRESH);
+        assert!(!goes());
+        *lock(&tool.who) = Some("somebody else".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!((times(), known()), (6, None));
+
+        // One that says nothing decides about the name itself.
+        *lock(&tool.offers) = None;
+        assert!(goes());
+        assert_eq!((times(), known()), (7, None));
+    }
+
     #[test]
     fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
         let dir = tempfile::tempdir().unwrap();
@@ -996,6 +1143,11 @@ mod tests {
             .iter()
             .map(|model| (&*model.name, &model.efforts));
         assert_eq!(found.collect::<Vec<_>>(), [("one", &None), ("two", &None)]);
+        let unfit = |offered: &[OfferedModel]| {
+            let there = offered.iter().any(|one| one.name == "three");
+            (!there).then(|| "gone".to_owned())
+        };
+        assert_eq!(tools.known_misfit(&id, unfit), Some("gone".into()));
         assert_eq!(*lock(&tool.listed), 0, "nobody has to ask for them");
     }
 
