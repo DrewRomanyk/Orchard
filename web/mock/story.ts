@@ -195,7 +195,10 @@ export function story(now = Date.now()): World {
   const logs: World["logs"] = new Map();
   const changes: World["changes"] = new Map();
   const leadNotes: World["leadNotes"] = new Map();
-  const leadTalk: World["leadTalk"] = new Map();
+  const leadTalk: World["leadTalk"] = new Map([["prj-orchard", [
+    { n: 1, from: "owner", by: "Drew", at: ago(190), text: "Which task should I look at first?", state: "answered" },
+    { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
+  ]]]);
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>

@@ -1,10 +1,15 @@
 import * as paths from "../api/paths.ts";
-import type { Run } from "../api/types.ts";
+import { LONGEST_MESSAGE } from "../api/generated.ts";
+import type { Lead, LeadMessage, Run, WriteToLead } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
-import { More, When } from "../ui/parts.tsx";
-import { useSeenEnd } from "../ui/use.ts";
+import { Inert } from "../text/Text.tsx";
+import { Act, More, When } from "../ui/parts.tsx";
+import { useConfirmed, useShown } from "../ui/shown.ts";
+import { useChange, useSeenEnd } from "../ui/use.ts";
 import { howItEnded } from "../ui/words.ts";
-import { accountsChanged, type terms } from "./facts.ts";
+import { askingFirst, Kept } from "./AskAgain.tsx";
+import { accountsChanged, notReady, terms } from "./facts.ts";
+import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 
 // What the owner reads and confirms before a tap of theirs starts the Lead again.
@@ -34,6 +39,59 @@ export function LookedAt({ project, run, checked, changed, onTick }: {
       <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
       <Tick checked={checked} disabled={!seen || changed} onTick={onTick}>I looked at what the Lead did</Tick>
       {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
+    </>
+  );
+}
+
+/** The owner's messages that no run has. The next one gets them all. */
+export const waiting = (talk: LeadMessage[]) => talk.filter((one) => one.state === "waits");
+
+/**
+ * Sends a message to the Lead, and starts it with the same tap unless it is at work. Without a text it only starts it,
+ * for the messages that have no answer. `written` is the owner's draft with its key.
+ */
+export function ToLead({ project, lead, talk, written, focus }: {
+  project: string; lead: Lead; talk: LeadMessage[]; written?: { text: string; key: string }; focus: string;
+}) {
+  const change = useChange();
+  const account = useAccounts().value?.find((one) => one.id === lead.accountId);
+  const { run, needsReview } = lead;
+  const starts = lead.status !== "working";
+  const text = written?.text.trim() ?? "";
+  // Until there is something to send, nobody decides about anything, so nothing can change under them.
+  const idle = !text && !(starts && waiting(talk).length > 0);
+  const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
+  const shown = useShown(account && {
+    lead: terms(account), needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })),
+  }, {
+    lead: named(leadChanged),
+    // Never in silence, because a confirmation counts for one run only.
+    needsReview: "whether you have to look at the Lead’s log",
+    // Once it is at work, a message starts nothing any more. That takes nothing from what the owner read.
+    run: (_, now) => (now.working || idle && !needsReview ? undefined : "that the Lead is not at work any more"),
+    // Where the owner writes, they know their own words.
+    talk: named((was, now) => (now.some(({ n, from }) => (from === "lead" || !written) && n > (was.at(-1)?.n ?? 0)) ? "what you and the Lead wrote" : undefined)),
+  });
+  const [reviewed, setReviewed] = useConfirmed(shown);
+  const off = text.length > LONGEST_MESSAGE ? `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`
+    : idle ? "Write your message first."
+    : !starts ? undefined
+    : account && notReady(account) ? notReady(account)
+    : needsReview && !reviewed ? LOOK_FIRST
+    : undefined;
+  return (
+    <>
+      {starts ? account && <p className="text-muted-foreground">Who pays: <Inert text={account.pays} /></p>
+        : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
+      {starts && needsReview && <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {starts && account && <Limit account={account} />}
+      {starts && account && <Kept account={account} />}
+      <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) =>
+        void change.send<LeadMessage[], WriteToLead>(paths.leadTalk(project), {
+          ...(text && { text }), accountId: was.lead.id, generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed,
+        }, { say: "The Lead has your message", shows: paths.read.leadTalk(project), focus, ...(text && written && { sent: written.key }) })}>
+        {!starts ? "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></> : text ? "Send and start the Lead" : "Start the Lead"}
+      </Act>
     </>
   );
 }

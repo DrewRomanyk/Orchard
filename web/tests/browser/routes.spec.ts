@@ -14,6 +14,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/prj-orchard/new-initiative", "New initiative", "Orchard"],
   ],
   "from when a project got settings": [
+    ["#/projects/prj-orchard/lead", "The Lead of Orchard", "Orchard"],
     ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],
   ],
   "with a name for what needs you": [

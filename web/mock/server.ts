@@ -4,6 +4,7 @@ import type {
   Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
   AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
+import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -21,7 +22,6 @@ class Refused extends Error {
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
 const TALK = 100;
-const LONGEST_MESSAGE = 4_000;
 
 const outdated = (message: string) => new Refused("outdated", message);
 /** A question's words, as they were before the Lead changed them. */
@@ -168,9 +168,10 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** It has to look at every message before it can finish. */
   leadReplies(projectId: string, text: string): void {
     const talk = this.#talk(projectId);
-    for (const one of talk) if (one.state === "with_lead") one.state = "answered";
+    for (const one of talk) if (one.state) one.state = "answered";
     talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "lead", by: found(this.project(projectId).lead).accountId, at: iso(), text });
     this.#leadRests(projectId, "Answered your message.");
     this.changed([], [projectId]);
