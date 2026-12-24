@@ -595,7 +595,10 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     lost.await?;
     assert_eq!(store.leads_to_start("home").await?, none, "still stops");
     store.confirm_stopped(&first).await?;
-    assert_eq!(store.leads_to_start("home").await?, std::slice::from_ref(&project));
+    assert_eq!(
+        store.leads_to_start("home").await?,
+        std::slice::from_ref(project)
+    );
     let start = store.start_lead("home", project, "base", order.policy, order.reach);
     assert_eq!(start.await?, LeadStarted::NothingWaits);
     let unseen = write(tap(), None, shown(1, false, 5)).await?;
