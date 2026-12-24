@@ -339,6 +339,7 @@ impl WorkerDesk for Desk {
             news_left_out: 0,
             conversation: vec![],
             conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -441,7 +442,7 @@ impl WorkerDesk for Desk {
 
     async fn reply_to_owner(&self, by: &Worker, call: &str, reply: ReplyToOwner) -> Reply<Replied> {
         self.change(by, call, Tool::ReplyToOwner, |_| {
-            self.note(format!("reply {}", reply.text));
+            self.note(format!("reply {} {}", reply.answers, reply.text));
             Ok(Replied { message: 1 })
         })
         .await

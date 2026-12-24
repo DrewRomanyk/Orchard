@@ -97,7 +97,8 @@ impl Tool {
                     that finished. News needs no answer and no ID in `handled`. You get the \
                     newest 30, and `newsLeftOut` counts the older ones, which no later run gets. \
                     And it gets the `conversation` with the owner: answer what has the state \
-                    `with_lead` with reply_to_owner.",
+                    `with_lead` with reply_to_owner. If `conversationMore` is there, that many newer \
+                    messages wait. Call this again once you answered these.",
                 schema: NOTHING,
             },
             Self::SaveProgress => About {
@@ -166,10 +167,11 @@ impl Tool {
                 name: "reply_to_owner",
                 roles: LEAD,
                 description: "Answer what the owner wrote to you. take_messages brings it in \
-                    `conversation`, and a message with the state `with_lead` waits for you. One \
-                    answer settles all of them, and you may write again in this run. It is only a \
+                    `conversation`, and a message with the state `with_lead` waits for you. Name \
+                    the `n` of the last one you answer in `answers`. That settles it and all \
+                    before it, and you may write again in this run. It is only a \
                     word: it approves, starts and changes nothing, and it does not answer a \
-                    worker's question. Orchard refuses it if the owner wrote nothing. You cannot \
+                    worker's question. Orchard refuses it if that message does not wait. You cannot \
                     finish while a message waits. Your run continues.",
                 schema: contract!("worker-tools/reply_to_owner.schema.json"),
             },

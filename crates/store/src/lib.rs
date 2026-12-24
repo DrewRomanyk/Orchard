@@ -47,7 +47,7 @@ pub use results::{
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sessions::Role;
 pub use sqlx::Error;
-pub use talk::{Said as LeadSaid, TalkShown, TalkState, TalkView};
+pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};

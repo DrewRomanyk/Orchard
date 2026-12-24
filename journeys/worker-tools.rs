@@ -1041,7 +1041,11 @@ async fn every_tool_answers_a_call_that_fits() {
             json!({"requestId": "q-2", "version": 1}),
             "\"with\": \"owner\"",
         ),
-        ("reply_to_owner", json!({"text": "Yes."}), "\"message\": 1"),
+        (
+            "reply_to_owner",
+            json!({"answers": 1, "text": "Yes."}),
+            "\"message\": 1",
+        ),
         ("finish", json!({"note": "n"}), "\"save\": 1"),
     ];
     for (token, calls) in [(WORKER, &worker[..]), (LEAD, &lead[..])] {

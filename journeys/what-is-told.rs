@@ -1815,7 +1815,7 @@ fn the_owner_writes_to_the_lead_and_reads_its_answers() {
         "lead",
         r#"
 call take_messages {}
-call reply_to_owner {"text": "Two tasks are left."}
+call reply_to_owner {"answers": 1, "text": "Two tasks are left."}
 call finish {"note": "Told the owner."}
 finish
 
@@ -1839,7 +1839,9 @@ hang
         assert!(status == 400 && said.contains(why), "{said}");
     }
     let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
-    assert_eq!(wrote[0]["state"], "waits", "no program has read it yet");
+    // A quick program can have read it already.
+    let state = text(&wrote[0]["state"]);
+    assert!(["waits", "with_lead"].contains(&state), "{state}");
     let began = Instant::now();
     let lead = loop {
         let lead = orchard.get("/api/projects")[0]["lead"].clone();

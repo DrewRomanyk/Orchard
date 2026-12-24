@@ -539,7 +539,7 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     let waits = Some(TalkState::Waits);
     let answered = Some(TalkState::Answered);
     assert_eq!(talk().await?, [is("What is left?", waits)], "not read yet");
-    let unread = store.reply_to_owner(&first, "c0", "Hello.").await?;
+    let unread = store.reply_to_owner(&first, "c0", 2, "Hello.").await?;
     assert_eq!(unread, LeadSaid::NotAsked);
     let saving = |after| Saving {
         after,
@@ -553,9 +553,9 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     assert_eq!(talk().await?, [is("What is left?", has)]);
     let silent = store.finish_lead(&first, saving(0)).await?;
     assert_eq!(silent, Progress::OwnerWaits);
-    let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
+    let said = store.reply_to_owner(&first, "c1", 1, "Two tasks.").await?;
     assert_eq!(said, LeadSaid::Kept(2));
-    let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
+    let said = store.reply_to_owner(&first, "c1", 1, "Two tasks.").await?;
     assert_eq!(said, LeadSaid::Kept(2), "the same call again");
 
     // It is at work, so nothing starts. What it writes before it looks again does not answer this.
@@ -574,9 +574,17 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         talk().await?,
         [&before[..], &[is("Which?", waits)]].concat()
     );
-    let more = store.reply_to_owner(&first, "c2", "Both small.").await?;
+    let more = store.reply_to_owner(&first, "c2", 1, "Both small.").await?;
     assert_eq!(more, LeadSaid::Kept(4));
     assert_eq!(talk().await?[2], is("Which?", waits));
+    // Orchard sent it, and nobody knows whether it arrived. The Lead still answers the first one.
+    store.talk_for_lead(&first, 9).await?.unwrap();
+    assert_eq!(talk().await?[2], is("Which?", has));
+    let more = store
+        .reply_to_owner(&first, "c3", 1, "One is urgent.")
+        .await?;
+    assert_eq!(more, LeadSaid::Kept(5));
+    assert_eq!(talk().await?[2], is("Which?", has));
     let silent = store.finish_lead(&first, saving(0)).await?;
     assert_eq!(silent, Progress::OwnerWaits);
 
@@ -586,20 +594,20 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     store.confirm_stopped(&first).await?;
     let start = store.start_lead("home", project, "base", order.policy, order.reach);
     assert_eq!(start.await?, LeadStarted::NothingWaits);
-    let unseen = write(tap(), None, shown(1, false, 4)).await?;
+    let unseen = write(tap(), None, shown(1, false, 5)).await?;
     assert_eq!(
         unseen,
         Tapped::Refused(Refusal::Handoff(Blocked::NotReviewed))
     );
     let looked = TalkShown {
         reviewed: true,
-        ..shown(1, false, 4)
+        ..shown(1, false, 5)
     };
     let second = done(write(tap(), None, looked).await?).unwrap().worker;
     let read = store.talk_for_lead(&second, 1).await?.unwrap();
     assert_eq!(
-        (read.0.len(), read.1),
-        (2, 2),
+        (read.lines.len(), read.left_out, read.more),
+        (2, 3, 0),
         "the last one and the one without an answer"
     );
     assert_eq!(talk().await?[2], is("Which?", has));
@@ -620,26 +628,30 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     sqlx::query("UPDATE requests SET lead_deadline=unixepoch()-1")
         .execute(&desk.raw)
         .await?;
-    let said = store.reply_to_owner(&second, "c1", "Both alarms.").await?;
-    assert_eq!(said, LeadSaid::Kept(5));
+    let said = store
+        .reply_to_owner(&second, "c1", 3, "Both alarms.")
+        .await?;
+    assert_eq!(said, LeadSaid::Kept(6));
     let question = store.request("home", &question).await?.unwrap();
     assert!(!question.with_lead);
     let all = [
         is("Which?", answered),
         is("Both small.", None),
+        is("One is urgent.", None),
         is("Both alarms.", None),
     ];
     assert_eq!(talk().await?, [&before[..], &all].concat());
     Ok(())
 }
 
-/// A Lead can fail to answer for ever. After its last word it may stop, and the message stays.
+/// A Lead can fail to answer for ever. After its last word it may stop, and the message stays. It
+/// starts nothing, although this Lead may start by itself for a question.
 #[tokio::test]
 async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     done(store.set_balanced(tap(), "codex", true, false).await?);
-    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
     done(lead.await?);
     let write = async |says, shown| {
         store
@@ -650,7 +662,9 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
     let lead = lead.unwrap().worker;
     store.talk_for_lead(&lead, 9).await?;
     for n in 0..10 {
-        let said = store.reply_to_owner(&lead, &format!("c{n}"), "More.").await;
+        let said = store
+            .reply_to_owner(&lead, &format!("c{n}"), 1, "More.")
+            .await;
         assert_eq!(said?, LeadSaid::Kept(n + 2));
     }
     let shown = TalkShown {
@@ -660,8 +674,7 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
         reviewed: false,
     };
     assert_eq!(done(write("And now?", shown).await?), None);
-    store.talk_for_lead(&lead, 9).await?;
-    let said = store.reply_to_owner(&lead, "c10", "More.").await?;
+    let said = store.reply_to_owner(&lead, "c10", 12, "More.").await?;
     assert_eq!(said, LeadSaid::TooMany);
     let saving = Saving {
         after: 0,
@@ -673,6 +686,43 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
     assert_eq!(ended, Progress::Saved(1));
     let talk = store.talk_before("home", &desk.project, None, 1).await?;
     assert_eq!(talk[0].state, Some(TalkState::Waits));
+    store.confirm_stopped(&lead).await?;
+    let order = order();
+    let start = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    assert_eq!(start.await?, LeadStarted::NothingWaits);
+    Ok(())
+}
+
+/// However much waits, a Lead can read all of it, the oldest first.
+#[tokio::test]
+async fn a_pile_of_messages_is_read_in_parts() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let mut lead = None;
+    for n in 0..25 {
+        let shown = TalkShown {
+            generation: n.min(1),
+            working: n > 0,
+            newest: n,
+            reviewed: false,
+        };
+        let says = (n + 1).to_string();
+        let write = store.write_to_lead(tap(), &desk.project, Some(&says), shown, "base", order());
+        lead = done(write.await?).or(lead);
+    }
+    let lead = lead.unwrap().worker;
+    let read = async || -> Result<(Vec<i64>, i64, i64)> {
+        let read = store.talk_for_lead(&lead, 3).await?.unwrap();
+        let numbers = read.lines.iter().map(|line| line.seq).collect();
+        Ok((numbers, read.left_out, read.more))
+    };
+    assert_eq!(read().await?, ((1..=20).collect(), 0, 5));
+    let said = store.reply_to_owner(&lead, "c", 20, "So far.").await?;
+    assert_eq!(said, LeadSaid::Kept(26));
+    assert_eq!(read().await?, ((21..=26).collect(), 20, 0));
     Ok(())
 }
 
@@ -709,7 +759,7 @@ async fn a_lead_writes_to_the_owner_only_when_they_wrote() -> Result<()> {
     let LeadStarted::New(lead) = start.await? else {
         panic!("no Lead")
     };
-    let said = store.reply_to_owner(&lead.worker, "c", "Hello.").await?;
+    let said = store.reply_to_owner(&lead.worker, "c", 1, "Hello.").await?;
     assert_eq!(said, LeadSaid::NotAsked);
     Ok(())
 }

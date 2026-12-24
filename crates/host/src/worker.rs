@@ -292,7 +292,10 @@ mod tests {
                 "note": "In journeys/.", "basis": "Publication 2, Scope",
             }),
         );
-        fits::<ReplyToOwner>(Tool::ReplyToOwner, json!({"text": "Two tasks are left."}));
+        fits::<ReplyToOwner>(
+            Tool::ReplyToOwner,
+            json!({"answers": 1, "text": "Two tasks are left."}),
+        );
         fits::<PassUp>(
             Tool::PassUp,
             json!({
