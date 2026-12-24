@@ -261,7 +261,7 @@ test("an initiative shows its goal and its tasks, and is found from its project,
   await orchard.open("projects/prj-orchard");
   const listed = page.getByRole("region", { name: "Initiatives" });
   await expect(listed.getByRole("listitem")).toHaveText(["Nothing is lost when a worker stopsUnder way3 tasks"]);
-  await listed.getByRole("link").click();
+  await listed.getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Nothing is lost when a worker stops");
   await expect(title).toBeFocused();
@@ -357,4 +357,67 @@ test("one that is still being completed says so, and an unknown one says that it
   await expect(page.getByText("1 worker is still being stopped.")).toBeVisible();
   await page.goto(`${orchard.url}#/initiatives/i-nowhere`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative does not exist");
+});
+
+test("the owner creates an initiative and changes its goal, and what they write is never lost", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-pack");
+  const none = page.getByRole("region", { name: "Initiatives" });
+  await expect(none).toContainText("None yet.");
+  await none.getByRole("link", { name: "New initiative" }).click();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("New initiative");
+  await expect(title).toBeFocused();
+  const create = page.getByRole("button", { name: "Create initiative" });
+  await expect(create).toHaveAccessibleDescription("Give the initiative a name.");
+  await page.getByLabel("Name").fill(" Packs anyone can write ");
+  await page.getByLabel("Goal").fill("A new author gets a pack accepted.");
+  await expect(create).toHaveAccessibleDescription("Write how one can see that the goal is reached.");
+  await page.getByLabel("Reached when").fill("Two people from outside did it.");
+  await audit(page);
+
+  // It waits while the owner looks at something else.
+  await page.goto(`${orchard.url}#/work`);
+  await page.goBack();
+  await expect(page.getByLabel("Goal")).toHaveValue("A new author gets a pack accepted.");
+  await page.getByLabel("Wanted by").fill("2027-03-01");
+  await create.click();
+  await expect(title).toHaveText("Packs anyone can write");
+  await expect(page.getByRole("main")).toContainText("None yet.");
+  const { path, body } = orchard.sent().at(-1)!;
+  expect({ path, ...body, requestId: "" }).toEqual({
+    path: "/api/projects/prj-pack/initiatives", requestId: "", name: "Packs anyone can write",
+    goal: "A new author gets a pack accepted.", reachedWhen: "Two people from outside did it.", wantedBy: "2027-03-01",
+  });
+
+  await page.getByRole("link", { name: "Change it" }).click();
+  await expect(title).toHaveText("Change Packs anyone can write");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toHaveAccessibleDescription("Nothing is changed.");
+  await page.getByLabel("Goal").fill("A new author gets a pack accepted in a day.");
+  // Somebody changes it on another device.
+  const one = mock.initiatives.at(-1)!;
+  Object.assign(one, { reachedWhen: "Three people did it.", version: 2 });
+  mock.changed([], ["prj-pack"]);
+  const newer = page.getByRole("group", { name: "Changed since you began" });
+  await expect(newer).toContainText("Three people did it.");
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await newer.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(newer).toHaveCount(0);
+  await expect(page.getByLabel("Goal")).toHaveValue("A new author gets a pack accepted in a day.");
+  await page.getByLabel("Wanted by").fill("");
+  await save.click();
+  await expect(title).toHaveText("Packs anyone can write");
+  await expect(page.getByRole("main")).toContainText("A new author gets a pack accepted in a day.");
+  await expect(page.getByRole("main")).not.toContainText("Wanted by");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/initiatives/${one.id}`, body: { version: 2, reachedWhen: "Two people from outside did it." } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("wantedBy");
+
+  Object.assign(one, { state: "completed", confirmedAt: new Date().toISOString(), confirmedBy: "Drew", version: 4 });
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByRole("link", { name: "Change it" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/initiatives/${one.id}/change`);
+  await expect(page.getByText("This initiative is complete. To change it,")).toBeVisible();
+  await expect(page.getByLabel("Goal")).toHaveCount(0);
 });

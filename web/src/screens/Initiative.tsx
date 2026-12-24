@@ -51,6 +51,7 @@ function Page({ initiative, project, tasks, all }: { initiative: Initiative; pro
         ["Reached when", <Inert text={reachedWhen} />],
         ...(wantedBy === undefined ? [] : [["Wanted by", dayOf(wantedBy)] as [string, ReactNode]]),
       ]} />
+      {!over && <p><a className="text-primary" href={href(["initiatives", initiative.id, "change"])}>Change it</a></p>}
       {over ? <Over initiative={initiative} /> : state === "asks" || state === "open_again" ? (
         <section className={cardVariants({ tone: state === "asks" ? "needs" : "calm" })} aria-labelledby="complete">
           <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "You opened this again"}</h2>

@@ -42,6 +42,8 @@ export function ProjectsPage() {
 export function ProjectPage({ id }: { id: string }) {
   const projects = useRead(paths.read.projects);
   const tasks = useRead(paths.read.tasks(id));
+  const initiatives = useRead(paths.read.initiatives);
+  const none = initiatives.value !== undefined && !initiatives.value.some((one) => one.projectId === id);
   return (
     <WaitPage of={projects} name="project">
       {(all) => {
@@ -54,7 +56,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
-            <Initiatives project={id} />
+            {!none && <Initiatives project={id} />}
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
               <Wait of={tasks} what="tasks">
@@ -63,6 +65,7 @@ export function ProjectPage({ id }: { id: string }) {
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
               </Wait>
             </section>
+            {none && <Initiatives project={id} />}
             <LeadArea project={project} />
             <section aria-labelledby="about">
               <h2 id="about">Repository</h2>
@@ -98,17 +101,16 @@ export function ProjectPage({ id }: { id: string }) {
 
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
-/** Nothing stands here as long as the project has none. */
+/** Without any it stands after the tasks, so that it is in nobody's way. */
 function Initiatives({ project }: { project: string }) {
   const all = useRead(paths.read.initiatives);
   const mine = all.value?.filter((one) => one.projectId === project);
-  if (!all.refusal && !mine?.length) return null;
   return (
     <section aria-labelledby="initiatives">
       <h2 id="initiatives">Initiatives</h2>
-      <Wait of={all} what="initiatives">{() => (
+      <Wait of={all} what="initiatives">{() => !mine?.length ? <p>None yet. An initiative joins several tasks to one goal.</p> : (
         <ul className="plain rows">
-          {mine?.map((one) => (
+          {mine.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
               <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord[one.state]}</p>
@@ -117,6 +119,7 @@ function Initiatives({ project }: { project: string }) {
           ))}
         </ul>
       )}</Wait>
+      <p className="pt-2"><a className="btn" href={href(["projects", project, "new-initiative"])}>New initiative</a></p>
     </section>
   );
 }
