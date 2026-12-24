@@ -92,6 +92,7 @@ How it works, in as few words as possible.
 /** A folder with a space, as on a Mac. */
 export const connected = (id: string, name: string): Reader => ({
   id, name, allowedAt: new Date().toISOString(), cutOff: false,
+  mayDraft: false, choice: 0, drafts: 0,
   command: ["/usr/local/bin/orchard", "mcp", "--reader", `/Users/drew/Library/Application Support/Orchard/private/readers/${id}`],
 });
 
