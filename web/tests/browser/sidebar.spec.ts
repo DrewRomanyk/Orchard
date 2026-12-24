@@ -222,9 +222,10 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
   await orchard.open("tasks/t-index");
   const nav = await sidebar(page);
-  // No task is listed before it is known where, or it would jump.
-  await expect(nav.locator("a[href='#/projects/prj-orchard']")).toBeVisible();
-  await expect(nav.locator("a[href^='#/tasks/']")).toHaveCount(0);
+  // What needs the owner is listed already, under its project. A quiet one waits until it is known where, or it would jump.
+  await expect(nav.getByRole("link", { name: "Refuse late saves from a stopped worker, result ready" })).toBeVisible();
+  await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: /^(Working|Waiting|Done), / })).toHaveCount(0);
   go();
   const row = nav.getByRole("link", { name: /^Nothing is lost when a worker stops/ });
   await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 accepted");
@@ -236,6 +237,10 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await row.click();
   await expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   await expect((await sidebar(page)).locator("[aria-current=page]")).toHaveAttribute("href", "#/initiatives/i-handoff");
+  // What is on its way is accepted too.
+  mock.task("t-late").stage = "on_its_way";
+  mock.changed();
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 2 of 3 accepted");
   // Dropped tasks count for nothing, and nothing is open any more.
   for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";
   one!.state = "asks";
@@ -266,6 +271,48 @@ test("many initiatives stay usable, and without their list each task stands unde
   await page.reload();
   await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p2-22");
   await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+});
+
+test("a new task goes to the project of the initiative one is in", async ({ page, orchard }) => {
+  many(orchard.mock, 3, 40, 1);
+  await orchard.open("initiatives/p2-i1");
+  await expect((await sidebar(page)).getByRole("link", { name: "New task" })).toHaveAttribute("href", "#/projects/p2/new");
+});
+
+test("what needs the owner is listed without the initiatives, and what is open stays in sight when they arrive", async ({ page, orchard }) => {
+  many(orchard.mock, 12, 40, 3);
+  let broken = true;
+  await page.route("**/api/initiatives", (route) => (broken ? route.fulfill({ status: 500, body: "" }) : route.continue()));
+  for (const address of ["projects/new", "tasks/p9-22"]) {
+    broken = true;
+    await page.goto(`${orchard.url}#/${address}`);
+    await page.reload();
+    const nav = await sidebar(page);
+    await expect(nav.locator("a[href='#/tasks/p9-0']")).toHaveCount(1);
+    await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: /^Done, / })).toHaveCount(0);
+    broken = false;
+    orchard.mock.changed();
+    await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(36);
+    const row = nav.locator("[aria-current]");
+    await expect(row).toHaveAttribute("href", `#/${address}`);
+    await expect(row).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("no fold opens for a task whose initiative is not known yet", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const made = { ...structuredClone(mock.initiatives[0]!), id: "i-made", name: "Made a moment ago", tasks: ["t-index"] };
+  mock.task("t-index").initiativeId = made.id;
+  await orchard.open("tasks/t-index");
+  const nav = await sidebar(page);
+  const done = nav.getByRole("button", { name: /^Done, / });
+  await expect(done).toHaveAttribute("aria-current", "true");
+  await expect(done).toHaveAttribute("aria-expanded", "false");
+  mock.world.initiatives.push(made);
+  mock.changed();
+  await expect(nav.locator("li:has(> a[href='#/initiatives/i-made'])").getByRole("list", { name: "Done" }).getByRole("link")).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("list", { name: "Done" })).toHaveCount(1);
 });
 
 test("on a phone the sidebar is a drawer", async ({ page, orchard }) => {

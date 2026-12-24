@@ -38,9 +38,11 @@ export const live = (all: InitiativeSummary[]) => all.filter((one) => one.confir
 
 /**
  * Under what the sidebar lists a task: its initiative, or else its project. Nowhere, if it was dropped or nothing in its
- * completed initiative needs the owner. Whatever needs them is always listed.
+ * completed initiative needs the owner. Whatever needs them is always listed, also before the initiatives are known. The
+ * others wait for them, or they would only jump from one place to another.
  */
-export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeSummary[]): string | undefined {
+export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeSummary[] | undefined): string | undefined {
+  if (!initiatives) return isQuiet(state) ? undefined : task.projectId;
   const one = initiatives.find(({ id, projectId }) => id === task.initiativeId && projectId === task.projectId);
   if (state === "dropped" || one?.confirmedAt !== undefined && isQuiet(state)) return undefined;
   return one && one.confirmedAt === undefined ? one.id : task.projectId;

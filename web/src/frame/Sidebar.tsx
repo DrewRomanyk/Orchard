@@ -39,9 +39,9 @@ export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
   return useMemo(() => {
     const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
-    // Without the initiatives a task could only jump from one place to another. If they are refused, each stands under its project.
+    // If they are refused, each task stands under its project.
     const groups = initiatives.value ?? (initiatives.refusal && []);
-    const homes = states && groups && tasks.value && new Map(tasks.value.map((task) => [task.id, homeOf(task, states.get(task.id)!, groups)]));
+    const homes = states && tasks.value && new Map(tasks.value.map((task) => [task.id, homeOf(task, states.get(task.id)!, groups)]));
     const listed = homes && Map.groupBy(tasks.value!, (task) => homes.get(task.id));
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
@@ -52,6 +52,13 @@ export function useWork() {
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
       homes, at: (home: string) => listed?.get(home) ?? [],
+      /** Whether these places are final. Until then only what needs the owner has one, under its project. */
+      placed: homes !== undefined && groups !== undefined,
+      /** Whether the task is of an initiative that the list does not have yet, as right after it was made. */
+      early: (id: string | undefined) => {
+        const of = tasks.value?.find((task) => task.id === id)?.initiativeId;
+        return of !== undefined && initiatives.value !== undefined && !initiatives.value.some((one) => one.id === of);
+      },
     };
   }, [projects, tasks, inbox, initiatives]);
 }
@@ -66,21 +73,23 @@ export const newTaskIn = ({ projects, tasks, initiatives }: Work, here: Here): s
 const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
 export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
-  const { projects, states, needs, homes, at: listed } = work;
+  const { projects, states, needs, homes, placed, at: listed } = work;
   const initiatives = work.initiatives.value ?? [];
   const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
-  const fold = open && isQuiet(open) && home !== undefined ? foldOf(home, open) : undefined;
+  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? foldOf(home, open) : undefined;
   // What has no row of its own any more is marked at its project.
   const over = initiatives.find((one) => one.id === here.initiative && one.confirmedAt !== undefined)?.projectId
     ?? (homes && home === undefined ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
   const [, setFold] = folds;
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
-  // it opens or changes its state: afterwards the owner may fold it and look elsewhere.
-  const at = `${here.page} ${here.project ?? here.task ?? here.initiative ?? ""} ${open ?? ""} ${home ?? ""}`;
+  // it opens or changes its state: afterwards the owner may fold it and look elsewhere. Each part of the list that
+  // arrives pushes the rest down, so it is brought into sight after each.
+  const parts = [projects, homes, placed].filter(Boolean).length;
+  const at = `${parts} ${here.page} ${here.project ?? here.task ?? here.initiative ?? ""} ${open ?? ""} ${home ?? ""}`;
   const bring = useRef(false);
   useLayoutEffect(() => {
     bring.current = true;

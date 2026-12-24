@@ -30,6 +30,8 @@ test("a task stands under its initiative, and under its project if that is compl
   assert.equal(homeOf(its, "dropped", [one]), undefined);
   assert.equal(homeOf(its, "done", []), "p", "the list of initiatives can be behind that of the tasks");
   assert.equal(homeOf(its, "done", [{ ...one, projectId: "other" }]), "p");
+  assert.equal(homeOf(its, "branch", undefined), "p", "also before the initiatives are known");
+  assert.equal(homeOf(its, "done", undefined), undefined);
 });
 
 test("a task that needs nothing is working, on its way, waiting or done, and only the Host says that it is done", () => {
