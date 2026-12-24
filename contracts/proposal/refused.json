@@ -1,0 +1,7 @@
+[
+  { "why": "A list has a reason", "change": { "why": " " } },
+  { "why": "An empty list changes nothing", "change": { "tasks": [] } },
+  { "why": "The Lead cannot say that the owner agreed", "change": { "accepted": true } },
+  { "why": "The Lead does not say who decides", "change": { "decidedBy": "owner" } },
+  { "why": "Changing tasks that exist comes later", "change": { "drop": ["t1"] } }
+]
