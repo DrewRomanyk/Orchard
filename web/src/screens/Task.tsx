@@ -15,6 +15,7 @@ import { accountName, count, isRunning, list, phaseTone, runWord, short } from "
 import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
+import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
@@ -166,6 +167,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
+            {["open", "on_its_way"].includes(task.stage) && <ChangeWaits task={task} />}
             {!dropped && <Belongs task={task} />}
             {["open", "on_its_way"].includes(task.stage) && <More title="What dropping means">{() => <Drop task={task} />}</More>}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}

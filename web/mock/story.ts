@@ -587,6 +587,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       }),
     ],
   });
+  tasks.at(-1)!.plan.words.push({ number: 1, by: "repository", point: "merged", reached: true, resultId: "res-index-r", at: ago(440), readAt: ago(2), fresh: true, proof: "The base branch contains its commit." });
   log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]]);
 
   // 10. A project whose Lead waits for a tap. Its question changes just as it is answered.
