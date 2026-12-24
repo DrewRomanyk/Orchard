@@ -520,8 +520,10 @@ fn the_owner_chooses_the_model_of_the_lead() {
     let place = Place::lasting();
     let says = made_up_codex(&place);
     says(
-        "case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
+        "echo $1 >> \"$(dirname \"$0\")/calls\"
+        case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
     );
+    let calls = || std::fs::read_to_string(place.path("tools/calls")).unwrap();
     let offers = |name: &str| {
         let list = json!({ "models": [{ "slug": name, "visibility": "list",
             "supported_reasoning_levels": [{ "effort": "low" }] }] });
@@ -546,26 +548,36 @@ fn the_owner_chooses_the_model_of_the_lead() {
     let asks = json!({ "model": "six", "effort": "low" });
     let shown = orchard.tap(&path, &by_itself(asks.clone()));
     assert_eq!(shown["lead"]["asks"], asks);
-    orchard.stop();
 
-    // The tool has another list by the time that a worker asks.
+    // The tool has another list by the time that a worker asks, and the owner looked at it since.
     offers("five");
-    let orchard = Orchard::start(&place);
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
     let lead = || orchard.get("/api/projects")[0]["lead"].clone();
-    let task = orchard.add_task(&project, "Quiet hours");
-    orchard.start_phase(&task, "Implement");
-    let began = Instant::now();
-    let question = loop {
-        let now = orchard.task(&task);
-        if now["requests"][0]["with"] == "owner" {
-            break now["requests"][0].clone();
-        }
-        assert!(began.elapsed().as_secs() < 60, "{:#}", now["requests"]);
-        sleep(Duration::from_millis(100));
+    let asks_the_owner = |title: &str| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, "Implement");
+        let began = Instant::now();
+        let question = loop {
+            let now = orchard.task(&task);
+            if now["requests"][0]["with"] == "owner" {
+                break now["requests"][0].clone();
+            }
+            assert!(began.elapsed().as_secs() < 60, "{:#}", now["requests"]);
+            sleep(Duration::from_millis(100));
+        };
+        let because =
+            "The Lead's tool does not list the model or the effort that you chose for it.";
+        assert_eq!(question["ownerBecause"], because);
+        assert_eq!(lead()["run"], Value::Null);
     };
-    let because = "The Lead's tool does not list the model or the effort that you chose for it.";
-    assert_eq!(question["ownerBecause"], because);
-    assert_eq!(lead()["run"], Value::Null);
+    let before = calls();
+    asks_the_owner("Quiet hours");
+    let new_calls = calls()[before.len()..].to_owned();
+    assert_eq!(new_calls.matches("debug").count(), 1, "{new_calls}");
+    // The next question is no reason to ask the tool again, not even who is signed in.
+    let before = calls();
+    asks_the_owner("Loud hours");
+    assert_eq!(calls(), before);
 
     // Whoever changes it says what was on screen, also of this.
     let mut new = by_itself(json!({ "model": "five" }));

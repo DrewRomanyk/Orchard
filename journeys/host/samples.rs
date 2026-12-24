@@ -1214,6 +1214,10 @@ pub fn pull_request() -> PullRequest {
         changes: changes(),
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),
+        stays: Some(StaysThere {
+            title: s("Alarms"),
+            text: s("They ring at eight."),
+        }),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),

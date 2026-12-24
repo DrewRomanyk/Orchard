@@ -66,6 +66,10 @@
       "repository": "tide/timer",
       "resultId": "r1"
     },
+    "stays": {
+      "text": "They ring at eight.",
+      "title": "Alarms"
+    },
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12",
     "titleProblem": "The title says \"fixes #12\"."

@@ -19,7 +19,7 @@ use orchard_store::{
 use super::{
     Orchard, Reply, SPACE,
     accounts::Ask,
-    asks,
+    asks::{self, For},
     beforehand::may_spend,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
@@ -821,9 +821,10 @@ impl OwnerDesk for Orchard {
             asks: &asks,
         });
         match new {
-            Some(new) if new.starts_itself => self.can_ask_alone(tap, new.account, &asks).await?,
+            Some(new) if new.starts_itself => self.can_ask_later(tap, new.account, &asks).await?,
             Some(new) if !self.store.was_made(tap).await? => {
-                self.can_ask(new.account, &asks).await?;
+                let account = self.account(new.account).await?;
+                self.can_ask(&account, &asks, For::Tap).await?;
             }
             _ => {}
         }
@@ -921,7 +922,7 @@ impl OwnerDesk for Orchard {
         let mut asks = BTreeMap::new();
         for one in &accept.starts {
             let what = asks::asked(one.asks.as_ref());
-            let can = self.can_ask_alone(tap, &one.account_id, &what).await;
+            let can = self.can_ask_later(tap, &one.account_id, &what).await;
             asks.insert(&*one.key, (what, can));
         }
         let _turn = self.owner_turn.lock().await;
@@ -1085,7 +1086,7 @@ impl OwnerDesk for Orchard {
         let starts = approval.starts_itself.as_ref();
         let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
         if let Some(starts) = starts {
-            self.can_ask_alone(tap, &starts.account_id, &asks).await?;
+            self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
@@ -1125,7 +1126,7 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, &new.phase_ids);
         let asks = asks::asked(new.asks.as_ref());
-        self.can_ask_alone(tap, account, &asks).await?;
+        self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
         let starts = self.by_itself(tap, account, phases, &new.before, &new.signed_in, &asks);
         let shown = StartsByItself {
@@ -1155,7 +1156,8 @@ impl OwnerDesk for Orchard {
         } else {
             let by = StartedBy::Tap;
             let head = self.look_before_first(phase, &start.account_id, by).await?;
-            self.can_ask(&start.account_id, &asks).await?;
+            let account = self.account(&start.account_id).await?;
+            self.can_ask(&account, &asks, For::Tap).await?;
             head
         };
         let _turn = self.owner_turn.lock().await;
@@ -1191,7 +1193,8 @@ impl OwnerDesk for Orchard {
         if !self.store.was_made(tap).await? {
             let (view, _) = self.phase_in_task(phase).await?;
             self.look_and_ask(&view, &resume.account_id).await?;
-            self.can_ask(&resume.account_id, &asks).await?;
+            let account = self.account(&resume.account_id).await?;
+            self.can_ask(&account, &asks, For::Tap).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
@@ -1507,6 +1510,9 @@ impl OwnerDesk for Orchard {
             Some(known) => self.ask_plugin_in_time(&known.plugin, called).await,
             None => {
                 self.ask_in_time(account).await;
+                let (orchard, id) = (self.clone(), account.to_owned());
+                blocking(move || orchard.tools.owner_asked(&id)).await?;
+                self.maybe_free.notify_one();
                 self.tools.answered_since(account, called)
             }
         };

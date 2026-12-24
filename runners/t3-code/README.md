@@ -42,7 +42,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's.
 
 1. **Start T3 Code** and sign in to Codex, Antigravity or Claude there.
-2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Accounts page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Accounts page shows the whole command.
+2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Accounts page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again. Take the plugin and Orchard always from the same build, also when you go back to an older one: an Orchard refuses the answers of a plugin that is newer than itself. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Accounts page shows the whole command.
 
    ```sh
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs

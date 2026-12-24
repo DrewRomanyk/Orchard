@@ -283,6 +283,9 @@ test("a later result goes onto the open pull request, and opens another one afte
   const { commit } = task.pullRequest!;
 
   later(task);
+  task.phaseDetails.at(-1)!.result!.summary = "Alarms ring twice. Nothing else changed.";
+  // Somebody changed the words at GitHub.
+  mock.words.set(task.id, { title: "One index for all", text: "It is **faster**." });
   mock.wouldSend = { conflicts: ["notes.txt"] };
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Send the later result…" }).click();
@@ -293,8 +296,13 @@ test("a later result goes onto the open pull request, and opens another one afte
   // Its title and text are at GitHub. Only the commit gets a line.
   await expect(part.getByRole("textbox")).toHaveCount(1);
   const line = part.getByLabel("First line of the commit");
-  await expect(line).toHaveValue(`${task.title}: later changes`);
-  await expect(part).toContainText("The title and text of #7 stay as they are.");
+  await expect(line).toHaveValue("Alarms ring twice");
+  await expect(line).toHaveAccessibleDescription(/Say in it what changed\./);
+  const stays = part.getByRole("region", { name: "Title and text of #7" });
+  await expect(stays).toContainText("They stay as they are. Look if they still fit what you send now.");
+  await expect(stays).toContainText("One index for all");
+  await expect(stays.locator("strong")).toHaveText("faster");
+  await expect(stays.getByRole("link", { name: "#7 on GitHub" })).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
   await expect(part).toContainText("next has other changes that do not fit together with it, in this file:notes.txt");
   await expect(part).toContainText("You can still send it, but nobody can merge #7 there until");
   await audit(page);
