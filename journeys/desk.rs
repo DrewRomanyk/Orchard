@@ -294,7 +294,11 @@ impl Desk {
 
     /// The phase's worker asks. The question goes to the Lead.
     pub async fn ask(&self, task: &str) -> Result<String> {
-        let worker = done(self.start(task, 0).await?).worker;
+        self.ask_in(task, 0).await
+    }
+
+    pub async fn ask_in(&self, task: &str, position: usize) -> Result<String> {
+        let worker = done(self.start(task, position).await?).worker;
         let asking = Asking {
             kind: Kind::Clarification,
             blocking: true,

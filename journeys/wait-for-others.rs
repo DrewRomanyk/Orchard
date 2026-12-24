@@ -2221,3 +2221,37 @@ async fn taking_it_back_too_late_names_the_phase_that_works() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn only_phases_that_read_and_wait_for_nobody_can_be_left_out() -> Result<()> {
+    let desk = Desk::open().await?;
+    let rest = async |task: &str| -> Result<_> {
+        let view = desk.store.task("home", task).await?.unwrap();
+        Ok(view.rest)
+    };
+    let writes = desk.ready("Writes").await?;
+    desk.accept(&writes, 0).await?;
+    assert_eq!(rest(&writes).await?, None, "its last phase changes files");
+
+    let task = async |title| -> Result<_> {
+        let task = desk.ready(title).await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        assert!(reads.bind(&task).execute(&desk.raw).await?.rows_affected() > 0);
+        desk.accept(&task, 0).await?;
+        Ok(task)
+    };
+    let asks = task("Asks").await?;
+    let shown = rest(&asks).await?.expect("the rest only reads");
+    desk.ask_in(&asks, 1).await?;
+    assert_eq!(rest(&asks).await?, None, "a question is open");
+    let late = desk.store.leave_out(tap(), &asks, &shown).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+
+    let found = task("Found something").await?;
+    let shown = rest(&found).await?.expect("the rest only reads");
+    desk.propose(&done(desk.start(&found, 1).await?)).await?;
+    assert_eq!(rest(&found).await?, None, "a result waits for the owner");
+    let late = desk.store.leave_out(tap(), &found, &shown).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
