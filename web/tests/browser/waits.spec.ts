@@ -31,7 +31,7 @@ test("a task that is held back says by which others and why, and those say it to
   ]);
   await expect(page.getByRole("main").getByText("Build waits until"), "each reason stands there once").toHaveCount(2);
   await card.getByText("1 thing that it waited for is there").click();
-  await expect(card).toContainText("List every journey in one index is merged. Build waited for it. Why: “It lists them.”");
+  await expect(card).toContainText("“List every journey in one index” is merged. Build waited for it. Why: “It lists them.”");
   await audit(page);
 
   await card.getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
@@ -54,7 +54,7 @@ test("a start says which merged code the worker may not get, and holds if that i
   waits(orchard, "t-logs", [{ ...wait, notInBase: false }]);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  const missing = start.getByText("Orchard does not see the merge of “List every journey in one index” in next. A worker that starts now may not get that code.");
+  const missing = start.getByText("Orchard does not see the merge of “List every journey in one index” in next. A worker that starts now may not get that code. If it needs that code, bring the merge into next first.");
   await start.getByRole("radio", { name: "Claude Code" }).check();
   await expect(start.getByText("1 thing that it waited for is there")).toBeVisible();
   await expect(page.getByRole("region", { name: "What it waits for" }), "the card for the start lists it").toHaveCount(0);
@@ -70,6 +70,54 @@ test("a start says which merged code the worker may not get, and holds if that i
   mock.task("t-index").projectId = "prj-pack";
   mock.changed(["t-index", "t-logs"], ["prj-orchard", "prj-pack"]);
   await expect(missing).toHaveCount(0);
+});
+
+test("the next worker goes on from the older commit, and the page says whose code it may not get", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  waits(orchard, "t-logs", [{ on: "t-index" }]);
+  const [build] = mock.task("t-logs").phaseDetails;
+  const at = new Date().toISOString();
+  Object.assign(build!, { status: "stopped", baseMoved: false, run: { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", publication: 1, revision: 1 } });
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Continue Build" });
+  await expect(card).toContainText("Nothing was saved");
+  const older = card.getByText(/^The next worker goes on from the older commit/);
+  await expect(older).toHaveCount(0);
+  build!.baseMoved = true;
+  mock.changed(["t-logs"]);
+  await expect(older).toHaveText(`The next worker goes on from the older commit ${build!.baseCommit!.slice(0, 7)}, where the last one started. What was merged into next since is not in it, so it may not get the code of “List every journey in one index”.`);
+  await expect(card).toContainText("Changed while you were here: which merged code it may not get");
+  await audit(page);
+});
+
+test("merged code that is not in the base branch holds the tap that lets phases start by themselves", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  waits(orchard, "t-logs", [{ on: "t-index" }]);
+  mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  await orchard.open("tasks/t-logs");
+  await page.getByText("Let phases start by themselves").click();
+  const form = page.getByRole("main");
+  await form.getByRole("group", { name: "With which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
+  const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
+  await expect(button).toHaveAttribute("aria-disabled", "false");
+  mock.task("t-logs").plan.waits[0]!.notInBase = true;
+  mock.changed(["t-logs"]);
+  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
+  await expect(form.getByText(/^Changed while you were here: which merged code it may not get/).last()).toBeVisible();
+});
+
+test("a merged task does not say that the others are, too", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  // The Host says nothing of a wait once the task that waits is merged itself.
+  waits(orchard, "t-index", [{ on: "t-late", reads: "not_yet" }, { on: "t-guide", step: "merging", until: "design_approved", reads: "dropped" }]);
+  mock.task("t-index").stage = "on_its_way";
+  await orchard.open("tasks/t-index");
+  const card = page.getByRole("region", { name: "What it waits for" });
+  await card.getByText("2 things that it does not wait for any more").click();
+  await expect(card.getByRole("listitem")).toHaveText([
+    "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the design of “${mock.task("t-guide").title}” is approved.`,
+  ]);
+  await expect(card.getByText("that it waited for")).toHaveCount(0);
 });
 
 test("a finished task does not list what it waited for", async ({ page, orchard }) => {

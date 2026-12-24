@@ -180,7 +180,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />
       <Plan task={task} />
-      <Unseen tasks={unseen} project={view.project} />
+      <Unseen tasks={unseen} project={view.project} goesOn={last && phase.baseCommit} />
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
