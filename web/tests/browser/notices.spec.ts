@@ -12,6 +12,17 @@ test.use({
 // One after the other: with several of these browsers at once, notifications sometimes vanish.
 test.describe.configure({ mode: "default" });
 
+// Chrome forgets a notification if somebody asks for the list while it is being shown. The page does one after the
+// other, and a test looks whenever it likes. So here both take turns, over all windows.
+test.beforeEach(({ context }) => context.addInitScript(() => {
+  if (!navigator.serviceWorker) return; // Such as an empty page.
+  const { prototype } = ServiceWorkerRegistration;
+  const { getNotifications, showNotification } = prototype;
+  const inTurn = <T,>(call: () => Promise<T>) => navigator.locks.request("test.notifications", call) as Promise<T>;
+  prototype.getNotifications = function (...asked) { return inTurn(() => getNotifications.apply(this, asked)); };
+  prototype.showNotification = function (...what) { return inTurn(() => showNotification.apply(this, what)); };
+}));
+
 const choices = (page: Page) => page.getByRole("radiogroup", { name: "Notifications" });
 /** What the system shows of Orchard now, without the test. */
 const shown = (page: Page) => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
@@ -226,4 +237,46 @@ test("without a choice nothing comes, and a browser that refuses is explained", 
   ask(orchard);
   await expect(page).toHaveTitle(/^\(9\)/);
   expect(await shown(page)).toEqual([]);
+});
+
+test("an Orchard that is away for minutes is told once, and that goes when it answers again", async ({ page, orchard }) => {
+  const away = "Orchard: Orchard is not answering, so you hear nothing new from it";
+  const { mock } = orchard;
+  await page.clock.install();
+  await turnOn(page, orchard);
+  const cut = () => {
+    mock.up = false;
+    mock.dropStreams();
+  };
+  const back = async () => {
+    mock.up = true;
+    await expect(async () => {
+      await page.clock.runFor(5000);
+      await expect(page.getByText("Orchard is not answering")).toHaveCount(0, { timeout: 200 });
+    }).toPass();
+  };
+  cut();
+  await expect(page.getByText("Orchard is not answering")).toBeVisible();
+  await page.clock.runFor(150_000);
+  // The computer sleeps for an hour, and that is no time in which the owner missed something.
+  await page.clock.fastForward("01:00:00");
+  await page.clock.runFor(150_000);
+  expect(await shown(page)).toEqual([]);
+  await page.clock.runFor(45_000);
+  await expect.poll(() => shown(page)).toEqual([away]);
+  await page.clock.runFor(600_000);
+  expect(await shown(page)).toEqual([away]);
+
+  // What came up meanwhile is told as usual.
+  const question = ask(orchard);
+  await back();
+  await expect.poll(() => shown(page)).toEqual([expect.stringContaining(question)]);
+
+  // A restart is no news.
+  cut();
+  await expect(page.getByText("Orchard is not answering")).toBeVisible();
+  await page.clock.runFor(120_000);
+  await back();
+  await page.clock.runFor(120_000);
+  expect((await shown(page)).join()).not.toContain(away);
 });

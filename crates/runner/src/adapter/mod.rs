@@ -5,6 +5,7 @@ mod gateway;
 mod models;
 mod probe;
 mod stand_in;
+mod steers;
 
 use std::{
     env, fs,
@@ -20,6 +21,7 @@ pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask as asked};
 use serde::{Deserialize, Serialize};
 pub use stand_in::StandIn;
+pub use steers::steers;
 
 use crate::{
     error::{Result, refused},
@@ -324,7 +326,7 @@ impl Ending {
     }
 
     /// For a tool that ended without saying how.
-    fn unexplained(exit: Exit, last_error: &str) -> Self {
+    pub(crate) fn unexplained(exit: Exit, last_error: &str) -> Self {
         let how = match (exit.code, exit.signal) {
             // The guard reports a signal as 128 and its number.
             (Some(code @ 129..=159), _) => format!("It was ended by signal {}", code - 128),

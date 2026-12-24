@@ -624,6 +624,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/plugins", ""),
+    ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
     ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
@@ -672,6 +673,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/projects", "Drew add_project 1"),
     ("GET /api/projects/:id/trials", "trials x"),
     ("GET /api/projects/:id/downloads", "downloads x"),
+    ("GET /api/projects/:id/pull-request", "incoming x c1"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     (
@@ -809,6 +811,7 @@ fn sample_of(answer: &str) -> Value {
         "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
+        "Incoming" => json!(samples::incoming()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),

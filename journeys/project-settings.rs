@@ -314,6 +314,7 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
     let place = Place::new();
     // Only there, and not on the branch that the owner's folder stands on.
     place.add_to_main("bun.lock", "{}");
+    fs::write(place.repo().join("bun.lock"), "{}").unwrap();
     let settings = Settings::on(place, &json!([]));
     let before = settings.place.untouched_part();
     let downloads = settings
@@ -329,14 +330,18 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
         "bun",
         "pwd; printf '%s\\n' \"$BUN_INSTALL_CACHE_DIR\" \"$*\"",
     );
-    let ran = std::process::Command::new("sh")
-        .args(["-c", text(&one["command"])])
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", settings.place.scripts().display()),
-        )
-        .output()
-        .unwrap();
+    let prepare = || {
+        // Some people forbid their shell to replace a file with `>`.
+        std::process::Command::new("sh")
+            .args(["-Cc", text(&one["command"])])
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", settings.place.scripts().display()),
+            )
+            .output()
+            .unwrap()
+    };
+    let ran = prepare();
     let folder = settings.place.repo();
     let wanted = format!(
         "{}\n{}/bun\ninstall --frozen-lockfile\n",
@@ -345,6 +350,23 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{ran:?}");
     settings.place.assert_untouched(&before);
+
+    // The same lock file, so the downloads are not why a check fails.
+    let says = "bun.lock has changed since the downloads were prepared. That can be why. The \
+                command is in the project's settings.";
+    let hint = |command: &str| {
+        let tried = settings.try_command(command);
+        text(&tried["output"]).contains(says)
+    };
+    assert!(!hint("echo No; exit 1"));
+    // The owner prepared them for another one.
+    fs::write(folder.join("bun.lock"), "{ }").unwrap();
+    assert!(prepare().status.success());
+    assert!(hint("echo No; exit 1"));
+    assert!(!hint("echo Fine"), "it passed");
+    let note = std::path::Path::new(text(&prepared)).join("orchard/bun.lock");
+    fs::write(&note, "Something else").unwrap();
+    assert!(!hint("echo No; exit 1"), "that is no note");
 }
 
 /// mise asks whether it may trust a folder, and nobody can answer a check or a worker.

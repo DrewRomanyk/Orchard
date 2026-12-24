@@ -703,6 +703,17 @@ export class Mock {
       this.changed();
       return plugin;
     }
+    if (kind === "accounts" && part === "starts") {
+      const account = this.#account(id);
+      const { starts, byUse } = body as T.SetStarts;
+      if (repeat) return account;
+      if (account.byUse === undefined) throw new Refused("blocked", `${account.name} is not paid by use, so you cannot choose this for it.`);
+      const { mark, number } = account.byUse;
+      if (byUse.mark !== mark || byUse.number !== number) throw outdated("This has changed since the page showed it.");
+      Object.assign(account, { starts, byUse: { mark, number: number + 1 } });
+      this.changed();
+      return account;
+    }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
       const { budget, was } = body as T.SetBudget;
@@ -1680,7 +1691,7 @@ export class Mock {
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
-      if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
+      if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
       if (body.startsItself) this.#canAskAlone(account, body.asks);
       else this.#canAsk(account, body.asks);
       const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };

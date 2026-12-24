@@ -40,6 +40,21 @@ pub(super) fn facts(_room: &CheckRoom) -> Result<Vec<String>> {
     Ok(Vec::new())
 }
 
+pub(super) fn try_agent(_sandbox: &Sandbox) -> Result<()> {
+    refused("that needs Linux with bubblewrap.")
+}
+
+pub(super) fn agent_command(
+    _shown: &[(&'static str, &Path)],
+    sandbox: &Sandbox,
+    _folder: &Path,
+) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
+    try_agent(sandbox).map(|()| unreachable!("it was refused"))
+}
+
+/// Each path with the disk and the number on it.
+pub(crate) type Ids = Vec<(PathBuf, (u64, u64))>;
+
 impl CheckRoom {
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());

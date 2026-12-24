@@ -67,6 +67,10 @@ name = "killed-host"
 path = "../../journeys/killed-host.rs"
 
 [[test]]
+name = "as-a-service"
+path = "../../journeys/as-a-service.rs"
+
+[[test]]
 name = "held-checks"
 path = "../../journeys/held-checks.rs"
 
@@ -81,6 +85,10 @@ path = "../../journeys/project-settings.rs"
 [[test]]
 name = "try-a-result"
 path = "../../journeys/try-a-result.rs"
+
+[[test]]
+name = "review-a-pull-request"
+path = "../../journeys/review-a-pull-request.rs"
 
 [[test]]
 name = "right-repository"

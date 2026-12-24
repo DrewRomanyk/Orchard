@@ -41,7 +41,8 @@ export type Account = {
   budget: Budget,
   /**
    * "ask" means that only what the owner approved beforehand starts by itself on this account.
-   * No Lead does. On an account of a plugin nothing does.
+   * No Lead does. On an account of a plugin nothing does. The owner can change it only if
+   * `by_use` is there.
    */
   starts: Starts,
   why?: string,
@@ -66,6 +67,8 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /** Only on an account that is paid by use. `SetStarts` sends it back. */
+  byUse?: PaidByUse,
   /**
    * A mark of who is signed in, if the tool says so. It is another one for another person. The page
    * sends it back with every tap that starts something, now or later. It never shows it.
@@ -524,8 +527,13 @@ export type FileChange = {
   becomes?: FileKind,
 };
 
+/** A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that. */
+export type FileHolds = "ordinary" | "program" | "link" | "submodule";
+
 /** `program` can be run, and `ordinary` cannot be run any more. */
 export type FileKind = "program" | "ordinary" | "link";
+
+export type FileWas = "added" | "changed" | "removed";
 
 export type FinishPullRequest = {
   requestId: string,
@@ -667,6 +675,40 @@ export type InboxItem = {
 
 /** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
 export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
+
+/**
+ * An open pull request at the project's place. All texts and names in it are
+ * theirs, so show them as inert text. The first four fields say what was looked at, as a
+ * connector will.
+ */
+export type Incoming = {
+  /** Such as `github.com`. */
+  host: string,
+  id: VersionOf,
+  /** The commit. Everything here is about exactly this one. */
+  version: string,
+  readAt: string,
+  link: string,
+  title: string,
+  text: string,
+  /** The text goes on at GitHub. */
+  textCut: boolean,
+  /** The branch it is for. */
+  onto: string,
+  /** The commit where it left that branch. `files` are what changed since. */
+  base: string,
+  whose: Whose,
+  /** Those that a coding tool would follow come first. */
+  files: Array<TheirFile>,
+  /** How many more there are. */
+  more: number,
+  /** How many of all a coding tool would follow. */
+  steering: number,
+  /** Absent if that account was removed. */
+  author?: string,
+  /** The repository with the branch, if that is not the place. Absent if it was removed too. */
+  copy?: string,
+};
 
 export type Initiative = {
   warning: CompletionWarning,
@@ -993,6 +1035,17 @@ export type Pack = {
 
 /** Whose words a pack is made of. `folder` is one that the owner gave with `--packs`. */
 export type PackFrom = "orchard" | "bundle" | "folder";
+
+/** What an account that is paid by use goes by, for a tap that lets it start by itself. */
+export type PaidByUse = {
+  /**
+   * Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+   * "ask" again. The page never shows it.
+   */
+  mark: string,
+  /** Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing. */
+  number: number,
+};
 
 export type PartKind = "extension" | "kind" | "connector" | "runner";
 
@@ -1873,6 +1926,17 @@ export type SetPlan = {
   waits: Array<NewWait>,
 };
 
+/**
+ * Whether an account that is paid by use may start by itself. A Lead also needs
+ * `SetLead.starts_itself`, and both need a budget.
+ */
+export type SetStarts = {
+  requestId: string,
+  starts: Starts,
+  /** `Account.by_use` on screen, so a yes never counts for other settings. */
+  byUse: PaidByUse,
+};
+
 /** Reads the branch before anything is changed, so a wrong name is refused. */
 export type SetUpstream = {
   requestId: string,
@@ -2151,6 +2215,15 @@ export type TestIt = {
   remove: string,
 };
 
+export type TheirFile = {
+  path: string,
+  was: FileWas,
+  /** What it is now, or was before it was removed. */
+  holds: FileHolds,
+  /** A coding tool would follow what it says, such as `AGENTS.md`. */
+  steers: boolean,
+};
+
 /** What came of asking a tool now. */
 export type ToolAnswer = {
   account: Account,
@@ -2217,6 +2290,14 @@ export type UsageLimit = {
 
 export type Verdict = "accept" | "send_back";
 
+/** Which thing at the host, in a part of it. */
+export type VersionOf = {
+  /** Such as `tide/timer`. */
+  scope: string,
+  /** Such as `12`. */
+  name: string,
+};
+
 export type Wait = {
   on: string,
   step: StepKind,
@@ -2263,6 +2344,13 @@ export type WarnedTask = {
   /** What stays as it is, or when it was last checked. */
   says: string,
 };
+
+/**
+ * Whose repository the branch of a pull request is in. In the project's `place` only people
+ * with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
+ * have an `others_copy`.
+ */
+export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 
