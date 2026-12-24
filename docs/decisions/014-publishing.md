@@ -14,17 +14,21 @@ Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#ques
 
 **A project first gets a place.** In its settings the owner chooses where its work goes: GitHub, `owner/name`, branch. Orchard suggests what the base branch follows in the owner's folder. From then on Orchard also reads that branch, and nothing else changes.
 
-**The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If the repository is public, it says: "Everybody can read this." It also says so if checks failed or were missing at Accept. If anything but title and text changed since, the tap is refused and the page shows the new state.
+**The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If anything but title and text changed since, the tap is refused and the page shows the new state. Where it applies, it also says:
 
-**One commit, with the files that were accepted.** Its message is the title and the text. Its parent is the commit that the task started from, and its author is who the owner's git says. The agent's saves stay in Orchard. "Implemented the Needs you empty-state rule in … Next: attach evidence" is a note to the next worker and no history. The files are the same to the byte, so the checks still speak for them.
+- "Everybody can read this," for a public repository.
+- "Sending can start programs on GitHub with the secrets of this repository, before anybody merges." It names changed files below `.github/workflows`. Other places have files of their own for this.
+- Which checks failed or were missing at Accept.
 
-**Title and text are the owner's.** The title starts as the task's title. The text starts with the result's summary, its gaps, the checks as they stood and which agent did it. What an agent wrote can call people with `@` or close an issue with `Closes #5`. That works in the title, in the text and in the message of a commit, so Orchard puts those in backticks at first, in the title too: a Lead may have written it. The owner may take them out.
+**One commit, with the files that were accepted.** Its message is the title, and at most one line that Orchard writes itself, such as "Made with Orchard by Antigravity". **No text of an agent goes into it.** GitHub does not read a commit as Markdown, so nothing there can be made harmless with backticks: `Fixes #12` closes the issue, and `[skip ci]` or `skip-checks: true` turns the project's checks off. Its parent is the commit that the task started from. Author and committer are who the owner's git says, so `Orchard <orchard@localhost>` is never sent. The agent's saves stay in Orchard. "Implemented the Needs you empty-state rule in … Next: attach evidence" is a note to the next worker and no history. The files are the same to the byte, so the checks still speak for them.
+
+**Title and text are the owner's.** The title starts as the task's title. A title with words that close an issue, call people or skip checks is refused, and the page names the word. The text is only in the pull request. It starts with the result's summary, its gaps, the checks as they stood and which agent did it. GitHub can copy that text into the commit of a squash. So in what an agent wrote, Orchard breaks these words apart, for example "Fixes" and "#12" with a word in between, and does not rely on backticks. The owner may write there what they want.
 
 **Orchard sends it, with the owner's own `gh`.** It pushes from its own copy, so no hook of the project runs. `gh` gives git the sign-in for that one call, and Orchard keeps no token. It uses `gh api`, with the text on standard input. If `gh`, the sign-in, the right to push or the place is missing, the page says which one, and shows the branch to copy as today.
 
-**Merging stays on GitHub.** Once a minute and before a start, Orchard fetches the place's base branch into its own copy, and asks GitHub about each open pull request of its own. It never touches the owner's folder.
+**Merging stays on GitHub.** Once a minute and before a start, Orchard fetches the place's base branch into its own copy, and asks GitHub about each open pull request of its own. A closed one can be opened again and merged, so Orchard goes on asking about it, but more seldom, and when the owner opens the task. It never touches the owner's folder.
 
-**Reading is as careful as sending.** The fetch gets the sign-in from `gh` for that one call, never asks for anything, runs no hook and ends after a time limit. It brings the base branch and nothing else. If it fails, Orchard goes by the last state that it read. It tries less and less often, at most once in ten minutes, and right before a start. The settings and the place beside Start say in one quiet line since when and why. That is no news and no notice, however long it lasts.
+**Reading is as careful as sending.** The fetch gets the sign-in from `gh` for that one call, never asks for anything, runs no hook and ends after a time limit. It brings the base branch and nothing else, also no tags. If it fails, Orchard goes by the last state that it read. It tries less and less often, at most once in ten minutes, and right before a start. The settings and the place beside Start say in one quiet line since when and why. That is no news and no notice, however long it lasts.
 
 | How it was merged | What proves it |
 |---|---|
@@ -32,22 +36,26 @@ Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#ques
 | Squash or rebase | GitHub says that this pull request was merged at exactly the commit that was sent, and as which commit. The base branch contains that one. |
 | Somebody added commits first, then squash | Nothing. The owner says it, as today. |
 
-The repository stays the only source. GitHub only says which commit to look for.
+The repository stays the only source. GitHub only says which commit to look for. **So Orchard has to look for the commit that was sent, besides the accepted one.** Today it knows only the accepted one, and even a plain merge would stay "not merged". This belongs to the step that sends.
 
 **The next task starts from the merged state, without anybody's hands.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both. If the place does not answer, it takes the last known one and says how old it is. A step that waits for a merge goes on waiting then.
 
 ## Nothing twice
 
-The tap is written down before anything is sent, with the time that goes into the commit. So a second try makes the same commit, with the same ID.
+The tap is written down before anything is sent, with everything that goes into the commit: author, committer and one time for both, the time of the tap. So a second try makes the same commit, with the same ID. A new branch is pushed only if none of this name exists (`--force-with-lease=<branch>:` with nothing after the colon).
 
 | What happens | What Orchard does |
 |---|---|
 | The same tap again, or from a second page | Shows the first one |
 | The answer to the push is lost | Looks at the branch. If it is at our commit, it goes on. |
-| The answer about the pull request is lost | Looks for one from this branch. GitHub allows only one open for the same two branches. |
-| Orchard is stopped in between | Looks, and shows how far it came. The rest needs a tap: "Finish". |
+| The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. |
+| Orchard is stopped in between | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
 | A branch of this name has something else | Changes nothing there, and offers another name |
-| A later result of the same task | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
+| A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
+| A later result, and the pull request is merged or closed | A new branch and a new pull request. Its commit goes on top of the one that was sent, if the base branch has that, and otherwise on the commit that the task started from. |
+| Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |
+
+**Why never on top of the base branch of now.** The accepted files are a whole state of the project, and they do not have what others merged since. On top of the newest base, the commit would take all of that out again. From the older commit, GitHub brings both together, and shows a conflict if there is one.
 
 Tried with two repositories in a folder: the same push twice says "up to date", and a push over somebody else's commit is refused.
 
@@ -63,18 +71,19 @@ What the page reads (`GET …/results/{id}/publication`), and what the tap sends
 
 ```json
 {
-  "place": { "kind": "github", "host": "github.com", "repository": "tide/timer", "public": false },
+  "upstream": { "kind": "github", "host": "github.com", "repository": "tide/timer", "public": false },
   "base": { "branch": "next", "commit": "9a2f4cf…" },
   "branch": "orchard/t2-say-what-a-new-visitor-should-do-first",
   "parent": "ecb0ac5…",
   "files": "e9081f2…",
   "author": "Kim <kim@example.com>",
+  "runs": [".github/workflows/test.yml"],
   "title": "Say what a new visitor should do first",
   "text": "…"
 }
 ```
 
-Then a state: `sending`, `half` (with what is there and what is missing), `open`, `merged` or `closed`, with number and address, and when it was last read.
+Then a state: `sending`, `half` (with what is there and what is missing), `open`, `merged` or `closed`, with number and address, the commit that was sent with its time, and when the state was last read.
 
 **An example.** The result `e9081f2` is accepted. The owner taps "Open a pull request…", shortens the text and taps "Send to tide/timer". The pull request is there with one commit. They merge it on GitHub. A minute later the task says "Merged", and a task that waited for it can start from code that has it. Nobody opened a terminal.
 
