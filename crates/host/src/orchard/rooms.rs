@@ -680,6 +680,32 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_leads_elsewhere_by_now_is_another_room() {
+        let (one, other) = ("agents.example.com:443", "models.example.com:443");
+        let before = facts(
+            &["/a", "/b"],
+            &[(one, Reach::Outside), (other, Reach::Outside)],
+        );
+        let same = facts(
+            &["/b", "/a"],
+            &[(other, Reach::Outside), (one, Reach::Outside)],
+        );
+        assert_eq!(same.changed(&before), Vec::<String>::new());
+        let moved = facts(
+            &["/a", "/b"],
+            &[(one, Reach::OwnNetwork), (other, Reach::Outside)],
+        );
+        assert_eq!(moved.changed(&before), [format!("where {one} is")]);
+        // It is stored in words that a later Orchard reads as well.
+        let stored = serde_json::to_string(&moved).unwrap();
+        assert!(
+            stored.contains(r#""agents.example.com:443":"own_network""#),
+            "{stored}"
+        );
+        assert_eq!(serde_json::from_str::<Facts>(&stored).unwrap(), moved);
+    }
+
+    #[test]
     fn a_room_without_servers_or_places_warns_of_none() {
         let shown = |facts: Facts| facts.show().warnings;
         assert_eq!(shown(facts(&[], &[])), Vec::<String>::new());
