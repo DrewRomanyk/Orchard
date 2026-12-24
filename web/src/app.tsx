@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
+import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useSearchKey } from "./frame/Search.tsx";
 import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { TopBar } from "./frame/TopBar.tsx";
@@ -32,7 +33,7 @@ function Gate({ pages }: { pages: ReactNode }) {
       </main>
     );
   }
-  if (out) return <SignIn ended={phase.ended} />;
+  if (out) return <><SignIn ended={phase.ended} /><Ended byItself={phase.ended === "itself"} /></>;
   return <Fragment key={phase.session}>{pages}</Fragment>;
 }
 
@@ -40,16 +41,18 @@ function Gate({ pages }: { pages: ReactNode }) {
 export function Shell({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const { path } = usePlace();
+  const { hash, path } = usePlace();
   const place = path.join("/");
   const here = useMemo(() => placeOf(path), [place]);
   const folds = useFolds();
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
+  const count = work.inbox && work.needs !== undefined ? work.needs + work.inbox.initiatives : undefined;
   const target = newTaskIn(work, here);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
+  useEffect(() => setSearching(false), [hash]);
   useSearchKey(search);
   useNewTaskKey(target);
   const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
@@ -73,7 +76,8 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
-      <Needs count={work.needs} say={voice.say} />
+      <Needs count={count} say={voice.say} />
+      <Notices inbox={work.inbox} projects={work.projects} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
     </VoiceContext>
   );

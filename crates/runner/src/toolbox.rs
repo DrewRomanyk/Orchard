@@ -42,8 +42,10 @@ pub struct Toolbox {
     pub path: String,
     /// What the programs need to run where they cannot read the owner's settings.
     pub env: Vec<(String, String)>,
-    /// Where they are.
+    /// The folders where they are.
     pub readable: Vec<PathBuf>,
+    /// Single files that they need. Apart, because a tool can remove one of its cache at any time.
+    pub files: Vec<PathBuf>,
     /// What the project pins and this computer does not have, such as `node 99`.
     pub missing: Vec<String>,
 }
@@ -51,11 +53,13 @@ pub struct Toolbox {
 impl Toolbox {
     /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
     pub fn new(path: &str, home: &Path) -> Self {
+        let (readable, files) = installed(home).into_iter().partition(|path| path.is_dir());
         let mut toolbox = Self {
             path: path.into(),
             // OpenSSL, and so Node, ends at once if its settings are there and closed to it.
             env: vec![("OPENSSL_CONF".into(), "/dev/null".into())],
-            readable: installed(home),
+            readable,
+            files,
             missing: Vec::new(),
         };
         if let Some(apple) = Apple::find() {
@@ -464,6 +468,7 @@ fn room(assignment: &Assignment) -> Result<CheckRoom> {
         output: assignment.scratch.clone(),
         sandbox: Sandbox::try_out(&assignment.private)?,
         readable: assignment.readable.clone(),
+        files: assignment.files.clone(),
         loopback: false,
         path: assignment.path.clone(),
         env: assignment.env.clone(),
@@ -552,6 +557,7 @@ mod tests {
             path: "/opt/homebrew/bin:/usr/bin".into(),
             env: vec![],
             readable: vec![],
+            files: vec![],
             missing: vec![],
         }
     }
@@ -665,6 +671,10 @@ mod tests {
             "Library/pnpm/store/v11/index.db",
         ];
         assert_eq!(open, tools.map(Path::new));
+        let toolbox = Toolbox::new("", &root);
+        let file = root.join("Library/pnpm/store/v11/index.db");
+        assert!(toolbox.files.contains(&file) && !toolbox.readable.contains(&file));
+        assert!(toolbox.readable.iter().all(|path| path.is_dir()));
     }
 
     /// mise can use what Homebrew installed, and then only links to it.

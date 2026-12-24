@@ -50,8 +50,8 @@ function Row({ account }: { account: Account }) {
         ["Who pays", <Inert text={account.pays} />],
         ["Can reach", <Inert text={account.reach} />],
         ["Starts", account.starts === "ask"
-          ? "Only when you tap. Never by itself."
-          : "Workers start when you tap. A project’s Lead may start by itself if you allow it there."],
+          ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
+          : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
         ["Budget", budgetWord[account.budget]],
       ]} />
       {account.budget === "not_set" && (

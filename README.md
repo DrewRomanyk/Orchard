@@ -40,12 +40,14 @@ Open the link it prints. The link works once. A made-up project fills with work 
 1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its page and packs from here. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
 2. **Look at Accounts.** Orchard asks each agent tool it finds whether it is signed in. That uses no model. Set a budget for those you want to use.
 3. **Add the project:** its folder, the branch that work starts from, and your check commands. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you allow a project's Lead to start by itself for a question.
+4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
 ### Like an app
 
 Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
+
+Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
 
 It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
 
@@ -57,7 +59,7 @@ A check runs in a fresh copy of the exact commit, without a network and without 
 |---|---|---|
 | Codex | Your ChatGPT plan | Worked in real runs. Commands run in its sandbox, without a network. |
 | Antigravity | Your Google plan | Worked in real runs. Commands can read and write `/tmp`. |
-| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It never starts by itself, only when you tap. |
+| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It starts when you tap, or by itself where you approved exactly that beforehand. |
 
 Every tool sends what it reads to its provider, and runs with your own sign-in. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
 

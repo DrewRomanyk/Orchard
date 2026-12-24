@@ -245,6 +245,31 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        ;
+        /// What the owner approved to start by itself. Absent once all of it has started.
+        starts_itself: StartsItself,
+        /// The newest such approval, also once all of it has started. Send it back as `before` when
+        /// the owner approves another one. Absent if there never was one.
+        starts_before: StartsShown,
+    }
+
+    /// Phases that start without another tap, once each. It ends if the design, the flag, the
+    /// waits or the account change, or if the task is dropped.
+    struct StartsItself {
+        /// Send it back with Ask me first.
+        number: i64,
+        account_id: Id,
+        /// Those that had no worker yet.
+        phase_ids: Vec<Id>,
+        by: String,
+        at: String,
+        /// False once it ended. `says` then has the reason.
+        holds: bool,
+        /// When the next of them starts, in a sentence.
+        says: String,
+        ;
+        /// It should have started and could not, in a sentence. Orchard tries again.
+        stuck: String,
     }
 
     /// What the plan says beside the design, and what is known about the task's own points.
@@ -632,14 +657,15 @@ sent! {
         name: String,
         kind: AccountKind,
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
-        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+        /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
-        /// "ask" means this account never starts by itself, not even as a Lead.
+        /// "ask" means that only what the owner approved beforehand starts by itself on this account.
+        /// No Lead does.
         starts: Starts,
         ;
         why: String,
@@ -825,6 +851,15 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// The newest approval of a task to start by itself: its number, and whether it still held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct StartsShown {
+    pub number: i64,
+    pub holds: bool,
+}
+
 /// Made by the client for one tap, or by the bridge for one tool call.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -941,6 +976,37 @@ received! {
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
         outdates: Vec<Id>,
+        /// With the same tap: these phases start by themselves from now on.
+        starts_itself: Option<ByItself>,
+    }
+
+    /// Phases without a worker so far, and the account that they start on.
+    struct ByItself {
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+    }
+
+    /// The same for a design that is approved already. It takes the place of an earlier one.
+    struct StartByItself {
+        request_id: RequestId,
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+        publication: i64,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
+    }
+
+    /// Nothing of the task starts by itself any more.
+    struct AskFirst {
+        request_id: RequestId,
+        /// `StartsItself.number` on screen.
+        number: i64,
     }
 
     /// A question exactly as it was on screen.
