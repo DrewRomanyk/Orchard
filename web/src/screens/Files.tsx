@@ -11,7 +11,7 @@ const BECOMES: Record<FileKind, string> = {
   link: "It is a link to another file now.",
 };
 
-export function Files({ changes: { files, more } }: { changes: Changes }) {
+export function Files({ changes: { files, more, moreBecome } }: { changes: Changes }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-muted-foreground">{count(files.length + more, "file")} changed</p>
@@ -27,7 +27,7 @@ export function Files({ changes: { files, more } }: { changes: Changes }) {
             : <Patch text={file.patch} />}
         </details>
       ))}
-      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.</p>}
+      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.{moreBecome !== undefined && ` ${moreBecome} of them can be run from now on, or not any more, or became a link.`}</p>}
     </div>
   );
 }

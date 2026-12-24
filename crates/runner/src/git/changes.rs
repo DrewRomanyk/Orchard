@@ -54,6 +54,8 @@ pub struct Changes {
     /// At most 500, in path order.
     pub files: Vec<FileChange>,
     pub more: usize,
+    /// How many of those would have [`FileChange::becomes`].
+    pub more_become: usize,
 }
 
 struct Listed {
@@ -94,6 +96,8 @@ impl Project {
             });
         }
         let more = counted.len() - files.len();
+        let unseen = kinds.chunks(2).skip(files.len());
+        let more_become = unseen.filter(|kind| Becomes::of(kind[0]).is_some()).count();
         let parts = files.iter().map(|f| f.parts).sum();
         let mut patches = self.patches(from, to, parts, more > 0)?.into_iter();
         let files = files.into_iter().map(|file| {
@@ -110,6 +114,7 @@ impl Project {
         Ok(Changes {
             files: files.collect(),
             more,
+            more_become,
         })
     }
 

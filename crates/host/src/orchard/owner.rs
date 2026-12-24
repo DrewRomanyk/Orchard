@@ -384,6 +384,7 @@ impl Orchard {
             to: to.as_str().into(),
             files: files.collect(),
             more: count(changes.more),
+            more_become: Some(count(changes.more_become)).filter(|n| *n > 0),
         })
     }
 }

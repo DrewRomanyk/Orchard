@@ -53,7 +53,8 @@ The tap is written down before anything is sent, with everything that goes into 
 | The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. If it finds none, nobody knows yet: GitHub can still be at it. |
 | Orchard is stopped in between, or a step takes longer than its time limit | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
 | A branch of this name has something else, also if somebody made it a moment before the push | Changes nothing there, and offers another name |
-| A pull request from a branch of the same name, but of another commit | Does not count as ours |
+| A pull request from our branch, but of another commit | Before our branch arrived there, it is an older one and does not count. Afterwards Orchard reads the list of its commits. If ours is one of them, it is ours, also if it was merged as a squash and its branch is gone. If not, Orchard names it and opens nothing. |
+| Our branch arrived, and is gone now | It is never sent a second time. Orchard says it, and a new tap can send it anew. |
 | A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
 | A later result, and the pull request is merged or closed | A new branch and a new pull request. Its commit goes on top of the one that was sent, if the base branch has that, and otherwise on the commit that the task started from. |
 | Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |

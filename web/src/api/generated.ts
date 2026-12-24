@@ -233,6 +233,8 @@ export type Changes = {
   files: Array<FileChange>,
   /** Files changed beyond the ones listed. */
   more: number,
+  /** How many of those can be run from now on, or not any more, or are links. */
+  moreBecome?: number,
 };
 
 export type Check = {

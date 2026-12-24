@@ -962,6 +962,7 @@ pub fn changes() -> Changes {
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
         more: 3,
+        more_become: Some(1),
     }
 }
 

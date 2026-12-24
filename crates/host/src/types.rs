@@ -973,6 +973,9 @@ sent! {
         files: Vec<FileChange>,
         /// Files changed beyond the ones listed.
         more: i64,
+        ;
+        /// How many of those can be run from now on, or not any more, or are links.
+        more_become: i64,
     }
 
     struct FileChange {

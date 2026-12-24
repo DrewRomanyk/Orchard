@@ -21,6 +21,7 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },
@@ -66,6 +67,7 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },
