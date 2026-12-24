@@ -222,8 +222,8 @@ print(json.dumps({{
     "processes": len([name for name in os.listdir("/proc") if name.isdigit()]),
     "copy of its memory": resource.getrlimit(resource.RLIMIT_CORE)[1] > 1,
     "terminals": sorted(os.listdir("/dev/pts")), "temporary": [name for name in os.listdir("/tmp") if not any(path.startswith("/tmp/" + name + "/") for path in (root + "/", {helper:?}))],
-    "network": [tried(lambda: socket.create_connection(to, 3)) for to in
-        (("127.0.0.1", {port}), ("1.1.1.1", 443))],
+    "network": [tried(lambda: socket.create_connection(("127.0.0.1", {port}), 3))]
+        + [line.split(":")[0].strip() for line in list(open("/proc/net/dev"))[2:]],
 }}), flush=True)
 "#,
         root = stage.root,
@@ -260,7 +260,7 @@ print(json.dumps({{
     assert_eq!(said["copy of its memory"], json!(false));
     assert_eq!(said["terminals"], json!(["0", "ptmx"]));
     assert_eq!(said["temporary"], json!(["new"]));
-    assert_eq!(said["network"], json!([false, false]));
+    assert_eq!(said["network"], json!([false, "lo"]));
     let names: Vec<String> = serde_json::from_value(said["variables"].clone()).unwrap();
     let known = [
         "ALL_PROXY",

@@ -2,12 +2,13 @@
 
 use std::{
     io::{Read, Write},
-    net::{TcpStream, UdpSocket},
+    net::{TcpStream, ToSocketAddrs, UdpSocket},
     os::unix::net::UnixStream,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 use super::*;
+use crate::common::alone::is_alone_in_a_network;
 
 /// What every program here starts with. `ask` is what a program does that knows proxies.
 const TOOLS: &str = r#"
@@ -95,29 +96,32 @@ fn a_room_reaches_the_confirmed_servers_and_nothing_else() {
         Server::new("spelled"),
         Server::new("other"),
     );
+    // This one listens at every address of this computer, and so does the one for letters.
+    let wide = Server::at(TcpListener::bind("0.0.0.0:0").unwrap(), "wide");
+    let post = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let letters = post.local_addr().unwrap().port();
+    let own = own_address().unwrap_or_else(|| "127.0.0.3".into());
     let mut stage = Stage::new();
-    let own = |name: &str, port| format!("{name}:{port}");
+    let at = |name: &str, port| format!("{name}:{port}");
     stage.servers = [
-        (own("localhost", named.port), Reach::ThisComputer),
-        (own("127.1", spelled.port), Reach::ThisComputer),
+        (at("localhost", named.port), Reach::ThisComputer),
+        (at("127.1", spelled.port), Reach::ThisComputer),
         // Names that lead elsewhere by now.
-        (own("127.0.0.2", other.port), Reach::Outside),
-        (own("127.3", other.port), Reach::OwnNetwork),
+        (at("127.0.0.2", other.port), Reach::Outside),
+        (at("127.3", other.port), Reach::OwnNetwork),
     ]
     .into();
     let program = format!(
         r#"
-named, spelled, other = {}, {}, {}
+named, spelled, other, wide = {}, {}, {}, {}
 second = "import socket\nfor port in ({{}}, {{}}):\n try: socket.create_connection(('127.0.0.1', port), 2); print('open')\n except OSError: print('closed')"
 second = subprocess.run("bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /usr/bin/python3 -I -c".split()
     + [second.format(PROXY[1], named)], capture_output=True, text=True)
+own, letters = {own:?}, {letters}
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 def sends(to):
     try: return udp.sendto(b"x", to)
     except OSError: return "closed"
-def finds(name):
-    try: return bool(socket.getaddrinfo(name, 443))
-    except OSError: return False
 print(json.dumps({{
     "named": [says(f"localhost:{{named}}"), direct(("127.0.0.1", named)), direct(("localhost", named))],
     "spelled": says(f"127.1:{{spelled}}"),
@@ -127,13 +131,21 @@ print(json.dumps({{
         "169.254.169.254:80", "secret-text.evil.example:443", "localhost")],
     "something else": [open_to(f"GET http://localhost:{{named}}/ HTTP/1.1")[1], open_to(f"POST localhost:{{named}} HTTP/1.1")[1],
         open_to(f"CONNECT localhost:{{named}} x HTTP/1.1")[1], open_to("CONNECT  HTTP/1.1")[1], open_to("x" * 9000)[1]],
-    "past it": [direct(("127.0.0.1", other)), direct(("1.1.1.1", 443)), sends(("1.1.1.1", 53)), finds("example.com")],
+    "past it": [direct(("127.0.0.1", other)), direct((own, wide)), sends((own, letters))],
+    "networks": [line.split(":")[0].strip() for line in list(open("/proc/net/dev"))[2:]],
     "a second room": second.stdout.split(),
     "the socket": os.listdir("/run/orchard"),
 }}), flush=True)
 "#,
-        named.port, spelled.port, other.port
+        named.port, spelled.port, other.port, wide.port
     );
+    // From here both answer.
+    assert!(TcpStream::connect((&*own, wide.port)).is_ok());
+    until("the test itself was there", || wide.came() == 1);
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|one| one.send_to(b"y", (&*own, letters)))
+        .unwrap();
+    assert_eq!(post.recv(&mut [0; 9]).unwrap(), 1);
     let (_run, events) = play(&stage, &program);
     let (said, lines) = told(&events);
     assert_eq!(
@@ -147,10 +159,11 @@ print(json.dumps({{
         said["something else"],
         json!(["405", "405", "405", "405", ""])
     );
-    assert_eq!(
-        said["past it"],
-        json!(["closed", "closed", "closed", false])
-    );
+    assert_eq!(said["past it"], json!(["closed", "closed", "closed"]));
+    assert_eq!(said["networks"], json!(["lo"]));
+    assert_eq!(wide.came(), 1);
+    post.set_nonblocking(true).unwrap();
+    assert!(post.recv(&mut [0; 9]).is_err(), "a letter came out");
     assert_eq!(said["a second room"], json!(["closed", "closed"]));
     assert_eq!(said["the socket"], json!([]));
     assert_eq!((named.came(), spelled.came(), other.came()), (3, 1, 0));
@@ -172,6 +185,9 @@ print(json.dumps({{
     );
     assert_eq!(has(&["in your own network. It leads elsewhere now"]), 1);
     assert_eq!(has(&["without encryption"]), 1);
+    assert_eq!(has(&["was longer than 8 KB"]), 1);
+    // `localhost` has no port.
+    assert_eq!(has(&["and a port: 1. Orchard refused"]), 1);
 }
 
 /// The address that this computer has in its own network, if it is in one.
@@ -325,7 +341,11 @@ print(json.dumps([early >= 9, ended(silent), ended(slow)]), flush=True)
 "#;
     let stage = Stage::new();
     let (_run, events) = play(&stage, program);
-    assert_eq!(told(&events).0, json!([true, true, true]));
+    let (said, lines) = told(&events);
+    assert_eq!(said, json!([true, true, true]));
+    let cut = |line: &&String| line.contains("was not complete after 10 seconds");
+    // Two were cut off, and that is said once.
+    assert_eq!(lines.iter().filter(cut).count(), 1, "{lines:?}");
 }
 
 #[test]
@@ -335,7 +355,8 @@ fn an_agent_cannot_fill_the_log_with_names_or_connections() {
     let name = format!("127.1:{}", server.port);
     stage.servers = [(name.clone(), Reach::ThisComputer)].into();
     let program = format!(
-        "for n in range(60): ask(f'{{n}}.\\x1b[31mhttps://evil.example')\n\
+        "for n in range(60): ask(f'{{n}}.evil.example:443')\n\
+         for bad in ('name:secret@a.example:443', 'a.\\x1b[31mb:443', 'https://a.example'): ask(bad)\n\
          for n in range(230): says('{name}')\n\
          print('[]', flush=True)"
     );
@@ -343,11 +364,243 @@ fn an_agent_cannot_fill_the_log_with_names_or_connections() {
     let (_, lines) = told(&events);
     let count = |part: &str| lines.iter().filter(|line| line.contains(part)).count();
     assert_eq!(count("did not confirm: "), 20);
-    assert_eq!(count("0.?[31mhttps:??evil.example"), 2, "0 and 10");
+    assert_eq!(count(" 0.evil.example:443"), 1);
+    assert_eq!(count("secret") + count("a.example") + count("[31"), 0);
+    assert_eq!(count("and a port: 3. Orchard refused"), 1, "{lines:?}");
     assert_eq!(count("Orchard names no more"), 1);
     assert_eq!(count("Connected to"), 200);
     let sum = format!("In all 230 connections to {name}, 1150 bytes sent, 4140 received");
     assert_eq!(count(&sum), 1, "{:?}", lines.last());
+}
+
+/// A device at home or at work can have an address of the internet too.
+#[test]
+fn what_is_on_the_same_cable_is_no_server_on_the_internet() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = dir.path().join("hosts");
+    let names = "127.0.0.1 localhost\n8.9.9.2 four.example\n8.9.9.1 own.example\n\
+                 2a00:1:2:3::2 six.example\n2a00:1:2:3::1 own-six.example\n";
+    fs::write(&hosts, names).unwrap();
+    let test = "way_out::what_is_on_the_same_cable_is_no_server_on_the_internet";
+    if !is_alone_in_a_network(test, "8.9.9.1/24 2a00:1:2:3::1/64", &hosts) {
+        return;
+    }
+    // The loopback has the whole network, so this test can also be the other device.
+    let near = Server::at(TcpListener::bind("8.9.9.2:0").unwrap(), "near");
+    let names = ["four", "six", "own", "own-six"];
+    let all = names.map(|name| format!("{name}.example:{}", near.port));
+    let asked = |reach| {
+        let mut stage = Stage::new();
+        stage.servers = all.iter().map(|name| (name.clone(), reach)).collect();
+        let program = format!("print(json.dumps([ask(one) for one in {all:?}]), flush=True)");
+        let (_run, events) = play(&stage, &program);
+        told(&events).0
+    };
+    assert_eq!(asked(Reach::Outside), json!(vec!["403"; 4]));
+    assert_eq!(near.came(), 0);
+    // 502 says that it may go there, and that nobody listens.
+    assert_eq!(
+        asked(Reach::OwnNetwork),
+        json!(["200", "502", "403", "403"])
+    );
+    assert_eq!(
+        asked(Reach::ThisComputer),
+        json!(["403", "403", "502", "502"])
+    );
+    assert_eq!(near.came(), 1);
+}
+
+/// It listens, but its line is full, so the system answers nobody who comes now.
+fn silent(address: &str) -> (std::os::fd::OwnedFd, Vec<TcpStream>) {
+    use rustix::net::{AddressFamily, SocketType, bind, listen, socket, sockopt};
+    let to: std::net::SocketAddr = address.parse().unwrap();
+    let one = socket(AddressFamily::INET, SocketType::STREAM, None).unwrap();
+    sockopt::set_socket_reuseaddr(&one, true).unwrap();
+    bind(&one, &to).unwrap();
+    listen(&one, 0).unwrap();
+    let wait = Duration::from_millis(300);
+    let came: Vec<_> = (0..5)
+        .map_while(|_| TcpStream::connect_timeout(&to, wait).ok())
+        .collect();
+    assert!(came.len() < 5, "it is not silent");
+    (one, came)
+}
+
+#[test]
+fn a_silent_address_leaves_time_for_the_next_one_and_the_end_gives_it_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = dir.path().join("hosts");
+    let names = "8.9.9.4 many.example\n8.9.9.3 many.example\n8.9.9.2 many.example\n\
+                 8.9.9.3 silent.example\n";
+    fs::write(&hosts, names).unwrap();
+    let test = "way_out::a_silent_address_leaves_time_for_the_next_one_and_the_end_gives_it_up";
+    if !is_alone_in_a_network(test, "8.9.9.1/24", &hosts) {
+        return;
+    }
+    let addresses = ("many.example", 0).to_socket_addrs().unwrap();
+    let addresses: Vec<_> = addresses.map(|one| one.ip().to_string()).collect();
+    assert_eq!(addresses.len(), 3);
+    let speaks = Server::at(TcpListener::bind((&*addresses[2], 0)).unwrap(), "the third");
+    let port = speaks.port;
+    let _silent = [0, 1].map(|n| silent(&format!("{}:{port}", addresses[n])));
+    let count = |what: &str| fs::read_dir(format!("/proc/self/{what}")).unwrap().count();
+    let _ = (guard(), helper());
+    let before = (count("task"), count("fd"));
+    let mut stage = Stage::new();
+    let (many, never) = (
+        format!("many.example:{port}"),
+        format!("silent.example:{port}"),
+    );
+    stage.servers = [
+        (many.clone(), Reach::OwnNetwork),
+        (never.clone(), Reach::OwnNetwork),
+    ]
+    .into();
+    let program = format!(
+        "print(json.dumps([says({many:?})]), flush=True)\n\
+         one = socket.create_connection(PROXY)\n\
+         one.sendall(b'CONNECT {never} HTTP/1.1\\r\\n\\r\\n')\n\
+         open(os.environ['HOME'] + '/lives', 'w').close()\ntime.sleep(60)"
+    );
+    let began = Instant::now();
+    let (run, events) = play(&stage, &program);
+    // Two thirds of the 20 seconds are for the silent ones.
+    while !stage.path("private/notes/home/lives").exists() {
+        assert!(began.elapsed() < 25 * SECOND, "it never asked");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Now it waits for one that never answers.
+    thread::sleep(Duration::from_millis(300));
+    let began = Instant::now();
+    assert!(run.stop(Duration::from_millis(100)).confirmed);
+    let (lines, _) = ended(&events);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("the third got hello")),
+        "{lines:?}"
+    );
+    drop((run, events));
+    until("the Host is as before", || {
+        (count("task"), count("fd")) == before
+    });
+    assert!(began.elapsed() < 3 * SECOND, "{:?}", began.elapsed());
+}
+
+/// Nothing can interrupt the system while it looks for a name.
+#[test]
+fn names_that_nobody_finds_hold_up_neither_the_end_nor_another_room() {
+    let dir = tempfile::tempdir().unwrap();
+    // Whoever opens it waits until somebody writes into it.
+    let hosts = dir.path().join("hosts");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&hosts)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let test = "way_out::names_that_nobody_finds_hold_up_neither_the_end_nor_another_room";
+    if !is_alone_in_a_network(test, "8.9.9.1/24", &hosts) {
+        return;
+    }
+    let quiet = Server::new("quiet");
+    let count = || fs::read_dir("/proc/self/task").unwrap().count();
+    let _ = (guard(), helper());
+    let before = count();
+    let mut stage = Stage::new();
+    stage.servers = [("never.example:443".into(), Reach::Outside)].into();
+    let program = "held = [socket.create_connection(PROXY) for _ in range(40)]\n\
+                   for one in held: one.sendall(b'CONNECT never.example:443 HTTP/1.1\\r\\n\\r\\n')\n\
+                   open(os.environ['HOME'] + '/lives', 'w').close()\ntime.sleep(60)";
+    let (run, events) = play(&stage, program);
+    until("it asked", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    until("the system looks for them", || count() >= before + 48);
+    let began = Instant::now();
+    assert!(run.stop(Duration::from_millis(100)).confirmed);
+    ended(&events);
+    drop((run, events));
+    // Only what the system itself still does is left.
+    until("the rest has ended", || count() <= before + 8);
+    assert!(began.elapsed() < 3 * SECOND, "{:?}", began.elapsed());
+    let mut other = Stage::new();
+    let name = format!("127.1:{}", quiet.port);
+    other.servers = [(name.clone(), Reach::ThisComputer)].into();
+    let (_run, events) = play(
+        &other,
+        &format!("print(json.dumps([says('{name}')]), flush=True)"),
+    );
+    assert_eq!(told(&events).0, json!(["200 quiet got hello"]));
+}
+
+/// The Host needs open files too, whatever all rooms together want.
+#[test]
+fn all_rooms_together_leave_half_of_the_files_to_the_host() {
+    if !is_alone("way_out::all_rooms_together_leave_half_of_the_files_to_the_host") {
+        return;
+    }
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let server = Server::new("a server");
+    let name = format!("127.1:{}", server.port);
+    let room = |program: &str| {
+        let mut stage = Stage::new();
+        stage.servers = [(name.clone(), Reach::ThisComputer)].into();
+        fs::write(stage.path("tool/program.py"), format!("{TOOLS}\n{program}")).unwrap();
+        stage
+    };
+    let limit = Rlimit {
+        current: Some(240),
+        ..getrlimit(Resource::Nofile)
+    };
+    setrlimit(Resource::Nofile, limit).unwrap();
+    // Half of it is 120. Each room has 2 for its door, 2 ports and 8 connections to the tools, and
+    // each connection of its own takes 2.
+    let holds = "home = os.environ['HOME']\nheld = []\n\
+        for _ in range(WANTS):\n    one = socket.create_connection(PROXY); held.append(one)\n\
+        time.sleep(1)\ndef is_open(one):\n    one.setblocking(False)\n    \
+        try: return one.recv(1) != b''\n    except BlockingIOError: return True\n    \
+        except OSError: return False\n\
+        print(json.dumps(sum(map(is_open, held))), flush=True)\n\
+        open(home + '/full', 'w').close()\n\
+        while not os.path.exists(home + '/go'): time.sleep(0.01)";
+    let home = |stage: &Stage, name: &str| stage.path("private/notes/home").join(name);
+    let first = room(&holds.replace("WANTS", "20"));
+    let (_one, first_events) = first.start(&first.plan()).unwrap();
+    until("the first has its own", || home(&first, "full").exists());
+    let second = room(&holds.replace("WANTS", "60"));
+    let (_two, second_events) = second.start(&second.plan()).unwrap();
+    until("the second has the rest", || home(&second, "full").exists());
+    // 120 without 24 for both rooms is 48 connections.
+    let third = room("print('[]')");
+    let why = third.start(&third.plan()).err().unwrap().to_string();
+    assert!(why.contains("as many open files as they may"), "{why}");
+    assert!(!third.path("private/notes/home/lives").exists());
+    // The Host still can.
+    let more: Vec<_> = (0..60)
+        .map(|_| fs::File::open("/dev/null").unwrap())
+        .collect();
+    drop(more);
+    let first_said = |events: &Receiver<Event>| {
+        let (lines, _) = ended(events);
+        let number = lines.iter().find_map(|line| line.parse::<usize>().ok());
+        (number, lines)
+    };
+    fs::write(home(&first, "go"), "").unwrap();
+    fs::write(home(&second, "go"), "").unwrap();
+    assert_eq!(first_said(&first_events).0, Some(20));
+    let (number, lines) = first_said(&second_events);
+    assert_eq!(number, Some(28), "{lines:?}");
+    let full = |line: &String| line.contains("all rooms together had too many");
+    assert!(lines.iter().any(full), "{lines:?}");
+    // And then there is room again.
+    drop((_one, _two, first_events, second_events));
+    let fourth = room(&format!("print(json.dumps([says('{name}')]), flush=True)"));
+    until("there is room again", || {
+        let started = fourth.start(&fourth.plan());
+        started.is_ok_and(|(_run, events)| told(&events).0 == json!(["200 a server got hello"]))
+    });
 }
 
 const HOLDS: &str = "one, code = open_to('CONNECT ' + SERVER + ' HTTP/1.1')\n\

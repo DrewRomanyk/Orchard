@@ -10,11 +10,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{self, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
-    os::{fd::AsRawFd, unix::net::UnixListener},
+    mem::take,
+    net::{Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::net::UnixListener,
+    },
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -22,17 +26,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Resource, getrlimit};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    process::{Resource, getrlimit},
+};
 
 use crate::{
     adapter::{LineKind, LogLine},
-    error::Result,
+    error::{Result, refused},
 };
 
 #[cfg(target_os = "linux")]
 pub(crate) mod hand_over;
 mod reach;
+mod system;
 
+use reach::Here;
 pub use reach::Reach;
 
 /// Where that folder is in every room.
@@ -40,27 +49,45 @@ pub(crate) const DOOR: &str = "/run/orchard";
 /// The name of the socket in its folder. It is there only until the room has handed over its ports.
 pub(crate) const SOCKET: &str = "out";
 const LONGEST_HEAD: usize = 8 * 1024;
-/// For all of what a program asks for.
+/// For all of what a program asks for, and for the system to find the addresses of a server.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// For all addresses of a server together.
+/// For that and for all addresses together.
 const NO_ANSWER: Duration = Duration::from_secs(20);
 /// From one room at the same time.
 const MOST: usize = 100;
+/// The connections to the Host's tools, which the Host counts itself.
+pub const MOST_TO_TOOLS: usize = 8;
+/// How many names of one room the system looks for at the same time. Nothing can interrupt that, so
+/// some can outlast the room. They hold nothing that another room needs.
+const MOST_LOOKUPS: usize = 8;
 /// The log has a line for each connection up to this many. After that it has the sums at the end.
 const MOST_LINES: usize = 200;
 /// Different ones that the log names.
 const MOST_REFUSED: usize = 20;
 /// Of a name that was refused. Its end says whose it is.
 const LONGEST_NAME: usize = 100;
-/// How often to look whether the last connections are closed.
-const TICK: Duration = Duration::from_millis(5);
 
-/// The connections of all rooms. Each needs two open files, and the Host needs some too.
-static ALL: AtomicUsize = AtomicUsize::new(0);
+/// The open files that all rooms together hold or may need at once. The other half is the Host's.
+static FILES: AtomicUsize = AtomicUsize::new(0);
 
-fn most_of_all() -> usize {
-    let files = getrlimit(Resource::Nofile).current.unwrap_or(4096);
-    usize::try_from(files / 4).unwrap_or(MOST).max(1)
+/// So many of them. Dropping this gives them back.
+struct Files(usize);
+
+impl Files {
+    fn take(count: usize) -> Option<Self> {
+        let most = getrlimit(Resource::Nofile).current.unwrap_or(4096) / 2;
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        let add = |now: usize| now.checked_add(count).filter(|now| *now <= most);
+        let taken = FILES.fetch_update(Ordering::SeqCst, Ordering::SeqCst, add);
+        // Only made if they were taken, because dropping it gives them back.
+        taken.is_ok().then(|| Self(count))
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        FILES.fetch_sub(self.0, Ordering::SeqCst);
+    }
 }
 
 /// The Host's own tools for one run.
@@ -69,7 +96,7 @@ pub struct Tools {
     /// Where the Host listens. In the room, this number leads to `take` and not to the Host.
     pub port: u16,
     /// Gets each connection. It must not wait, must answer nothing but the tools of this one run, and
-    /// has a limit of its own.
+    /// holds at most [`MOST_TO_TOOLS`] of them.
     pub take: Arc<dyn Fn(TcpStream) + Send + Sync>,
 }
 
@@ -85,7 +112,11 @@ struct Shared {
     /// This computer is set up to reach others through a proxy.
     behind_a_proxy: bool,
     state: Mutex<State>,
+    /// Something in there changed that a connection may wait for.
+    changed: Condvar,
     news: Sender<LogLine>,
+    /// For its ports and for the Host's tools, from before the room starts.
+    _files: Files,
 }
 
 #[derive(Default)]
@@ -94,8 +125,14 @@ struct State {
     door: Option<Arc<UnixListener>>,
     ports: Vec<Arc<TcpListener>>,
     next: u64,
+    /// Also the ones that do not stand yet, so that the end of the room ends them too.
     open: BTreeMap<u64, Vec<Arc<TcpStream>>>,
+    looks_up: usize,
+    /// What the system found for each of them.
+    found: BTreeMap<u64, io::Result<Vec<SocketAddr>>>,
     refused: BTreeSet<String>,
+    /// How often something else was asked for than a server.
+    nameless: usize,
     /// What the log needs only once.
     said: BTreeSet<String>,
     /// Connections, bytes sent and bytes received, by server.
@@ -119,9 +156,16 @@ impl WayOut {
         servers: BTreeMap<String, Reach>,
         tools: Option<Tools>,
     ) -> Result<Self> {
+        let ports = ports(&servers, tools.as_ref());
+        // The door with its end, the ports with the last one, and what the Host's tools can have.
+        let Some(files) = Files::take(2 + ports.len() + 1 + MOST_TO_TOOLS) else {
+            return refused(
+                "All closed rooms together already use as many open files as they may. Try again when \
+                 a run has ended",
+            );
+        };
         // What is there already is somebody else's.
         let door = Arc::new(through(folder, UnixListener::bind)?);
-        let ports = ports(&servers, tools.as_ref());
         let (send, news) = channel();
         let shared = Arc::new(Shared {
             servers,
@@ -130,7 +174,9 @@ impl WayOut {
                 door: Some(Arc::clone(&door)),
                 ..State::default()
             }),
+            changed: Condvar::new(),
             news: send,
+            _files: files,
         });
         let way = Self {
             shared: Arc::clone(&shared),
@@ -151,10 +197,9 @@ impl WayOut {
     pub(crate) fn news(&self, over: bool) -> Vec<LogLine> {
         if over {
             self.shared.close();
-            let end = Instant::now() + Duration::from_secs(1);
-            while !self.shared.state().open.is_empty() && Instant::now() < end {
-                thread::sleep(TICK);
-            }
+            let state = self.shared.state();
+            let (changed, all) = (&self.shared.changed, Duration::from_secs(1));
+            drop(changed.wait_timeout_while(state, all, |state| !state.open.is_empty()));
             self.shared.sum_up();
         }
         self.news.try_iter().collect()
@@ -205,6 +250,22 @@ impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         // Nothing panics halfway through a change.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Until there is what `find` looks for. `None` if it takes too long or the room ends.
+    fn wait<T>(&self, end: Instant, mut find: impl FnMut(&mut State) -> Option<T>) -> Option<T> {
+        let mut state = self.state();
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if state.is_closed || left.is_zero() {
+                return None;
+            }
+            if let Some(found) = find(&mut state) {
+                return Some(found);
+            }
+            let waited = self.changed.wait_timeout(state, left);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 
     fn say(&self, text: impl Into<String>) {
@@ -275,8 +336,11 @@ impl Shared {
             let _ = rustix::net::shutdown(&*port, rustix::net::Shutdown::Both);
         }
         for one in state.open.values().flatten() {
+            // One that does not stand yet is given up.
             let _ = one.shutdown(Shutdown::Both);
         }
+        drop(state);
+        self.changed.notify_all();
     }
 
     fn listen(self: &Arc<Self>, port: &TcpListener, to: &To) {
@@ -318,22 +382,23 @@ impl Shared {
         if state.is_closed || state.open.len() >= MOST {
             return None;
         }
-        if ALL.fetch_add(1, Ordering::SeqCst) >= most_of_all() {
-            ALL.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
+        let files = Files::take(2)?;
         let number = state.next;
         state.next += 1;
         state.open.insert(number, vec![Arc::clone(from)]);
         Some(Placed {
             shared: Arc::clone(self),
             number,
+            _files: files,
         })
     }
 
     fn refuse(&self, server: &str) {
-        let name = shown(server);
         let mut state = self.state();
+        let Some(name) = named(server) else {
+            state.nameless += 1;
+            return;
+        };
         if state.refused.len() >= MOST_REFUSED || !state.refused.insert(name.clone()) {
             return;
         }
@@ -365,7 +430,15 @@ impl Shared {
     }
 
     fn sum_up(&self) {
-        let sums = std::mem::take(&mut self.state().sums);
+        let mut state = self.state();
+        let (sums, nameless) = (take(&mut state.sums), take(&mut state.nameless));
+        drop(state);
+        if nameless > 0 {
+            self.say(format!(
+                "Questions from the room without the name of a server and a port: {nameless}. Orchard \
+                 refused them and does not repeat them here."
+            ));
+        }
         if sums.values().map(|sum| sum.0).sum::<usize>() < MOST_LINES {
             return;
         }
@@ -381,12 +454,16 @@ impl Shared {
 struct Placed {
     shared: Arc<Shared>,
     number: u64,
+    _files: Files,
 }
 
 impl Drop for Placed {
     fn drop(&mut self) {
-        self.shared.state().open.remove(&self.number);
-        ALL.fetch_sub(1, Ordering::SeqCst);
+        let mut state = self.shared.state();
+        state.open.remove(&self.number);
+        state.found.remove(&self.number);
+        drop(state);
+        self.shared.changed.notify_all();
     }
 }
 
@@ -402,7 +479,10 @@ impl Placed {
         let server = match to {
             To::Server(server) => server,
             _ => {
-                let head = head(from)?;
+                let head = match head(from) {
+                    Ok(head) => head,
+                    Err(why) => return self.cut_off(&why),
+                };
                 let Some(server) = wanted(&head) else {
                     self.shared.say_once(
                         "Something in the room asked for a page without encryption, or for \
@@ -435,6 +515,20 @@ impl Placed {
         Ok(())
     }
 
+    /// A program that leaves by itself is not worth a word.
+    fn cut_off(&self, why: &io::Error) -> io::Result<()> {
+        let what = match why.kind() {
+            io::ErrorKind::TimedOut => "was not complete after 10 seconds",
+            io::ErrorKind::InvalidData => "was longer than 8 KB",
+            _ => return Ok(()),
+        };
+        if !self.shared.state().is_closed {
+            let line = format!("What a program in the room asked for {what}. Orchard closed it.");
+            self.shared.say_once(line);
+        }
+        Ok(())
+    }
+
     fn connect(&self, server: &str) -> std::result::Result<Arc<TcpStream>, No> {
         let shared = &self.shared;
         // Before any question for the name, because the question itself could carry something out.
@@ -442,11 +536,21 @@ impl Placed {
             shared.refuse(server);
             return Err(No::NotConfirmed);
         };
-        let found = reach::addresses(server, confirmed);
-        let Ok(found) = found else {
-            shared.say_once(self.no_answer(server, "has no address here"));
+        let end = Instant::now() + NO_ANSWER;
+        let Some(Ok(all)) = self.look_up(server, Instant::now() + PATIENCE) else {
+            if !shared.state().is_closed {
+                shared.say_once(self.no_answer(server, "has no address here"));
+            }
             return Err(No::NotThere);
         };
+        let Ok(here) = Here::now() else {
+            shared.say_once(format!(
+                "Orchard could not read which networks this computer is in. So nobody can tell where \
+                 {server} is, and Orchard did not connect."
+            ));
+            return Err(No::NotThere);
+        };
+        let found = here.only(confirmed, all);
         if found.is_empty() {
             let what = match confirmed {
                 Reach::Outside => "a server on the internet",
@@ -458,35 +562,95 @@ impl Placed {
             ));
             return Err(No::NotConfirmed);
         }
-        let end = Instant::now() + NO_ANSWER;
-        for address in found {
-            let left = end.saturating_duration_since(Instant::now()).min(PATIENCE);
-            if left.is_zero() || shared.state().is_closed {
-                break;
-            }
-            if let Ok(to) = TcpStream::connect_timeout(&address, left) {
-                return self.keep(to).ok_or(No::NotThere);
+        for (others, address) in (0..found.len()).rev().zip(&found) {
+            // Each gets the same share of what is left, so a silent one leaves time for the others.
+            let left = end.saturating_duration_since(Instant::now());
+            let share = left / u32::try_from(others + 1).unwrap_or(u32::MAX);
+            match self.open(address, Instant::now() + share.min(PATIENCE)) {
+                Ok(to) => return Ok(to),
+                Err(_) if shared.state().is_closed => return Err(No::NotThere),
+                Err(_) => {}
             }
         }
         shared.say_once(self.no_answer(server, "did not answer"));
         Err(No::NotThere)
     }
 
-    /// `None` if the room has ended meanwhile.
-    fn keep(&self, to: TcpStream) -> Option<Arc<TcpStream>> {
+    /// All addresses of this server, asked for once. The system looks for them on a thread of its
+    /// own, because nothing can interrupt it.
+    fn look_up(&self, server: &str, end: Instant) -> Option<io::Result<Vec<SocketAddr>>> {
+        let shared = &self.shared;
+        shared.wait(end, |state| {
+            let has_place = state.looks_up < MOST_LOOKUPS;
+            has_place.then(|| state.looks_up += 1)
+        })?;
+        let (name, number, room) = (server.to_owned(), self.number, Arc::downgrade(shared));
+        let looks = thread::Builder::new().spawn(move || {
+            let found = name.to_socket_addrs().map(Iterator::collect);
+            let Some(shared) = room.upgrade() else {
+                return;
+            };
+            let mut state = shared.state();
+            state.looks_up -= 1;
+            // Maybe nobody waits for it any more.
+            if state.open.contains_key(&number) {
+                state.found.insert(number, found);
+            }
+            drop(state);
+            shared.changed.notify_all();
+        });
+        if let Err(why) = looks {
+            shared.state().looks_up -= 1;
+            return Some(Err(why));
+        }
+        shared.wait(end, |state| state.found.remove(&number))
+    }
+
+    /// The room knows of it before it stands, so the end of the room ends it at once.
+    fn open(&self, address: &SocketAddr, end: Instant) -> io::Result<Arc<TcpStream>> {
+        let to = Arc::new(system::begin(address)?);
+        let ends = || io::Error::from(io::ErrorKind::NotConnected);
         let mut state = self.shared.state();
         if state.is_closed {
-            return None;
+            return Err(ends());
         }
-        let to = Arc::new(to);
-        state.open.get_mut(&self.number)?.push(Arc::clone(&to));
-        Some(to)
+        let own = state.open.get_mut(&self.number).ok_or_else(ends)?;
+        own.push(Arc::clone(&to));
+        drop(state);
+        let stands = stands(&to, end);
+        if stands.is_err()
+            && let Some(own) = self.shared.state().open.get_mut(&self.number)
+        {
+            own.pop();
+        }
+        stands.map(|()| to)
     }
 
     fn no_answer(&self, server: &str, what: &str) -> String {
         let outside = self.shared.servers.get(server) == Some(&Reach::Outside);
         no_answer(server, what, outside && self.shared.behind_a_proxy)
     }
+}
+
+/// Waits until this connection stands.
+fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let left = Timespec::try_from(left).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let mut one = [PollFd::from_borrowed_fd(to.as_fd(), PollFlags::OUT)];
+        match poll(&mut one, Some(&left)) {
+            Ok(0) => return Err(io::ErrorKind::TimedOut.into()),
+            Ok(_) => break,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(why) => return Err(why.into()),
+        }
+    }
+    match to.take_error()? {
+        Some(why) => return Err(why),
+        // Also an error if it was given up.
+        None => to.peer_addr()?,
+    };
+    to.set_nonblocking(false)
 }
 
 fn no_answer(server: &str, what: &str, needs_a_proxy: bool) -> String {
@@ -515,7 +679,8 @@ fn wanted(head: &str) -> Option<&str> {
     is_right.then_some(server)
 }
 
-/// Up to the empty line, byte by byte, because what follows is for the other side.
+/// Up to the empty line, byte by byte, because what follows is for the other side. It says apart
+/// what took too long, what was too long and who left.
 fn head(mut from: &TcpStream) -> io::Result<String> {
     let end = Instant::now() + PATIENCE;
     let mut head = Vec::new();
@@ -526,25 +691,38 @@ fn head(mut from: &TcpStream) -> io::Result<String> {
             return Err(io::ErrorKind::TimedOut.into());
         }
         from.set_read_timeout(Some(left))?;
-        if head.len() == LONGEST_HEAD || from.read(&mut one)? == 0 {
+        if head.len() == LONGEST_HEAD {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        head.push(one[0]);
+        match from.read(&mut one) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) => head.push(one[0]),
+            // The time is over, and the next look at it says so.
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
+            Err(why) => return Err(why),
+        }
     }
-    String::from_utf8(head).map_err(|_| io::ErrorKind::InvalidData.into())
+    // What is no text is no name either.
+    Ok(String::from_utf8_lossy(&head).into_owned())
 }
 
-/// An agent chose this text. Only what names are made of is left, and the end if it is long.
-fn shown(server: &str) -> String {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
-    let plain: String = server
-        .chars()
-        .map(|c| if is_plain(c) { c } else { '?' })
-        .collect();
-    match plain.len().checked_sub(LONGEST_NAME) {
-        None | Some(0) => plain,
-        Some(more) => format!("…{}", &plain[more..]),
-    }
+/// An agent chose this text, so the log repeats it only if it has the form of a name or an address
+/// with a port. If it is long, that is its end. Whatever else it is could be a password.
+fn named(server: &str) -> Option<String> {
+    let (name, port) = server.rsplit_once(':')?;
+    let is_port = port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok();
+    let inside = |name: &str| Some(name.strip_prefix('[')?.strip_suffix(']')?.to_owned());
+    let is_name = match inside(name) {
+        Some(six) => six.parse::<Ipv6Addr>().is_ok(),
+        None => {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
+            (1..=253).contains(&name.len()) && name.chars().all(is_plain)
+        }
+    };
+    (is_port && is_name).then(|| match server.len().checked_sub(LONGEST_NAME) {
+        None | Some(0) => server.into(),
+        Some(more) => format!("…{}", &server[more..]),
+    })
 }
 
 /// Passes everything on, one way, and says how much. A reader that is slow holds up only this.
@@ -606,11 +784,36 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_name_is_inert_and_keeps_its_end() {
-        assert_eq!(shown("a.example:443"), "a.example:443");
-        assert_eq!(shown("a\u{1b}[31m<b>\n\u{202e}/x"), "a?[31m?b????x");
-        let long = shown(&format!("{}.evil.example:443", "a".repeat(500)));
-        assert!(long.starts_with("…a") && long.ends_with(".evil.example:443"));
-        assert_eq!(long.chars().count(), LONGEST_NAME + 1);
+    fn only_what_can_be_a_server_is_repeated_and_keeps_its_end() {
+        for name in [
+            "a.example:443",
+            "A_b-1.example.:0443",
+            "10.255.0.1:80",
+            "[fd00::1]:443",
+        ] {
+            assert_eq!(named(name).as_deref(), Some(name));
+        }
+        let long = format!("{}.evil.example:443", "a".repeat(200));
+        let shown = named(&long).unwrap();
+        assert!(shown.starts_with("…a") && shown.ends_with(".evil.example:443"));
+        assert_eq!(shown.chars().count(), LONGEST_NAME + 1);
+        for other in [
+            "name:secret@a.example:443",
+            "a.example:443@b",
+            "a.example",
+            "a.example:",
+            "a.example:+443",
+            "a.example:70000",
+            ":443",
+            "a:b:443",
+            "[secret]:443",
+            "https://a.example:443",
+            "a.example/x:443",
+            "a\u{1b}[31m:443",
+            "\u{202e}a:443",
+            &format!("{}:443", "a".repeat(254)),
+        ] {
+            assert_eq!(named(other), None, "{other}");
+        }
     }
 }

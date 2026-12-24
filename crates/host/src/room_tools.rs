@@ -10,6 +10,7 @@ use axum::{
     middleware::{Next, from_fn},
     response::{IntoResponse, Response},
 };
+use orchard_runner::MOST_TO_TOOLS;
 use tokio::{
     runtime::Handle,
     sync::{Semaphore, watch},
@@ -21,9 +22,6 @@ use crate::{
     server::talk,
     types::{Problem, Refusal},
 };
-
-/// From one room at the same time. A bridge has one for each call, and a client starts few bridges.
-const MOST: usize = 8;
 
 /// From [`crate::Host::room_tools`].
 #[derive(Clone)]
@@ -51,7 +49,8 @@ impl RoomTools {
             }
         });
         let router = self.router.clone().layer(only_this_run);
-        let places = Arc::new(Semaphore::new(MOST));
+        // A bridge has one for each call, and a client starts few bridges.
+        let places = Arc::new(Semaphore::new(MOST_TO_TOOLS));
         let all = self.clone();
         Arc::new(move |stream| {
             let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
