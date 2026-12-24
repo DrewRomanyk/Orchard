@@ -77,13 +77,14 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   const { run, needsReview } = lead;
-  const starts = lead.status !== "working";
+  const atWork = lead.status === "working";
+  // Without a field this only starts it. The inbox can be ahead of the project, which still says that the Lead is at work: nothing to decide on yet.
+  const starts = !written || !atWork;
   const text = written?.text.trim() ?? "";
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
   const idle = !text && !(starts && waiting(talk).length > 0);
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
-  // Without a field this only starts it. The inbox can be ahead of the project, which still says that the Lead is at work: nothing to decide on.
-  const shown = useShown(account && (written || starts) ? {
+  const shown = useShown(account && (written || !atWork) ? {
     lead: terms(account), needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })),
   } : undefined, {
     // What a start costs is nothing to a message that starts none. Another account is another reader.
@@ -106,7 +107,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     <>
       {starts ? account && <Starts account={account} />
         : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
-      {starts && (needsReview ? <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : <LastRun run={run} />)}
+      {starts && (needsReview ? <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && <LastRun run={run} />)}
       {starts && account && <Through account={account} who="Lead" />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}

@@ -458,6 +458,7 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
   const button = row.getByRole("button", { name: "Start the Lead" });
   await expect(button).toHaveAccessibleDescription("Off until everything has loaded.");
+  await expect(row).not.toContainText("The Lead is at work");
   go();
   await expect(button).toHaveAccessibleDescription("");
   await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
