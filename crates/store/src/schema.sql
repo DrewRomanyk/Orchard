@@ -457,7 +457,8 @@ WHERE decision = 'accepted' AND superseded = 0;
 
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
--- list of name, who and what has to hold, in order. A number is never used again, and a setting never
+-- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
+-- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A number is never used again, and a setting never
 -- changes: another one takes its place, or the owner takes it back.
 CREATE TABLE IF NOT EXISTS who_accepts (
     space TEXT NOT NULL,
@@ -466,6 +467,7 @@ CREATE TABLE IF NOT EXISTS who_accepts (
     workflow TEXT NOT NULL,
     snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
     phases TEXT NOT NULL CHECK (json_valid(phases)),
+    lead_account TEXT,
     set_by TEXT NOT NULL,
     set_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     ended_by TEXT,
@@ -480,7 +482,8 @@ WHERE ended_at IS NULL;
 
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
--- also if the owner decided. `checks` is a JSON list of name, state and attempt. `reviews` is one of
+-- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
+-- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
 -- result and word, for each review of the same commit and approval. Today only the owner decides. The
 -- other two are for the next steps of decision 012.
 CREATE TABLE IF NOT EXISTS result_decisions (
@@ -489,12 +492,15 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
     permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
     setting INTEGER,
+    generation INTEGER,
+    reason TEXT NOT NULL DEFAULT '',
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
-    CHECK (role = 'owner' OR setting IS NOT NULL)
+    CHECK (role = 'owner' OR setting IS NOT NULL),
+    CHECK ((role = 'lead') = (generation IS NOT NULL))
 ) STRICT;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
