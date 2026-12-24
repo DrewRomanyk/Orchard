@@ -371,9 +371,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number,
-            as_sent,
-            stood,
+            number, as_sent, ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
@@ -382,13 +380,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                     what.branch
                 )
             });
-            let stood = match stood {
-                store::Stood::Open => None,
-                store::Stood::Closed => Some(format!("#{number} was closed when Orchard saw it.")),
-                store::Stood::Merged => Some(format!("#{number} was merged when Orchard saw it.")),
-            };
-            let says: Vec<_> = changed.into_iter().chain(stood).collect();
-            (SendingState::Opened, Some(*number), some(&says.join(" ")))
+            (SendingState::Opened, Some(*number), changed)
         }
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
@@ -427,6 +419,15 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     SentPullRequest {
         shown: sending(one),
         state,
+        result_id: what.result.clone(),
+        stands: match &one.state {
+            store::SendingState::Opened { stood, .. } => Some(match stood {
+                store::Stood::Open => Stands::Open,
+                store::Stood::Closed => Stands::Closed,
+                store::Stood::Merged => Stands::Merged,
+            }),
+            _ => None,
+        },
         // Put together here, so that no answer from outside leads the owner anywhere else.
         address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
         number,
@@ -1108,11 +1109,16 @@ pub fn inbox(
 /// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
 fn may_go_on(task: &store::TaskSummary) -> bool {
     let last = task.phases.last().and_then(|phase| phase.result.as_ref());
-    let mut words = task.plan.words.iter();
-    let merged = words.any(|word| {
-        word.point == Reached::Merged && word.reached && last.is_some_and(|r| r.id == word.result)
-    });
+    let merged = last.is_some_and(|last| is_merged(&task.plan.words, &last.id));
     task.plan.stage == Stage::OnItsWay && !merged
+}
+
+/// The newest word counts, because a merge can be taken back.
+pub fn is_merged(words: &[store::WordView], result: &str) -> bool {
+    let mut about = words.iter().rev().filter(|word| word.result == result);
+    about
+        .find(|word| word.point == Reached::Merged)
+        .is_some_and(|word| word.reached)
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {
@@ -1267,6 +1273,31 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_word_says_whether_a_result_is_merged() {
+        let word = |result: &str, point, reached| store::WordView {
+            by: store::Speaker::Repository,
+            point,
+            reached,
+            result: result.into(),
+            flag: None,
+            at: 0,
+            read_at: 0,
+            fresh: true,
+            on_for: None,
+            proof: String::new(),
+        };
+        let (yes, no) = (
+            word("r", Reached::Merged, true),
+            word("r", Reached::Merged, false),
+        );
+        assert!(!is_merged(&[], "r"));
+        assert!(is_merged(&[no.clone(), yes.clone()], "r"));
+        assert!(!is_merged(&[yes.clone(), no], "r"));
+        assert!(is_merged(&[yes, word("r", Reached::FlagSome, false)], "r"));
+        assert!(!is_merged(&[word("other", Reached::Merged, true)], "r"));
+    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {

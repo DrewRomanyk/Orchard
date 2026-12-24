@@ -20,6 +20,8 @@ pub struct NewSending {
     pub repository: String,
     /// Everybody could read it when the owner agreed.
     pub public: bool,
+    /// Everybody in the company that owns the repository could, and nobody else.
+    pub internal: bool,
     pub base: String,
     pub branch: String,
     pub parent: String,
@@ -177,6 +179,7 @@ pub(crate) async fn sending(
             host: row.try_get("host")?,
             repository: row.try_get("repository")?,
             public: row.try_get("public")?,
+            internal: row.try_get("internal")?,
             base: row.try_get("base")?,
             branch: row.try_get("branch")?,
             parent: row.try_get("parent")?,
@@ -259,7 +262,7 @@ impl Store {
             (
                 &new.host,
                 &new.repository,
-                new.public,
+                (new.public, new.internal),
                 &new.base,
                 &new.branch,
             ),
@@ -303,9 +306,9 @@ impl Store {
         // One tap, one of these.
         let id = tap.request;
         sqlx::query(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -314,6 +317,7 @@ impl Store {
         .bind(&new.host)
         .bind(&new.repository)
         .bind(new.public)
+        .bind(new.internal)
         .bind(&new.base)
         .bind(&new.branch)
         .bind(&new.parent)
@@ -436,6 +440,37 @@ impl Store {
         .bind(tries);
         changed.execute(&mut *tx).await?;
         tx.commit().await
+    }
+
+    /// What a look found of the half one `was`, or why it could not look. Another look can have
+    /// ended meanwhile, and then this one knows nothing newer.
+    pub async fn looked(
+        &self,
+        space: &str,
+        was: &SendingView,
+        there: There,
+        seen: &str,
+    ) -> Result<bool> {
+        let SendingState::Half { seen: before, .. } = &was.state else {
+            return Ok(false);
+        };
+        let changed = sqlx::query(
+            "UPDATE sendings SET branch_there=?1, request_there=?2, seen=?3,
+                unsure_since=iif('maybe' IN (?1,?2), unsure_since, NULL)
+            WHERE space=?4 AND id=?5 AND tries=?6 AND state='half' AND seen=?7
+                AND (branch_there, request_there, unsure_since) IS (?8, ?9, ?10)",
+        )
+        .bind(word(there.branch))
+        .bind(word(there.request))
+        .bind(seen)
+        .bind(space)
+        .bind(&was.id)
+        .bind(was.tries)
+        .bind(before)
+        .bind(word(was.there.branch))
+        .bind(word(was.there.request))
+        .bind(was.unsure_since);
+        Ok(self.change(changed).await?.rows_affected() > 0)
     }
 
     /// The ones that did not get to the end, each with its task.

@@ -362,8 +362,8 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
   const main = page.getByRole("main");
   await main.getByText("What dropping means").click();
   await expect(main.getByText(/^This stops .+, which is at work now\.$/)).toBeVisible();
-  await expect(main.getByText("This task builds on it and may wait in vain:")).toBeVisible();
-  await expect(main.getByRole("link", { name: waiter.title })).toBeVisible();
+  const warning = main.getByText("This task builds on it and may wait in vain:").locator("..");
+  await expect(warning.getByRole("link", { name: waiter.title })).toBeVisible();
   await main.getByLabel("Why, if you want to note it").fill("Nobody needs it.");
   await audit(page);
 

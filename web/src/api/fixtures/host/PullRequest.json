@@ -40,6 +40,7 @@
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
+      "internal": true,
       "notPassed": [
         {
           "name": "Test",
@@ -94,6 +95,7 @@
       "branch": "orchard/t1-alarms",
       "credit": "Made with Orchard by Codex",
       "host": "github.com",
+      "internal": true,
       "notPassed": [
         {
           "name": "Test",

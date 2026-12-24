@@ -983,6 +983,7 @@ pub fn pull_request() -> PullRequest {
             host: s("github.com"),
             repository: s("tide/timer"),
             public: false,
+            internal: true,
             base: s("next"),
             branch: s("orchard/t1-alarms"),
             parent: s("c0"),
@@ -1025,6 +1026,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
     SentPullRequest {
         shown: sending_shown(),
         state,
+        result_id: s("r1"),
+        stands: open.then_some(Stands::Open),
         host: s("github.com"),
         repository: s("tide/timer"),
         base: s("next"),

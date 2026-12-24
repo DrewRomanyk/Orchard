@@ -366,7 +366,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     scopes("");
     let (_, sent) = shown();
     assert_eq!(sent["sends"]["public"], false);
+    assert_eq!(sent["sends"]["internal"], false);
     assert_eq!(sent["programsUnsure"], true);
+    says(json!({ "visibility": "internal" }));
+    assert_eq!(shown().1["sends"]["internal"], true);
 
     // A task that changed nothing, and one that was dropped.
     let ask = |task: &str| {
@@ -432,7 +435,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `refuses`, `broken` and `slow` change how it answers.
+/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -440,7 +443,8 @@ case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
     private=true; [ ! -e public ] || private=false
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
+    who=private; [ ! -e internal ] || who=internal
+    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
     while [ -e slow ]; do sleep 0.05; done
@@ -578,6 +582,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
     assert!(open["problem"].is_null(), "{open}");
+    assert_eq!(open["stands"], "open");
+    assert_eq!(open["resultId"], shown["sends"]["resultId"]);
 
     let asked = std::fs::read_to_string(github.join("asked")).unwrap();
     assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
@@ -666,14 +672,14 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     };
 
     // What the owner hears of it under "Needs you".
-    let rows = || {
+    let rows = |orchard: &Orchard| {
         let items = orchard.get("/api/inbox")["items"].clone();
         let items = items.as_array().unwrap().iter();
         let ours = items.filter(|item| item["kind"] == "pull_request");
         ours.cloned().collect::<Vec<_>>()
     };
-    let row = |half: &Value| {
-        let [row] = &rows()[..] else {
+    let row = |orchard: &Orchard, half: &Value| {
+        let [row] = &rows(orchard)[..] else {
             panic!("{half}");
         };
         assert_eq!(
@@ -686,7 +692,10 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
 
     // The tap is written down, and then nothing about the task can be read for a while.
     let first = orchard.get(&path);
-    assert!(rows().is_empty(), "nobody has to send accepted work");
+    assert!(
+        rows(&orchard).is_empty(),
+        "nobody has to send accepted work"
+    );
     answers("refuses", true);
     hold.on();
     std::thread::scope(|scope| {
@@ -703,7 +712,27 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         problem.contains("no pull request for main has this commit"),
         "{half}"
     );
-    let first_row = row(&half);
+    let first_row = row(&orchard, &half);
+    // It is known what is there, so a look that fails has nothing to add.
+    let all = github.join("all");
+    let hide = || std::fs::rename(&all, github.join("away")).unwrap();
+    let show = || std::fs::rename(github.join("away"), &all).unwrap();
+    let cannot_look = |orchard: &Orchard| {
+        let (code, why) = orchard.try_get(&path).unwrap();
+        assert_ne!(code, 200, "{why}");
+        text(&why["message"]).to_owned()
+    };
+    let problem_of = |orchard: &Orchard| orchard.task(&task)["pullRequest"]["problem"].clone();
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    // Its result was taken back, so there is nothing to finish now.
+    let result = text(&half["resultId"]);
+    let superseded = |yes| format!("UPDATE results SET superseded={yes} WHERE id='{result}'");
+    place.sql(&superseded(1));
+    assert!(rows(&orchard).is_empty());
+    place.sql(&superseded(0));
 
     // Only the commit that the owner agreed to goes on.
     let finish = format!("{path}/finish");
@@ -717,11 +746,26 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         text(&half["commit"])
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
-    assert_ne!(row(&half), first_row, "another try that failed is news");
+    assert_ne!(
+        row(&orchard, &half),
+        first_row,
+        "another try that failed is news"
+    );
 
-    // The owner agreed to send it to a repository that only a few could read.
-    answers("public", true);
+    // The owner agreed to send it to a repository that only a few could read. The data is of a
+    // version that did not ask whether the company can.
+    let orchard = {
+        orchard.stop();
+        place.sql("ALTER TABLE sendings DROP COLUMN internal; PRAGMA user_version = 13; UPDATE clock SET last=last");
+        Orchard::start(&place)
+    };
+    assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
+    answers("internal", true);
+    let (code, why) = orchard.refused(&finish, &shown);
+    assert!(code == 422 && why.contains("in the company"), "{why}");
+    answers("internal", false);
+    answers("public", true);
     let (code, why) = orchard.refused(&finish, &shown);
     assert!(code == 422 && why.contains("Everybody can read"), "{why}");
 
@@ -729,6 +773,11 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let second = orchard.get(&path);
     assert_eq!(second["instead"], half["shown"]);
     assert_eq!(second["sends"]["public"], true);
+    // What the owner wrote for the first one is still theirs.
+    assert_eq!(
+        (&second["title"], &second["text"]),
+        (&json!("Alarms"), &json!("Mine"))
+    );
     assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
     // The first branch stays there, and the owner has to hear about it.
     let branches = |all: &Value| {
@@ -751,22 +800,29 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let mut third = send(&second);
     third["instead"] = half["shown"].clone();
     assert_eq!(orchard.refused(&path, &third).0, 422);
-    assert!(rows().is_empty(), "it can still arrive by itself");
+    assert!(rows(&orchard).is_empty(), "it can still arrive by itself");
 
-    // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why.
     answers("broken", false);
-    place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
-    let all = github.join("all");
-    std::fs::rename(&all, github.join("away")).unwrap();
-    let (code, why) = orchard.try_get(&path).unwrap();
-    assert_ne!(code, 200, "{why}");
-    let waits = orchard.task(&task)["pullRequest"].clone();
-    assert!(
-        text(&waits["problem"]).contains(text(&why["message"])),
-        "{waits}"
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(
+        problem_of(&orchard),
+        half["problem"],
+        "it is too early to say why"
     );
-    row(&waits);
-    std::fs::rename(github.join("away"), &all).unwrap();
+    assert!(rows(&orchard).is_empty());
+
+    // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why. Nobody
+    // is called before Orchard has looked, such as after a night with the computer closed.
+    place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    assert!(rows(&orchard).is_empty());
+    let why = cannot_look(&orchard);
+    let waits = orchard.task(&task)["pullRequest"].clone();
+    assert!(text(&waits["problem"]).contains(&why), "{waits}");
+    row(&orchard, &waits);
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), waits["problem"], "it is said once");
+    show();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
     git(&there, &["update-ref", "-d", &old]);
     let third = orchard.get(&path);
@@ -776,7 +832,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let opened_view = ended(&orchard, &task, 1);
     assert_eq!(opened_view["state"], "opened", "{opened_view}");
     assert_eq!(branches(&opened_view["left"]), one(&second));
-    assert!(rows().is_empty());
+    assert!(rows(&orchard).is_empty());
 
     // An answer can come late. One about an earlier try, or about one that was opened, is no news.
     orchard.stop();
@@ -812,6 +868,29 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         };
         says(1, &opened(8), true).await;
         assert!(matches!(state().await, SendingState::Half { .. }));
+        // Two looks can overlap. The one that ends late knows nothing newer.
+        let unsure = There {
+            branch: Some(true),
+            request: None,
+        };
+        let sent = store.sent("home", (id, 2), &half, unsure);
+        sent.await.unwrap();
+        let view = async || {
+            store
+                .task("home", &task)
+                .await
+                .unwrap()
+                .unwrap()
+                .sending
+                .unwrap()
+        };
+        let was = view().await;
+        assert!(store.looked("home", &was, there(false), "").await.unwrap());
+        assert!(!store.looked("home", &was, unsure, "Late").await.unwrap());
+        assert_eq!(
+            (view().await.there, view().await.unsure_since),
+            (there(false), None)
+        );
         says(2, &opened(9), true).await;
         says(2, &half, false).await;
         assert_eq!(state().await, opened(9));

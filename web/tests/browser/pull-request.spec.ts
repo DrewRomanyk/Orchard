@@ -8,6 +8,7 @@ function accepted({ mock }: Orchard) {
   mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   const task = mock.task("t-index");
   task.stage = "on_its_way";
+  task.plan.words = [];
   return task;
 }
 
@@ -23,11 +24,12 @@ async function look(page: Page, orchard: Orchard): Promise<Locator> {
 test("the owner sees all that would leave the computer, sends it, and hears of the merge", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
-  mock.wouldSend = {
-    changes: { of: "sent", from: "c0", to: "c1", files: mock.world.changes.get("b7c4410e9d2f")!, more: 12, moreBecome: 2 },
-    sends: { ...sends(), public: true, programs: [".github/workflows/check.yml"], notPassed: [{ name: "Recovery journey", state: "fail" }] },
+  const would = {
+    changes: { of: "sent" as const, from: "c0", to: "c1", files: mock.world.changes.get("b7c4410e9d2f")!, more: 12, moreBecome: 2 },
+    sends: { ...sends(), public: true, programs: [".github/workflows/check.yml"], notPassed: [{ name: "Recovery journey", state: "fail" as const }] },
     programsUnsure: true,
   };
+  mock.wouldSend = would;
   let asked = 0;
   page.on("request", (request) => { if (request.method() === "GET" && request.url().endsWith(PATH)) asked++; });
   const part = await look(page, orchard);
@@ -37,26 +39,28 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   await expect(part).toContainText("12 more files changed and are not listed here. Your repository has all of them. 2 of them can be run from now on, or not any more, or became a link.");
   await expect(part).toContainText("GitHub can run this file as soon as it is there, before anybody merges:.github/workflows/check.yml");
   await expect(part).toContainText("did not say whether from yours");
-  await expect(part).toContainText("You accepted it without 1 check: Recovery journey (failed).");
+  await expect(part).toContainText("1 check had not passed when you accepted it: Recovery journey (failed).");
   await expect(part).toContainText("With this tap it leaves your computer.");
+  await expect(part).toContainText("That may start programs there with the secrets of the repository, before anybody merges.");
   await audit(page);
   // What happens in Orchard asks GitHub nothing.
   const before = asked;
   mock.changed(["t-index"], ["prj-orchard"]);
   mock.changed([], []);
-  await part.getByLabel("Title").fill("One index for all journeys");
+  await part.getByLabel("Title").fill(" One index for all journeys ");
   await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^No problem found/);
   expect(asked).toBe(before);
   // Loading the page again leads back here, because it is in the address.
   await expect(page).toHaveURL(/send=1/);
   expect(orchard.sent()).toEqual([]);
 
+  await part.getByLabel("Text", { exact: true }).fill("My own words");
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("Orchard is sending it to tide/timer. This page says how it went.");
   await expect(part.getByRole("heading", { name: "Pull request" })).toBeFocused();
   const { sends: sent, ...words } = orchard.sent().at(-1)!.body;
-  expect(sent).toEqual(mock.wouldSend.sends);
-  expect(words).toMatchObject({ title: "One index for all journeys", text: expect.stringMatching(/^No problem found/) });
+  expect(sent).toEqual(would.sends);
+  expect(words).toMatchObject({ title: "One index for all journeys", text: "My own words" });
 
   mock.sent(task);
   const link = part.getByRole("link", { name: "#7 at tide/timer" });
@@ -66,11 +70,17 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   mock.merged("t-index");
   await expect(part).toContainText("Merged: #7 at tide/timer");
   await expect(part).toContainText("Orchard found it in next.");
+  // The newest word counts. Somebody took the merge back.
+  const merged = task.plan.words.at(-1)!;
+  task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
+  task.stage = "on_its_way";
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).toContainText("Opened: #7 at tide/timer");
 });
 
 function sends() {
   return {
-    resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
+    resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
   };
 }
@@ -81,6 +91,7 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
   mock.github = "lost";
   const part = await look(page, orchard);
   await expect(part).toContainText("It is private.");
+  await part.getByLabel("Title").fill("My title");
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("is sending it");
   mock.sent(task);
@@ -97,6 +108,8 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
   await expect(part).toContainText("It takes the place of the one that did not get to the end.");
   await expect(part).toContainText("remove it yourself if nobody should read it:orchard/t-index at tide/timer");
   await audit(page);
+  // What they wrote for the one before is still theirs.
+  await expect(part.getByLabel("Title")).toHaveValue("My title");
   await part.getByRole("button", { name: "Not now" }).click();
 
   mock.github = "takes";
@@ -111,7 +124,7 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
 test("one that waits for the owner stands under what needs them, and leads to its card", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
-  const row = page.getByRole("link", { name: "Finish the pull request, or send it anew List every journey in one index" });
+  const row = page.getByRole("link", { name: "Look at the pull request that stopped halfway List every journey in one index" });
   const others = page.getByRole("table", { name: "Needs you" }).getByRole("row");
   await orchard.open("needs-you");
   await expect(others.first()).toBeVisible();
@@ -130,7 +143,15 @@ test("one that waits for the owner stands under what needs them, and leads to it
   mock.waitedLong = true;
   mock.changed([task.id], [task.projectId]);
   await expect(row).toBeVisible();
-  await expect(page.getByRole("row", { name: /Finish the pull request/ })).toContainText("Nobody knows whether the pull request was opened.");
+  // A merge that somebody else made settles it, until it is taken back.
+  const word = { number: 90, by: "repository" as const, point: "merged" as const, reached: true, resultId: "res-index-r", at: "2026-12-23T10:00:00Z", readAt: "2026-12-23T10:00:00Z", fresh: true, proof: "" };
+  task.plan.words.push(word);
+  mock.changed([task.id], [task.projectId]);
+  await expect(row).toHaveCount(0);
+  task.plan.words.push({ ...word, number: 91, reached: false });
+  mock.changed([task.id], [task.projectId]);
+  await expect(row).toBeVisible();
+  await expect(page.getByRole("row", { name: /Look at the pull request/ })).toContainText("Nobody knows whether the pull request was opened.");
   await audit(page);
   await row.click();
   await expect(card(page)).toContainText("It did not get to the end.");
@@ -177,4 +198,138 @@ test("a project without a repository on GitHub leads to its settings", async ({ 
   await expect(card(page)).toHaveCount(0);
   await page.getByRole("link", { name: "the settings of the project" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toBeVisible();
+});
+
+/** Accepts another result of the last phase. */
+function later(task: ReturnType<typeof accepted>, id = "res-later") {
+  const last = task.phaseDetails.at(-1)!;
+  last.result = { ...last.result!, id };
+}
+
+test("another one takes the place of what stopped, once, and says what stays at GitHub", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await part.getByRole("button", { name: "Send it anew…" }).click();
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  expect(orchard.sent().at(-1)!.body.instead).toEqual({ id: expect.any(String), tries: 1 });
+  await expect(part).toContainText("This may still be at GitHub from what you sent before.");
+  // This one stops too. What was open before belonged to the first one, so the page shows how it went.
+  await page.goBack();
+  mock.sent(task);
+  await expect(part.getByRole("button", { name: "Finish" })).toBeVisible();
+});
+
+test("other words about a failure do not ask GitHub again", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await part.getByRole("button", { name: "Send it anew…" }).click();
+  await expect(part).toContainText("With this tap it leaves your computer.");
+  let asked = 0;
+  page.on("request", (request) => { if (request.method() === "GET" && request.url().endsWith(PATH)) asked++; });
+  for (const after of ["21 ms", "34 ms", "19 ms"]) {
+    task.pullRequest!.problem = `The host did not answer after ${after}.`;
+    mock.changed([task.id], [task.projectId]);
+    await expect(part).toContainText(after);
+  }
+  expect(asked).toBe(0);
+});
+
+test("an address that was left open hides neither how it went nor Finish", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  mock.github = "lost";
+  // As if another window had sent it, or the answer to the tap was lost.
+  const part = await look(page, orchard);
+  task.pullRequest = {
+    shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [],
+  };
+  mock.sent(task);
+  await expect(page).toHaveURL(/send=1/);
+  await expect(part).toContainText("It did not get to the end.");
+  await expect(part.getByRole("button", { name: "Finish" })).toBeVisible();
+});
+
+test("what changed behind a refusal is still a change, and a new place or result asks GitHub again", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  const part = await look(page, orchard);
+  const send = part.getByRole("button", { name: "Send it to tide/timer" });
+  await expect(send).toBeEnabled();
+  await part.getByLabel("Title").fill("My title");
+  await part.getByLabel("Text", { exact: true }).fill("My text");
+
+  mock.wouldSend = "The branches of tide/timer could not be read.";
+  mock.project("prj-orchard").upstream!.branch = "main";
+  mock.changed([], ["prj-orchard"]);
+  await expect(part).toContainText("could not be read");
+  mock.wouldSend = { sends: { ...sends(), base: "main", public: true, author: "Kim <kim@example.com>" }, changes: { of: "sent", from: "c0", to: "c1", files: [], more: 1 } };
+  await part.getByRole("button", { name: "Look again" }).click();
+  await expect(part).toContainText("Changed while you were here: who can read the repository, the branch it is for, the author and the files.");
+  await expect(send).toHaveAccessibleDescription("Off until you have read what changed.");
+
+  // Words for an earlier result are never sent for a later one by themselves.
+  later(task);
+  mock.wouldSend = {};
+  mock.changed([task.id], [task.projectId]);
+  await expect(part.getByLabel("Title")).toHaveValue("List every journey in one index");
+  await expect(part.getByRole("blockquote")).toHaveText(["My title", "My text"]);
+  await part.getByRole("button", { name: "Use it here" }).first().click();
+  await expect(part.getByLabel("Title")).toHaveValue("My title");
+  await expect(part.getByRole("blockquote")).toHaveText(["My text"]);
+});
+
+test("signs that nobody can see are marked before they are sent, and can be taken out", async ({ page, orchard }) => {
+  accepted(orchard);
+  orchard.mock.wouldSend = { title: "One\u202Eindex", text: "Fine\nhid\u200Bden\n<!-- only here -->" };
+  const part = await look(page, orchard);
+  await expect(part).toContainText("It has signs that one cannot see.");
+  await expect(part).toContainText("One[U+202E]index");
+  await expect(part).toContainText("hid[U+200B]den");
+  await expect(part).toContainText("GitHub does not show what stands behind <!--.");
+  await audit(page);
+  await part.getByRole("button", { name: "Take them out" }).click();
+  await expect(part).not.toContainText("one cannot see");
+  await expect(part.getByLabel("Title")).toHaveValue("Oneindex");
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue("Fine\nhidden\n<!-- only here -->");
+});
+
+test("the card says what is true of a pull request once the task went on", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  const one = task.pullRequest = {
+    shown: { id: "s", tries: 1 }, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], number: 7, address: "https://github.com.example/tide/timer/pull/7",
+  };
+  await orchard.open("tasks/t-index");
+  const part = card(page);
+  const says = async (what: string, change: () => void) => {
+    change();
+    mock.changed([task.id], [task.projectId]);
+    await expect(part).toContainText(what);
+  };
+  await says("Merge it on GitHub.", () => {});
+  // Only an address at the host that it was sent to is a link.
+  await expect(part.getByRole("link")).toHaveCount(0);
+  await says("Closed: #7", () => { one.stands = "closed"; });
+  await says("Orchard has not found it in next.", () => { one.stands = "merged"; });
+  await expect(part).not.toContainText("Merge it on GitHub.");
+  await says("The pull request has the older one", () => { one.stands = "open"; later(task); });
+  await expect(part).not.toContainText("Merge it on GitHub.");
+  await says("So this one goes no further.", () => { one.state = "half"; });
+  await expect(part.getByRole("button")).toHaveText(["Send it anew…"]);
+  await says("Orchard sends nothing more of it.", () => { task.stage = "dropped"; });
+  await expect(part.getByRole("button")).toHaveCount(0);
+  await says("close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
 });

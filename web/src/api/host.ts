@@ -326,9 +326,9 @@ export class Host {
   }
 
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
-  again(path: Read<unknown>): void {
+  async again(path: Read<unknown>): Promise<void> {
     const entry = this.#entries.get(path);
-    if (entry && entry.users > 0 && this.#status.online) void this.#load(path, entry);
+    if (entry && entry.users > 0 && this.#status.online) await this.#load(path, entry);
   }
 
   /**
@@ -467,15 +467,17 @@ export class Host {
   }
 
   /**
-   * Loads everything on screen again, and says whether all of it arrived. After a change, answers
+   * Loads everything on screen again, and says whether all of it arrived that the Host knows itself. After a change, answers
    * already on their way are too old.
    */
   async #reload(discard: boolean): Promise<boolean> {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
       if (discard && !isLog(path)) entry.round++;
-      if (entry.users > 0 && !discard && asksOutside(path)) continue;
-      if (entry.users > 0) loads.push(this.#load(path, entry));
+      if (entry.users > 0 && asksOutside(path)) {
+        // The Host is there, however long GitHub takes. So nothing waits for this.
+        if (discard) void this.#load(path, entry);
+      } else if (entry.users > 0) loads.push(this.#load(path, entry));
       else if (!entry.loading) this.#entries.delete(path);
     }
     return (await Promise.all(loads)).every(Boolean);

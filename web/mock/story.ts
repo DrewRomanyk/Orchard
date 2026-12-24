@@ -591,6 +591,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { path: "journeys/README.md", added: 4, removed: 1, patch: "--- a/journeys/README.md\n+++ b/journeys/README.md\n@@ -1,3 +1,6 @@\n # Journeys\n-Look into the folders.\n+| Journey | Command |\n+|---|---|\n+| Recovery | `cargo test --test recovery` |\n+| Sign-in | `cargo test --test sign-in` |\n" },
     { path: "scripts/list-journeys.mjs", added: 2, removed: 0, becomes: "program", patch: "--- /dev/null\n+++ b/scripts/list-journeys.mjs\n@@ -0,0 +1,2 @@\n+#!/usr/bin/env node\n+for (const one of await journeys()) console.log(one.name, one.command);\n" },
   ]);
+  tasks.at(-1)!.plan.words.push({ number: 1, by: "repository", point: "merged", reached: true, resultId: "res-index-r", at: ago(440), readAt: ago(2), fresh: true, proof: "The base branch contains its commit." });
   log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]]);
 
   // 10. A project whose Lead waits for a tap. Its question changes just as it is answered.
