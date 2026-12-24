@@ -346,6 +346,93 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
+        pull_request: view.sending.as_ref().map(sent),
+    }
+}
+
+pub fn sending(one: &store::SendingView) -> SendingShown {
+    SendingShown {
+        id: one.id.clone(),
+        tries: one.tries,
+    }
+}
+
+pub fn left(all: &[store::LeftBranch]) -> Vec<LeftBranch> {
+    let shown = |one: &store::LeftBranch| LeftBranch {
+        host: one.host.clone(),
+        repository: one.repository.clone(),
+        branch: one.branch.clone(),
+    };
+    all.iter().map(shown).collect()
+}
+
+fn sent(one: &store::SendingView) -> SentPullRequest {
+    let what = &one.what;
+    let (state, number, problem) = match &one.state {
+        store::SendingState::Sending => (SendingState::Sending, None, None),
+        store::SendingState::Opened {
+            number,
+            as_sent,
+            stood,
+        } => {
+            let changed = (!as_sent).then(|| {
+                format!(
+                    "Somebody changed {} there before Orchard saw #{number}. So it has something \
+                     else than what you sent.",
+                    what.branch
+                )
+            });
+            let stood = match stood {
+                store::Stood::Open => None,
+                store::Stood::Closed => Some(format!("#{number} was closed when Orchard saw it.")),
+                store::Stood::Merged => Some(format!("#{number} was merged when Orchard saw it.")),
+            };
+            let says: Vec<_> = changed.into_iter().chain(stood).collect();
+            (SendingState::Opened, Some(*number), some(&says.join(" ")))
+        }
+        store::SendingState::Half { why, seen } => {
+            let (there, base) = (&what.repository, &what.base);
+            let has = match (one.there.branch, one.there.request) {
+                (Some(false), Some(_)) => format!("Nothing of it is at {there}."),
+                (Some(true), Some(_)) => format!(
+                    "The branch was sent to {there}, and no pull request for {base} has this \
+                     commit."
+                ),
+                (Some(true), None) => format!(
+                    "The branch was sent to {there}. Nobody knows whether the pull request was \
+                     opened."
+                ),
+                (None, Some(_)) => format!(
+                    "Nobody knows whether the branch arrived at {there}. There is no pull request \
+                     yet."
+                ),
+                (_, None) => format!("Nobody knows whether anything of it is at {there}."),
+            };
+            // The look after a try can find the same as the try.
+            let seen = seen.as_str();
+            let news = (!seen.is_empty() && !why.contains(seen)).then_some(seen);
+            let says: Vec<_> = [Some(&**why), news, Some(&has)]
+                .into_iter()
+                .flatten()
+                .collect();
+            (SendingState::Half, None, Some(says.join(" ")))
+        }
+    };
+    SentPullRequest {
+        shown: sending(one),
+        state,
+        // Put together here, so that no answer from outside leads the owner anywhere else.
+        address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
+        number,
+        host: what.host.clone(),
+        repository: what.repository.clone(),
+        base: what.base.clone(),
+        branch: what.branch.clone(),
+        commit: what.commit.clone(),
+        title: what.title.clone(),
+        sent_at: moment(what.at * 1000),
+        left: left(&one.left),
+        problem,
     }
 }
 
