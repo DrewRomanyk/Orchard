@@ -150,6 +150,16 @@ impl<'a> Finished<'a> {
             }
             text += "\n";
         }
+        let tested = self.done.iter().filter_map(|(_, _, result)| {
+            let note = result.decision.as_ref()?.note.trim();
+            (!note.is_empty()).then_some(note)
+        });
+        for (n, note) in tested.enumerate() {
+            if n == 0 {
+                text += "**What the owner tested**\n\n";
+            }
+            let _ = writeln!(text, "{note}\n");
+        }
         if !self.without.is_empty() {
             let _ = writeln!(
                 text,

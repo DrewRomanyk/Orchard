@@ -655,7 +655,7 @@ export class Mock {
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
-      title: onto ? `${task.title}: later changes` : task.title, text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      title: onto ? `${task.title}: later changes` : task.title, text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${last.result.decision?.note ? `\n\n**What the owner tested**\n\n${last.result.decision.note}` : ""}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...more,
     };
   }
@@ -1555,7 +1555,7 @@ export class Mock {
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
-      result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
+      result.decision = { kind: "accepted", by: this.world.owner, at: iso(), ...(b.note && { note: b.note }) };
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;
       phase.status = "done";

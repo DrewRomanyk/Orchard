@@ -324,6 +324,53 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", commit: "a41f09c2be70", publication: 1, despiteChecks: true });
 });
 
+test("what the worker did not show stands below the checks, leads to a test of one's own, and what that showed goes along", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const says = result.getByText("The worker did not show everything.");
+  await expect(says).toBeVisible();
+  const gaps = result.getByRole("group", { name: "Gaps the worker names" });
+  await expect(gaps).toHaveCount(1);
+  const top = async (one: typeof gaps) => (await one.boundingBox())!.y;
+  expect(await top(gaps)).toBeGreaterThan(await top(result.getByText("Recovery journey")));
+  await result.getByRole("button", { name: "See how to test it yourself" }).click();
+  await expect(result.getByRole("button", { name: "Test it yourself", exact: true })).toBeFocused();
+  await expect(result.getByRole("button", { name: "Copy the command" })).toBeVisible();
+
+  await result.getByRole("button", { name: "Say what you tested yourself" }).click();
+  const own = result.getByLabel("What did you test yourself?");
+  await expect(own).toBeFocused();
+  // It may be empty again, and stays where it was typed.
+  await own.fill("x");
+  await own.fill("");
+  await expect(own).toBeFocused();
+  await own.fill("The browser tests: 139 pass.");
+  await audit(page);
+  await result.getByRole("button", { name: "Accept commit a41f09c" }).click();
+  await expect(result.getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
+  await result.getByRole("button", { name: "Accept a41f09c despite the checks" }).click();
+  await page.getByRole("button", { name: /Build Done/ }).click();
+  await expect(result.getByRole("group", { name: "What the owner tested" })).toContainText("The browser tests: 139 pass.");
+  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
+  // Decided, it asks for nothing any more.
+  await expect(says).toHaveCount(0);
+  await expect(gaps).toBeVisible();
+});
+
+test("a result without gaps says so, and an empty field sends no words", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  phase.result!.gaps = [];
+  phase.checks.forEach((c) => { c.state = "pass"; });
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await expect(result).toContainText("The worker names no gaps.");
+  await expect(result.getByText("The worker did not show everything.")).toHaveCount(0);
+  await result.getByRole("button", { name: "Say what you tested yourself" }).click();
+  await result.getByRole("button", { name: "Accept commit a41f09c" }).click();
+  await expect(page.getByRole("button", { name: /Build Done/ })).toBeVisible();
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("note");
+});
+
 test("send a result back with a note", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   const result = page.getByRole("article", { name: "Result of Build" });
