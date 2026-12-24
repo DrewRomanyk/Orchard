@@ -193,15 +193,12 @@ fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// Who wrote the title of each task.
-struct Titles(BTreeSet<String>);
+/// Who wrote the title of each task, if it was not the owner.
+struct Titles(BTreeMap<String, WrittenBy>);
 
 impl Titles {
     fn of(&self, id: &str, title: &str) -> NamedTask {
-        let by = match self.0.contains(id) {
-            true => WrittenBy::Lead,
-            false => WrittenBy::Owner,
-        };
+        let by = self.0.get(id).copied().unwrap_or(WrittenBy::Owner);
         NamedTask {
             id: id.into(),
             title: words(by, title),
@@ -528,8 +525,11 @@ impl Orchard {
     }
 
     async fn titles(&self) -> Reply<Titles> {
-        let proposed = self.store.proposed_tasks(SPACE).await?;
-        Ok(Titles(proposed.into_iter().collect()))
+        let proposed = self.store.proposed_tasks(SPACE).await?.into_iter();
+        let others = self.store.titled_by_others(SPACE).await?.into_iter();
+        let proposed = proposed.map(|task| (task, WrittenBy::Lead));
+        let others = others.map(|task| (task, WrittenBy::Others));
+        Ok(Titles(proposed.chain(others).collect()))
     }
 }
 

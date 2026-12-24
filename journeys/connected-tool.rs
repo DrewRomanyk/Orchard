@@ -218,7 +218,7 @@ fn waits_for_the_owner(orchard: &Orchard, place: &Place) -> (String, [String; 3]
 fn a_connected_tool_hears_nothing_from_the_review_of_a_stranger() {
     let place = Place::new();
     let orchard = Orchard::start(&place);
-    let (_, [asks, ends, _]) = waits_for_the_owner(&orchard, &place);
+    let (project, [asks, ends, design]) = waits_for_the_owner(&orchard, &place);
     let reader = connect(&orchard, "Claude Code");
     orchard.stop();
     for (task, whose) in [(&asks, "others_copy"), (&ends, "own_copy")] {
@@ -229,13 +229,30 @@ fn a_connected_tool_hears_nothing_from_the_review_of_a_stranger() {
         ));
     }
     let _orchard = Orchard::start(&place);
-    let needs = Client::start(&reader).needs();
+    let mut client = Client::start(&reader);
+    let needs = client.needs();
     let all = needs["needsYou"].as_array().unwrap();
     let of = |task: &str| all.iter().find(|need| need["task"]["id"] == task).unwrap();
     assert!(text(&of(&asks)["what"]).starts_with("Answer a question."));
     assert_eq!(of(&asks).get("said"), None, "{needs:#}");
     assert!(!needs.to_string().contains("approve t2"));
     assert_eq!(of(&ends)["said"]["text"], "It rings.");
+
+    // The title of such a task holds the author's, except for a stranger, of whom it has the number.
+    let plan = client.call("read_plan", &json!({ "project": project }));
+    let plan = plan.unwrap();
+    let planned = plan["tasks"].as_array().unwrap();
+    for all in [all, planned] {
+        let by = |id: &str| {
+            let one = all.iter().map(|one| one.get("task").unwrap_or(one));
+            let one = one.clone().find(|one| one["id"] == id);
+            one.unwrap()["title"]["by"].clone()
+        };
+        assert_eq!(
+            [by(&asks), by(&ends), by(&design)],
+            ["owner", "others", "owner"]
+        );
+    }
 }
 
 /// The promise of the page: whatever it is asked for and whatever it reads, it changes nothing.

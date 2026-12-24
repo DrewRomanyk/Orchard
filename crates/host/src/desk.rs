@@ -268,6 +268,8 @@ pub enum WrittenBy {
     Lead,
     Worker,
     Workflow,
+    /// Whoever opened a pull request. Orchard does not know whether that is the owner.
+    Others,
 }
 
 /// What a tool answers. Absent values are left out.
