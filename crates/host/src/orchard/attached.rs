@@ -725,7 +725,7 @@ impl Orchard {
         shown.starts = Starts::Ask;
         shown.risk = self.risk(&known);
         shown.plugin = Some(known.plugin.clone());
-        // Nothing starts by itself on it.
+        // The account's ID stands for who is signed in. The plugin watches that, see decision 008.
         shown.runs_as = None;
         let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
