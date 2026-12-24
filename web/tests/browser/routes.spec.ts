@@ -9,8 +9,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
   "from when initiatives got a page": [
-    ["#/initiatives/i-handoff", "Nothing is lost when a worker stops", undefined],
-    ["#/initiatives/i-handoff/change", "Change Nothing is lost when a worker stops", undefined],
+    ["#/initiatives/i-handoff", "Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],
+    ["#/initiatives/i-handoff/change", "Change Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],
     ["#/projects/prj-orchard/new-initiative", "New initiative", "Orchard"],
   ],
   "from when a project got settings": [
