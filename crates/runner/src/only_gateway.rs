@@ -6,17 +6,17 @@
 //! listens on a socket that is a file to do something outside, or change a file that another program
 //! runs later.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use crate::{
-    adapter::{Answered, Ending, Exit, LogLine, Reader, Stream},
+    adapter::{Answered, Ending, Exit, LogLine, Reader, Stream, WhyNot},
     error::{Result, refused},
     guard::HOLDS,
     in_room::Inside,
     private::RunFolder,
     run::{GuardCommand, Launch},
     sandbox::{Sandbox, text},
-    way_out::{Reach, Secret, Tools, WayOut, leads, local},
+    way_out::{Reach, Secret, Tools, WayOut, leads, local, why_not_there},
 };
 
 /// Where the program of a run may go.
@@ -37,6 +37,17 @@ pub struct OnlyGateway(Sandbox);
 impl OnlyGateway {
     /// Whether this kind of system can do it at all.
     pub const EXISTS: bool = cfg!(target_os = "linux");
+
+    /// Why no run could ever reach this server at this place, however the computer is set up. `tools`
+    /// is the port of the Host.
+    pub fn never(server: &str, reach: Reach, tools: u16) -> Option<String> {
+        leads(server, reach, tools).err().map(|why| why.to_string())
+    }
+
+    /// Why a run could not get to this server now, looked up once and within `limit`.
+    pub fn why_not_there(server: &str, reach: Reach, limit: Duration) -> Option<WhyNot> {
+        why_not_there(server, reach, limit)
+    }
 
     /// Builds such a network and a sandbox in it, and refuses with the reason and the next step if
     /// that does not work. `private` is Orchard's private folder. `helper` is how to run

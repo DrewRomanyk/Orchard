@@ -19,6 +19,7 @@ use std::{
 use axum::http::{HeaderName, Uri};
 use orchard_runner::Reach;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     data::{DataFolder, open_lock, private_folder, read_private, refused, replace},
@@ -94,15 +95,27 @@ const SECRET: [&str; 13] = [
 /// How the ID of each of them begins.
 pub const BY_USE: &str = "by-use-";
 
+/// What no network of its own stops. It follows the name of the tool.
+pub const CAN_STILL: &str = "can still use other programs on this computer to send something: \
+    through a service such as Docker or systemd, or by changing a file that another program runs \
+    later.";
+
 /// The names of accounts that are there anyway, in small letters.
 const TAKEN: [&str; 4] = ["claude code", "codex", "antigravity", "stand-in"];
+
+fn id_of(name: &str, program: Program, address: Option<&str>) -> String {
+    let bill = serde_json::to_string(&(name, program, address)).expect("text is JSON");
+    format!("{BY_USE}{}", &hash(&bill)[..12])
+}
+
+fn is_line(text: &str, most: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= most && !text.chars().any(char::is_control)
+}
 
 impl ByUse {
     /// Another address is another bill, so it is another account and starts without a budget.
     pub fn id(&self) -> String {
-        let bill = (&self.name, self.program, &self.address);
-        let bill = serde_json::to_string(&bill).expect("text is JSON");
-        format!("{BY_USE}{}", &hash(&bill)[..12])
+        id_of(&self.name, self.program, self.address.as_deref())
     }
 
     /// What a run of it gets. The first model does the work.
@@ -130,10 +143,7 @@ impl ByUse {
 
     /// Why this cannot be an account, in one sentence.
     fn misfit(&self) -> Option<String> {
-        let plain = |text: &str, most: usize| {
-            !text.trim().is_empty() && text.len() <= most && !text.chars().any(char::is_control)
-        };
-        if !plain(&self.name, 60) || self.name.trim() != self.name {
+        if !is_line(&self.name, 60) || self.name.trim() != self.name {
             return Some("The name needs one line of at most 60 characters.".into());
         }
         if TAKEN.contains(&&*self.name.to_lowercase()) {
@@ -170,7 +180,7 @@ impl ByUse {
                      token by itself."
                 ));
             }
-            if !plain(value, 500) || !value.is_ascii() {
+            if !is_line(value, 500) || !value.is_ascii() {
                 return Some(format!("The header {name} needs one line of plain text."));
             }
         }
@@ -258,6 +268,75 @@ pub struct Kept {
     private: PathBuf,
 }
 
+/// What stands in the file. Each account is read alone, so one that does not fit takes no other away.
+#[derive(Debug, Default, PartialEq)]
+pub struct All {
+    pub fit: Vec<ByUse>,
+    pub unusable: Vec<Unusable>,
+}
+
+impl All {
+    fn has(&self, name: &str) -> bool {
+        self.fit.iter().any(|one| one.name == name)
+            || self.unusable.iter().any(|one| one.name == name)
+    }
+}
+
+/// An account that nothing can start on until the owner adds it again.
+#[derive(Debug, PartialEq)]
+pub struct Unusable {
+    /// Or its number in the file, if it has none.
+    pub name: String,
+    pub why: String,
+    pub is: Is,
+}
+
+/// How much of such an account is known.
+#[derive(Debug, PartialEq)]
+pub enum Is {
+    /// All its settings, so what the owner allowed there still holds once it can be used.
+    Read(Box<ByUse>),
+    /// Only which one it is.
+    Known { id: String, program: Program },
+    /// Not even that.
+    Unknown,
+}
+
+/// How the owner names it. `at` is its place in the file.
+fn label(entry: &Value, at: usize) -> String {
+    let name = entry["name"].as_str().filter(|name| is_line(name, 60));
+    name.map_or_else(|| format!("Entry {}", at + 1), Into::into)
+}
+
+fn judge(entry: &Value, at: usize) -> Result<ByUse, Unusable> {
+    let name = label(entry, at);
+    let Ok(account) = ByUse::deserialize(entry) else {
+        let program = Program::deserialize(&entry["program"]).ok();
+        let address = match &entry["address"] {
+            Value::Null => Some(None),
+            address => address.as_str().map(Some),
+        };
+        let of = entry["name"].as_str().zip(program).zip(address);
+        return Err(Unusable {
+            name,
+            // The words of the error could quote what is there.
+            why: "A part of it is missing, or is one that this Orchard does not know.".into(),
+            is: of.map_or(Is::Unknown, |((name, program), address)| Is::Known {
+                id: id_of(name, program, address),
+                program,
+            }),
+        });
+    };
+    match account.misfit() {
+        None => Ok(account),
+        Some(why) => Err(Unusable {
+            name,
+            why,
+            is: Is::Read(Box::new(account)),
+        }),
+    }
+}
+
 impl Kept {
     /// Also makes the folder. A Host may run with it.
     pub fn of(data: &Path) -> io::Result<Self> {
@@ -270,32 +349,41 @@ impl Kept {
         self.private.join("accounts.json")
     }
 
-    pub fn read(&self) -> io::Result<Vec<ByUse>> {
+    pub fn read(&self) -> io::Result<All> {
+        let mut all = All::default();
+        for (at, entry) in self.entries()?.iter().enumerate() {
+            match judge(entry, at) {
+                Ok(account) => all.fit.push(account),
+                Err(unusable) => all.unusable.push(unusable),
+            }
+        }
+        Ok(all)
+    }
+
+    fn entries(&self) -> io::Result<Vec<Value>> {
         let path = self.file();
         if !fs::exists(&path)? {
             return Ok(Vec::new());
         }
-        let bad = |why: String| {
-            let path = path.display();
-            refused(format!("{path} is not a list of accounts: {why}"))
-        };
         let text = read_private(&path)?;
-        let all: Vec<ByUse> = serde_json::from_str(&text).map_err(|error| {
+        serde_json::from_str(&text).map_err(|error| {
             // Its own words could quote what is there.
-            bad(format!("line {} does not fit.", error.line()))
-        })?;
-        match all.iter().find_map(ByUse::misfit) {
-            Some(why) => Err(bad(why)),
-            None => Ok(all),
-        }
+            let (path, line) = (path.display(), error.line());
+            refused(format!(
+                "{path} is not a list of accounts: line {line} does not fit."
+            ))
+        })
     }
 
-    /// Two commands at once do not lose what the other one wrote.
-    fn change(&self, change: impl FnOnce(&mut Vec<ByUse>)) -> io::Result<()> {
+    /// Two commands at once do not lose what the other one wrote. What this Orchard cannot use stays as
+    /// it is, because another one may.
+    fn change(&self, without: &str, new: Option<&ByUse>) -> io::Result<()> {
         let lock = open_lock(&self.private.join("accounts-lock"))?;
         lock.lock()?;
-        let mut all = self.read()?;
-        change(&mut all);
+        let all = self.entries()?.into_iter().enumerate();
+        let all = all.filter(|(at, entry)| label(entry, *at) != without);
+        let mut all: Vec<_> = all.map(|(_, entry)| entry).collect();
+        all.extend(new.map(|new| serde_json::to_value(new).expect("an account is JSON")));
         let text = serde_json::to_string_pretty(&all).expect("accounts are JSON");
         // More would not be read again.
         if text.len() > 60 * 1024 {
@@ -305,18 +393,15 @@ impl Kept {
     }
 
     /// One with the same name goes.
-    pub fn save(&self, new: ByUse) -> io::Result<()> {
+    pub fn save(&self, new: &ByUse) -> io::Result<()> {
         if let Some(why) = new.misfit() {
             return Err(refused(why));
         }
-        self.change(|all| {
-            all.retain(|one| one.name != new.name);
-            all.push(new);
-        })
+        self.change(&new.name, Some(new))
     }
 
     pub fn remove(&self, name: &str) -> io::Result<()> {
-        self.change(|all| all.retain(|one| one.name != name))
+        self.change(name, None)
     }
 }
 
@@ -383,40 +468,97 @@ mod tests {
     fn an_account_comes_back_as_it_was_saved_and_one_name_is_one_account() {
         let data = tempfile::tempdir().unwrap();
         let kept = Kept::of(&data.path().join("data")).unwrap();
-        assert_eq!(kept.read().unwrap(), []);
+        assert_eq!(kept.read().unwrap(), All::default());
         let other = ByUse {
             name: "Other".into(),
             ..account()
         };
-        kept.save(account()).unwrap();
-        kept.save(other.clone()).unwrap();
+        kept.save(&account()).unwrap();
+        kept.save(&other).unwrap();
         let newer = ByUse {
             address: None,
             ..account()
         };
-        kept.save(newer.clone()).unwrap();
-        assert_eq!(kept.read().unwrap(), [other.clone(), newer]);
+        kept.save(&newer).unwrap();
+        assert_eq!(kept.read().unwrap().fit, [other.clone(), newer]);
         kept.remove("Work").unwrap();
-        assert_eq!(kept.read().unwrap(), [other]);
+        assert_eq!(kept.read().unwrap().fit, [other]);
     }
 
     #[test]
-    fn a_file_that_others_can_open_or_that_does_not_fit_gives_no_account() {
+    fn one_that_does_not_fit_takes_no_other_away_and_can_be_repaired() {
+        let data = tempfile::tempdir().unwrap();
+        let kept = Kept::of(&data.path().join("data")).unwrap();
+        let old = ByUse {
+            name: "Old".into(),
+            address: Some("http://[::1]:4000".into()),
+            place: None,
+            ..account()
+        };
+        let mut later = serde_json::to_value(account()).unwrap();
+        later["name"] = "Later".into();
+        later["made-up"] = "made-up".into();
+        let of_later = ByUse {
+            name: "Later".into(),
+            ..account()
+        };
+        let nameless = serde_json::json!({ "token": "made-up" });
+        let all = serde_json::json!([old, later, nameless, account()]);
+        kept.save(&account()).unwrap();
+        fs::write(kept.file(), all.to_string()).unwrap();
+
+        let read = kept.read().unwrap();
+        assert_eq!(read.fit, [account()]);
+        let [first, second, third] = &read.unusable[..] else {
+            panic!("{read:?}")
+        };
+        assert_eq!(first.name, "Old");
+        assert!(first.why.contains("Write localhost"), "{first:?}");
+        assert_eq!(first.is, Is::Read(Box::new(old.clone())));
+        let known = Is::Known {
+            id: of_later.id(),
+            program: Program::Claude,
+        };
+        assert_eq!((&*second.name, &second.is), ("Later", &known));
+        assert_eq!((&*third.name, &third.is), ("Entry 3", &Is::Unknown));
+        let said = format!("{} {}", second.why, third.why);
+        assert!(!said.contains("made-up"), "{said}");
+
+        // Another change leaves them as they are.
+        kept.remove("Work").unwrap();
+        assert_eq!(kept.entries().unwrap(), all.as_array().unwrap()[..3]);
+        kept.remove("Entry 3").unwrap();
+        let repaired = ByUse {
+            address: Some("http://localhost:4000".into()),
+            place: Some(Reach::ThisComputer),
+            ..old
+        };
+        kept.save(&repaired).unwrap();
+        kept.save(&of_later).unwrap();
+        let read = kept.read().unwrap();
+        assert_eq!(
+            (read.fit, read.unusable),
+            (vec![repaired, of_later], vec![])
+        );
+    }
+
+    #[test]
+    fn a_file_that_others_can_open_or_that_is_no_list_gives_no_account() {
         use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().unwrap();
         let kept = Kept::of(&data.path().join("data")).unwrap();
-        kept.save(account()).unwrap();
+        kept.save(&account()).unwrap();
         let open = |mode| fs::set_permissions(kept.file(), fs::Permissions::from_mode(mode));
         open(0o644).unwrap();
         let why = kept.read().unwrap_err().to_string();
         assert!(why.contains("Other people"), "{why}");
         open(0o600).unwrap();
-        fs::write(kept.file(), r#"[{"token":"made-up"}]"#).unwrap();
+        fs::write(kept.file(), r#"[{"token":"made-up""#).unwrap();
         let why = kept.read().unwrap_err().to_string();
         assert!(why.contains("line 1 does not fit"), "{why}");
         assert!(!why.contains("made-up"), "{why}");
         // Nothing overwrites what the owner may still want to look at.
-        assert!(kept.save(account()).is_err());
+        assert!(kept.save(&account()).is_err());
     }
 
     #[test]

@@ -163,7 +163,7 @@ impl From<Refusal> for Stop {
 impl Serve {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Stop> {
         let mut serve = Self {
-            port: 4777,
+            port: orchard_host::PORT,
             data: DataFolder::standard(),
             web: None,
             print_link: false,
@@ -443,7 +443,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
-        orchard_runner::Reach::of,
+        |server| orchard_runner::Reach::of(server, Duration::from_secs(10)),
         orchard_runner::told_to_stop,
         &mut answers,
         &mut out,

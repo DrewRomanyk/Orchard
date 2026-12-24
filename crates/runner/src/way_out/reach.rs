@@ -4,6 +4,9 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
+    sync::mpsc::channel,
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -22,17 +25,43 @@ pub enum Reach {
 }
 
 impl Reach {
-    /// Where this server is, seen from here now. `None` if nobody finds it, or if its addresses are
-    /// of more than one kind. Waits for the system to find the name.
-    pub fn of(server: &str) -> Option<Self> {
+    pub(super) fn shown(self) -> &'static str {
+        match self {
+            Self::Outside => "a server on the internet",
+            Self::OwnNetwork => "a server in your own network",
+            Self::ThisComputer => "a server on this computer",
+        }
+    }
+
+    /// Where this server is, seen from here now. `None` if nobody finds it within `limit`, or if its
+    /// addresses are of more than one kind.
+    pub fn of(server: &str, limit: Duration) -> Option<Self> {
+        Self::one(&Self::all_of(server, limit)?)
+    }
+
+    fn one(kinds: &[Option<Self>]) -> Option<Self> {
+        let first = (*kinds.first()?)?;
+        kinds
+            .iter()
+            .all(|kind| *kind == Some(first))
+            .then_some(first)
+    }
+
+    /// The kind of each address of this server, as [`Self::of`] sees it. `None` within for one that no
+    /// room ever reaches, and `None` for all if nobody finds the server within `limit`.
+    pub fn all_of(server: &str, limit: Duration) -> Option<Vec<Option<Self>>> {
+        let (send, found) = channel();
+        let server = server.to_owned();
+        // Nothing can interrupt the system, so it looks on a thread of its own, which ends with it.
+        let looks = thread::Builder::new().spawn(move || {
+            // Whoever asked may be gone.
+            let _ = send.send(server.to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+        });
+        looks.ok()?;
+        let all = found.recv_timeout(limit).ok()?.ok()?;
         // Without the list only the address tells. Rooms need it, and they ask again.
         let here = Here::now().unwrap_or_default();
-        let mut kinds = server
-            .to_socket_addrs()
-            .ok()?
-            .map(|one| here.kind(one.ip()));
-        let first = kinds.next()??;
-        kinds.all(|kind| kind == Some(first)).then_some(first)
+        Some(all.iter().map(|one| here.kind(one.ip())).collect())
     }
 }
 
@@ -176,6 +205,20 @@ mod tests {
                 assert_eq!(of(address), kind, "{address}");
             }
         }
+    }
+
+    #[test]
+    fn a_server_that_is_not_found_in_time_has_no_place() {
+        let limit = Duration::from_secs(5);
+        assert_eq!(Reach::of("127.0.0.1:1", limit), Some(Reach::ThisComputer));
+        assert_eq!(Reach::of("127.0.0.1", limit), None, "it has no port");
+        assert_eq!(Reach::of("127.0.0.1:1", Duration::ZERO), None);
+        let clouds = Reach::all_of("169.254.169.254:80", limit);
+        assert_eq!(clouds, Some(vec![None]));
+        let (far, near) = (Some(Reach::Outside), Some(Reach::OwnNetwork));
+        assert_eq!(Reach::one(&[far, far]), far);
+        assert_eq!(Reach::one(&[far, near]), None, "the owner has to say which");
+        assert_eq!(Reach::one(&[far, None]), None);
     }
 
     #[test]

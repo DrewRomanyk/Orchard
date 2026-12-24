@@ -186,6 +186,12 @@ fn just_changing(data: &Path) -> io::Error {
     ))
 }
 
+/// The port of the Host that runs with this private folder, if it says one.
+pub(crate) fn port_in(private: &Path) -> Option<u16> {
+    let word = read_private(&serving(private)).ok()?;
+    from_word(&word).map(|(port, _)| port)
+}
+
 /// The port and the value of the Host that has this folder at this moment.
 fn announced(data: &Path, lock: &File) -> io::Result<(u16, String)> {
     only_ours(data, lock)?;

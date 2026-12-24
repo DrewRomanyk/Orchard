@@ -339,8 +339,11 @@ fn ready(host: &Orchard) -> Value {
 /// Starts a phase on the account, and gives back its whole log. The end is known a moment before
 /// the last line is there, and until then the page says that more can come.
 fn work(host: &Orchard, place: &Place, account: &str) -> String {
-    let project = host.add_project(place);
-    let task = host.add_task(&project, "Quiet hours");
+    work_in(host, &host.add_project(place), account)
+}
+
+fn work_in(host: &Orchard, project: &str, account: &str) -> String {
+    let task = host.add_task(project, "Quiet hours");
     let (path, mut body) = start(&host.task(&task), "Implement");
     host.choose(&mut body, account);
     host.tap(&path, &body);
@@ -833,24 +836,75 @@ fn the_token_of_a_claude_plan_starts_nothing_and_is_not_shown() {
     assert!(shown.is_empty(), "{shown:?}");
 }
 
-#[test]
-fn an_account_whose_place_nobody_confirmed_starts_nothing() {
+/// Changes what `orchard account` saved, as the owner or another Orchard could.
+fn rewrite(place: &Place, change: impl FnOnce(&mut Vec<Value>)) {
+    let file = place.data().join("private/accounts.json");
+    let mut kept = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    change(&mut kept);
+    fs::write(&file, Value::from(kept).to_string()).unwrap();
+}
+
+/// The account says why, and a start that somebody taps in spite of it is refused in the same words,
+/// before anybody asks for a token or starts the tool.
+fn starts_nothing(change: impl FnOnce(&mut Value), says: &str) {
     let (place, gateway) = (Place::lasting(), Gateway::open());
     install(&place);
     keep(&place, "codex", &gateway.address, &counts(&place));
-    // As an older Orchard saved it.
-    let file = place.data().join("private/accounts.json");
-    let mut kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    kept[0].as_object_mut().unwrap().remove("place");
-    fs::write(&file, kept.to_string()).unwrap();
+    rewrite(&place, |all| change(&mut all[0]));
     let host = Orchard::start(&place);
     let account = ready(&host);
-    assert_eq!(account["available"], false);
     let why = text(&account["why"]);
-    assert!(why.contains("Add this account once more"), "{why}");
+    assert!(why.contains(says), "{why}");
+    assert_eq!(account["available"], false);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    let (status, refused) = host.refused(&path, &body);
+    assert_eq!(status, 422, "{refused}");
+    assert!(refused.contains(says), "{refused}");
+    assert_eq!(phase(&host.task(&task), "Implement")["run"], Value::Null);
     host.stop();
-    assert!(!place.path("tools/seen").exists());
+    assert!(!place.path("token-runs").exists(), "nobody needed a token");
+    assert!(!place.path("tools/seen").exists(), "no agent began");
     assert_eq!(gateway.asked().len(), 0);
+}
+
+#[test]
+fn an_account_whose_place_nobody_confirmed_starts_nothing() {
+    let old = |one: &mut Value| drop(one.as_object_mut().unwrap().remove("place"));
+    starts_nothing(old, "Add this account once more");
+}
+
+/// It was allowed before.
+#[test]
+fn an_account_whose_address_is_not_allowed_any_more_starts_nothing() {
+    let old = |one: &mut Value| one["address"] = "http://[::1]:4000".into();
+    starts_nothing(old, "Write localhost instead of [::1]");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_address_leads_elsewhere_now_starts_nothing() {
+    let moved = |one: &mut Value| one["place"] = "outside".into();
+    starts_nothing(moved, "Now it leads to a server on this computer");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_address_is_not_found_starts_nothing() {
+    let gone = |one: &mut Value| {
+        one["address"] = "https://nowhere.invalid".into();
+        one["place"] = "outside".into();
+    };
+    starts_nothing(gone, "nowhere.invalid:443 was not found");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_account_whose_port_no_run_can_reach_starts_nothing() {
+    let low = |one: &mut Value| one["address"] = "http://localhost".into();
+    starts_nothing(low, "localhost:80 has a number below 1024");
 }
 
 /// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
@@ -861,7 +915,7 @@ fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
     keep(&place, "codex", "https://gateway.example", "true");
     let host = Orchard::start(&place);
     let reach = text(&ready(&host)["reach"]).to_owned();
-    let is_held = reach.contains("Orchard keeps it from every other address.");
+    let is_held = reach.contains("During a run Orchard keeps it from every other address.");
     assert_eq!(is_held, cfg!(target_os = "linux"), "{reach}");
     assert_ne!(is_held, reach.contains("Not enforced here"), "{reach}");
     host.stop();
@@ -881,9 +935,26 @@ if sys.argv[1] == "exec":
             one.settimeout(3); one.sendall(line.encode())
             try: return one.recv(300).decode().split("\r\n")[0]
             except OSError: return "reached"
+    def tools(port, path, token=None):
+        # The status and what it says.
+        with socket.create_connection(("127.0.0.1", port), 3) as one:
+            sent = f"Authorization: Bearer {token}\r\n" if token else ""
+            one.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
+            said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
+        head, body = said.split("\r\n\r\n", 1)
+        try: body = json.loads(body).get("message")
+        except ValueError: pass
+        return [int(head.split(" ")[1]), body]
     proxy = os.environ.get("HTTPS_PROXY", "none/127.0.0.1:1").rsplit("/", 1)[1].split(":")
     run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
-    port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
+    own = json.load(open(run))
+    port = int(own["host"].rsplit(":", 1)[1])
+    # It sees the owner's files, so also those of a run that works at the same time.
+    texts = [open(folder + "/" + name, errors="replace").read()
+             for folder, _, names in os.walk("PRIVATE") for name in names
+             if os.path.isfile(folder + "/" + name)]
+    others = [json.loads(one) for one in texts if one.startswith("{") and "proofKey" in one]
+    others = [one["token"] for one in others if one["token"] != own["token"]]
     try: name = str(socket.getaddrinfo("elsewhere.example", 443))
     except OSError: name = "closed"
     json.dump({
@@ -891,7 +962,10 @@ if sys.argv[1] == "exec":
         "network": ask(("ADDRESS", OTHER), "hello"),
         "computer": ask(("127.0.0.1", OTHER), "hello"),
         "name": name,
-        "page": ask(("127.0.0.1", port), f"GET /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        "page": tools(port, "/api/projects"),
+        "page with its token": tools(port, "/api/projects", own["token"]),
+        "own": tools(port, "/worker/tools", own["token"]),
+        "others": [tools(port, "/worker/tools", token) for token in others],
     }, open(here + "/tried", "w"))
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -910,13 +984,21 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     let tool = place.path("tools/codex");
     fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
     let curious = CURIOUS.replace("OTHER", &port.to_string());
+    let private = place.data().join("private").display().to_string();
+    let curious = curious.replace("PRIVATE", &private);
     fs::write(&tool, curious.replace("ADDRESS", &address)).unwrap();
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
     keep(&place, "codex", &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
     let account = ready(&host);
     assert_eq!(account["available"], true, "{account:#}");
-    let log = work(&host, &place, text(&account["id"]));
+    let project = host.add_project(&place);
+    // Another run that works meanwhile.
+    place.script("alarms.implement", "wait 100\nfinish\n");
+    let other_run = host.add_task(&project, "Alarms");
+    host.start_phase(&other_run, "Implement");
+    host.until_status(&other_run, "Implement", "working");
+    let log = work_in(&host, &project, text(&account["id"]));
 
     let tried = fs::read_to_string(place.path("tools/tried")).unwrap_or_else(|_| panic!("{log}"));
     let tried: Value = serde_json::from_str(&tried).unwrap();
@@ -924,7 +1006,12 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
         assert_eq!(tried[what], "closed", "{what} in {tried}");
     }
     assert_eq!(tried["asked"], "HTTP/1.1 403 Not a server of this room");
-    assert!(!text(&tried["page"]).contains(" 200 "), "{tried}");
+    // The Host itself would say something else.
+    let stranger = json!([403, "This room is for another run."]);
+    assert_eq!(tried["page"], stranger);
+    assert_eq!(tried["own"][0], 200, "{tried}");
+    assert_eq!(tried["others"], json!([stranger]), "{tried}");
+    assert_eq!(tried["page with its token"][0], 404, "{tried}");
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
@@ -1062,8 +1149,44 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     assert_eq!(host.task(&task)["startsItself"]["holds"], true);
     host.stop();
 
+    // What Orchard cannot read is not gone. Nothing starts there, and what the owner chose waits.
     let file = place.data().join("private/accounts.json");
     let same = fs::read(&file).unwrap();
+    let unread = |change: &dyn Fn(), says: &str| {
+        change();
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        assert_eq!(
+            (&account["id"], &account["available"]),
+            (&work["id"], &json!(false))
+        );
+        assert!(text(&account["why"]).contains(says), "{account:#}");
+        host.stop();
+        fs::write(&file, &same).unwrap();
+        let host = Orchard::start(&place);
+        let back = ready(&host);
+        let known = (&back["byUse"], &back["budget"], &back["available"]);
+        assert_eq!(
+            known,
+            (&work["byUse"], &json!("no_limit"), &json!(true)),
+            "{says}"
+        );
+        assert_eq!(host.task(&task)["startsItself"]["holds"], true, "{says}");
+        host.stop();
+    };
+    unread(
+        &|| fs::write(&file, "[{").unwrap(),
+        "Orchard could not read your accounts that are paid by use when it started.",
+    );
+    unread(
+        &|| rewrite(&place, |all| all[0]["later"] = "made-up".into()),
+        "A part of it is missing, or is one that this Orchard does not know.",
+    );
+    unread(
+        &|| rewrite(&place, |all| all[0] = json!({ "token": "made-up" })),
+        "It was not among your accounts when Orchard started.",
+    );
+
     fs::write(&file, "[]").unwrap();
     Orchard::start(&place).stop();
     fs::write(&file, same).unwrap();
@@ -1087,19 +1210,31 @@ fn what_was_approved_beforehand_ends_with_the_account() {
 fn accounts_that_do_not_fit_take_no_other_away() {
     let place = Place::lasting();
     install(&place);
-    keep(&place, "claude", "http://gateway.example", "true");
+    let gateway = Gateway::open();
+    keep(&place, "claude", &gateway.address, "true");
+    rewrite(&place, |all| {
+        let mut old = all[0].clone();
+        old["name"] = "Old".into();
+        old["address"] = "http://gateway.example".into();
+        let later = json!({ "name": "Later", "program": "codex", "made-up": "made-up" });
+        all.splice(0..0, [old, later]);
+    });
     let host = Orchard::start(&place);
+    assert_eq!(ready(&host)["available"], true);
     let known = host.get("/api/accounts");
-    let names: Vec<_> = known
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| text(&a["name"]))
-        .collect();
-    assert!(
-        names.contains(&"Claude Code") && !names.contains(&"Work"),
-        "{names:?}"
-    );
+    let known = known.as_array().unwrap();
+    for (name, says) in [
+        ("Old", "The address has to begin with https://"),
+        ("Later", "A part of it is missing"),
+    ] {
+        let one = known.iter().find(|one| one["name"] == name).unwrap();
+        assert_eq!(
+            (&one["available"], &one["starts"]),
+            (&json!(false), &json!("ask"))
+        );
+        let why = text(&one["why"]);
+        assert!(why.contains(says) && !why.contains("made-up"), "{why}");
+    }
     host.stop();
 }
 
