@@ -262,6 +262,37 @@ test("a question that goes on to GitHub keeps nobody offline, and events do not 
   assert.deepEqual(host.peek(slow).value, { n: 5 });
 });
 
+test("a tool that hangs over the list of its models keeps nobody offline, and events ask again", async () => {
+  const { wire, host } = await open();
+  const slow = "/api/accounts/a/models" as Read<{ n: number }>;
+  const asked = () => wire.calls.filter(({ path }) => path === slow).length;
+  host.watch(slow);
+  host.watch(THING);
+  await settle();
+  wire.streams[0]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(asked(), 2);
+  wire.held.add(`GET ${slow}`);
+  wire.up = false;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().online, false);
+  wire.up = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.equal(asked(), 3);
+  assert.equal((await host.change("/api/act", {})).kind, "done");
+  await settle();
+  // A change came while it was asked, so the old answer does not count.
+  wire.held.clear();
+  wire.calls.filter(({ path }) => path === slow).at(-1)!.answer(200, { n: 5 });
+  await settle();
+  assert.equal(asked(), 4);
+  assert.deepEqual(host.peek(slow).value, { n: 1 });
+});
+
 test("nothing is sent or kept while offline", async () => {
   const { wire, host } = await open();
   wire.up = false;

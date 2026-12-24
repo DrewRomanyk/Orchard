@@ -9,7 +9,7 @@
 
 use std::{
     fs,
-    io::{self, BufRead, Stdin},
+    io::{self, BufRead, Stdin, Write},
     os::fd::AsFd,
     path::Path,
     process::ExitCode,
@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     group::{Recorded, Seen, State, Stopped, Table, stop_recorded},
-    guard::{GRACE, start},
+    guard::{GRACE, command, spawned},
+    leash::hold,
+    private::sync_folder_of,
     run::Launch,
 };
 
@@ -58,10 +60,20 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    fn write(&self, path: &Path) -> io::Result<()> {
+    /// `lasting` is for after a power failure. A slow disk can take many seconds for that.
+    fn write(&self, path: &Path, lasting: bool) -> io::Result<()> {
         let new = path.with_extension("new");
-        fs::write(&new, serde_json::to_vec(self)?)?;
-        fs::rename(new, path)
+        let mut file = fs::File::create(&new)?;
+        file.write_all(&serde_json::to_vec(self)?)?;
+        if lasting {
+            // Or the name could be there with nothing in it.
+            file.sync_all()?;
+        }
+        fs::rename(new, path)?;
+        if lasting {
+            sync_folder_of(path)?;
+        }
+        Ok(())
     }
 
     /// `None` if nothing was started, or nothing is left.
@@ -79,6 +91,7 @@ pub(crate) fn run(
     launch: &Launch,
     stdin: io::BufReader<Stdin>,
     path: &Path,
+    holds: bool,
 ) -> io::Result<ExitCode> {
     // Before the agent exists, so there is no moment in which something could get away.
     set_child_subreaper(Some(getpid()))?;
@@ -86,12 +99,18 @@ pub(crate) fn run(
         above: Table::read()?.above(std::process::id()),
         agent: None,
     };
-    record.write(path)?;
-    let code = start(launch).map(|agent| {
+    record.write(path, true)?;
+    let started = command(launch).and_then(|mut command| {
+        // Bubblewrap ends with this guard only if it had got far enough to ask for that.
+        let held = holds.then(|| hold(&mut command)).transpose()?;
+        Ok((spawned(&mut command, launch)?, held))
+    });
+    let code = started.map(|(agent, _held)| {
         let ended = |code| {
             record.agent = Some(code);
-            // Without it the Host only learns later that the agent has ended.
-            let _ = record.write(path);
+            // Without it the Host only learns later that the agent has ended. Nothing waits here, or
+            // what the agent left would go on meanwhile.
+            let _ = record.write(path, false);
         };
         ExitCode::from(watch(Pid::from_child(&agent), stdin, ended))
     });
@@ -253,6 +272,10 @@ pub(crate) fn finish(
             return Ok(Stopped::left(known));
         }
         thread::sleep(TICK);
+    }
+    // Nothing is left from before the computer started, whatever became of the record.
+    if Table::read().is_ok_and(|table| table.began_after(&recorded.started)) {
+        return Ok(Stopped::left(vec![]));
     }
     let Some(record) = Record::read(path)? else {
         // The guard has seen to it, or never started anything. Its number can be a stranger's now.

@@ -126,9 +126,11 @@ It is asked for each account and not for each run, because the owner confirms ac
 
 | The guard's record | `stop` | The place |
 |---|---|---|
-| Ended, or the start never began | `nothing` | Free |
-| Ended, or the start never began | `something` or `unknown` | Taken, and the Host asks again. `detached` can be accepted by the owner, as for any plugin. |
+| Ended, from before the computer started, or the start never began | `nothing` | Free |
+| Ended, from before the computer started, or the start never began | `something` or `unknown` | Taken, and the Host asks again. `detached` can be accepted by the owner, as for any plugin. |
 | Not ended, torn or not readable | Whatever it says | Taken. The Host ends the room again. The owner's accepted risk does not help, because this is no doubt about the plugin. |
+
+**A run gets one room at most.** The note about it is never replaced. An end that finds none leaves one, so that no late start comes after it.
 
 **A yes from before does not count for a room.** One more optional call otherwise changes nothing for the owner, but `room` coming or going does. An older Orchard passes over the call that it does not know, so the plugin itself refuses a `go` without its room.
 
@@ -217,7 +219,7 @@ If one of these is different, nothing runs, and the page says what changed. An u
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does. `room` counts both ways.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call, such as `models`, does not count either, but a missing one does. `room` counts both ways.
 
 #### When a start or a look goes wrong
 

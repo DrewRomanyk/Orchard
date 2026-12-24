@@ -12,10 +12,13 @@ export function ModelsOf({ account }: { account: Account }) {
 function List({ account }: { account: Account }) {
   return (
     <Wait of={useRead(paths.read.models(account.id))} what={`what ${account.name} offers`}>
-      {({ models, why }) => models.length ? (
+      {({ models, why, cutBy }) => models.length ? (
         <>
           <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{models.map((one) => <li key={one.name}><Line model={one} /></li>)}</ul>
-          <p className="quiet">This is what <Inert text={account.name} /> says. You choose one where you start a worker.</p>
+          <p className="quiet">
+            This is what <Inert text={account.name} /> says. You choose one where you start a worker.
+            {cutBy !== undefined && <> <Inert text={cutBy} /> does not list all models. You can write another name there.</>}
+          </p>
         </>
       ) : <p className="quiet"><Inert text={why ?? "Nobody knows which models it has."} /></p>}
     </Wait>

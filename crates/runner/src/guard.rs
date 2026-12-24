@@ -6,7 +6,7 @@ use std::{
     fs::File,
     io::{self, BufRead, Read},
     path::Path,
-    process::{Child, ExitCode, Stdio},
+    process::{Child, Command, ExitCode, Stdio},
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
@@ -22,6 +22,9 @@ use crate::{
 const LONGEST_GO: u64 = 4 * 1024 * 1024;
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
+/// Before the path of the record, for a guard that lets a room see when it is gone.
+pub(crate) const HOLDS: &str = "holds";
+
 /// `args` is the path that [`crate::Waiting::start`] was given. Waits for one line on stdin that
 /// says what to start. Without it, nothing starts.
 /// When stdin ends later, the Host is gone, and so everything is stopped. The guard also outlives
@@ -29,7 +32,8 @@ pub(crate) const GRACE: Duration = Duration::from_secs(5);
 /// Host could recognize.
 pub fn main(args: &[String]) -> ExitCode {
     let done = match args {
-        [record] => guard(Path::new(record)),
+        [record] => guard(Path::new(record), false),
+        [word, record] if word == HOLDS => guard(Path::new(record), true),
         _ => Err(io::Error::other("it needs the path of its record")),
     };
     match done {
@@ -41,7 +45,7 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-fn guard(record: &Path) -> io::Result<ExitCode> {
+fn guard(record: &Path, holds: bool) -> io::Result<ExitCode> {
     // The Host signals the whole group. The guard outlives that, to finish the job if the Host
     // dies halfway. If whoever started the Host ignores the ends of children, the system collects
     // them by itself, and a number could be used again before a signal to it. So those are caught
@@ -57,10 +61,10 @@ fn guard(record: &Path) -> io::Result<ExitCode> {
     }
     let launch: Launch = serde_json::from_slice(&line)?;
     #[cfg(target_os = "linux")]
-    return crate::below::run(&launch, stdin, record);
+    return crate::below::run(&launch, stdin, record, holds);
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = record;
+        let _ = (record, holds);
         crate::by_group::run(&launch, stdin)
     }
 }
@@ -93,7 +97,7 @@ pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
     }
 }
 
-pub(crate) fn start(launch: &Launch) -> io::Result<Child> {
+pub(crate) fn command(launch: &Launch) -> io::Result<Command> {
     let input = match &launch.stdin {
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
@@ -104,7 +108,11 @@ pub(crate) fn start(launch: &Launch) -> io::Result<Child> {
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&launch.folder)
         .stdin(input);
-    spawning(&mut command).map_err(|error| {
+    Ok(command)
+}
+
+pub(crate) fn spawned(command: &mut Command, launch: &Launch) -> io::Result<Child> {
+    spawning(command).map_err(|error| {
         let program = launch.program.display();
         io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
     })

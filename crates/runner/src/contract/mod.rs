@@ -15,6 +15,7 @@ pub use answers::*;
 pub use bridge::Bridge;
 pub use limit::Limit;
 pub use lines::LONGEST_LINE;
+pub(crate) use plan::{is_not_home, stays_out};
 pub use requests::*;
 pub use rules::{EACH_ASKED, MOST_ASKED, Moment, Talk};
 pub use strict::Strict;
@@ -56,7 +57,7 @@ pub trait Runner: Send + Sync {
     /// Closes the run for good.
     fn stop(&self, ask: &Run, limit: &Limit) -> Result<Left, NoAnswer>;
 
-    /// This one and the next three are optional. Orchard calls them only for an account that lists
+    /// This one and the next four are optional. Orchard calls them only for an account that lists
     /// them. `Outdated` says that nothing happened.
     fn hint(&self, _: &Hint, _: &Limit) -> Result<Settled, NoAnswer> {
         Ok(Settled::Outdated)
@@ -73,6 +74,12 @@ pub trait Runner: Send + Sync {
         let why = why.try_into().map_err(NoAnswer::Unreadable)?;
         Ok(Planned::Refused { why })
     }
+    /// Which models the account has. Starts nothing and is about no run.
+    fn models(&self, _: &ModelsOf, _: &Limit) -> Result<Listed, NoAnswer> {
+        let why = String::from("It does not say which models it has.");
+        let why = why.try_into().map_err(NoAnswer::Unreadable)?;
+        Ok(Listed::Unknown { why })
+    }
 }
 
 /// Gives a request to the runner in this process. A separate program does the same with one line.
@@ -87,6 +94,7 @@ pub fn ask(runner: &dyn Runner, request: &Request, limit: &Limit) -> Result<Answ
         Request::Decide(ask) => Answer::Decide(runner.decide(ask, limit)?),
         Request::Answer(ask) => Answer::Answer(runner.answer(ask, limit)?),
         Request::Room(ask) => Answer::Room(runner.room(ask, limit)?),
+        Request::Models(ask) => Answer::Models(runner.models(ask, limit)?),
     })
 }
 
@@ -119,4 +127,5 @@ each_call! {
     decide(ask: Decide) Decide -> Settled,
     answer(ask: Reply) Answer -> Settled,
     room(ask: RoomFor) Room -> Planned,
+    models(ask: ModelsOf) Models -> Listed,
 }

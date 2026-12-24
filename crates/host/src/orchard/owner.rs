@@ -575,12 +575,8 @@ impl OwnerDesk for Orchard {
 
     async fn models(&self, account: &str) -> Reply<Models> {
         self.account(account).await?;
-        if self.of_plugin(account).is_some() {
-            let why = "Its plugin does not tell Orchard which models it has.";
-            return Ok(Models {
-                models: vec![],
-                why: Some(why.into()),
-            });
+        if let Some(known) = self.of_plugin(account) {
+            return self.models_of_plugin(&known).await;
         }
         let (orchard, account) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.models(&account)).await
@@ -1530,7 +1526,10 @@ impl OwnerDesk for Orchard {
         let (view, at) = (self.account(account).await?, self.store.now().await?);
         let called = Instant::now();
         let answered = match self.of_plugin(account) {
-            Some(known) => self.ask_plugin_in_time(&known.plugin, called).await,
+            Some(known) => {
+                self.forget_models(&known.plugin);
+                self.ask_plugin_in_time(&known.plugin, called).await
+            }
             None => {
                 self.ask_in_time(account).await;
                 let (orchard, id) = (self.clone(), account.to_owned());

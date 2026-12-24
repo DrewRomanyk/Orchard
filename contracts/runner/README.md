@@ -19,6 +19,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 | `decide`, optional | Settles one permission, as the owner chose | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `answer`, optional | Answers one question that the product itself asked | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `room`, optional | Says what has to be in the [closed room](#a-room-that-orchard-holds) around the agent | `room`, `refused` | No start |
+| `models`, optional | Lists the [models of an account](#the-models-of-an-account) | `models`, `unknown` | The owner writes the name |
 
 An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing new is required of a call that exists, so an old plugin stays valid. What comes later is a new optional call, or an optional field in an answer, such as `asked`. An Orchard that does not know the field refuses the answer, so a plugin that sends it needs an Orchard that knows it.
 
@@ -59,6 +60,16 @@ State and facts are whole in each `seen`. Only lines can go missing, and then `m
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
 All text is untrusted, also a reason or a model's name.
+
+## The models of an account
+
+`models` helps the owner to choose, and it is never a limit. They can always ask for a model that is not in the list, and `prepare` says whether the runner takes it.
+
+- **It is asked about an account, not about a run,** and only when the owner opens a list or the choice. It starts nothing and sends nothing to a model.
+- **`all` is true only if the runner is sure that there are no others.** If its product shows a part of them, or a name does not fit here, it is false. Then the page says that there can be others.
+- **`name` is what `prepare` takes.** It has at most 200 characters, no spaces and no special letters, and does not start with `-`, because it becomes an argument of a program. No name is there twice, and there are at most 100 of them.
+- **`efforts` are those that `prepare` can ask for,** also if the product has more. An empty list says that there is no choice, and `null` that nobody knows.
+- **A runner that cannot say it now** answers `unknown` with a reason, and never with an empty list.
 
 ## A room that Orchard holds
 
@@ -103,6 +114,7 @@ This is what Orchard refuses. [refused-rooms.json](refused-rooms.json) has a cas
 | Orchard's data and private folders, also the runner's own one | They hold the tokens of other runs and what the runner signs in with |
 | The folder of another plugin | It can hold what that plugin knows, and none of it is this one's business |
 | `/proc`, `/sys`, `/dev`, `/run` and `/var/run` | A service behind a socket there would work for the agent outside the room |
+| `/tmp`, `/etc`, `/etc/hosts` and `/usr` as a whole | Every room has its own there, and this would cover it. Something inside can be named. |
 | A path through a link, or to something that is not there | It could lead elsewhere at the next start |
 | Anything to write | See above. What an agent leaves there would also reach the next run. |
 | A variable | It could hold a sign-in, and the owner would have to read it to agree |

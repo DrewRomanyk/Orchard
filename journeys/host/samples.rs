@@ -705,6 +705,7 @@ pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
         why: None,
+        cut_by: None,
     }
 }
 

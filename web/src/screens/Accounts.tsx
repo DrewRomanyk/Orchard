@@ -67,7 +67,7 @@ function Row({ account }: { account: Account }) {
       ]} />}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <RiskOf account={account} />
-      {(account.available || account.limit) && account.kind !== "stand_in" && account.plugin === undefined && <ModelsOf account={account} />}
+      {(account.available || account.limit) && account.kind !== "stand_in" && <ModelsOf account={account} />}
       {account.pays !== "" && account.budget === "not_set" && account.plugin === undefined && (
         <>
           <p className="quiet">
