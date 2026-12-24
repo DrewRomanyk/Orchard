@@ -40,6 +40,8 @@ export interface Status {
   online: boolean;
   /** When the Host last answered. */
   heardAt?: Date;
+  /** When the page last found that it cannot reach the Host. */
+  failedAt?: Date;
   /** This page is older than its session, and waits with loading again because the owner is writing something. */
   old?: boolean;
 }
@@ -623,7 +625,7 @@ export class Host {
         line.abort();
       }
       if (life !== this.#life) return;
-      this.#set({ ...this.#status, online: false });
+      this.#set({ ...this.#status, online: false, failedAt: this.#now() });
       await this.#wait(opened ? 250 : pause(failures++));
     }
   }
