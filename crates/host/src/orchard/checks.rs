@@ -13,7 +13,7 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox, mise_trust};
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
@@ -34,9 +34,9 @@ const NO_NETWORK: &str = "It has no network. If your computer stays busy, restar
 const HAS_LOOPBACK: &str = "But this check may use this computer's own network, so it can still \
     reach programs that listen there, and others may reach it. Restart your computer to end it.";
 /// For a check that did not pass, because a server that it could not reach may be why.
-const LOOPBACK_IS_SHUT: &str = "This check is set to use this computer's own network. On Linux \
-    that changes nothing: it reaches only servers that it starts itself. If it needs another one, \
-    let its command start it.";
+const LOOPBACK_IS_SHUT: &str = "If this check needed a server that it did not start itself: on \
+    Linux it cannot reach one, although it may use this computer's own network. Let its command \
+    start the server.";
 
 const BY_OWNER: &str = "You stopped it.";
 
@@ -268,6 +268,11 @@ impl Orchard {
                 copy.copy(&at, &attempt.copy())?;
                 let mut tools = orchard.programs.of(&orchard.options.path, &attempt.copy());
                 tools.readable.push(extension.folder().canonicalize()?);
+                // Everything that gets these runs inside the sandbox. mise trusts every folder there
+                // as long as `CI` is set, so they only matter to a check that takes that away.
+                tools
+                    .env
+                    .extend(mise_trust(&attempt.copy(), &attempt.scratch()));
                 let room = CheckRoom {
                     copy: attempt.copy(),
                     scratch: attempt.scratch(),

@@ -16,7 +16,7 @@ An owner mistypes a check, or a project gets a new one. By then some tasks are u
 
 ## This computer's own network
 
-The owner can let one check use it, because many test tools talk to themselves over a local port. It is set for each check and not for the project, so a linter never gets it. Such a check can reach every program that listens on this computer. On a Mac, other computers can also reach one that listens on all addresses, because the sandbox cannot tell these apart. The internet stays closed.
+The owner can let one check use it, because many test tools talk to themselves over a local port. It is set for each check and not for the project, so a linter never gets it. On a Mac such a check can reach every program that listens there, and other computers can reach one that listens on all addresses, because the sandbox cannot tell these apart. On Linux it changes nothing: every check has a network of its own and reaches only servers that it starts itself. The internet stays closed.
 
 ## Trying a command
 

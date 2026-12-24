@@ -62,7 +62,7 @@ Then open the link that Orchard printed in Chrome on the laptop. It works once, 
 
 Go on with [your own project](../README.md#use-it-on-a-project-of-yours). The project is a folder on the machine, not on the laptop. Codex, Antigravity and Claude Code have to be installed and signed in there, by the same user and before Orchard starts. Orchard keeps its data in `~/.local/share/orchard`.
 
-**Checks that need a server** have to start it themselves. On Linux a check has a network of its own, and nothing opens the one of the machine to it, also not the setting `loopback`.
+**Checks that need a server** have to start it themselves. On Linux a check has a network of its own, and nothing opens the one of the machine to it, also not "May use this computer's own network" in the project's settings.
 
 **With Codex on Linux,** scripts of your project that start other programs through Node's `execSync` can fail with `EPERM` while a worker runs them. It is [a known problem of Codex](https://github.com/openai/codex/issues/41175), up to 0.180.0 at least. Orchard tells the worker about it, and its own checks do not have it.
 

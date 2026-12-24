@@ -1,0 +1,878 @@
+//! The plugins that the owner attached: what they say about themselves, and the accounts of theirs
+//! that the owner confirmed. A plugin's own words are never taken for Orchard's.
+
+use std::{
+    collections::BTreeSet,
+    ffi::{OsStr, OsString},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use orchard_core::{AccountKind as Plan, ExecutionRoute, RoutePolicy};
+use orchard_packs::{Invalid, RunnerPlugin, load_runners};
+use orchard_runner::contract::{
+    self, Ability, Bridge, Description, Limit, Pays, Reach as Reached, Ready, Runner,
+};
+use orchard_store::{AccountView, Offered, PluginAccount, Reach, Tap};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{
+    Options, Orchard, Reply, SPACE, Store, blocking, lock, nothing_here,
+    places::Places,
+    plugins::{self, said},
+};
+use crate::{
+    hash, secret,
+    types::{self, Account, FolderKind, Refused, Starts},
+};
+
+/// How long a plugin may take to describe itself. It can have to ask its product first.
+const DESCRIBE: Duration = Duration::from_secs(30);
+/// An answer this young is not asked for again. The owner signs in elsewhere and then looks here.
+const FRESH: Duration = Duration::from_secs(5);
+
+/// Also a reason for the runs of a plugin, see [`plugins`].
+pub(super) const NOT_AGREED: &str = "You have not agreed to this plugin yet, or it is another one \
+    since then. It does not run before you do. Look at it on the Accounts page.";
+
+/// The page shows this both before the owner confirms an account and before its first start.
+pub const FULL_ACCESS: &str =
+    "The agent can read and change everything that you can, not only its project.";
+/// And this before they agree to the plugin itself.
+const PLUGIN_ACCESS: &str = "This program runs as you, outside of any sandbox. It can read and \
+    change everything that you can.";
+
+/// A plugin that the owner gave when they started Orchard.
+pub(super) struct Attached {
+    pub id: String,
+    /// Another name in its folder is another plugin.
+    name: String,
+    /// Its real path.
+    folder: PathBuf,
+    /// Its own folder for good, with its sign-in.
+    data: PathBuf,
+    /// Orchard's data. Workers write there.
+    orchard: PathBuf,
+    path: String,
+    agreed: Mutex<Agreed>,
+    state: Mutex<State>,
+    told: Mutex<Told>,
+}
+
+/// What the owner agreed to last, and when.
+type Agreed = Option<(String, String)>;
+
+/// What was in its folder at the last look.
+struct State {
+    found: Found,
+    /// Why nothing of it can run now, whatever the owner agreed to.
+    wrong: Option<String>,
+}
+
+#[derive(Clone)]
+struct Found {
+    plugin: RunnerPlugin,
+    /// With the full path of its program.
+    command: Vec<OsString>,
+    needs: Needs,
+}
+
+/// What the owner agrees to: this plugin as it is, with what it runs and gets. The digest is one of
+/// all files in its folder, also of the manifest with its name and its sign-in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Needs {
+    version: String,
+    command: Vec<String>,
+    environment: Vec<String>,
+    files: String,
+}
+
+#[derive(Default)]
+struct Told {
+    asked: Option<Instant>,
+    /// Its last answer, or why there is none.
+    answer: Option<Result<Description, String>>,
+}
+
+/// Finds the plugins and gives each its ID and its folder. Runs nothing.
+pub(super) async fn load(
+    options: &Options,
+    places: &Places,
+    store: &Store,
+) -> Reply<(Vec<Arc<Attached>>, Vec<Invalid>)> {
+    let loaded = load_runners(&options.runners);
+    let mut refused = loaded.refused;
+    let mut attached = vec![];
+    for plugin in loaded.ready {
+        let (name, folder) = (plugin.name.clone(), plugin.folder().to_owned());
+        let (from, path, orchard) = (folder.clone(), options.path.clone(), options.data.clone());
+        let found = blocking(move || Found::new(plugin, &from, &path, &orchard)).await?;
+        let (found, place) = match (found, folder.to_str()) {
+            (Ok(found), Some(place)) => (found, place),
+            (found, _) => {
+                let why = found.err();
+                let why = why.unwrap_or_else(|| "The name of its folder is not UTF-8.".into());
+                refused.push(Invalid { path: folder, why });
+                continue;
+            }
+        };
+        let known = store.know_plugin(SPACE, &name, place).await?;
+        let data = places.plugin(&known.id);
+        crate::data::private_folder(&data)?;
+        attached.push(Arc::new(Attached {
+            id: known.id,
+            name,
+            folder,
+            data,
+            orchard: options.data.clone(),
+            path: options.path.clone(),
+            agreed: Mutex::new(known.agreed.zip(known.agreed_at)),
+            state: Mutex::new(State { found, wrong: None }),
+            told: Mutex::default(),
+        }));
+    }
+    Ok((attached, refused))
+}
+
+impl Found {
+    fn new(
+        plugin: RunnerPlugin,
+        folder: &Path,
+        path: &str,
+        orchard: &Path,
+    ) -> Result<Self, String> {
+        if plugin.folder() != folder {
+            return Err("Its folder is a link to another one now.".into());
+        }
+        if folder.starts_with(orchard) || orchard.starts_with(folder) {
+            // Workers write there, and whoever can change the program acts as the owner.
+            let why = "It overlaps with the folder where Orchard keeps its data. Move it.";
+            return Err(why.into());
+        }
+        let files = plugin.files().map_err(|refused| told(&refused))?;
+        let mut digest = Sha256::new();
+        for (name, content) in &files {
+            for part in [name.as_os_str().as_encoded_bytes(), content] {
+                digest.update(part.len().to_le_bytes());
+                digest.update(part);
+            }
+        }
+        let mut command = plugin.command().map_err(|refused| told(&refused))?;
+        let program = &mut command[0];
+        *program = program_on(path, program)?;
+        let needs = Needs {
+            version: plugin.version.clone(),
+            command: command.iter().map(|part| words(part)).collect(),
+            environment: plugin.environment.clone(),
+            files: secret::hex(&digest.finalize()),
+        };
+        Ok(Self {
+            plugin,
+            command,
+            needs,
+        })
+    }
+}
+
+fn told(refused: &Invalid) -> String {
+    super::sentence(&refused.to_string())
+}
+
+fn words(part: &OsStr) -> String {
+    part.to_string_lossy().into()
+}
+
+/// The program that a bare name stands for. So another one on `PATH` is no longer the same.
+fn program_on(path: &str, program: &OsStr) -> Result<OsString, String> {
+    let program = Path::new(program);
+    if program.is_absolute() {
+        return Ok(program.into());
+    }
+    let folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());
+    let runs = |place: &PathBuf| {
+        let about = place.metadata();
+        about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
+    };
+    let mut places = folders.map(|folder| folder.join(program));
+    let found = places.find(runs).map(PathBuf::into_os_string);
+    let name = program.display();
+    found.ok_or_else(|| format!("It needs the program {name}, which is not on Orchard's PATH."))
+}
+
+impl Attached {
+    /// The one way to its program: looks at what is in its folder now, and gives that only if it is
+    /// what the owner agreed to. So nothing of it runs and it gets no variable before, whoever asks.
+    /// What somebody with the owner's rights changes between this and the start is not covered.
+    fn look(&self) -> Result<Found, String> {
+        let found = RunnerPlugin::load(&self.folder).map_err(|refused| told(&refused));
+        let found = found.and_then(|plugin| {
+            if plugin.name != self.name {
+                let why =
+                    "Another plugin is in its folder now. Start Orchard again to attach that.";
+                return Err(why.into());
+            }
+            Found::new(plugin, &self.folder, &self.path, &self.orchard)
+        });
+        let mut state = lock(&self.state);
+        match found {
+            Ok(found) => {
+                *state = State {
+                    found: found.clone(),
+                    wrong: None,
+                };
+                drop(state);
+                // About exactly this one, because another look can have found something else since.
+                match self.agreed_to(&found.needs) {
+                    Some(_) => Ok(found),
+                    None => Err(NOT_AGREED.into()),
+                }
+            }
+            Err(why) => {
+                state.wrong = Some(why.clone());
+                Err(why)
+            }
+        }
+    }
+
+    /// What is in its folder, and whether that works.
+    fn found(&self) -> (Found, Option<String>) {
+        let state = lock(&self.state);
+        (state.found.clone(), state.wrong.clone())
+    }
+
+    /// When the owner agreed to exactly what it is now.
+    fn agreed_at(&self) -> Option<String> {
+        let now = lock(&self.state).found.needs.clone();
+        self.agreed_to(&now)
+    }
+
+    fn agreed_to(&self, needs: &Needs) -> Option<String> {
+        let needs = needs.text();
+        let agreed = lock(&self.agreed).clone();
+        agreed.filter(|(to, _)| *to == needs).map(|(_, at)| at)
+    }
+
+    /// What is different from what the owner agreed to before.
+    fn changed(&self) -> Vec<String> {
+        let now = lock(&self.state).found.needs.clone();
+        let before = lock(&self.agreed).clone();
+        let before = before.and_then(|(to, _)| serde_json::from_str::<Needs>(&to).ok());
+        let Some(before) = before else {
+            return vec![];
+        };
+        let version =
+            (before.version != now.version).then(|| format!("Its version was {}.", before.version));
+        let command = (before.command != now.command)
+            .then(|| format!("It ran {}.", shell(before.command.iter().map(OsStr::new))));
+        let environment = (before.environment != now.environment).then(|| {
+            let names = before.environment.join(", ");
+            match &*names {
+                "" => "It got none of your variables.".into(),
+                names => format!("It got only these variables of yours: {names}."),
+            }
+        });
+        let files = (before.files != now.files).then(|| "Its files are others.".into());
+        let all = [version, command, environment, files];
+        all.into_iter().flatten().collect()
+    }
+
+    /// How to start it for one call.
+    pub fn start(&self) -> Result<Bridge, String> {
+        let Found {
+            plugin, command, ..
+        } = self.look()?;
+        let env = plugin.env(&self.path, |name| std::env::var(name).ok());
+        Ok(Bridge {
+            command,
+            folder: self.folder.clone(),
+            env: env.map_err(|refused| told(&refused))?,
+            data: self.data.clone(),
+        })
+    }
+
+    /// Without a true answer, it was looked at a moment ago or somebody does it now.
+    fn is_due(&self) -> bool {
+        let mut told = lock(&self.told);
+        let due = told.asked.is_none_or(|at| at.elapsed() >= FRESH);
+        if due {
+            told.asked = Some(Instant::now() + DESCRIBE);
+        }
+        due
+    }
+
+    /// Returns whether that is news.
+    fn hears(&self, answer: Result<Description, String>) -> bool {
+        let mut told = lock(&self.told);
+        told.asked = Some(Instant::now());
+        let news = told.answer.as_ref() != Some(&answer);
+        told.answer = Some(answer);
+        news
+    }
+
+    fn description(&self) -> Result<Description, String> {
+        if let (_, Some(wrong)) = self.found() {
+            return Err(wrong);
+        }
+        if self.agreed_at().is_none() {
+            return Err(NOT_AGREED.into());
+        }
+        let told = lock(&self.told).answer.clone();
+        told.unwrap_or_else(|| Err(format!("Orchard is still asking the plugin {}.", self.id)))
+    }
+
+    /// The whole command, for the owner's terminal.
+    fn sign_in(&self) -> Option<String> {
+        let mut parts = self.found().0.plugin.sign_in().ok()??;
+        // The same program that Orchard would start, whatever the terminal finds.
+        parts[0] = program_on(&self.path, &parts[0]).ok()?;
+        let data = format!("ORCHARD_PLUGIN_DATA={}", quoted(self.data.as_os_str()));
+        Some(format!(
+            "{data} {}",
+            shell(parts.iter().map(|part| &**part))
+        ))
+    }
+}
+
+impl Needs {
+    /// As the store keeps it.
+    fn text(&self) -> String {
+        serde_json::to_string(self).expect("a few words are JSON")
+    }
+}
+
+fn shell<'a>(parts: impl Iterator<Item = &'a OsStr>) -> String {
+    parts.map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// As one word of a shell.
+fn quoted(word: &OsStr) -> String {
+    let word = word.to_string_lossy();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-=+:,@".contains(c);
+    match !word.is_empty() && word.chars().all(plain) {
+        true => word.into(),
+        false => format!("'{}'", word.replace('\'', r"'\''")),
+    }
+}
+
+impl Orchard {
+    /// Asks every plugin about itself, unless that was done a moment ago.
+    pub(super) async fn ask_plugins(&self) {
+        let asking: Vec<_> = (self.attached.iter().enumerate())
+            .filter(|(_, one)| one.is_due())
+            .map(|(n, one)| {
+                let id = one.id.clone();
+                self.spawn(move |orchard| async move {
+                    let one = orchard.attached[n].clone();
+                    let was = one.found();
+                    // Nothing of it runs for this.
+                    let looked = one.clone();
+                    let looked = blocking(move || looked.look()).await;
+                    let answer = match looked {
+                        Ok(Ok(_)) => orchard.describe(&id).await,
+                        Ok(Err(why)) => Some(Err(why)),
+                        Err(_) => None,
+                    };
+                    let Some(answer) = answer else {
+                        return;
+                    };
+                    let now = one.found();
+                    let is_other = (was.0.needs, was.1) != (now.0.needs, now.1);
+                    if is_other {
+                        // A run of it may wait until it can be started again.
+                        orchard.plugins.look_again();
+                    }
+                    if one.hears(answer) || is_other {
+                        orchard.everything_changed();
+                    }
+                })
+            })
+            .collect();
+        for one in asking {
+            let _ = one.await;
+        }
+    }
+
+    /// Asks one plugin now, also if that was done a moment ago, and waits as long as a page does.
+    /// Returns whether it said anything since `called`.
+    pub(super) async fn ask_plugin_in_time(&self, id: &str, called: Instant) -> bool {
+        let Ok(one) = self.plugin_called(id).cloned() else {
+            return false;
+        };
+        lock(&one.told).asked = None;
+        let asked = self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        let _ = tokio::time::timeout(super::PATIENCE, asked).await;
+        // While it is asked, this is a moment to come.
+        let asked = lock(&one.told).asked;
+        asked.is_some_and(|asked| (called..=Instant::now()).contains(&asked))
+    }
+
+    /// `None` if Orchard closes.
+    async fn describe(&self, id: &str) -> Option<Result<Description, String>> {
+        let plugin = self.plugins.get(id)?;
+        let describe = move |limit: &Limit| plugin.describe(limit);
+        let answer = self.call(DESCRIBE, describe).await.ok()?;
+        Some(answer.map_err(|fault| {
+            let why = plugins::fault_in_words(&fault);
+            format!("The plugin {id} did not say what it offers. {why}")
+        }))
+    }
+
+    pub(super) fn show_plugins(&self) -> types::Plugins {
+        let refused = self.refused_plugins.iter().map(|refused| Refused {
+            what: FolderKind::Runner,
+            folder: refused.path.display().to_string(),
+            why: refused.why.clone(),
+        });
+        types::Plugins {
+            refused: refused.collect(),
+            attached: self
+                .attached
+                .iter()
+                .map(|one| self.show_plugin(one))
+                .collect(),
+        }
+    }
+
+    pub(super) fn show_plugin(&self, one: &Attached) -> types::Plugin {
+        let description = one.description();
+        let accounts = description.iter().flat_map(|told| {
+            let accounts = told.accounts.iter();
+            accounts.map(|account| self.show_offered(one, told, account))
+        });
+        let (found, _) = one.found();
+        types::Plugin {
+            id: one.id.clone(),
+            name: one.name.clone(),
+            version: found.plugin.version.clone(),
+            description: found.plugin.description.clone(),
+            reach: PLUGIN_ACCESS.into(),
+            folder: one.folder.display().to_string(),
+            data: one.data.display().to_string(),
+            command: shell(found.command.iter().map(|part| &**part)),
+            environment: found.plugin.environment.clone(),
+            needs: hash(&found.needs.text()),
+            changed: one.changed(),
+            holds_agent: self.plugins.holds_agent(&one.id),
+            agreed_at: one.agreed_at(),
+            accounts: accounts.collect(),
+            sign_in: one.sign_in(),
+            why: description.err(),
+        }
+    }
+
+    fn show_offered(
+        &self,
+        one: &Attached,
+        told: &Description,
+        account: &contract::Account,
+    ) -> types::PluginAccount {
+        let confirmed = self.confirmed();
+        let confirmed = confirmed
+            .iter()
+            .find(|known| known.plugin == one.id && known.theirs == *account.id);
+        let facts = Facts::of(told, account);
+        types::PluginAccount {
+            theirs: account.id.to_string(),
+            name: account_name(&one.id, account),
+            product: format!("{} {}", said(&told.name), said(&told.version)),
+            pays: pays(account.pays),
+            reach: reach(account.reach),
+            about: said(&account.about),
+            notes: notes(account),
+            shown: hash(&facts.text()),
+            tool: account.version.as_ref().map(|version| said(version)),
+            why: unfit(account).or_else(|| not_ready(&one.id, account)),
+            account: confirmed.map(|known| known.account.clone()),
+            confirmed_at: confirmed.map(|known| known.confirmed_at.clone()),
+            changed: confirmed.and_then(|known| facts.changed(&known.shown)),
+        }
+    }
+
+    pub(super) fn plugin_called(&self, id: &str) -> Reply<&Arc<Attached>> {
+        let found = self.attached.iter().find(|one| one.id == id);
+        found.ok_or_else(|| nothing_here("plugin"))
+    }
+
+    /// The owner agreed that Orchard runs this plugin, with what was on screen.
+    pub(super) async fn agree(&self, tap: Tap<'_>, plugin: &str, needs: &str) -> Reply<()> {
+        let one = self.plugin_called(plugin)?;
+        // It worked before, and only the answer was lost.
+        if let Some(before) = self.store.agreed_before(tap, plugin, needs).await? {
+            return super::owner::did(before).map(drop);
+        }
+        let looked = one.clone();
+        let _ = blocking(move || looked.look()).await?;
+        let (found, wrong) = one.found();
+        if let Some(why) = wrong {
+            return Err(types::Refusal::new(types::Problem::Blocked, why));
+        }
+        let now = found.needs.text();
+        if hash(&now) != needs {
+            return Err(super::owner::outdated("This plugin changed meanwhile."));
+        }
+        super::owner::did(self.store.agree_to_plugin(tap, plugin, &now, needs).await?)?;
+        let place = one.folder.to_string_lossy();
+        let known = self.store.know_plugin(SPACE, &one.name, &place).await?;
+        *lock(&one.agreed) = known.agreed.zip(known.agreed_at);
+        *lock(&one.told) = Told::default();
+        // A run of it may wait for this to be stopped.
+        self.plugins.look_again();
+        Ok(())
+    }
+
+    /// What the owner confirms, if it still is what they saw.
+    pub(super) fn to_confirm(
+        &self,
+        plugin: &str,
+        confirm: &types::ConfirmAccount,
+    ) -> Reply<ToConfirm> {
+        let one = self.plugin_called(plugin)?;
+        let changed = || super::owner::outdated("This account changed meanwhile.");
+        let told = one.description().map_err(|_| changed())?;
+        let mut accounts = told.accounts.iter();
+        let account = accounts.find(|account| *account.id == *confirm.theirs);
+        let account = account.ok_or_else(changed)?;
+        let shown = self.show_offered(one, &told, account);
+        if shown.shown != confirm.shown {
+            return Err(changed());
+        }
+        let blocked = |why| crate::types::Refusal::new(types::Problem::Blocked, why);
+        if let Some(why) = shown.why {
+            return Err(blocked(why));
+        }
+        let kind = plan(account.pays).ok_or_else(|| blocked(String::new()))?;
+        Ok(ToConfirm {
+            theirs: shown.theirs,
+            name: shown.name,
+            kind,
+            pays: word(&account.pays),
+            reach: word(&account.reach),
+            sent: shown.shown,
+            shown: Facts::of(&told, account).text(),
+        })
+    }
+
+    /// Reads them again, after one was confirmed.
+    pub(super) async fn read_confirmed(&self) -> Reply<()> {
+        let confirmed = self.store.plugin_accounts(SPACE).await?;
+        *lock(&self.confirmed) = confirmed;
+        Ok(())
+    }
+
+    fn confirmed(&self) -> Vec<PluginAccount> {
+        lock(&self.confirmed).clone()
+    }
+
+    /// `None` if Orchard starts this account's tool itself.
+    pub(super) fn of_plugin(&self, account: &str) -> Option<PluginAccount> {
+        let known = lock(&self.confirmed);
+        known.iter().find(|one| one.account == account).cloned()
+    }
+
+    /// Why no worker can start on this account now.
+    pub(super) fn why_not_start(&self, account: &str) -> Option<String> {
+        match self.of_plugin(account) {
+            Some(known) => self.why_no_plugin(&known),
+            None => self.tools.why_not_start(account),
+        }
+    }
+
+    /// Why this account cannot be used now, in plain words.
+    pub(super) fn why_not(&self, account: &str) -> Option<String> {
+        match self.of_plugin(account) {
+            Some(known) => self.why_no_plugin(&known),
+            None => self.tools.why_not(account),
+        }
+    }
+
+    fn why_no_plugin(&self, known: &PluginAccount) -> Option<String> {
+        let id = &known.plugin;
+        let Ok(one) = self.plugin_called(id) else {
+            return Some(format!(
+                "The plugin {id} is not attached. Start Orchard with `--runner` and its folder."
+            ));
+        };
+        let told = match one.description() {
+            Ok(told) => told,
+            Err(why) => return Some(why),
+        };
+        let mut accounts = told.accounts.iter();
+        let Some(account) = accounts.find(|account| *account.id == *known.theirs) else {
+            return Some(format!(
+                "The plugin {id} does not offer this account now. If somebody else is signed in, \
+                 or somebody else pays, confirm that account on its own."
+            ));
+        };
+        let changed = Facts::of(&told, account).changed(&known.shown);
+        let changed = changed.map(|changed| {
+            format!("{changed} Nothing starts with it before you confirm it again.")
+        });
+        changed
+            .or_else(|| unfit(account))
+            .or_else(|| not_ready(id, account))
+            // Until the Host has the steps of a start through a plugin.
+            .or_else(|| Some("Orchard cannot start work through a plugin yet.".into()))
+    }
+
+    /// What the Host itself allows. Each run through a plugin needs its own tap.
+    pub(super) fn policy(&self, account: &AccountView) -> RoutePolicy {
+        let policy = self.tools.policy(account);
+        match self.of_plugin(&account.id) {
+            None => policy,
+            Some(known) => RoutePolicy {
+                route: ExecutionRoute::Plugin,
+                provider_allowed: self.why_no_plugin(&known).is_none(),
+                ..policy
+            },
+        }
+    }
+
+    /// Orchard cannot check what a plugin's agent reaches, whatever it says.
+    pub(super) fn reach(&self, account: &AccountView) -> Reach {
+        match self.of_plugin(&account.id) {
+            None => self.tools.reach(account),
+            Some(_) => Reach::OwnLogins,
+        }
+    }
+
+    pub(super) fn show_account(&self, account: &AccountView) -> Account {
+        let Some(known) = self.of_plugin(&account.id) else {
+            return self.tools.show(account);
+        };
+        let mut shown = self.tools.show(account);
+        let reached = [Reached::OrchardOnly, Reached::OwnLogins, Reached::Unknown];
+        let reached = reached.into_iter().find(|one| word(one) == known.reach);
+        shown.reach = reach(reached.unwrap_or(Reached::Unknown));
+        shown.pays = PAYS
+            .into_iter()
+            .find(|one| word(one) == known.pays)
+            .map_or_else(String::new, pays);
+        shown.starts = Starts::Ask;
+        // Nothing starts by itself on it.
+        shown.runs_as = None;
+        let broken = self.why_no_plugin(&known);
+        // Waiting does not help against anything else.
+        let limit = account.limit.as_ref().filter(|_| broken.is_none());
+        shown.why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
+        shown.available = shown.why.is_none();
+        shown.limit = limit.map(|limit| types::UsageLimit {
+            until: limit.until.clone(),
+            guessed: limit.guessed,
+        });
+        shown
+    }
+}
+
+/// What goes to the store when the owner confirms an account.
+pub(super) struct ToConfirm {
+    theirs: String,
+    name: String,
+    kind: Plan,
+    pays: String,
+    reach: String,
+    shown: String,
+    /// What the page sent for that.
+    sent: String,
+}
+
+impl ToConfirm {
+    pub fn of<'a>(&'a self, plugin: &'a str) -> Offered<'a> {
+        Offered {
+            plugin,
+            theirs: &self.theirs,
+            name: &self.name,
+            kind: self.kind,
+            pays: &self.pays,
+            reach: &self.reach,
+            shown: &self.shown,
+            sent: &self.sent,
+        }
+    }
+}
+
+const PAYS: [Pays; 6] = [
+    Pays::ClaudePlan,
+    Pays::ChatgptPlan,
+    Pays::GooglePlan,
+    Pays::ApiKey,
+    Pays::Nobody,
+    Pays::Unknown,
+];
+
+/// As the contract writes it.
+fn word(value: &impl serde::Serialize) -> String {
+    let value = serde_json::to_value(value).unwrap_or_default();
+    value.as_str().unwrap_or_default().into()
+}
+
+/// Short enough to stand in a list. With the plugin's ID, because the owner can trust only that.
+fn account_name(plugin: &str, account: &contract::Account) -> String {
+    let name: String = said(&account.name).chars().take(60).collect();
+    format!("{} through {plugin}", name.trim_end())
+}
+
+/// All that a plugin says about an account and that the owner relies on. The versions of its
+/// product and tool are left out, because they change with each update and mean nothing here.
+#[derive(PartialEq, Serialize, Deserialize)]
+struct Facts {
+    name: String,
+    product: String,
+    pays: String,
+    reach: String,
+    about: String,
+    can: serde_json::Value,
+    /// What it takes beside the calls that every plugin takes.
+    calls: BTreeSet<String>,
+}
+
+impl Facts {
+    fn of(told: &Description, account: &contract::Account) -> Self {
+        Self {
+            name: account.name.to_string(),
+            product: told.name.to_string(),
+            pays: word(&account.pays),
+            reach: word(&account.reach),
+            about: account.about.to_string(),
+            can: serde_json::to_value(account.can).unwrap_or_default(),
+            calls: account.calls.iter().map(|call| (**call).into()).collect(),
+        }
+    }
+
+    /// As the store keeps it.
+    fn text(&self) -> String {
+        serde_json::to_string(self).expect("a few words are JSON")
+    }
+
+    /// What is different from what the owner confirmed.
+    fn changed(&self, confirmed: &str) -> Option<String> {
+        let before = serde_json::from_str::<Self>(confirmed).ok();
+        let what = before.map(|before| {
+            // One more call takes nothing from what they confirmed.
+            let fewer = !before.calls.is_subset(&self.calls);
+            let all = [
+                ("its name", before.name != self.name),
+                ("its product", before.product != self.product),
+                ("who pays", before.pays != self.pays),
+                ("what it reaches", before.reach != self.reach),
+                ("what it says about itself", before.about != self.about),
+                ("what it can do", before.can != self.can || fewer),
+            ];
+            let all = all.into_iter().filter(|(_, is_other)| *is_other);
+            all.map(|(what, _)| what).collect::<Vec<_>>().join(", ")
+        });
+        let what = what.unwrap_or_else(|| "something".into());
+        (!what.is_empty())
+            .then(|| format!("Since you confirmed this account, this has changed: {what}."))
+    }
+}
+
+/// Whose rules hold for it. Whoever pays decides that.
+fn plan(pays: Pays) -> Option<Plan> {
+    match pays {
+        Pays::ClaudePlan => Some(Plan::Claude),
+        Pays::ChatgptPlan => Some(Plan::Codex),
+        Pays::GooglePlan => Some(Plan::Antigravity),
+        Pays::Nobody => Some(Plan::StandIn),
+        Pays::ApiKey | Pays::Unknown => None,
+    }
+}
+
+/// Orchard cannot check it, so it stands as the plugin's word.
+fn pays(pays: Pays) -> String {
+    let who = match pays {
+        Pays::ClaudePlan => {
+            "your Claude plan, within its limits. It never starts by itself, and each run needs \
+             your own tap."
+        }
+        Pays::ChatgptPlan => "your ChatGPT plan, within its limits.",
+        Pays::GooglePlan => "your Google plan, within its limits.",
+        Pays::ApiKey => "an API key, which is billed for what each run uses.",
+        Pays::Nobody => "nobody. It costs nothing.",
+        Pays::Unknown => "it does not know who pays.",
+    };
+    format!("The plugin says: {who}")
+}
+
+fn reach(reach: Reached) -> String {
+    match reach {
+        Reached::OwnLogins => FULL_ACCESS.into(),
+        Reached::Unknown => format!("{FULL_ACCESS} The plugin does not know what holds it back."),
+        Reached::OrchardOnly => "The plugin says that it reaches only its project and Orchard's \
+            tools. Orchard cannot check that, so count on more."
+            .into(),
+    }
+}
+
+/// What about it cannot change by a sign-in.
+fn unfit(account: &contract::Account) -> Option<String> {
+    let why = match (account.pays, account.can.own_tools) {
+        (Pays::ApiKey, _) => "Orchard starts nothing yet that an API key pays for.",
+        (Pays::Unknown, _) => "Orchard starts nothing if nobody knows who pays.",
+        (_, Ability::Yes) => return None,
+        _ => "It cannot give its agent the tools that hand work to Orchard.",
+    };
+    Some(why.into())
+}
+
+fn not_ready(plugin: &str, account: &contract::Account) -> Option<String> {
+    match &account.ready {
+        Ready::Yes => None,
+        Ready::No { why } => Some(format!(
+            "It is not ready. The plugin {plugin} says: {}",
+            said(why)
+        )),
+        Ready::Unknown { why } => Some(format!(
+            "Nobody knows whether it is ready. The plugin {plugin} says: {}",
+            said(why)
+        )),
+    }
+}
+
+/// What the owner should know before they confirm it, in Orchard's words.
+fn notes(account: &contract::Account) -> Vec<String> {
+    let mut notes = vec![];
+    if account.can.goes_on != Ability::No {
+        notes.push(
+            "Its product may let the agent go on by itself after an interruption, for example \
+             when that product starts again. Orchard's log says when it did.",
+        );
+    }
+    if account.can.confirm_stop != Ability::Yes {
+        notes.push("After a stop it cannot prove that every program of the agent has ended.");
+    }
+    if account.can.sees_sent != Ability::Yes {
+        notes.push("It cannot tell when the agent sends something out.");
+    }
+    notes.into_iter().map(String::from).collect()
+}
+
+/// For the terminal.
+pub(super) fn tell(
+    attached: &[Arc<Attached>],
+    refused: &[Invalid],
+    shown: impl Fn(&Path) -> String,
+) {
+    for refused in refused {
+        let (folder, why) = (shown(&refused.path), &refused.why);
+        eprintln!("The plugin in {folder} was left out. {why}");
+    }
+    for one in attached {
+        let (Found { plugin, .. }, _) = one.found();
+        let RunnerPlugin { name, version, .. } = &plugin;
+        let folder = shown(&one.folder);
+        println!("The plugin {name} {version} is attached from {folder}");
+        if one.agreed_at().is_none() {
+            let gets = match &plugin.environment[..] {
+                [] => "none of your variables".into(),
+                names => format!("these variables of yours: {}", names.join(", ")),
+            };
+            println!("  {PLUGIN_ACCESS}");
+            println!("  It does not run before you agree to it on the page. It gets {gets}.");
+        }
+        println!("  It starts no agent before you confirm an account of it there.");
+    }
+}

@@ -101,6 +101,13 @@ impl Orchard {
         signed_in: Option<&'a str>,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
+        if self.of_plugin(account).is_some() {
+            let why = format!(
+                "{} works through a plugin, so each start on it needs your tap.",
+                view.name
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
         // The same tap again only shows what it did.
         if !self.store.was_made(tap).await? {
             may_spend(&view)?;

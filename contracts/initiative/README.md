@@ -32,7 +32,7 @@ An initiative belongs to one project. It has a name, a goal, how anybody can see
 
 1. A warning names each open task and what stays as it is, for example “Draw with the new engine” is merged and stays merged. Its flag stays on for 10%. It says how far a flag is on whenever the flag itself can be read, also if nobody knows about the merge. If an earlier result was merged and nobody said that this was undone, it says that this stays merged too. It also names the tasks elsewhere that wait for one of them.
    A task that is done but cannot be read now is not open and is not cancelled. The warning names it too, with when it was last read, because its merge may have been undone since. The owner may confirm all the same.
-2. The owner confirms that these tasks are cancelled and their workers stopped. That is one action for exactly the tasks and states that were shown. If a task was added or changed its state meanwhile, or another one cannot be read, nothing happens and the page asks again.
+2. The owner confirms that these tasks are dropped and their workers stopped. That is one action for exactly the tasks and states that were shown. If a task was added or changed its state meanwhile, or another one cannot be read, nothing happens and the page asks again.
 3. In one step the confirmation is stored, the tasks are dropped and their workers are cut off. From then on nothing in it can start.
 4. It is being completed until every worker is confirmed stopped. The confirmation is stored, so a restart changes nothing: the next Host stops what is left. If a worker cannot be confirmed stopped, the page names it. The owner can open the initiative again at any time, also then.
 

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -54,6 +54,8 @@ export class Mock {
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
   noBranch: string | undefined;
+  /** Whether Claude does not say at the moment who is signed in. */
+  nobodyNamed = false;
   /** Whether it says that it is a demo. */
   demo = false;
   /** What arrived, for tests. */
@@ -189,7 +191,9 @@ export class Mock {
         } else if (phase.status === "continue") {
           add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
-          add({ ...at, section: "needs_you", kind: "start", title: name, detail: `Design r${publication?.revision} is approved.`, at: task.updatedAt });
+          const starts = task.startsItself;
+          const waits = starts?.holds && starts.phaseIds.includes(phase.id);
+          if (!waits || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: (waits ? starts.stuck : starts && !starts.holds ? starts.says : undefined) ?? `Design r${publication?.revision} is approved.`, at: task.updatedAt });
         } else if (phase.delivery?.state === "failed") {
           add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
         } else if (phase.status === "working") {
@@ -351,7 +355,8 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "design" ? this.#newRevision(task, body) : this.#approve(task, body));
+      act = () => (part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body)
+        : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -420,6 +425,7 @@ export class Mock {
     design.latest = { number, text };
     design.revisions.push({ number, author, at: iso() });
     if (design.publication) {
+      this.#endStarts(task, "its design changed");
       const approved = this.world.texts.get(task.id)!.get(design.publication.revision)!;
       design.edit = editOf(approved, text, task.requests.filter((r) => r.state === "open").map((r) => r.id));
     }
@@ -440,6 +446,8 @@ export class Mock {
       if (!all(stops, body.stops.map((w) => `${w.phaseId} ${w.generation}`))) throw outdated("Another worker is at work than the page showed.");
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
+    if (body.startsItself) this.#startsItself(task, body.startsItself);
+    else this.#endStarts(task, "its design changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
@@ -451,6 +459,86 @@ export class Mock {
       }
     }
     this.#unblock(task);
+  }
+
+  #startLater(task: Task, body: StartByItself): void {
+    const { publication, latest } = task.design;
+    if (body.publication !== publication?.number || body.newest !== latest.number || body.plan !== task.plan.version) throw outdated("The design or what this task waits for changed after this was shown.");
+    this.#startsItself(task, body);
+  }
+
+  #askFirst(task: Task, { number }: AskFirst): void {
+    if (!task.startsItself?.holds || task.startsItself.number !== number) throw outdated("This changed after it was shown.");
+    this.#endStarts(task, "you took that back");
+  }
+
+  #begin(phase: Phase, task: Task, { id, name }: Account): void {
+    const { number, revision } = task.design.publication!;
+    phase.run = { generation: (phase.run?.generation ?? 0) + 1, accountId: id, startedAt: iso(), publication: number, revision };
+    phase.status = "working";
+    phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
+    this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${name} with design r${revision}.`);
+    this.#play(phase, task);
+    const starts = task.startsItself;
+    if (!starts) return;
+    starts.phaseIds = starts.phaseIds.filter((one) => one !== phase.id);
+    if (!starts.phaseIds.length) delete task.startsItself;
+    else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
+  }
+
+  #startsItself(task: Task, { accountId, phaseIds, before }: ByItself): void {
+    const known = task.startsBefore ?? { number: 0, holds: false };
+    if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
+    const account = this.#account(accountId);
+    const unpaid = this.#maySpend(account);
+    if (unpaid) throw new Refused("blocked", unpaid);
+    if (this.nobodyNamed && account.kind === "claude") throw new Refused("blocked", "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
+    if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.run)) throw outdated("One of these phases has started since.");
+    const number = known.number + 1;
+    task.startsItself = { number, accountId, phaseIds: [...phaseIds], by: this.world.owner, at: iso(), holds: true, says: "" };
+    task.startsBefore = { number, holds: true };
+    this.#later(2, () => this.startApproved(task));
+  }
+
+  #endStarts(task: Task, why: string): void {
+    if (!task.startsItself?.holds) return;
+    Object.assign(task.startsItself, { holds: false, says: `It does not start by itself any more, because ${why}.` });
+    delete task.startsItself.stuck;
+    task.startsBefore!.holds = false;
+  }
+
+  /** Why nothing starts by itself on this account, in the words of the Host. */
+  #maySpend({ name, budget }: Account): string | undefined {
+    return budget === "not_set" ? `Decide first what ${name} may spend. Until then nothing starts by itself on it.`
+      : budget === "spent" ? `${name} has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it.` : undefined;
+  }
+
+  /** Starts what may start by itself now. The Host does it right after its answer, a test when it is ready. */
+  startApproved(task: Task): void {
+    const starts = task.startsItself;
+    const phase = starts?.holds && task.phaseDetails.find((p) => p.status === "ready" && starts.phaseIds.includes(p.id));
+    if (!phase) return;
+    const account = this.#account(starts.accountId);
+    const stuck = account.limit ? `${account.name} has reached its limit for now.` : this.#maySpend(account) ?? (account.available ? undefined : account.why);
+    if (stuck) starts.stuck = stuck;
+    else {
+      delete starts.stuck;
+      this.#begin(phase, task, account);
+    }
+    this.changed([task.id], [task.projectId]);
+  }
+
+  /** In the words of the Host, for a task that waits for no other one. */
+  #says(task: Task): Pick<Task, "startsItself"> {
+    const starts = task.startsItself;
+    if (!starts?.holds) return {};
+    const [first, ...later] = task.phaseDetails.filter((p) => starts.phaseIds.includes(p.id));
+    const before = task.phaseDetails[task.phaseDetails.indexOf(first!) - 1];
+    const once = before && before.status !== "done" ? ` once ${before.name} is accepted` : "";
+    const then = later.length === 1 ? ` Then ${later[0]!.name} does too, as soon as it can.` : later.length ? ` Then ${later.map((p) => p.name).join(" and ")} do too, each as soon as it can.` : "";
+    const { name, budget, runsAs } = this.#account(starts.accountId);
+    const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
+    return { startsItself: { ...starts, says: `${first!.name} starts by itself with ${name}${once}.${then}${runsAs ? ` ${runsAs}` : ""}${but}` } };
   }
 
   #unblock(task: Task): void {
@@ -574,6 +662,23 @@ export class Mock {
     this.changed([], [project.id]);
   }
 
+  #renewChecks(task: Task, { checks, was }: RenewChecks): void {
+    const project = this.project(task.projectId);
+    const older = project.olderChecks?.find((o) => o.taskId === task.id);
+    if (!older || JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
+    project.olderChecks = project.olderChecks!.filter((o) => o !== older);
+    if (!project.olderChecks.length) delete project.olderChecks;
+    const kept = (name: string) => JSON.stringify(older.checks.find((c) => c.name === name)) === JSON.stringify(checks.find((c) => c.name === name));
+    for (const phase of task.phaseDetails) {
+      if (phase.status === "done" || !phase.save) continue;
+      const { commit } = phase.save;
+      // Like the Host, a result counts only for the command that gave it.
+      phase.checks = this.#required(phase, task, commit).map((c) => (kept(c.name) ? c : { name: c.name, commit, state: "waiting", attempt: c.attempt + 1 }));
+      if (!phase.checks.some((c) => c.state === "running")) this.#nextCheck(phase);
+    }
+    this.changed([task.id], [project.id]);
+  }
+
   /** What was tried in a project, newest first. */
   trials(id: string): Trial[] {
     this.project(id);
@@ -645,12 +750,7 @@ export class Mock {
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
-      phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
-      phase.status = "working";
-      phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
-      this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${account.name} with design r${task.design.publication!.revision}.`);
-      this.#play(phase, task);
-      return;
+      return this.#begin(phase, task, account);
     }
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
@@ -722,6 +822,7 @@ export class Mock {
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
+      phase.checks = now;
       phase.status = "done";
       return this.#unblock(task);
     }
@@ -758,10 +859,13 @@ export class Mock {
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
-    return { ...task, ...summary(task), phaseDetails };
+    return { ...task, ...summary(task), phaseDetails, ...this.#says(task) };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {
+    // What was accepted keeps the checks it was accepted with.
+    const accepted = phase.status === "done" ? phase.checks.filter((c) => c.commit === commit) : [];
+    if (accepted.length) return accepted;
     const { checks, olderChecks } = this.project(task.projectId);
     return (olderChecks?.find((older) => older.taskId === task.id)?.checks ?? checks).map(({ name }) => ({
       name, state: "waiting" as const, commit, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
@@ -798,7 +902,7 @@ export class Mock {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
-    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
     phase.waiting = [];
     phase.status = "result";

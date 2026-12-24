@@ -25,7 +25,9 @@ pub use words::*;
 pub enum NoAnswer {
     /// The limit ran out, or the call was given up.
     TimeUp,
-    /// The runner's program could not start, or it ended without an answer.
+    /// The runner's program could not start, so nobody was asked.
+    NotStarted(String),
+    /// It ended without an answer.
     Died(String),
     /// A line that is wrong by itself.
     Unreadable(String),

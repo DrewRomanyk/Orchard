@@ -29,8 +29,8 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
   await page.getByLabel("Command of check 2").fill("dotnet test 'My App'");
   await page.getByRole("checkbox").nth(1).check();
-  await expect(page.getByText("On a Mac, the check can then reach every program that listens on this computer")).toBeVisible();
-  await expect(page.getByText("On Linux this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
+  await expect(page.getByText("If Orchard runs on a Mac, the check can then reach every program that listens on that Mac")).toBeVisible();
+  await expect(page.getByText("If Orchard runs on Linux, this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
   await expect(page.getByText("The new checks count for")).toBeVisible();
   await audit(page);
 
@@ -163,6 +163,22 @@ test("the owner's own save is never news, also if they went on writing or the an
   await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
 });
 
+test("settings that were not saved survive a lost sign-in, and still know what they were written for", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByLabel("Command of check 1").fill("just check");
+  orchard.mock.endSessions();
+  await expect(page.getByText("What you were writing is still here")).toBeVisible();
+  project(orchard).name = "Theirs";
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Command of check 1")).toHaveValue("just check");
+  await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
+  await saving(page).click();
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  expect(project(orchard)).toMatchObject({ name: "Theirs", checks: [{ command: ["just", "check"] }, {}] });
+});
+
 test("an old draft never gives a check the network back that was taken away elsewhere", async ({ page, orchard }) => {
   project(orchard).checks[0]!.loopback = true;
   await orchard.open("projects/prj-orchard/settings");
@@ -202,6 +218,111 @@ test("settings that changed elsewhere are not written over unseen", async ({ pag
   await newer.getByRole("button", { name: "Take the saved ones" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs again");
   expect(orchard.sent()).toHaveLength(1);
+});
+
+test("a task keeps its older checks until the owner takes the new ones, also beside the approval", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const older = structuredClone(project(orchard).checks);
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByLabel("Command of check 2").fill("cargo test --workspace");
+  await saving(page).click();
+  const list = page.getByRole("main").getByText(/keeps? older checks/);
+  await list.click();
+  await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
+  const now = structuredClone(project(orchard).checks);
+  const group = page.getByRole("group", { name: "Older checks" });
+  await expect(group).toContainText("Of this taskRepository checks: mise exec -- node scripts/check.mjsRecovery journey: cargo test --locked --test recovery");
+  await expect(group).toContainText("Recovery journey: cargo test --workspace");
+  await audit(page);
+  await group.getByRole("button", { name: "Use the new checks for this task" }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Build: checks" })).toBeFocused();
+  // What the older command found says nothing about the new one.
+  const checks = () => mock.phase("t-late-build")[0].checks.map(({ name, state }) => `${name}: ${state}`);
+  expect(checks()).toEqual(["Repository checks: pass", "Recovery journey: running"]);
+  await expect(page.getByRole("main")).toContainText(/Recovery journey.{0,40}Running/i);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-late/checks", body: { checks: now, was: older } });
+
+  // An approval does not take them by itself, so it says so. Taking them first is no news to read about.
+  const logs = mock.task("t-logs");
+  mock.addRevision(logs, `${logs.design.latest.text}
+
+## Later
+
+More.`, "Lead");
+  await page.goto(`${orchard.url}#/tasks/t-logs?show=design`);
+  const approve = page.getByRole("region", { name: /^Approve r/ });
+  await expect(approve).toContainText("This task keeps its checks from its first approval.");
+  await audit(page);
+  await approve.getByRole("button", { name: "Use the new checks for this task" }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+
+  // What another window takes is news, also beside the approval.
+  project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
+  mock.changed([], ["prj-orchard"]);
+  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+  await expect(approve.getByRole("button", { name: /^Approve r/ })).toHaveAttribute("aria-disabled", "true");
+  await approve.getByRole("button", { name: "I read what changed" }).click();
+  delete project(orchard).olderChecks;
+  mock.changed([], ["prj-orchard"]);
+  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+
+  // If the list changes under the tap, the owner reads it first.
+  project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
+  mock.changed([], ["prj-orchard"]);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  await list.click();
+  await page.getByRole("main").getByRole("link", { name: mock.world.projects[0]!.olderChecks![0]!.title }).click();
+  await expect(group).toBeVisible();
+  project(orchard).checks = [{ name: "Other", command: ["true"] }];
+  mock.changed([], ["prj-orchard"]);
+  await expect(group.getByText("Changed while you were here: the checks of the project")).toBeVisible();
+  await expect(group.getByRole("button", { name: "Use the new checks for this task" })).toHaveAttribute("aria-disabled", "true");
+});
+
+test("a result says that its checks are older ones, and other ones withdraw accepting", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const older = structuredClone(project(orchard).checks);
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  await expect(accept).toHaveAttribute("aria-disabled", "false");
+  await expect(result.getByText("The project has other checks now.")).toHaveCount(0);
+
+  // The same names and other commands: nothing else on the card would tell.
+  project(orchard).checks = older.map((check) => ({ ...check, command: ["true"] }));
+  project(orchard).olderChecks = [{ taskId: "t-late", title: mock.task("t-late").title, checks: older }];
+  mock.changed([], ["prj-orchard"]);
+  await expect(result.getByText("The project has other checks now.")).toBeVisible();
+  await expect(result.getByText("Changed while you were here: the checks of the project")).toBeVisible();
+  await expect(accept).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await result.getByRole("button", { name: "Compare them" }).click();
+  await expect(page.getByRole("group", { name: "Older checks" })).toBeVisible();
+});
+
+test("an approval waits for the project, and neither its late arrival nor the owner's own tap is news", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const logs = mock.task("t-logs");
+  mock.addRevision(logs, `${logs.design.latest.text}\n\n## Later\n\nMore.`, "Lead");
+  let answer = () => {};
+  const held = new Promise<void>((go) => { answer = go; });
+  await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
+  await orchard.open("tasks/t-logs?show=design");
+  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: /^Approve r/ });
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  answer();
+  await expect(button).toHaveAttribute("aria-disabled", "false");
+  // The task keeps what it had, so the approval means the same as before.
+  const { checks } = project(orchard);
+  Object.assign(project(orchard), { checks: [{ name: "New", command: ["true"] }], olderChecks: [{ taskId: "t-logs", title: logs.title, checks }] });
+  mock.changed([], ["prj-orchard"]);
+  const older = page.getByRole("group", { name: "Older checks" });
+  await older.getByRole("button", { name: "Use the new checks for this task" }).click();
+  await expect(older).toHaveCount(0);
+  await expect(button).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
 });
 
 test("a refused branch stays as it was typed", async ({ page, orchard }) => {

@@ -443,7 +443,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     let open = [&all.rolling, &all.runs].map(|task| &*warning.open[task].says);
     let expected = [
         "“Rolling” is merged and stays merged. Its flag stays on for 10%.",
-        "“Runs” is cancelled. Its work so far is kept.",
+        "“Runs” is dropped. Its work so far is kept.",
     ];
     assert_eq!(open, expected);
     assert_eq!(warning.open.len(), 2);
@@ -931,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 56] = [
+const STILL: [(&str, &str); 61] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -951,6 +951,11 @@ const STILL: [(&str, &str); 56] = [
     ("set_balanced", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
+    ("know_plugin", "about an account"),
+    ("agreed_before", "only reads"),
+    ("confirmed_before", "only reads"),
+    ("agree_to_plugin", "about an account"),
+    ("confirm_account", "about an account"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),

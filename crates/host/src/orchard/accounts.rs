@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy};
+use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy, beforehand::runs_as};
 use orchard_runner::{Adapter, Antigravity, Claude, Codex, StandIn, WhyNot};
 use orchard_store::{AccountView, Reach};
 
@@ -382,6 +382,8 @@ impl Tools {
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
                 .then_some(true),
+            runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
+                .then(|| runs_as(&account.name)),
         }
     }
 }
@@ -804,6 +806,7 @@ mod tests {
             program: PathBuf::new(),
             packs: vec![],
             bundles: vec![],
+            runners: vec![],
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             path: String::new(),

@@ -39,6 +39,15 @@ export const wantedOf = ({ name, base, checks }: Draft): SettingsShown => ({
   name: name.trim(), base: base.trim(), checks: checks.filter((c) => c.from || !isEmpty(c)).map(commandOf),
 });
 
+/** Nothing is left to keep. While a draft exists, the page does not load a newer version of itself. */
+export const isUntouched = (draft: Draft, saved: SettingsShown): boolean => {
+  const plain = ({ name, base, checks }: Draft) => [name, base, checks.map((c) => [c.name, c.line, c.loopback])];
+  return !draft.sent && same(plain(draft), plain(typedOf(saved)));
+};
+
+/** Orchard refused what was sent, so nothing is on its way any more. */
+export const unsent = ({ sent: _, ...draft }: Draft): Draft => draft;
+
 /** Once the owner's own tap is saved, whatever they wrote since goes on from there. */
 export function settled(draft: Draft, saved: SettingsShown): Draft {
   const { sent, ...rest } = draft;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckCommand, SettingsShown } from "../../src/api/types.ts";
-import { agree, broughtTo, commandOf, nextId, settled, typedOf, wantedOf, type Draft, type Typed } from "../../src/screens/projectDraft.ts";
+import { agree, broughtTo, commandOf, isUntouched, nextId, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "../../src/screens/projectDraft.ts";
 
 const check = (name: string, command: string, loopback?: true): CheckCommand => ({ name, command: command.split(" "), ...(loopback && { loopback }) });
 const settings = (...checks: CheckCommand[]): SettingsShown => ({ name: "Bells", base: "main", checks });
@@ -55,6 +55,15 @@ test("the owner's own save is no news to what they wrote after the tap", () => {
   // And somebody else's change after that finds each check by the name it has now.
   const theirs = { ...settingsSent, checks: settingsSent.checks.map((c) => (c.name === "Style" ? check("Style", "just style") : c)) };
   assert.deepEqual(wantedOf(broughtTo(since, theirs)).checks.map((c) => c.command.join(" ")), ["cargo test", "just style", "just ports --all", "true"]);
+});
+
+test("a draft that says what is saved is not kept, unless its tap is on the way", () => {
+  assert.ok(isUntouched(typedOf(was), was));
+  assert.ok(!isUntouched(edit(typedOf(was), "Lint", { line: "cargo clippy " }), was), "the owner is still typing");
+  assert.ok(!isUntouched(add(typedOf(was), "", ""), was));
+  const sent = { ...typedOf(was), sent: { settings: was, checks: [] } };
+  assert.ok(!isUntouched(sent, was), "nobody knows yet whether it happened");
+  assert.ok(isUntouched(unsent(sent), was), "Orchard refused it");
 });
 
 test("a line that was only added counts for nothing, and an emptied check still counts", () => {

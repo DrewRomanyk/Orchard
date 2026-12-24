@@ -92,7 +92,7 @@ words! {
     enum PhaseStatus { Blocked, Ready, Working, Asks, Stopped, Continue, Result, Done, }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, }
+    enum FolderKind { Bundle, Pack, Runner, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: not every phase is accepted.
@@ -487,6 +487,12 @@ sent! {
         publication: i64,
         revision: i64,
         ;
+        /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
+        /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
+        /// minute at least. A long command gives no sign, and a tool that tries again after an
+        /// error of its provider gives one. So minutes of silence are no proof that it hangs, and
+        /// a sign is none that it gets on.
+        last_sign: String,
         ended_at: String,
         ending: Ending,
         /// One line, such as "Usage limit reached until 23:08".
@@ -659,7 +665,7 @@ sent! {
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
-        /// No Lead does.
+        /// No Lead does. On an account of a plugin nothing does.
         starts: Starts,
         ;
         why: String,
@@ -673,6 +679,9 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Present if the tool never says who is signed in. The owner has to read it before they
+        /// approve that something starts by itself on it.
+        runs_as: String,
     }
 
     /// What came of asking a tool now.
@@ -741,6 +750,75 @@ sent! {
         name: String,
         version: String,
         description: String,
+    }
+
+    struct Plugins {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        attached: Vec<Plugin>,
+    }
+
+    /// A program that starts agents, which the owner attached when they started Orchard. It runs only
+    /// after the owner saw all of this and agreed. If its version, a file in its folder, the command
+    /// or the environment changes, it stops and they are asked again.
+    struct Plugin {
+        id: Id,
+        name: String,
+        version: String,
+        /// Its own words, like every `about` below.
+        description: String,
+        /// Show this before the owner agrees, and not as a small note.
+        reach: String,
+        /// Absolute real path.
+        folder: String,
+        /// Where it keeps its sign-in. An update leaves this alone.
+        data: String,
+        /// What Orchard runs for each call to it.
+        command: String,
+        /// The names of the owner's variables that it gets. It inherits nothing else.
+        environment: Vec<String>,
+        /// Stands for all of it. `AgreeToPlugin` sends it back.
+        needs: String,
+        /// What is different from what the owner agreed to before, one sentence each.
+        changed: Vec<String>,
+        /// Only it can end an agent that may still be working, and Orchard cannot start it. The
+        /// owner has to agree to it, or to do what `why` says. Show it under "Needs you".
+        holds_agent: bool,
+        accounts: Vec<PluginAccount>,
+        ;
+        agreed_at: String,
+        /// The whole command that the owner runs in a terminal to sign it in.
+        sign_in: String,
+        /// Why nobody knows its accounts now.
+        why: String,
+    }
+
+    /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
+    /// `GET /api/accounts` has it too. It never starts by itself.
+    struct PluginAccount {
+        /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
+        theirs: Id,
+        name: String,
+        /// What the plugin works through, with its version.
+        product: String,
+        pays: String,
+        /// Show this where the owner confirms and again at the first start, and not as a small note.
+        reach: String,
+        about: String,
+        /// What else to know before confirming it, in Orchard's words.
+        notes: Vec<String>,
+        /// Stands for all of the above but the versions. `ConfirmAccount` sends it back.
+        shown: String,
+        ;
+        /// The version of the tool that is the agent.
+        tool: String,
+        /// Why it cannot be confirmed or used now.
+        why: String,
+        /// Set once it is confirmed: its ID among all accounts.
+        account: Id,
+        confirmed_at: String,
+        /// What is different from what the owner confirmed. They can confirm it again.
+        changed: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
@@ -1251,6 +1329,19 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+    }
+
+    struct AgreeToPlugin {
+        request_id: RequestId,
+        /// From the plugin on screen, so it gets nothing that the owner did not see.
+        needs: String,
+    }
+
+    struct ConfirmAccount {
+        request_id: RequestId,
+        theirs: Id,
+        /// From the account on screen, so nothing else is confirmed.
+        shown: String,
     }
 
     struct SetBudget {
