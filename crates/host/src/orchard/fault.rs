@@ -63,6 +63,20 @@ pub fn waited() -> bool {
     false
 }
 
+/// Another limit for a slow repository. `ORCHARD_PATIENCE` names a file with the milliseconds, once
+/// it is there.
+#[cfg(debug_assertions)]
+pub fn patience() -> Option<std::time::Duration> {
+    let file = std::env::var_os("ORCHARD_PATIENCE")?;
+    let limit = std::fs::read_to_string(file).ok()?;
+    limit.parse().ok().map(std::time::Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub fn patience() -> Option<std::time::Duration> {
+    None
+}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

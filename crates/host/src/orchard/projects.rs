@@ -4,15 +4,22 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
 use orchard_store::{Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker};
 
-use tokio::{sync::OwnedMutexGuard, time::timeout};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, timeout},
+};
 
-use super::{Orchard, Reply, SPACE, fault, lock, places, runner, sentence, show};
+use super::{
+    Orchard, Reply, SPACE, fault, lock,
+    merges::{Attempt, Done},
+    places, runner, sentence, show,
+};
 use crate::types::{CheckCommand, Problem, Refusal};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
@@ -24,9 +31,7 @@ const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Head {
-    /// When reading began and ended.
-    began: Instant,
-    read: Instant,
+    done: Done,
     /// Something changed since, so nobody goes by it. It is only still shown.
     forgotten: bool,
     /// The settings that it was read by.
@@ -39,6 +44,13 @@ pub struct Head {
     pub commit: Reply<String>,
     /// Why there is no newer one, if each has something of its own.
     pub apart: Option<String>,
+}
+
+impl Head {
+    /// Whether it was read by the present settings.
+    fn is_of(&self, project: &ProjectView) -> bool {
+        self.base == project.base && self.upstream == project.upstream
+    }
 }
 
 const MOST_CHECKS: usize = 32;
@@ -208,10 +220,18 @@ impl Orchard {
         // Everybody who waited takes the first read that began after they wanted it. Otherwise a
         // slow repository would be read once more for each of them.
         let known = lock(&self.heads).get(&project.id).cloned();
-        match known.filter(|head| head.began >= wanted && !head.forgotten) {
+        match known.filter(|head| head.done.began >= wanted && !head.forgotten) {
             Some(head) => head,
             None => self.read_head_now(project).await,
         }
+    }
+
+    /// What was read last, for a try that the repository is too slow for.
+    pub(super) fn head_for(&self, project: &ProjectView, attempt: &Attempt) -> Option<Head> {
+        let heads = lock(&self.heads);
+        let head = heads.get(&project.id)?;
+        let counts = !head.forgotten && head.is_of(project) && head.done.counts_for(attempt);
+        counts.then(|| head.clone())
     }
 
     /// Git refuses to read a branch twice at once. Other projects never wait for this one.
@@ -245,8 +265,7 @@ impl Orchard {
     pub(super) fn apart(&self, project: &ProjectView) -> Option<String> {
         let heads = lock(&self.heads);
         let head = heads.get(&project.id)?;
-        let same = head.upstream == project.upstream && head.base == project.base;
-        head.apart.clone().filter(|_| same)
+        head.apart.clone().filter(|_| head.is_of(project))
     }
 
     async fn read_head_now(&self, project: &ProjectView) -> Head {
@@ -264,8 +283,7 @@ impl Orchard {
             Err(refusal) => (Err(refusal), None),
         };
         let head = Head {
-            began,
-            read: Instant::now(),
+            done: Done::now(began, commit.is_ok()),
             forgotten: false,
             base: project.base.clone(),
             upstream: project.upstream.clone(),
@@ -296,7 +314,7 @@ impl Orchard {
         let known = || {
             let heads = lock(&self.heads);
             let head = heads.get(&project.id)?;
-            let fresh = head.read.elapsed() < FRESH && !head.forgotten;
+            let fresh = head.done.ended.elapsed() < FRESH && !head.forgotten;
             fresh.then(|| head.commit.clone())
         };
         if let Some(head) = known() {

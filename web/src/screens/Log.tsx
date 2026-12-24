@@ -47,7 +47,7 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
         </p>
       )}
       <div className="@container w-full font-sans text-base">
-        <ol className="grid list-none grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
+        <ol className="grid list-none grid-cols-[auto_minmax(min-content,1fr)] gap-x-3.5 @lg:grid-cols-[auto_auto_minmax(0,1fr)]">{shown.map((line) => <Line key={line.n} line={line} />)}</ol>
       </div>
       <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : run?.endedAt ? "It ended, and its last lines can still come." : "More follows while it works."}</p>
       {run && isOver(run) && whole && atEnd && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
@@ -74,9 +74,9 @@ function Line({ line }: { line: LogLine }) {
   const long = line.text.length > LONG && !all;
   return (
     <li className="col-span-full grid grid-cols-subgrid border-t border-border py-1.75">
-      <span className="text-muted-foreground"><When at={line.at} /></span>
+      <span className="text-muted-foreground [&_time]:whitespace-normal"><When at={line.at} /></span>
       <b className={`font-semibold ${LOOKS[line.kind] ?? "text-muted-foreground"}`}>{logWord[line.kind]}</b>
-      <span data-slot="what" className={`col-span-full min-w-0 @lg:col-span-1 ${line.kind === "ran" || line.kind === "edited" ? "font-mono text-sm" : ""}`}>
+      <span data-slot="what" className={`col-span-full w-0 min-w-full @lg:col-span-1 ${line.kind === "ran" || line.kind === "edited" ? "font-mono text-sm" : ""}`}>
         <Inert text={long ? line.text.slice(0, LONG) : line.text} />
         {long && <button type="button" className="link" onClick={() => setAll(true)}>Show the rest</button>}
       </span>
