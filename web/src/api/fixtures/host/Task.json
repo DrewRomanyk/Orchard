@@ -16,6 +16,7 @@
       "title": "Inbox"
     },
     "id": "t-1",
+    "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
     "phaseDetails": [],
@@ -134,6 +135,7 @@
       ],
       "sent": true
     },
+    "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
     "phaseDetails": [

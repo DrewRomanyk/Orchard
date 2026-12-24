@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
+import type { Loaded } from "../api/host.ts";
 import type { Account, Incoming, Project, Review, StartReview, Task, TheirFile, Whose } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Doc, Inert, Said } from "../text/Text.tsx";
+import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { same, useConfirmed, useShown, type Shown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useUnsure } from "../ui/use.ts";
+import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useStatus, useUnsure, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
@@ -18,7 +19,7 @@ import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
 
 const FOUND = "found";
-const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
+const Name = ({ of }: { of: string }) => <code><OneName text={of} /></code>;
 
 /** `link` stands in the address, so that Back and a bookmark lead to the same pull request. */
 export function ReviewPage({ projectId, link }: { projectId: string; link: string | undefined }) {
@@ -42,8 +43,7 @@ function Page({ project, link }: { project: Project; link: string | undefined })
       {project.upstream ? (
         <>
           <p className="text-muted-foreground">An agent reads what somebody opened at <Name of={project.upstream.repository} /> and tells you what is wrong with it. Nothing goes to GitHub, and nothing is merged.</p>
-          <Which project={project} link={link} />
-          {link !== undefined && <Look key={link} project={project} link={link} />}
+          <Asked key={link} project={project} link={link} />
         </>
       ) : (
         <p>First name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>. Orchard reviews only pull requests that were opened there.</p>
@@ -52,15 +52,41 @@ function Page({ project, link }: { project: Project; link: string | undefined })
   );
 }
 
-function Which({ project, link }: { project: Project; link: string | undefined }) {
+/** What the owner wrote into the field, until they look at it. */
+const fieldOf = (project: Project) => `review ${project.id}`;
+
+/** The pull request of the address. Orchard asks GitHub for it once, and then again only when the owner wants that. */
+function Asked({ project, link }: { project: Project; link: string | undefined }) {
   const host = useHost();
-  const [written, write] = useDraft<string>(`review ${project.id}`);
+  const path = link === undefined ? undefined : paths.read.incoming(project.id, link);
+  const looked = useRead(path);
+  const [asking, setAsking] = useState(false);
+  const again = async () => {
+    if (!path) return;
+    setAsking(true);
+    await host.again(path);
+    setAsking(false);
+  };
+  const first = path !== undefined && !looked.value && !looked.refusal;
+  return (
+    <>
+      <Which project={project} link={link} again={again} busy={asking || first} />
+      {link !== undefined && <Look project={project} link={link} looked={looked} asking={asking} again={again} />}
+    </>
+  );
+}
+
+/** `busy` is about the pull request that is on screen. Another one can be asked for meanwhile. */
+function Which({ project, link, again, busy }: { project: Project; link: string | undefined; again: () => Promise<void>; busy: boolean }) {
+  const { online } = useStatus();
+  const [written, write] = useDraft<string>(fieldOf(project));
   const text = written ?? link ?? "";
+  const wanted = text.trim();
+  const off = !wanted || wanted === link && (busy || !online);
   const look = () => {
-    const wanted = text.trim();
-    if (!wanted) return;
+    if (off) return;
     write(undefined);
-    if (wanted === link) void host.again(paths.read.incoming(project.id, wanted));
+    if (wanted === link) void again();
     else go(href(["projects", project.id, "review"], { link: wanted }));
     focusOn(FOUND);
   };
@@ -73,7 +99,7 @@ function Which({ project, link }: { project: Project; link: string | undefined }
             onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) look(); }} />
         )}
       </Field>
-      <Button variant="outline" aria-disabled={!text.trim()} onClick={look}>{text.trim() && text.trim() === link ? "Look again" : "Look at it"}</Button>
+      <Button variant="outline" aria-disabled={off} onClick={look}>{wanted && wanted === link ? "Look again" : "Look at it"}</Button>
       <p className="text-sm text-muted-foreground">Looking runs none of its code and starts nothing.</p>
     </div>
   );
@@ -97,10 +123,28 @@ export function readChanged(was: Read, now: Read): string {
 
 interface Tapped { look: string; read: Read; pause: InThePause | undefined; accounts: Terms[] }
 
-function Look({ project, link }: { project: Project; link: string }) {
-  const { value, refusal } = useRead(paths.read.incoming(project.id, link));
+/** A start as it was sent, and what the owner read on its button. */
+interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: string }
+
+function Look({ project, link, looked: { value, refusal }, asking, again }: { project: Project; link: string; looked: Loaded<Incoming>; asking: boolean; again: () => Promise<void> }) {
   const accounts = useAccounts().value;
   const [chosen, choose] = useState<string>();
+  const path = paths.project(project.id) + "/reviews";
+  const change = useChange();
+  const unsure = useUnsure(path);
+  const [sent, setSent] = useState<Sent>();
+  const [repeats, setRepeats] = useState(false);
+  const send = (one: Sent, repeated: boolean) => {
+    setSent(one);
+    setRepeats(repeated);
+    void change.send<Task, StartReview>(path, one.start, {
+      say: `${one.name} is reviewing #${one.start.id.name}`, sent: one.draft, next: (task) => go(href(["tasks", task.id])),
+      // It can be that the Host has another look by now, or that the pull request is another one.
+      refused: () => void again(),
+    });
+  };
+  // Nobody knows whether it arrived, whatever GitHub says since. Only the very same can be sent again: another one would be a second review.
+  const lost = sent && (unsure || repeats && change.busy) ? sent : undefined;
   // Up here, so that what the owner read is still known after a refusal in between.
   const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms) }, {
     look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
@@ -108,22 +152,34 @@ function Look({ project, link }: { project: Project; link: string }) {
   return (
     <section aria-labelledby={FOUND} className={cardVariants()}>
       <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <>Pull request #<Inert text={value.id.name} /></> : "Pull request"}</h2>
-      {value ? <Found project={project} of={value} accounts={accounts} shown={shown} chosen={chosen} choose={choose} />
-        : refusal ? <p className="note"><Inert text={refusal.message} /></p>
+      {asking && <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub again. This can take a minute.</p>}
+      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={chosen} choose={choose} asking={asking} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
+        : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub for it. This can take a minute.</p>}
+      {lost && <Lost path={path} sent={lost} change={change} send={() => send(lost, true)} />}
     </section>
   );
 }
 
-function Found({ project, of, accounts, shown, chosen, choose }: {
-  project: Project; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; chosen: string | undefined; choose: (account: string) => void;
+function Lost({ path, sent: { start, name }, change, send }: { path: string; sent: Sent; change: Change; send: () => void }) {
+  const shown = useNothingShown();
+  return (
+    <>
+      <Unsure path={path} what="review" where="the project" />
+      <Act look="go" change={change} shown={shown} onAct={send}><span>Start the review of #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
+      <OneCommit version={start.version} />
+    </>
+  );
+}
+
+const OneCommit = ({ version }: { version: string }) => <p className="text-muted-foreground">It is about commit <code>{short(version)}</code> only. Whatever is pushed later needs another review.</p>;
+
+function Found({ project, link, of, accounts, shown, chosen, choose, asking: again, change, lost, send }: {
+  project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; chosen: string | undefined; choose: (account: string) => void;
+  asking: boolean; change: Change; lost: boolean; send: (one: Sent) => void;
 }) {
   const others = of.whose === "others_copy";
-  const path = paths.project(project.id) + "/reviews";
-  const change = useChange();
-  const unsure = useUnsure(path);
-  // While nobody knows whether it arrived, only the very same can be sent again. Another look would make a second review.
-  const [sent, setSent] = useState<Omit<StartReview, "requestId">>();
+  const written = useDraft<string>(fieldOf(project))[0]?.trim();
   // Somebody else's code runs only if the owner says so for what is on screen now.
   const [allowed, allow] = useConfirmed(shown);
   const [without, setWithout] = useState(false);
@@ -133,14 +189,16 @@ function Found({ project, of, accounts, shown, chosen, choose }: {
   const asking = choosing.of(chosen);
   const whyNot = (a: Account) => tooOpen(a, of.whose) ?? notReady(a);
   const off =
-    !account ? "Choose an agent first."
+    written && written !== link ? "The field above holds another link. Look at that one, or clear the field."
+    : again ? "Off until GitHub has answered."
+    : !account ? "Choose an agent first."
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : notNamed(asking);
   return (
     <>
       <About of={of} />
-      <Fields change={change} unsure={unsure}>
+      <Fields change={change} unsure={lost}>
         <TheirChecks of={of} runs={runs} set={(yes) => (others ? allow(yes) : setWithout(!yes))} off={shown.changed.length > 0} />
         <fieldset>
           <legend className="font-semibold">Which agent reviews it?</legend>
@@ -175,23 +233,19 @@ function Found({ project, of, accounts, shown, chosen, choose }: {
           <Doc text={of.design} top={3} />
         </>
       )}</More>
-      {unsure && <Unsure path={path} what="review" where="the project" />}
-      <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+      {!lost && <><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!on) return;
         const { read } = was;
-        const start = unsure && sent ? sent : {
+        const start = {
           look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
           ...chosenAccount(on), ...sentAsks(asking), ...was.pause,
         };
-        setSent(start);
-        void change.send<Task, StartReview>(path, start, {
-          say: `${on.name} is reviewing #${read.id.name}`, sent: choosing.draft, next: (task) => go(href(["tasks", task.id])),
-        });
+        send({ start, name: on.name, draft: choosing.draft });
       }}>
-        <span>{account?.limit ? "Try anyway" : "Start the review"}{account && <> with <Inert text={account.name} /></>}</span>
+        <span>{account?.limit ? "Try the review anyway, of" : "Start the review of"} #<OneName text={of.id.name} />{account && <> with <Inert text={account.name} /></>}</span>
       </Act>
-      <p className="text-muted-foreground">It is about commit <code>{short(of.version)}</code> only. Whatever is pushed later needs another review.</p>
+      <OneCommit version={of.version} /></>}
     </>
   );
 }

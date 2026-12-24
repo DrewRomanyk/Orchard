@@ -40,7 +40,7 @@ export const preparedAt = (project: string) => `/Users/drew/Library/Application 
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", pace: 0, waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", pace: 0, waits: [], waitedForBy: [], onlyReads: false, plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];

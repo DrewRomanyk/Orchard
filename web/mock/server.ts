@@ -1096,7 +1096,9 @@ export class Mock {
     task.plan.version++;
     task.plan.waits = waits.map(({ why = "", ...wait }) => {
       const same = before.find((one) => one.on === wait.on && one.step === wait.step && one.phase === wait.phase && one.until === wait.until);
-      return { ...wait, why: why.trim(), byOwner: same?.byOwner ?? true, reads: "not_yet", notInBase: false };
+      // As in `board.rs` of the Host: nobody merges a review.
+      const until = this.task(wait.on).onlyReads && ["merged", "done"].includes(wait.until) ? "accepted" : wait.until;
+      return { ...wait, until, why: why.trim(), byOwner: same?.byOwner ?? true, reads: "not_yet", notInBase: false };
     });
     this.#endStarts(task, "its flag or what it waits for changed");
     this.#planned.add(task.id);
@@ -1346,7 +1348,7 @@ export class Mock {
     const at = iso();
     const task: T.Task = {
       id: `t-${randomUUID()}`, projectId, title: whose === "others_copy" ? `Review #${id.name} from somebody else's copy` : `Review #${id.name}: ${shown.title}`,
-      outcome: `The owner knows what is wrong with pull request #${id.name}, and what the review could not check.`, workflow: "Review a pull request", updatedAt: at, phases: [], requests: [], ...structuredClone(alone),
+      outcome: `The owner knows what is wrong with pull request #${id.name}, and what the review could not check.`, workflow: "Review a pull request", updatedAt: at, phases: [], requests: [], ...structuredClone(alone), onlyReads: true,
       review: { host, id, version, base, link, readAt, whose, checks: body.checks, ...(author !== undefined && { author }), ...(copy !== undefined && { copy }), ...(earlier && { follows: earlier.taskId }) },
       design: { id: "", title: "", revisions: [{ number: 1, author: this.world.owner, at }], latest: { number: 1, text: shown.design }, publication: { number: 1, revision: 1, by: this.world.owner, at } },
       phaseDetails: [],
@@ -2028,8 +2030,8 @@ const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
 
 function summary(task: T.Task): T.TaskSummary {
-  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, initiativeId } = task;
-  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, ...(initiativeId !== undefined && { initiativeId }), phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
+  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, initiativeId } = task;
+  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, ...(initiativeId !== undefined && { initiativeId }), phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
 
 /** The last change first, as the Host gives them. */

@@ -239,6 +239,8 @@ pub struct TaskLine {
     /// Behind which its change ships.
     pub flag: Option<String>,
     pub initiative: Option<String>,
+    /// It reviews a commit of somebody else, so accepted is its end.
+    pub only_reads: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1129,6 +1131,7 @@ pub(crate) async fn lines(
             waits: look.missing(known),
             waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
             flag: known.flag.clone(),
+            only_reads: known.only_reads,
             initiative: members.remove(&id),
             id,
         })
@@ -1223,6 +1226,7 @@ impl TaskSummary {
             waited_for_by: self.plan.waited_for_by.clone(),
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
+            only_reads: self.plan.only_reads,
         }
     }
 }

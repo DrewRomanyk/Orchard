@@ -2231,6 +2231,8 @@ export type Task = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
@@ -2277,6 +2279,8 @@ export type TaskSummary = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 

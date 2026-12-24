@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, OneName } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
@@ -22,7 +22,7 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
       {files.map((file) => (
         <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-            <Inert text={file.path} />
+            <OneName text={file.path} />
             <Much of={file} binary={isBinary(file)} />
           </Summary>
           {isBinary(file)
@@ -51,7 +51,7 @@ function More({ all }: { all: ChangedName[] }) {
         {count(all.length, "more file")} changed
         <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
       </Summary>
-      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><Inert text={file.path} /><Much of={file} /></li>)}</ul>}
+      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><OneName text={file.path} /><Much of={file} /></li>)}</ul>}
     </details>
   );
 }

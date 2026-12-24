@@ -5,7 +5,7 @@ const LINK = "https://github.com/tide/timer/pull/12";
 const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
 const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
 const card = (page: Page) => page.getByRole("region", { name: "Pull request" });
-const start = (page: Page) => page.getByRole("button", { name: /^Start the review/ });
+const start = (page: Page) => page.getByRole("button", { name: /^Start the review of #12/ });
 
 /** An account that works outside of the sandbox. */
 function outside({ mock }: Orchard) {
@@ -84,14 +84,71 @@ test("a tap whose answer was lost is sent again as it was, and makes one review"
   await start(page).click();
   await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
   mock.loseAnswers = false;
-  // What was made since is a change to read like any other.
-  const read = page.getByRole("button", { name: "I read what changed" });
-  await expect(async () => {
-    if (await read.isVisible()) await read.click();
-    await start(page).click({ timeout: 500 });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy", { timeout: 1000 });
-  }).toPass();
+  const { version } = mock.world.tasks.at(-1)!.review!;
+  // Whatever GitHub says now, the owner may still not know whether there is a review.
+  const again = page.getByRole("button", { name: "Look again" });
+  mock.incoming = { version: "f".repeat(40) };
+  await again.click();
+  await expect(card(page)).toContainText("fffffff, compared with");
+  await expect(card(page)).toContainText(`It is about commit ${version.slice(0, 7)} only.`);
+  mock.incoming = "GitHub did not answer.";
+  await again.click();
+  await expect(card(page).getByRole("alert").filter({ hasText: "GitHub did not answer." })).toBeVisible();
+  await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  await expect(start(page)).toHaveText("Start the review of #12 with Codex");
+  await start(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
   expect(mock.world.tasks.filter((task) => task.review)).toHaveLength(1);
+});
+
+test("the button names what it starts, and is off while the field holds another link or GitHub is asked again", async ({ page, orchard }) => {
+  place(orchard);
+  orchard.mock.incoming = { files: [{ path: "ring.sh\nREADME.md", was: "added", holds: "program", steers: false }], steering: 0 };
+  await orchard.open(address());
+  const part = card(page);
+  await expect(part.getByText("ring.sh␊README.md")).toBeVisible();
+  await part.getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await expect(start(page)).toHaveText("Start the review of #12 with Codex");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  const field = page.getByLabel("Link to the pull request");
+  await field.fill(LINK.replace("12", "13"));
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(part).toContainText("The field above holds another link.");
+  await field.fill("");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  await field.fill(LINK);
+
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/pull-request?link=*", async (route) => { await held; await route.continue(); });
+  const again = page.getByRole("button", { name: "Look again" });
+  await again.click();
+  await expect(part.getByRole("status").filter({ hasText: "Asking GitHub again." })).toBeVisible();
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+  answer();
+  await expect(again).toHaveAttribute("aria-disabled", "false");
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+});
+
+test("what waits for a review waits until it is accepted, because nobody merges it", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await page.getByText("Let it wait for another task").click();
+  await page.getByRole("button", { name: "Choose a task to wait for" }).click();
+  await page.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
+  await page.keyboard.press("Enter");
+  const until = page.getByLabel("Until");
+  await expect(until.getByRole("option")).toHaveText(["Its design is approved", "It is accepted"]);
+  await expect(until).toHaveValue("accepted");
+  await page.getByRole("button", { name: "Save what it waits for" }).click();
+  await expect(page.getByRole("region", { name: "What it waits for" })).toContainText("is accepted.");
+  expect(mock.task("t-logs").plan.waits.map((wait) => wait.until)).toEqual(["accepted"]);
 });
 
 test("the owner's own branch runs the checks at once, and what cannot be read says why", async ({ page, orchard }) => {

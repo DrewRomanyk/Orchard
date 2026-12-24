@@ -327,6 +327,7 @@ pub fn summary() -> TaskSummary {
             says: s("Build waits until “Alarms” is merged."),
         }],
         waited_for_by: vec![s("t-3")],
+        only_reads: false,
         initiative_id: None,
     }
 }

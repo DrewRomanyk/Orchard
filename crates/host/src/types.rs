@@ -479,6 +479,8 @@ sent! {
         waits: Vec<WaitLine>,
         /// The tasks that wait for this one and are not finished.
         waited_for_by: Vec<Id>,
+        /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
+        only_reads: bool,
         ;
         initiative_id: Id,
     }

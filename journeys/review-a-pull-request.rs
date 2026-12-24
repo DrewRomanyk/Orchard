@@ -287,7 +287,16 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let waits = format!("/api/tasks/{next}/waits");
     orchard.tap(&waits, &json!({ "version": 0, "waits": [wait] }));
     let implement = |status: &str| orchard.until_status(&next, "Implement", status);
-    assert_eq!(implement("blocked")["plan"]["waits"][0]["reads"], "not_yet");
+    let held = implement("blocked");
+    assert_eq!(held["plan"]["waits"][0]["reads"], "not_yet");
+    assert_eq!(held["plan"]["waits"][0]["until"], "accepted");
+    let says = text(&held["plan"]["says"]);
+    assert!(says.ends_with("is accepted."), "{says}");
+    let known = (
+        &held["onlyReads"],
+        &orchard.get(&format!("/api/tasks/{id}"))["onlyReads"],
+    );
+    assert_eq!(known, (&json!(false), &json!(true)));
     let task = orchard.accept(id, "Review", false);
     let free = implement("ready");
     let wait = &free["plan"]["waits"][0];

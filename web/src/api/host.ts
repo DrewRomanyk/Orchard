@@ -88,6 +88,12 @@ const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
 const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.test(path);
 
+/**
+ * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
+ * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
+ */
+const isLook = (path: string) => /\/pull-request\?link=/.test(path);
+
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
 
@@ -540,6 +546,7 @@ export class Host {
   async #reload(discard: boolean): Promise<boolean> {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
+      if (isLook(path) && entry.users > 0 && (entry.loading || entry.loaded !== NOTHING)) continue;
       if (discard && !isLog(path)) entry.round++;
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.

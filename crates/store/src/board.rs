@@ -38,6 +38,8 @@ pub struct PlanView {
     pub dropped: Option<Dropped>,
     /// The tasks that wait for it and are not finished.
     pub waited_for_by: Vec<String>,
+    /// It reviews a commit of somebody else.
+    pub only_reads: bool,
     /// What the owner approved to start by itself, as long as something of it did not start.
     pub starts: Option<StartsView>,
     /// The newest such approval, also if all of it has started.
@@ -279,7 +281,7 @@ pub(crate) struct Known {
     held: bool,
     pace: i64,
     /// It reviews a commit of somebody else.
-    only_reads: bool,
+    pub only_reads: bool,
 }
 
 impl Known {
@@ -457,10 +459,15 @@ impl Board {
         .fetch_all(&mut *tx)
         .await?;
         for (task, step, on, until, why, by_owner) in waits {
+            // Nobody merges a review. Accepted is its end, and what waits for it says so.
+            let until = match point_named(&until)? {
+                Point::Merged | Point::Done if tasks[place(&on)?].only_reads => Point::Accepted,
+                until => until,
+            };
             let wait = Wait {
                 step: step_named(&step)?,
                 on,
-                until: point_named(&until)?,
+                until,
             };
             let listed = Listed { wait, by_owner };
             tasks[place(&task)?].waits.push((listed, why));
@@ -723,7 +730,7 @@ impl<'a> Look<'a> {
                     && self
                         .board
                         .find(&wait.on)
-                        .is_some_and(|other| !other.only_reads && !other.in_base()),
+                        .is_some_and(|other| !other.in_base()),
                 says: at.and_then(|at| self.says_of(known, at, wait, reads)),
             }
         });
@@ -746,6 +753,7 @@ impl<'a> Look<'a> {
             pace: known.pace,
             done: known.said.done,
             dropped: known.dropped.clone(),
+            only_reads: known.only_reads,
             waited_for_by: self
                 .waiters(&known.id)
                 .map(|other| other.id.clone())

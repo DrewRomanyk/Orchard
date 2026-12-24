@@ -162,6 +162,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
             })
             .collect(),
         waited_for_by: task.waited_for_by.clone(),
+        only_reads: task.only_reads,
         initiative_id: task.initiative.clone(),
     }
 }
