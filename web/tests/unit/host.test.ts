@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
+import { inMemory } from "../../src/api/key.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { tab } from "./tab.ts";
 
@@ -19,8 +20,11 @@ interface Call {
 class Wire {
   calls: Call[] = [];
   thing = 1;
+  /** The key of the session that the browser's cookie belongs to. Without it a page is signed out. */
+  key = "token";
+  /** What this browser kept. Every page of it shares this. */
+  keep = inMemory("token");
   signedOut = false;
-  csrf = "token";
   up = true;
   /** What the Host's clock says, if it says so. */
   date: Date | undefined;
@@ -38,8 +42,9 @@ class Wire {
     };
     init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
     if (!this.up) return call.drop();
+    const signedOut = this.signedOut || headers["x-orchard-page-key"] !== this.key;
     if (input === "/api/events") {
-      if (this.signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
+      if (signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
           init.signal?.addEventListener("abort", () => {
@@ -57,8 +62,9 @@ class Wire {
     }
     this.calls.push(call);
     if (this.held.has(`${method} ${input}`)) return;
-    if (input === "/api/session") return call.answer(200, this.signedOut ? { signedIn: false } : { signedIn: true, owner: "Drew", csrf: this.csrf });
-    if (this.signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
+    if (input === "/api/session" && method === "POST" && !this.signedOut) return call.answer(200, { signedIn: true, owner: "Drew", ...(signedOut && { pageKey: this.key }) });
+    if (input === "/api/session" && method === "GET") return call.answer(200, signedOut ? { signedIn: false } : { signedIn: true, owner: "Drew" });
+    if (signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
     call.answer(200, { n: this.thing });
   })) as typeof fetch;
 
@@ -74,11 +80,17 @@ const settle = async () => {
 async function open(more: ConstructorParameters<typeof Host>[0] = {}) {
   const wire = new Wire();
   let ids = 0;
-  const host = new Host({ tabs: tab(), ...more, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), newId: () => `tap-${++ids}` });
+  const host = new Host({ tabs: tab(), keep: wire.keep, ...more, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), newId: () => `tap-${++ids}` });
   await host.open();
   await settle();
   assert.equal(host.status().online, true);
   return { wire, host };
+}
+
+/** The owner signs in with another code in another tab of this browser. */
+function elsewhere(wire: Wire) {
+  wire.key = "another";
+  wire.keep.write("another");
 }
 
 test("a double tap sends one request", async () => {
@@ -90,7 +102,7 @@ test("a double tap sends one request", async () => {
   wire.posts()[0]!.answer(200, { n: 2 });
   assert.deepEqual(await first, { kind: "done", value: { n: 2 } });
   assert.equal(wire.posts().length, 1);
-  assert.equal(wire.posts()[0]!.headers["x-orchard-csrf"], "token");
+  assert.equal(wire.posts()[0]!.headers["x-orchard-page-key"], "token");
 });
 
 test("each new tap has its own ID", async () => {
@@ -300,6 +312,7 @@ test("a log starts with its newest page, asks only for what is new, and gives ol
   let written = [1, 2, 3, 4, 5];
   const host = new Host({
     tabs: tab(),
+    keep: wire.keep,
     fetch: ((path: string, init?: RequestInit) => {
       if (!path.startsWith("/api/log-of/log")) return wire.fetch(path, init);
       asked.push(path);
@@ -377,6 +390,31 @@ test("a change that never gets an answer becomes unknown", async (t) => {
   assert.equal(host.isUnsure("/api/act"), true);
 });
 
+test("a change that asks GitHub may take longer, and says nothing about the Host", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const path of ["/api/tasks/t/pull-request", "/api/tasks/t/pull-request/finish"]) {
+    const { wire, host } = await open({ silence: 40, patience: 100 });
+    wire.held.add(`POST ${path}`);
+    const wait = async (rounds: number) => {
+      for (let i = 0; i < rounds; i++) {
+        wire.streams[0]!.send(": hello\n\n");
+        await settle();
+        t.mock.timers.tick(10);
+      }
+    };
+    const late = host.change(path, {});
+    await wait(9);
+    wire.posts()[0]!.answer(200, { n: 2 });
+    assert.deepEqual(await late, { kind: "done", value: { n: 2 } });
+    const never = host.change(path, {});
+    await wait(10);
+    assert.deepEqual(await never, { kind: "unknown" });
+    assert.equal(host.isUnsure(path), true);
+    assert.equal(host.status().online, true);
+    assert.equal(wire.streams.length, 1);
+  }
+});
+
 for (const how of ["drop", "close"] as const) {
   test(`offline starts at once when the stream ends (${how}) and lasts until everything is loaded`, async () => {
     const { wire, host } = await open();
@@ -408,7 +446,7 @@ test("a new session behind this one's back takes nothing over", async () => {
   host.setDraft("note", "private");
   await settle();
   const first = host.status().phase;
-  wire.csrf = "another";
+  elsewhere(wire);
   wire.streams[0]!.drop();
   await settle();
   await settle();
@@ -418,7 +456,7 @@ test("a new session behind this one's back takes nothing over", async () => {
   assert.equal(host.peek(THING).value, undefined);
   assert.equal(wire.streams.at(-1)!.cursor, undefined, "it starts from the beginning");
   await host.change("/api/act", {});
-  assert.equal(wire.posts().at(-1)!.headers["x-orchard-csrf"], "another");
+  assert.equal(wire.posts().at(-1)!.headers["x-orchard-page-key"], "another");
 });
 
 for (const how of ["signs in here", "signs in in another tab", "is signed in before this page hears"] as const) {
@@ -435,7 +473,8 @@ for (const how of ["signs in here", "signs in in another tab", "is signed in bef
       assert.equal(host.status().phase.kind, "signed_out");
     }
     wire.signedOut = false;
-    wire.csrf = "another";
+    if (how === "signs in here") wire.key = "another";
+    else elsewhere(wire);
     if (how === "signs in here") await host.signIn("code");
     else if (how === "signs in in another tab") tabs.onmessage!({ data: "began" } as MessageEvent);
     else wire.streams[0]!.drop();
@@ -450,7 +489,7 @@ test("the page waits with loading again while the owner is writing, and says so"
   const { wire, host } = await open({ renew: () => void renewed++ });
   assert.equal(host.status().old, undefined);
   host.setDraft("note", "half a sen");
-  wire.csrf = "another";
+  elsewhere(wire);
   wire.streams[0]!.drop();
   await settle();
   await settle();
@@ -464,21 +503,91 @@ test("signing out here ends the session in every tab", async () => {
   const wire = new Wire();
   const tabs = [tab(), tab()];
   tabs.forEach((tab, i) => (tab.postMessage = (data) => tabs[1 - i]!.onmessage?.({ data } as MessageEvent)));
-  const hosts = tabs.map((tabs) => new Host({ fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), tabs }));
+  const hosts = tabs.map((tabs) => new Host({ keep: wire.keep, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), tabs }));
   for (const host of hosts) await host.open();
   await settle();
   hosts[1]!.setDraft("note", "private");
   await hosts[0]!.signOut();
   assert.equal(hosts[1]!.status().phase.kind, "signed_out");
   assert.equal(hosts[1]!.hasDrafts(), false);
-  wire.csrf = "another";
+  wire.key = "another";
   wire.held.clear();
   await hosts[0]!.signIn("code");
   await settle();
   await settle();
   assert.equal(hosts[1]!.status().phase.kind, "signed_in");
   await hosts[1]!.change("/api/act", {});
-  assert.equal(wire.posts().at(-1)!.headers["x-orchard-csrf"], "another");
+  assert.equal(wire.posts().at(-1)!.headers["x-orchard-page-key"], "another");
+});
+
+test("every request carries the page's key, and no answer but the one to signing in gives it", async () => {
+  const wire = new Wire();
+  wire.keep.drop("token");
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  await host.open();
+  assert.equal(host.status().phase.kind, "signed_out", "the cookie alone signs nobody in");
+  assert.equal(wire.calls[0]!.headers["x-orchard-page-key"], "", "it says that it knows about the key");
+  await host.signIn("code");
+  await settle();
+  assert.equal(wire.keep.read(), "token");
+  host.watch(THING);
+  await host.change("/api/act", {});
+  await settle();
+  const after = wire.calls.slice(2);
+  assert.ok(after.length >= 2 && after.every((call) => call.headers["x-orchard-page-key"] === "token"));
+});
+
+test("a page that loads again stays signed in, and signing out leaves no key", async () => {
+  const { wire, host } = await open();
+  await host.signOut();
+  assert.equal(wire.keep.read(), undefined);
+  assert.equal(host.status().phase.kind, "signed_out");
+});
+
+test("a key that no longer fits is thrown away, but never the newer one of another tab", async () => {
+  const wire = new Wire();
+  wire.key = "another";
+  const made = () => new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  await made().open();
+  assert.equal(wire.keep.read(), undefined);
+  wire.keep.write("old");
+  wire.held.add("GET /api/session");
+  const opening = made().open();
+  wire.keep.write("another");
+  wire.calls.at(-1)!.answer(200, { signedIn: false });
+  await opening;
+  assert.equal(wire.keep.read(), "another");
+});
+
+test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
+  let renewed = 0;
+  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false };
+  const wire = new Wire();
+  const host = new Host({ keep: nothing, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
+  await host.open();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(host.staysSignedIn(), false);
+  await host.signIn("code");
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
+  assert.equal(host.status().online, true);
+  assert.equal(host.status().old, undefined);
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_in", "it goes on with the key it has");
+  assert.equal(host.status().online, true);
+  assert.equal(renewed, 0);
+});
+
+test("emptied storage takes nothing from an open page", async () => {
+  const { wire, host } = await open();
+  wire.keep.drop("token");
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
+  assert.equal(host.status().online, true);
 });
 
 test("a sent text is dropped only if nothing was written since", async () => {
@@ -499,6 +608,51 @@ test("a link opened while signed in is used up, and the session goes on", async 
   await settle();
   assert.deepEqual(wire.posts().map((c) => [c.path, c.body]), [["/api/session", { code: "code" }]]);
   assert.equal(host.status().phase.kind, "signed_in");
+});
+
+test("a link opened while signed in costs no session, also when the first request failed and the page loads again", async () => {
+  const wire = new Wire();
+  let renewed = 0;
+  wire.up = false;
+  // The tunnel is back at the second try.
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: async () => { wire.up = true; } });
+  await host.open("code");
+  assert.deepEqual(wire.posts().map((call) => call.headers["x-orchard-page-key"]), ["token"], "with its key the Host leaves the session as it is");
+  assert.equal(renewed, 1);
+  assert.equal(wire.keep.read(), "token");
+});
+
+test("a link opened before the page knows that its session ended signs in", async () => {
+  let renewed = 0;
+  const { host, wire } = await open({ renew: () => void renewed++ });
+  // Orchard started again, and the page still waits to ask.
+  wire.key = "another";
+  await host.useUp("code");
+  assert.equal(wire.keep.read(), "another");
+  assert.equal(renewed, 1);
+});
+
+test("a link that does not sign in says why", async () => {
+  const wire = new Wire();
+  wire.signedOut = true;
+  wire.held.add("POST /api/session");
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  const problem = () => {
+    const { phase } = host.status();
+    return phase.kind === "signed_out" ? phase.problem : phase.kind;
+  };
+  let opening = host.open("used");
+  await settle();
+  assert.equal(problem(), undefined);
+  wire.posts()[0]!.answer(401, { error: "signed_out", message: "This code does not work." });
+  await opening;
+  assert.equal(problem(), "This code does not work.");
+  opening = host.open("lost");
+  await settle();
+  assert.equal(problem(), undefined, "a new try starts without the old words");
+  wire.posts()[1]!.drop();
+  await opening;
+  assert.match(problem()!, /^Orchard did not answer/);
 });
 
 test("the time is the Host's, and nobody knows it while the Host may be gone", async () => {

@@ -66,7 +66,9 @@ export class Mock {
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<PullRequest> | string = {};
   /** What GitHub says to one that is sent. `lost` is an answer that never came. */
-  github: "takes" | "lost" = "takes";
+  github: "takes" | "lost" | "refuses" = "takes";
+  /** Whether ten minutes went by since an answer was lost. Until then nothing asks the owner. */
+  waitedLong = false;
   /** Whether Claude does not say at the moment who is signed in. */
   nobodyNamed = false;
   /** Whether it says that it is a demo. */
@@ -261,7 +263,7 @@ export class Mock {
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
-      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
+      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { id?: string; title?: string }) =>
         items.push({ id: `${task.id} ${items.length}`, title: task.title, taskId: task.id, project, ...item });
       if (!publication || edit) {
         add({
@@ -295,6 +297,11 @@ export class Mock {
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation")) {
         add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
       }
+      const sent = task.pullRequest;
+      const merged = task.plan.words.findLast((w) => w.point === "merged" && w.resultId === this.#delivered(task))?.reached;
+      if (sent?.state === "half" && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
+        add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
+      }
       if (task.phaseDetails.every((p) => p.status === "done")) {
         add({ section: "settled", kind: "done", detail: "Every phase is accepted.", at: task.updatedAt });
       }
@@ -317,28 +324,30 @@ export class Mock {
     try {
       const method = req.method ?? "GET";
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-      const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
+      const given = req.headers["x-orchard-page-key"];
+      const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
+      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) } : { signedIn: false });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false });
         if (method === "DELETE") {
+          if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
           if (cookie) this.#sessions.delete(cookie);
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
-        if (csrf) return reply(200, { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) });
+        if (given === undefined) throw new Refused("forbidden", "This page is older than Orchard. Load it again and sign in there. Your code was not used.");
+        if (signedIn) return reply(200, session);
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
-        const session = randomUUID();
-        const token = randomUUID();
-        this.#sessions.set(session, token);
-        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token, ...(this.demo && { demo: true }) }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+        const [token, pageKey] = [randomUUID(), randomUUID()];
+        this.#sessions.set(token, pageKey);
+        return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
-      if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
+      if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
       if (method === "GET") return reply(200, this.#read(path, url.searchParams));
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
-      if (req.headers["x-orchard-csrf"] !== csrf) throw new Refused("forbidden", "This did not come from Orchard’s own page.");
       if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
@@ -390,7 +399,7 @@ export class Mock {
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
-      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
@@ -411,7 +420,7 @@ export class Mock {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: 0 };
+    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -592,7 +601,7 @@ export class Mock {
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
       },
       baseCommit: NEWEST,
-      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: 0 },
+      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };
@@ -623,6 +632,7 @@ export class Mock {
   sent(task: Task): void {
     const one = found(task.pullRequest);
     if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
     this.changed([task.id], [task.projectId]);
   }

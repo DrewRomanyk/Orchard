@@ -28,11 +28,11 @@ The last column is the gap. A cookie belongs to a name and not to a port, and `S
 | `fetch` to Orchard, to read or to change | Refused: another origin |
 | Orchard in a frame | Not shown |
 | `window.open` on Orchard | The handle is cut at once |
-| A cookie of the same name as Orchard's | Can be set after the jump. By its code the Host then tries each and finds the real one. That was not tried here. |
+| A cookie of the same name as Orchard's | Can be set after the jump. If it stands beside the real one, by its code the Host tries each and finds the real one. It can also take the place of the real one, and then the owner is signed out. That was not tried here. |
 
 **What the page can do besides:**
 
-- **Sign the owner out,** with the header `Clear-Site-Data` after the jump. That is a nuisance, not a danger.
+- **Sign the owner out,** with the header `Clear-Site-Data` after the jump, or by overwriting the cookie. It can also set so many large cookies that Orchard refuses every request until the owner clears them. That is a nuisance, not a danger. [Decision 004](004-host-access.md) says what to do then.
 - **Stay behind.** Its service worker stays at `orchard.localhost:<its port>`. When a real Orchard started on that port later, both browsers showed the stranger's page in its place. Of three ways that were tried, only a script that removes itself got rid of it in both. So Orchard answers with one when a browser asks for a newer version of a script that is not its own.
 
 ### What repairs it

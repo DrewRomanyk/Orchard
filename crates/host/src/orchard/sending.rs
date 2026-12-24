@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Dura
 
 use orchard_core::{
     loose_words::{Does, apart, in_title, seen},
-    point::{Point, Stage},
+    point::Stage,
 };
 use orchard_runner::{
     Commit, Found, Got, Known, OneCommit, Place, Programs, Request, SignIn, Upstream, author,
@@ -14,10 +14,10 @@ use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
     SendingView, Stood, TaskView, There as Has, UpstreamView, within,
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::{
-    Orchard, Reply, SPACE, fault,
+    Orchard, Reply, SPACE, fault, lock,
     owner::{Did, did, outdated, tap},
     runner,
     runs::now,
@@ -29,7 +29,8 @@ use crate::types::{
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
 /// question after ten seconds. A `gh` or a push that an ended Host left behind can wait for a
-/// network much longer, so this is minutes and not seconds.
+/// network much longer, so this is minutes and not seconds. The time of day can jump, so the Host
+/// measures it by itself, and begins anew after a restart.
 const SETTLES: Duration = Duration::from_secs(600);
 
 /// GitHub takes no longer ones.
@@ -83,9 +84,7 @@ impl<'a> Finished<'a> {
         let (Some((_, first, _)), Some((_, _, last))) = (done.first(), done.last()) else {
             return Err(blocked("This task has no phases."));
         };
-        let words = plan.words.iter().rev();
-        let mut merged = words.filter(|word| word.point == Point::Merged && word.result == last.id);
-        if plan.stage == Stage::Done || merged.next().is_some_and(|word| word.reached) {
+        if plan.stage == Stage::Done || show::is_merged(&plan.words, &last.id) {
             return Err(blocked("This task is merged already."));
         }
         let Some(parent) = &first.base else {
@@ -168,13 +167,6 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     Some(format!(
         "The title says \"{word}\", and GitHub {does}. Write it in another way."
     ))
-}
-
-/// How many milliseconds something can still arrive.
-fn left_to_settle(since: i64, now: i64) -> i64 {
-    let settles = i64::try_from(SETTLES.as_millis()).unwrap_or(i64::MAX);
-    // A clock that was set back must not make it longer.
-    (since.saturating_add(settles) - now).clamp(0, settles)
 }
 
 fn named(project: &ProjectView) -> Reply<&UpstreamView> {
@@ -300,10 +292,7 @@ impl Orchard {
             None => None,
             Some(one) => match one.state {
                 SendingState::Half { .. } if one.there.request.is_none() => {
-                    let left = one
-                        .unsure_since
-                        .map_or(0, |since| left_to_settle(since, now()));
-                    let left = (left / 60_000 + i64::from(left % 60_000 > 0)).max(1);
+                    let left = self.can_arrive_for(one).as_secs().div_ceil(60).max(1);
                     let minutes = if left == 1 { "minute" } else { "minutes" };
                     return Err(blocked(format!(
                         "The pull request from before can still arrive, and a new one would be a \
@@ -570,34 +559,82 @@ impl Orchard {
         )))
     }
 
-    /// Asks what is there of one that is half there, and writes it down. It sends nothing.
-    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
-        let SendingState::Half { why, seen } = &one.state else {
-            return Ok(());
-        };
-        let settled = (one.unsure_since).is_none_or(|since| left_to_settle(since, now()) == 0);
-        let got = before(one.there);
-        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let look = runner(move || copy.look(&request, got, settled)).await?;
-        let (found, got, says) = (look.found, look.got, look.says.unwrap_or_default());
-        // Also so that the time from when nobody knew stays what it was.
-        let same = got == before(one.there) && says == *seen;
-        if same && !matches!(found, Found::Ours(_)) {
-            return Ok(());
+    /// How long what was sent can still arrive, so that it turns out well without the owner. The first
+    /// question about a try begins the time, so that nobody has to have seen its end.
+    fn can_arrive_for(&self, one: &SendingView) -> Duration {
+        if !one.there.is_unsure() || fault::waited() {
+            return Duration::ZERO;
         }
-        let state = match &found {
-            Found::Ours(one) => opened(*one),
-            _ => SendingState::Half {
-                why: why.clone(),
-                seen: says,
-            },
+        let mut settling = lock(&self.settling);
+        let known = settling
+            .get(&one.id)
+            .filter(|(tries, _)| *tries == one.tries);
+        let since = known.map_or_else(Instant::now, |(_, since)| *since);
+        settling.insert(one.id.clone(), (one.tries, since));
+        SETTLES.saturating_sub(since.elapsed())
+    }
+
+    /// Asks what is there of one that is half there, and writes it down. It sends nothing. Two of
+    /// these can overlap.
+    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
+        let SendingState::Half { seen, .. } = &one.state else {
+            return Ok(());
         };
-        let about = (&*one.id, one.tries);
+        let settled = self.can_arrive_for(one).is_zero();
+        let got = before(one.there);
+        let look = async {
+            let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+            runner(move || copy.look(&request, got, settled)).await
+        };
+        let look = match look.await {
+            Ok(look) => look,
+            Err(refusal) => {
+                if settled && one.there.is_unsure() {
+                    self.still_unsure(one, &refusal.message).await?;
+                }
+                return Err(refusal);
+            }
+        };
+        let (found, got, says) = (look.found, stored(look.got), look.says.unwrap_or_default());
         // GitHub can have taken all the time that this request has for its changes.
-        let written = self.store.sent(SPACE, about, &state, stored(got));
-        within(IN_LINE, written).await?;
+        if let Found::Ours(found) = found {
+            let (about, state) = ((&*one.id, one.tries), opened(found));
+            within(IN_LINE, self.store.sent(SPACE, about, &state, got)).await?;
+        } else if got == one.there && says == *seen {
+            return Ok(());
+        } else {
+            within(IN_LINE, self.store.looked(SPACE, one, got, &says)).await?;
+        }
         self.changed();
         Ok(())
+    }
+
+    /// From now on it waits for the owner, who has to hear why nobody knows it still. Git says it a
+    /// little different each time, so only the first reason is kept.
+    async fn still_unsure(&self, one: &SendingView, why: &str) -> Reply<()> {
+        if lock(&self.unsure).get(&one.id) == Some(&one.tries) {
+            return Ok(());
+        }
+        if matches!(&one.state, SendingState::Half { seen, .. } if seen.is_empty()) {
+            let kept = self.store.looked(SPACE, one, one.there, why);
+            within(IN_LINE, kept).await?;
+        }
+        lock(&self.unsure).insert(one.id.clone(), one.tries);
+        self.everything_changed();
+        Ok(())
+    }
+
+    /// The ones that wait for the owner, each with its task. Of one that can still arrive, Orchard
+    /// finds out by itself. After that a look that failed has to say that it is the owner's turn, so
+    /// that nobody is called for something that the first look after a restart settles.
+    pub(super) async fn half_sent(&self) -> Reply<Vec<(String, SendingView)>> {
+        let mut all = self.store.half_sendings(SPACE).await?;
+        let unsure = lock(&self.unsure).clone();
+        all.retain(|(_, one)| {
+            let settled = self.can_arrive_for(one).is_zero();
+            !one.there.is_unsure() || settled && unsure.get(&one.id) == Some(&one.tries)
+        });
+        Ok(all)
     }
 
     /// After a stop or a lost answer nobody knows what is there. The page says it before the owner
@@ -657,6 +694,7 @@ impl Orchard {
                 }
             };
             orchard.keep_how_far(&one, &state, there).await;
+            lock(&orchard.settling).insert(one.id.clone(), (one.tries, Instant::now()));
             orchard.changed();
         });
     }
@@ -684,8 +722,8 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let (asked, got) = (request.clone(), before(one.there));
-        match runner(move || Ok(copy.bring(&asked, got))).await? {
+        let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
+        match runner(move || Ok(there.bring(&asked, got))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
             Err(left) => return Ok((half(left.why), stored(left.got))),
             Ok(None) => {}
@@ -699,7 +737,7 @@ impl Orchard {
             return Ok((SendingState::Sending, there));
         }
         let got = before(there);
-        let opening = runner(move || Ok(request.open(got))).await;
+        let opening = runner(move || Ok(copy.ask_for(&request, got))).await;
         Ok(match opening {
             Ok(Ok(one)) => (opened(one), ALL),
             Ok(Err(left)) => (half(left.why), stored(left.got)),

@@ -7,6 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
+import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { list } from "./words.ts";
@@ -42,7 +43,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
   return (
     <div className="act">
       <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} />}
+      {changed.length > 0 && <Changed shown={shown} why={id} />}
       <button
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
@@ -68,7 +69,9 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
   return <span className="hint" role="status">{long && late ? late : text}</span>;
 }
 
-function Changed({ shown }: { shown: Shown<object> }) {
+/** While the page is offline, the button that this is about says so, and `why` is where. */
+function Changed({ shown, why }: { shown: Shown<object>; why: string }) {
+  const { online } = useStatus();
   // The round at the start of the tap. If more changed before it ended, that was not read.
   const pressed = useRef<number>(undefined);
   const press = () => { pressed.current = shown.round; };
@@ -76,7 +79,10 @@ function Changed({ shown }: { shown: Shown<object> }) {
   return (
     <div className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
-      <Button variant="outline" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+      {/* After a lost connection the news comes in parts. Only all of it can be read. */}
+      <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
+        // The page can come back during a press that began while this was off, and then it counts for what was there at its start.
+        onPointerDownCapture={press} onKeyDownCapture={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
         onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
     </div>
   );
@@ -89,14 +95,15 @@ export function Place({ id }: { id: string }) {
   const trouble = useSyncExternalStore(troubles.subscribe, () => troubles.at(id), () => undefined);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!trouble?.focus) return;
+    // At the top of the page it stands only because what the owner tapped has gone. The focus may be somewhere better by then.
+    if (!trouble?.focus || id === FRAME && document.activeElement !== document.body) return;
     const seen = box.current;
     seen?.focus({ preventScroll: true });
     // What was refused is loaded again, and may be longer now. The reason stays in sight.
     const follow = new ResizeObserver(() => { if (document.activeElement === seen) seen?.scrollIntoView({ block: "nearest" }); });
     follow.observe(document.body);
     return () => follow.disconnect();
-  }, [trouble]);
+  }, [trouble, id]);
   if (!trouble) return null;
   return (
     <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>

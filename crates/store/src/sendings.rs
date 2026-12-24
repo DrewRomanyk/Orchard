@@ -43,7 +43,8 @@ pub enum SendingState {
     /// It did not get to the end. Only the owner lets it go on.
     Half {
         why: String,
-        /// What a later look found that somebody else did with it, or empty.
+        /// What a later look found that somebody else did with it, or why it could not look, or
+        /// empty.
         seen: String,
     },
     /// It was opened. Nobody follows it from there yet.
@@ -77,6 +78,12 @@ pub struct There {
     /// The commit, on its branch. Once it did, that stays so, also if somebody removed it.
     pub branch: Option<bool>,
     pub request: Option<bool>,
+}
+
+impl There {
+    pub fn is_unsure(&self) -> bool {
+        self.branch.is_none() || self.request.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,6 +440,53 @@ impl Store {
         .bind(tries);
         changed.execute(&mut *tx).await?;
         tx.commit().await
+    }
+
+    /// What a look found of the half one `was`, or why it could not look. Another look can have
+    /// ended meanwhile, and then this one knows nothing newer.
+    pub async fn looked(
+        &self,
+        space: &str,
+        was: &SendingView,
+        there: There,
+        seen: &str,
+    ) -> Result<bool> {
+        let SendingState::Half { seen: before, .. } = &was.state else {
+            return Ok(false);
+        };
+        let changed = sqlx::query(
+            "UPDATE sendings SET branch_there=?1, request_there=?2, seen=?3,
+                unsure_since=iif('maybe' IN (?1,?2), unsure_since, NULL)
+            WHERE space=?4 AND id=?5 AND tries=?6 AND state='half' AND seen=?7
+                AND (branch_there, request_there, unsure_since) IS (?8, ?9, ?10)",
+        )
+        .bind(word(there.branch))
+        .bind(word(there.request))
+        .bind(seen)
+        .bind(space)
+        .bind(&was.id)
+        .bind(was.tries)
+        .bind(before)
+        .bind(word(was.there.branch))
+        .bind(word(was.there.request))
+        .bind(was.unsure_since);
+        Ok(self.change(changed).await?.rows_affected() > 0)
+    }
+
+    /// The ones that did not get to the end, each with its task.
+    pub async fn half_sendings(&self, space: &str) -> Result<Vec<(String, SendingView)>> {
+        let mut tx = self.0.begin().await?;
+        let tasks: Vec<String> =
+            sqlx::query_scalar("SELECT task FROM sendings WHERE space=? AND state='half'")
+                .bind(space)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut all = Vec::new();
+        for task in tasks {
+            let one = sending(&mut tx, space, &task).await?;
+            all.extend(one.map(|one| (task, one)));
+        }
+        Ok(all)
     }
 
     /// The tasks with one that is half there, and of which something is not known.

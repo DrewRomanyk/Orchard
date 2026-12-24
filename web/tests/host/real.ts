@@ -25,10 +25,11 @@ finish
 
 interface Real { link: string; url: string; repo: string }
 
-/** Each test gets its own Orchard, repository and data. */
-export const test = base.extend<{ web: string; real: Real }>({
+/** Each test gets its own Orchard, repository and data. `start` is for a test that needs a certain port, or something before it. */
+export const test = base.extend<{ web: string; start: (port?: number) => Promise<Real>; real: Real }>({
   web: [DIST, { option: true }],
-  real: async ({ page, web }, use) => {
+  real: async ({ start }, use) => use(await start()),
+  start: async ({ page, web }, use) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-")));
     const repo = join(dir, "repo");
     mkdirSync(repo);
@@ -41,18 +42,22 @@ export const test = base.extend<{ web: string; real: Real }>({
     git("add", ".");
     git("commit", "--quiet", "--message=Bells");
 
-    // A restricted PATH, so Orchard finds none of the owner's own agent tools.
-    const orchard = spawn(PROGRAM, ["serve", "--port", "0", "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
-      env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    const ended = new Promise((done) => orchard.once("exit", done));
-    let link = "";
-    for await (const line of createInterface(orchard.stdout)) {
-      link = /^Sign in: (.*)$/.exec(line)?.[1] ?? "";
-      if (link) break;
-    }
-    const url = link.split("#")[0]!;
+    let stop = async () => {};
+    const start = async (port = 0): Promise<Real> => {
+      // A restricted PATH, so Orchard finds none of the owner's own agent tools.
+      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
+        env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, USER: "Drew", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      const ended = new Promise((done) => orchard.once("exit", done));
+      stop = async () => { orchard.kill("SIGINT"); await ended; };
+      let link = "";
+      for await (const line of createInterface(orchard.stdout)) {
+        link = /^Sign in: (.*)$/.exec(line)?.[1] ?? "";
+        if (link) break;
+      }
+      return { link, url: link.split("#")[0]!, repo };
+    };
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(error.message));
     page.on("console", (message) => {
@@ -62,10 +67,9 @@ export const test = base.extend<{ web: string; real: Real }>({
       if (response.status() >= 400) wrong.push(`${response.status()} ${response.url()}`);
     });
     try {
-      await use({ link, url, repo });
+      await use(start);
     } finally {
-      orchard.kill("SIGINT");
-      await ended;
+      await stop();
       rmSync(dir, { recursive: true, force: true });
     }
     expect(wrong, "errors, blocked content or refused requests").toEqual([]);

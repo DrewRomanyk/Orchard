@@ -139,7 +139,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       ]} />
       {instead && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
-      {written.oldTitle && <OldWords words={{ about: written.about, text: "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text }), oldTitle: "" })} />}
+      {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
       <Field label="Title" hint="It is also the first line of the commit.">
         {(ids) => <input {...ids} value={title} readOnly={change.busy} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
@@ -217,10 +217,10 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
       {sent.state === "half" && <p><b>It did not get to the end.</b></p>}
       {sent.state === "opened" && (
-        <p><b>{merged ? "Merged:" : sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
+        <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
       )}
       {problem}
-      {merged ? <p>Orchard found it in <Name of={sent.base} />.</p>
+      {merged ? <p><b>Your work is in {project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
             {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found it in <Name of={sent.base} />. After a squash or a rebase it cannot tell yet.</>
