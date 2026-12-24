@@ -378,6 +378,8 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
+            plugin: None,
+            risk: None,
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
