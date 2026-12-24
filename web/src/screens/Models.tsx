@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Model } from "../api/types.ts";
+import type { Account, OfferedModel } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Wait } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
@@ -23,7 +23,7 @@ function List({ account }: { account: Account }) {
 }
 
 /** What people call it, what the tool calls it, and what a short name stands for now. */
-export function Name({ model: { name, title, standsFor } }: { model: Model }) {
+export function Name({ model: { name, title, standsFor } }: { model: OfferedModel }) {
   return (
     <span className="wrap-anywhere">
       <Inert text={title ?? name} />
@@ -33,7 +33,7 @@ export function Name({ model: { name, title, standsFor } }: { model: Model }) {
   );
 }
 
-function Line({ model }: { model: Model }) {
+function Line({ model }: { model: OfferedModel }) {
   const { efforts } = model;
   return (
     <>

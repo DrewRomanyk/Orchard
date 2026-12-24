@@ -99,12 +99,13 @@ fn by_plugin(model: Ability, effort: Ability, asks: &store::Asks) -> Option<Stri
 
 /// Why no model of the list has this effort. Nobody knows if the list is empty, or says nothing about
 /// the model.
-fn misfit(offered: &[Model], asks: &store::Asks) -> Option<String> {
+fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
     let word = asks.effort.as_ref()?;
-    let chosen = |model: &&Model| asks.model.as_ref().is_none_or(|name| *name == model.name);
+    let chosen = |model: &&OfferedModel| asks.model.as_ref().is_none_or(|name| *name == model.name);
     // Without a model it can be any of them.
     let chosen: Vec<_> = offered.iter().filter(chosen).collect();
-    let fits = |model: &&Model| (model.efforts.as_ref()).is_none_or(|all| all.contains(word));
+    let fits =
+        |model: &&OfferedModel| (model.efforts.as_ref()).is_none_or(|all| all.contains(word));
     if chosen.is_empty() || chosen.iter().any(fits) {
         return None;
     }
@@ -134,7 +135,7 @@ mod tests {
 
     #[test]
     fn an_effort_has_to_be_one_of_the_models_own() {
-        let model = |name: &str, efforts: Option<&[&str]>| Model {
+        let model = |name: &str, efforts: Option<&[&str]>| OfferedModel {
             name: name.into(),
             title: None,
             stands_for: None,
