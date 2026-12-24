@@ -13,6 +13,7 @@ use orchard_store::{AccountView, Reach};
 
 use super::{fault, sentence, show};
 use crate::{
+    by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
     types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit},
@@ -75,12 +76,14 @@ struct Miss {
 }
 
 struct Tool {
-    id: &'static str,
-    name: &'static str,
+    id: String,
+    name: String,
     kind: Plan,
-    reach: &'static str,
-    pays: &'static str,
+    reach: String,
+    pays: String,
     how: How,
+    /// Only for an account that is paid by use.
+    token: Option<Vec<String>>,
     /// Held while the tool is asked, so that never happens twice at a time.
     asking: Mutex<()>,
     answer: Mutex<Known>,
@@ -120,7 +123,13 @@ impl Tools {
 
     /// `path` is where to look for them, and `data` is Orchard's own folder. `stand_in` adds that
     /// one, with its program and scripts.
-    pub fn new(path: &str, data: &Path, stand_in: Option<(&Path, &Path)>) -> Self {
+    /// `by_use` are the accounts that the owner added.
+    pub fn new(
+        path: &str,
+        data: &Path,
+        stand_in: Option<(&Path, &Path)>,
+        by_use: &[ByUse],
+    ) -> Self {
         let temporary = temporary_around(data);
         // Asking a tool that is not on this path could start another copy of it.
         let installed = |program: &str, adapter: Arc<dyn Adapter>| {
@@ -137,37 +146,55 @@ impl Tools {
         };
         let mut known = vec![
             Tool {
-                id: "codex",
-                name: "Codex",
+                id: "codex".into(),
+                name: "Codex".into(),
                 kind: Plan::Codex,
-                reach: CODEX,
-                pays: "Your ChatGPT plan, within its limits.",
+                reach: CODEX.into(),
+                pays: "Your ChatGPT plan, within its limits.".into(),
                 how: installed("codex", Arc::new(Codex::installed(path))),
+                token: None,
                 asking: Mutex::default(),
                 answer: Mutex::default(),
             },
             Tool {
-                id: "antigravity",
-                name: "Antigravity",
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
                 kind: Plan::Antigravity,
-                reach: ANTIGRAVITY,
-                pays: "Your Google plan, within its limits. Extra credits stay off.",
+                reach: ANTIGRAVITY.into(),
+                pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
+                token: None,
                 asking: Mutex::default(),
                 answer: Mutex::default(),
             },
             Tool {
-                id: "claude",
-                name: "Claude Code",
+                id: "claude".into(),
+                name: "Claude Code".into(),
                 kind: Plan::Claude,
-                reach: CLAUDE,
+                reach: CLAUDE.into(),
                 pays: "Your Claude plan, within its limits. It starts by itself only where \
-                       you approved that beforehand.",
+                       you approved that beforehand."
+                    .into(),
                 how: installed("claude", Arc::new(Claude::installed(path))),
+                token: None,
                 asking: Mutex::default(),
                 answer: Mutex::default(),
             },
         ];
+        known.extend(by_use.iter().map(|one| {
+            let by_use = Some(one.for_runs());
+            let (program, adapter): (_, Arc<dyn Adapter>) = match one.program {
+                Program::Claude => {
+                    let Claude { program, .. } = Claude::installed(path);
+                    ("claude", Arc::new(Claude { program, by_use }))
+                }
+                Program::Codex => {
+                    let Codex { program, .. } = Codex::installed(path);
+                    ("codex", Arc::new(Codex { program, by_use }))
+                }
+            };
+            Tool::by_use(one, installed(program, adapter))
+        }));
         known.extend(stand_in.map(|(program, scripts)| Tool::stand_in(program, scripts)));
         Self::with(known)
     }
@@ -181,14 +208,17 @@ impl Tools {
         let known = self.known.iter();
         // Decision 003: only what the owner approved beforehand starts by itself on a Claude plan.
         // The others do more by default, once the owner sets a budget.
-        known.map(|tool| (tool.id, tool.name, tool.kind, tool.kind != Plan::Claude))
+        known.map(|tool| {
+            let itself = tool.kind != Plan::Claude && tool.token.is_none();
+            (&*tool.id, &*tool.name, tool.kind, itself)
+        })
     }
 
     /// The tools that have to be asked now. Asking one can take long and says nothing about the
     /// others, so each is asked for itself.
-    pub fn to_ask(&self, when: Ask) -> Vec<&'static str> {
+    pub fn to_ask(&self, when: Ask) -> Vec<&str> {
         let known = self.known.iter().filter(|tool| tool.is_asked(when, None));
-        known.map(|tool| tool.id).collect()
+        known.map(|tool| &*tool.id).collect()
     }
 
     /// Whether this tool has said nothing definite yet, so nobody knows whether it can be used.
@@ -255,7 +285,7 @@ impl Tools {
             return None;
         }
         let tool = self.find(id)?;
-        let (name, silent) = (tool.name, lock(&tool.answer).asked.is_none());
+        let (name, silent) = (&tool.name, lock(&tool.answer).asked.is_none());
         let slow = || format!("{name} is too slow at the moment. That can pass, so try again.");
         let why = self.why_not_start(id).filter(|_| !silent);
         Some(why.unwrap_or_else(slow))
@@ -284,6 +314,12 @@ impl Tools {
 
     fn known(&self, id: &str, why: impl FnOnce(&Known) -> Option<String>) -> Option<String> {
         match self.find(id) {
+            // It stays in the list, because earlier work names it.
+            None if id.starts_with(BY_USE) => Some(
+                "It was not among your accounts when Orchard started. `orchard account list` shows \
+                 those."
+                    .into(),
+            ),
             None => Some("This Orchard was started without it.".into()),
             // It is part of this program, so there is nothing to ask.
             Some(Tool {
@@ -296,6 +332,11 @@ impl Tools {
 
     fn find(&self, id: &str) -> Option<&Tool> {
         self.known.iter().find(|tool| tool.id == id)
+    }
+
+    /// Prints a token for this account, if it is paid by use.
+    pub fn token(&self, id: &str) -> Option<&[String]> {
+        self.find(id)?.token.as_deref()
     }
 
     /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
@@ -363,8 +404,8 @@ impl Tools {
             name: account.name.clone(),
             kind,
             available: why.is_none(),
-            reach: tool.map_or("", |tool| tool.reach).into(),
-            pays: tool.map_or("", |tool| tool.pays).into(),
+            reach: tool.map_or("", |tool| &tool.reach).into(),
+            pays: tool.map_or("", |tool| &tool.pays).into(),
             budget: show::budget(account.budget),
             starts: if account.balanced && kind != AccountKind::Claude {
                 Starts::Balanced
@@ -444,13 +485,46 @@ impl Known {
 }
 
 impl Tool {
+    fn by_use(account: &ByUse, how: How) -> Self {
+        let address = account.for_runs().address;
+        let models = account.models.join(", ");
+        // What the sandbox of the tool does is the same as on a plan.
+        let (kind, reach) = match account.program {
+            Program::Claude => (Plan::Claude, CLAUDE),
+            Program::Codex => (Plan::Codex, CODEX),
+        };
+        let name = account.program.name();
+        let sandbox = reach
+            .split(&format!("{name} itself"))
+            .next()
+            .unwrap_or(reach);
+        Self {
+            id: account.id(),
+            name: account.name.clone(),
+            kind,
+            reach: format!(
+                "{sandbox}{name} itself runs as you and sends what it reads to {address}. It gets \
+                 a token of this account and not your sign-in."
+            ),
+            pays: format!(
+                "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \
+                 {models}. The first one does the work."
+            ),
+            how,
+            token: Some(account.command.clone()),
+            asking: Mutex::default(),
+            answer: Mutex::default(),
+        }
+    }
+
     fn stand_in(program: &Path, scripts: &Path) -> Self {
         Self {
-            id: STAND_IN,
-            name: "Stand-in",
+            id: STAND_IN.into(),
+            name: "Stand-in".into(),
             kind: Plan::StandIn,
-            reach: "Its own copy of the project. It follows a script and asks no model.",
-            pays: "Nobody. It costs nothing.",
+            reach: "Its own copy of the project. It follows a script and asks no model.".into(),
+            pays: "Nobody. It costs nothing.".into(),
+            token: None,
             how: How::Script {
                 program: program.into(),
                 scripts: scripts.into(),
@@ -502,7 +576,7 @@ impl Tool {
                 found.why_not
             }
             How::Missing { program, path } => Some(WhyNot {
-                text: not_found(self.name, program, path),
+                text: not_found(&self.name, program, path),
                 passing: false,
             }),
             How::Refused(why) => Some(WhyNot {
@@ -560,13 +634,14 @@ mod tests {
     #[test]
     fn the_stand_in_exists_only_when_asked_for() {
         let ids = |tools: &Tools| tools.all().map(|t| t.0.to_owned()).collect::<Vec<_>>();
-        let plain = Tools::new("/nowhere", Path::new("/nowhere"), None);
+        let plain = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         assert_eq!(ids(&plain), ["codex", "antigravity", "claude"]);
         assert!(plain.why_not(STAND_IN).is_some());
         let demo = Tools::new(
             "/nowhere",
             Path::new("/nowhere"),
             Some((Path::new("/orchard"), Path::new("/s"))),
+            &[],
         );
         assert_eq!(demo.why_not(STAND_IN), None);
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
@@ -575,7 +650,7 @@ mod tests {
 
     #[test]
     fn only_a_claude_plan_is_never_balanced() {
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         let balanced = tools.all().filter(|tool| tool.3).map(|tool| tool.0);
         assert_eq!(balanced.collect::<Vec<_>>(), ["codex", "antigravity"]);
     }
@@ -609,7 +684,7 @@ mod tests {
             ("2026-12-27T09:30:00Z", true)
         );
         // Trying anyway cannot help against this, so nothing offers it.
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         assert!(tools.ask("codex", Ask::Often, AT));
         let missing = shown(&tools, "codex");
         assert!(missing.why.unwrap().contains("was not found"));
@@ -622,7 +697,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_is_missing_says_so_once_it_was_asked() {
-        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
+        let tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         assert!(tools.why_not("codex").unwrap().contains("still asking"));
         assert!(tools.asking("codex") && !tools.asking("nobody"));
         assert!(tools.ask("codex", Ask::Often, AT));
@@ -642,7 +717,7 @@ mod tests {
         std::fs::write(open.path().join("agy"), "").unwrap();
         let path = open.path().to_str().unwrap();
         let script = Some((Path::new("/orchard"), Path::new("/scripts")));
-        let tools = Tools::new(path, open.path(), script);
+        let tools = Tools::new(path, open.path(), script, &[]);
         assert!(tools.ask("antigravity", Ask::Often, AT));
         let why = tools.why_not("antigravity").unwrap();
         assert!(why.contains(path), "{why}");
@@ -650,7 +725,7 @@ mod tests {
         assert_eq!(tools.why_not_start("antigravity"), Some(why));
         assert!(tools.adapter("antigravity", "t", "p", None).is_none());
         assert_eq!(tools.why_not(STAND_IN), None, "it only follows a script");
-        let tools = Tools::new(path, Path::new("/nowhere"), script);
+        let tools = Tools::new(path, Path::new("/nowhere"), script, &[]);
         assert!(tools.adapter("antigravity", "t", "p", None).is_some());
     }
 
@@ -693,7 +768,7 @@ mod tests {
 
     fn told() -> (Tools, Arc<Told>) {
         let told = Arc::new(Told::default());
-        let mut tools = Tools::new("/nowhere", Path::new("/nowhere"), None);
+        let mut tools = Tools::new("/nowhere", Path::new("/nowhere"), None, &[]);
         tools.known.truncate(1);
         tools.known[0].how = How::Installed(told.clone());
         (tools, told)

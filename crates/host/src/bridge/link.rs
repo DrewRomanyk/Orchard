@@ -48,6 +48,11 @@ struct Listed {
     tools: Vec<Value>,
 }
 
+#[derive(Deserialize)]
+struct FreshToken {
+    token: String,
+}
+
 struct Times {
     /// How long a Host may be away or too busy. That is much longer than a restart takes, because
     /// a call that fails can cost the agent the result of its whole run. Each try has the same ID,
@@ -123,6 +128,14 @@ impl Link {
             .ask(Method::GET, "/worker/tools", None, String::new(), until)
             .await?;
         Ok(listed.tools)
+    }
+
+    /// For the tool itself, never for its model.
+    pub async fn token(&self, until: Instant) -> Result<String, Failure> {
+        let fresh: FreshToken = self
+            .ask(Method::GET, "/worker/token", None, String::new(), until)
+            .await?;
+        Ok(fresh.token)
     }
 
     pub async fn call(

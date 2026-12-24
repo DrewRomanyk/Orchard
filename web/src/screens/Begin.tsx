@@ -263,7 +263,7 @@ function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; cancel: ()
       <p id={`stop-${phase.id}`} tabIndex={-1}>
         Stop it now? {phase.save
           ? "Everything up to its last save is kept. Anything newer is set aside as unfinished."
-          : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts on your plan.
+          : "It has not saved anything yet. What it did so far is set aside as unfinished."} What it used so far still counts, on your plan or on the bill.
       </p>
       <div className="btns">
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {

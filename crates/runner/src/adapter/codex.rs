@@ -7,9 +7,9 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Kind, LONGEST_CALL, LineKind, LogLine, Reader,
-    Stream, Trouble, WhyNot, at, check, environment, failure, for_commands, gateway, installed,
-    instructions_stay_inside, probe, ran, started_by, text,
+    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
+    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
+    gateway, installed, instructions_stay_inside, probe, ran, started_by, text,
 };
 use crate::{
     error::{Result, refused},
@@ -19,6 +19,8 @@ use crate::{
 /// OpenAI's Codex CLI. Checked with codex-cli 0.179.0.
 pub struct Codex {
     pub program: PathBuf,
+    /// `None` for the owner's own plan.
+    pub by_use: Option<ByUse>,
 }
 
 const OWN: &[&str] = &["CODEX_HOME"];
@@ -71,7 +73,8 @@ const ON_LINUX: &str = "\n\nIn the sandbox of your commands, Node's spawnSync, e
 impl Codex {
     pub fn installed(path: &str) -> Self {
         let program = installed("codex", path);
-        Self { program }
+        let by_use = None;
+        Self { program, by_use }
     }
 
     /// The sandbox for every command and file edit. It starts from nothing readable.
@@ -119,6 +122,29 @@ impl Codex {
     }
 }
 
+/// How long Codex waits for a token. The Host gives up earlier.
+const TOKEN_LIMIT: Duration = Duration::from_secs(110);
+
+/// The settings that send every request to the account's address. Codex runs the command for a
+/// token itself, without a shell and outside of the sandbox of its commands: at first, after some
+/// minutes, and when the old one is refused.
+fn through(by_use: &ByUse, assignment: &Assignment) -> Result<[String; 2]> {
+    let Some(token) = &assignment.token else {
+        return refused("Such an account needs a command for its token");
+    };
+    let args: Vec<_> = token.args.iter().map(|arg| quoted(arg)).collect();
+    let auth = format!(
+        ",auth={{command={},args=[{}],timeout_ms={}}}",
+        quoted(&text(&token.program)),
+        args.join(","),
+        TOKEN_LIMIT.as_millis()
+    );
+    Ok([
+        gateway::PROVIDER.into(),
+        gateway::provider(&by_use.address, &by_use.headers, &auth),
+    ])
+}
+
 /// What Codex needs to start itself again. From npm and pnpm, `codex` is a script that starts a
 /// program from another package beside it. Only these packages are named, by their real paths.
 fn itself(program: &Path) -> Vec<PathBuf> {
@@ -147,7 +173,7 @@ fn itself(program: &Path) -> Vec<PathBuf> {
 }
 
 /// A JSON string is also a TOML string, apart from one character that `check` refuses in paths.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     Value::from(text.replace('\u{7f}', "")).to_string()
 }
 
@@ -164,6 +190,14 @@ impl Adapter for Codex {
                 who: None,
             };
         };
+        if let Some(by_use) = &self.by_use {
+            let goes = gateway::codex_to(&self.program, by_use);
+            return Availability {
+                version: Some(version),
+                why_not: goes.why_not_there("Codex", &by_use.address),
+                who: Some(by_use.id.clone()),
+            };
+        }
         let limit = Duration::from_secs(10);
         let status = probe::ask(&self.program, &["login", "status"], OWN, limit);
         let why_not = match status.map(|a| (a.success, a.out + &a.err)) {
@@ -208,7 +242,8 @@ impl Adapter for Codex {
         .map(Into::into)
         .into();
         args.push(text(&assignment.folder));
-        if let Some(model) = &assignment.model {
+        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = by_use.or(assignment.model.as_ref()) {
             args.extend(["--model".into(), model.clone()]);
         }
         let effort = assignment
@@ -220,7 +255,16 @@ impl Adapter for Codex {
             Self::permissions(assignment, &program),
             Self::mcp(assignment),
         ];
-        for setting in settings.chain(own).chain(effort) {
+        let mut env = environment(assignment, OWN);
+        let mut provider = Vec::new();
+        if let Some(by_use) = &self.by_use {
+            provider.extend(through(by_use, assignment)?);
+            // Without the owner's sign-in, so their plan never pays instead.
+            let home = text(&assignment.run.folder("codex")?);
+            env = environment(assignment, &[]);
+            env.push(("CODEX_HOME".into(), home));
+        }
+        for setting in settings.chain(own).chain(provider).chain(effort) {
             args.extend(["--config".into(), setting]);
         }
         for feature in OFF {
@@ -235,7 +279,7 @@ impl Adapter for Codex {
         Ok(Launch {
             program,
             args,
-            env: environment(assignment, OWN),
+            env,
             folder: assignment.folder.clone(),
             stdin: Some(assignment.run.write("task", task.as_bytes())?),
         })
@@ -297,8 +341,13 @@ impl Reader for CodexReader {
                 Vec::new()
             }
             "turn.failed" => {
-                let said = at(&event, "/error/message");
-                self.ending = Some(Ending::failed(failure(said), said));
+                let mut said = at(&event, "/error/message");
+                let mut failure = failure(said);
+                // It goes on about files of this run.
+                if said.contains("provider auth command") {
+                    (failure, said) = (Failure::SignedOut, "Codex got no token");
+                }
+                self.ending = Some(Ending::failed(failure, said));
                 vec![LogLine::new(LineKind::Problem, said)]
             }
             // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.

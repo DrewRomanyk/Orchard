@@ -136,8 +136,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {account?.limit && !never && <p className="quiet">Until then the Lead does not start by itself, and questions come to you. You can still ask it.</p>}
       {account && never && (
         <p className="note">
-          {account.kind === "claude" ? "On a Claude plan the Lead never starts by itself." : "On this account the Lead never starts by itself."}
-          {" "}Each question comes to you with two choices: ask the Lead, or answer it yourself.
+          On this account the Lead never starts by itself. Each question comes to you with two choices: ask the Lead, or answer it yourself.
         </p>
       )}
       {account && !never && (

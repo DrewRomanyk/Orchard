@@ -57,6 +57,7 @@ pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
     Feed, HostKey,
+    by_use::{Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
@@ -117,8 +118,9 @@ pub struct Parts {
     /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
     live: runs::Live,
+    tokens: Tokens,
     /// Why a run could not be finished, as its log says already.
-    not_finished: Mutex<HashSet<(Worker, String)>>,
+    said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
     trials: trials::Trials,
     previews: previews::Previews,
@@ -238,7 +240,15 @@ impl Orchard {
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {
             Some((program, scripts)) => Tools::of_demo(program, scripts),
-            None => Tools::new(&options.path, &options.data, stand_in),
+            None => {
+                // One that does not fit takes none of the other accounts away.
+                let kept = Kept::of(&options.data).and_then(|kept| kept.read());
+                let by_use = kept.unwrap_or_else(|error| {
+                    eprintln!("Orchard starts without the accounts that are paid by use. {error}");
+                    Vec::new()
+                });
+                Tools::new(&options.path, &options.data, stand_in, &by_use)
+            }
         };
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
@@ -257,7 +267,8 @@ impl Orchard {
             confirmed: Mutex::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
-            not_finished: Mutex::default(),
+            tokens: Tokens::default(),
+            said: Mutex::default(),
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
@@ -320,6 +331,7 @@ impl Orchard {
         self.closing.send_replace(true);
         self.news.notify_waiters();
         self.stop_all();
+        self.tokens.stop();
         tokio::time::timeout(limit, self.work.closed())
             .await
             .is_ok()

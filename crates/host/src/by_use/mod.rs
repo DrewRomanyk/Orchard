@@ -1,0 +1,511 @@
+//! Accounts that are paid by use, at the maker of a tool or through a gateway.
+//!
+//! Such an account keeps the command that prints a token, never a token. `orchard account` writes
+//! them in a terminal, and the page cannot. They lie in the private folder, where no sandbox lets a
+//! worker or a check read, because Orchard runs these commands as the owner.
+
+mod helper;
+mod setup;
+mod terminal;
+mod token;
+mod tokens;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use axum::http::{HeaderName, Uri};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    data::{DataFolder, open_lock, private_folder, read_private, refused, replace},
+    secret::hash,
+};
+
+pub use helper::token_of;
+pub use setup::{Found, Setup};
+pub use terminal::{Told, USAGE, run};
+pub use token::{Token, new_token};
+pub use tokens::Tokens;
+
+/// The tools that can go through a gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Program {
+    Claude,
+    Codex,
+}
+
+impl Program {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
+    /// Where its requests go without a gateway.
+    pub fn own_address(self) -> &'static str {
+        match self {
+            Self::Claude => "https://api.anthropic.com",
+            Self::Codex => "https://api.openai.com/v1",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ByUse {
+    pub name: String,
+    pub program: Program,
+    /// Of a gateway. `None` for the maker's own.
+    pub address: Option<String>,
+    /// As they are called there. A run sends exactly one of these names.
+    pub models: Vec<String>,
+    /// What a gateway wants with each request besides the token. Never a secret.
+    pub headers: BTreeMap<String, String>,
+    /// A program with its arguments. No shell reads it.
+    pub command: Vec<String>,
+}
+
+/// Words in the name of a header that carries a secret.
+const SECRET: [&str; 13] = [
+    "apikey",
+    "auth",
+    "authentication",
+    "authorization",
+    "cookie",
+    "credential",
+    "credentials",
+    "jwt",
+    "key",
+    "pat",
+    "password",
+    "secret",
+    "token",
+];
+
+/// How the ID of each of them begins.
+pub const BY_USE: &str = "by-use-";
+
+/// The names of accounts that are there anyway, in small letters.
+const TAKEN: [&str; 4] = ["claude code", "codex", "antigravity", "stand-in"];
+
+impl ByUse {
+    /// Another address is another bill, so it is another account and starts without a budget.
+    pub fn id(&self) -> String {
+        let bill = (&self.name, self.program, &self.address);
+        let bill = serde_json::to_string(&bill).expect("text is JSON");
+        format!("{BY_USE}{}", &hash(&bill)[..12])
+    }
+
+    /// What a run of it gets. The first model does the work.
+    pub fn for_runs(&self) -> orchard_runner::ByUse {
+        let address = self.address.as_deref();
+        orchard_runner::ByUse {
+            address: address.unwrap_or(self.program.own_address()).into(),
+            headers: self.headers.clone().into_iter().collect(),
+            model: self.models.first().cloned().unwrap_or_default(),
+            id: serde_json::to_string(self).expect("an account is JSON"),
+        }
+    }
+
+    /// Why this cannot be an account, in one sentence.
+    fn misfit(&self) -> Option<String> {
+        let plain = |text: &str, most: usize| {
+            !text.trim().is_empty() && text.len() <= most && !text.chars().any(char::is_control)
+        };
+        if !plain(&self.name, 60) || self.name.trim() != self.name {
+            return Some("The name needs one line of at most 60 characters.".into());
+        }
+        if TAKEN.contains(&&*self.name.to_lowercase()) {
+            return Some(format!("{} is the name of another account.", self.name));
+        }
+        if let Some(why) = self.address.as_deref().and_then(wrong_address) {
+            return Some(why);
+        }
+        if self.models.is_empty() {
+            return Some("Name at least one model with --model, as the gateway calls it.".into());
+        }
+        let word = |model: &String| {
+            (1..=200).contains(&model.len()) && model.bytes().all(|b| b.is_ascii_graphic())
+        };
+        if let Some(model) = self.models.iter().find(|model| !word(model)) {
+            return Some(format!("{model:?} is not the name of a model."));
+        }
+        let mut seen = HashSet::new();
+        if let Some(model) = self.models.iter().find(|model| !seen.insert(*model)) {
+            return Some(format!("The model {model} is there twice."));
+        }
+        for (name, value) in &self.headers {
+            if HeaderName::try_from(name.as_str()).is_err() {
+                return Some(format!("{name:?} is not the name of a header."));
+            }
+            let small = name.to_lowercase();
+            let said = value.to_lowercase();
+            let is_token = ["bearer ", "basic "]
+                .iter()
+                .any(|word| said.starts_with(word));
+            if is_token || small.split(['-', '_']).any(|word| SECRET.contains(&word)) {
+                return Some(format!(
+                    "The header {name} sounds like a secret. Orchard keeps none, and sends the \
+                     token by itself."
+                ));
+            }
+            if !plain(value, 500) || !value.is_ascii() {
+                return Some(format!("The header {name} needs one line of plain text."));
+            }
+        }
+        let program = self.command.first().map_or("", String::as_str);
+        // A path from here would lead somewhere else when Orchard runs it.
+        if program.is_empty() || program.contains('/') && !program.starts_with('/') {
+            return Some(
+                "The command for the token needs a program, by its name or its whole path.".into(),
+            );
+        }
+        if self.has_fixed_token() {
+            return Some(
+                "The command prints words that stand in it, and Orchard takes them for a \
+                 fixed token. It keeps none. It needs a command that gets a fresh one."
+                    .into(),
+            );
+        }
+        let shown = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
+        (!self.command.iter().all(|word| word.chars().all(shown)))
+            .then(|| "The command for the token has a character that no terminal shows.".into())
+    }
+}
+
+impl ByUse {
+    /// Whether the command prints its own words, also as a part of the line for a shell. This helps
+    /// against a mistake and guards nothing: it does not know every way to write a word, such as
+    /// `cat <<X` or `python3 -c`. Where the token stands in the account, [`Self::holds`] finds it.
+    fn has_fixed_token(&self) -> bool {
+        let prints = |program: &str| {
+            let name = program.rsplit('/').next();
+            name.is_some_and(|name| ["echo", "printf"].contains(&name))
+        };
+        let is_fixed = |part: &str| {
+            let mut words = part.split_whitespace();
+            let first = words.find(|word| !["exec", "command", "(", "{"].contains(word));
+            let first = first.unwrap_or_default().trim_start_matches('(');
+            // What goes into a file or to the terminal is no token.
+            prints(first) && !part.contains(['$', '`', '>'])
+        };
+        // Such as `-lc`.
+        let takes_line =
+            |flag: &str| flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c');
+        match &self.command[..] {
+            [program, ..] if prints(program) => true,
+            [_, args @ ..] => {
+                let flag = args.iter().position(|arg| takes_line(arg));
+                let line = flag.and_then(|at| args.get(at + 1));
+                line.is_some_and(|line| line.split([';', '&', '|', '\n']).any(is_fixed))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether this token stands in anything that would be kept.
+    fn holds(&self, token: &Token) -> bool {
+        let headers = self.headers.iter().flat_map(|(name, value)| [name, value]);
+        let all = self.command.iter().chain(&self.models).chain(headers);
+        let mut all = all.chain(&self.address).chain([&self.name]);
+        all.any(|word| word.contains(token.text()))
+    }
+}
+
+/// A token goes there with each request, so nobody on the way may read it.
+fn wrong_address(address: &str) -> Option<String> {
+    let parsed = address.parse::<Uri>().ok();
+    let host = parsed.as_ref().and_then(Uri::host).unwrap_or_default();
+    // An address can hold a password or a key, so none of these repeats it.
+    let why = if address.contains('@') {
+        "The address has a name or a password in it. Leave that out."
+    } else if address.contains(['?', '#']) || address.len() > 500 || host.is_empty() {
+        "The address has to look like https://gateway.example/path."
+    } else {
+        match parsed.as_ref().and_then(Uri::scheme_str) {
+            Some("https") => return None,
+            Some("http") if ["localhost", "127.0.0.1", "[::1]"].contains(&host) => return None,
+            _ => "The address has to begin with https://, because the token goes there.",
+        }
+    };
+    Some(why.into())
+}
+
+/// The accounts of one data folder.
+pub struct Kept {
+    private: PathBuf,
+}
+
+impl Kept {
+    /// Also makes the folder. A Host may run with it.
+    pub fn of(data: &Path) -> io::Result<Self> {
+        let private = DataFolder::prepare(data)?.join("private");
+        private_folder(&private)?;
+        Ok(Self { private })
+    }
+
+    fn file(&self) -> PathBuf {
+        self.private.join("accounts.json")
+    }
+
+    pub fn read(&self) -> io::Result<Vec<ByUse>> {
+        let path = self.file();
+        if !fs::exists(&path)? {
+            return Ok(Vec::new());
+        }
+        let bad = |why: String| {
+            let path = path.display();
+            refused(format!("{path} is not a list of accounts: {why}"))
+        };
+        let text = read_private(&path)?;
+        let all: Vec<ByUse> = serde_json::from_str(&text).map_err(|error| {
+            // Its own words could quote what is there.
+            bad(format!("line {} does not fit.", error.line()))
+        })?;
+        match all.iter().find_map(ByUse::misfit) {
+            Some(why) => Err(bad(why)),
+            None => Ok(all),
+        }
+    }
+
+    /// Two commands at once do not lose what the other one wrote.
+    fn change(&self, change: impl FnOnce(&mut Vec<ByUse>)) -> io::Result<()> {
+        let lock = open_lock(&self.private.join("accounts-lock"))?;
+        lock.lock()?;
+        let mut all = self.read()?;
+        change(&mut all);
+        let text = serde_json::to_string_pretty(&all).expect("accounts are JSON");
+        // More would not be read again.
+        if text.len() > 60 * 1024 {
+            return Err(refused("These are too many accounts.".into()));
+        }
+        replace(&self.file(), &text)
+    }
+
+    /// One with the same name goes.
+    pub fn save(&self, new: ByUse) -> io::Result<()> {
+        if let Some(why) = new.misfit() {
+            return Err(refused(why));
+        }
+        self.change(|all| {
+            all.retain(|one| one.name != new.name);
+            all.push(new);
+        })
+    }
+
+    pub fn remove(&self, name: &str) -> io::Result<()> {
+        self.change(|all| all.retain(|one| one.name != name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn account() -> ByUse {
+        ByUse {
+            name: "Work".into(),
+            program: Program::Claude,
+            address: Some("https://gateway.example/anthropic".into()),
+            models: vec!["main.models.opus".into()],
+            headers: BTreeMap::from([("x-mode".into(), "coding".into())]),
+            command: vec!["gateway-login".into(), "token".into()],
+        }
+    }
+
+    #[test]
+    fn another_address_is_another_account_and_any_change_ends_an_approval() {
+        let same = |change: fn(&mut ByUse)| {
+            let mut other = account();
+            change(&mut other);
+            let runs = other.for_runs().id == account().for_runs().id;
+            (other.id() == account().id(), runs)
+        };
+        assert_eq!(same(|_| {}), (true, true));
+        assert_eq!(same(|a| a.address = None), (false, false));
+        assert_eq!(same(|a| a.program = Program::Codex), (false, false));
+        assert_eq!(same(|a| a.models.push("b".into())), (true, false));
+        assert_eq!(same(|a| a.command.push("b".into())), (true, false));
+        assert_eq!(same(|a| a.headers.clear()), (true, false));
+        let maker = ByUse {
+            address: None,
+            ..account()
+        };
+        assert_eq!(maker.for_runs().address, "https://api.anthropic.com");
+    }
+
+    #[test]
+    fn an_account_comes_back_as_it_was_saved_and_one_name_is_one_account() {
+        let data = tempfile::tempdir().unwrap();
+        let kept = Kept::of(&data.path().join("data")).unwrap();
+        assert_eq!(kept.read().unwrap(), []);
+        let other = ByUse {
+            name: "Other".into(),
+            ..account()
+        };
+        kept.save(account()).unwrap();
+        kept.save(other.clone()).unwrap();
+        let newer = ByUse {
+            address: None,
+            ..account()
+        };
+        kept.save(newer.clone()).unwrap();
+        assert_eq!(kept.read().unwrap(), [other.clone(), newer]);
+        kept.remove("Work").unwrap();
+        assert_eq!(kept.read().unwrap(), [other]);
+    }
+
+    #[test]
+    fn a_file_that_others_can_open_or_that_does_not_fit_gives_no_account() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let kept = Kept::of(&data.path().join("data")).unwrap();
+        kept.save(account()).unwrap();
+        let open = |mode| fs::set_permissions(kept.file(), fs::Permissions::from_mode(mode));
+        open(0o644).unwrap();
+        let why = kept.read().unwrap_err().to_string();
+        assert!(why.contains("Other people"), "{why}");
+        open(0o600).unwrap();
+        fs::write(kept.file(), r#"[{"token":"made-up"}]"#).unwrap();
+        let why = kept.read().unwrap_err().to_string();
+        assert!(why.contains("line 1 does not fit"), "{why}");
+        assert!(!why.contains("made-up"), "{why}");
+        // Nothing overwrites what the owner may still want to look at.
+        assert!(kept.save(account()).is_err());
+    }
+
+    #[test]
+    fn a_token_goes_only_to_an_address_that_nobody_can_listen_in_on() {
+        for good in [
+            "https://gateway.example",
+            "https://gateway.example:8443/ai/v1/",
+            "http://localhost:4000/v1",
+            "http://127.0.0.1:4000",
+            "http://[::1]:4000",
+        ] {
+            assert_eq!(wrong_address(good), None, "{good}");
+        }
+        for bad in [
+            "http://gateway.example",
+            "http://localhost.example",
+            "http://127.0.0.1.example",
+            "ftp://gateway.example",
+            "gateway.example",
+            "https://",
+            "",
+            "https://me:made-up@gateway.example",
+            "https://gateway.example/?key=made-up",
+            "https://gateway.example/#made-up",
+            "https://gateway.example/a b",
+            "https://gateway.example/\n",
+        ] {
+            let why = wrong_address(bad).expect(bad);
+            assert!(!why.contains("made-up"), "{why}");
+        }
+    }
+
+    #[test]
+    fn what_does_not_fit_is_said_and_not_saved() {
+        let with = |change: fn(&mut ByUse)| {
+            let mut one = account();
+            change(&mut one);
+            one.misfit().unwrap_or_default()
+        };
+        assert_eq!(account().misfit(), None);
+        // Whole words count, so these are no secrets.
+        for name in ["x-portkey-provider", "x-author", "x-max-tokens"] {
+            let mut one = account();
+            one.headers.insert(name.into(), "1".into());
+            assert_eq!(one.misfit(), None, "{name}");
+        }
+        let mut asks = account();
+        asks.command = ["sh", "-c", "echo $(gateway-login)"]
+            .map(String::from)
+            .into();
+        assert_eq!(asks.misfit(), None);
+        for (says, change) in [
+            ("name", (|a| a.name = " Work".into()) as fn(&mut ByUse)),
+            ("name", |a| a.name = "Wo\u{1b}rk".into()),
+            ("name of another", |a| a.name = "claude Code".into()),
+            ("at least one model", |a| a.models.clear()),
+            ("not the name of a model", |a| a.models[0] = "a b".into()),
+            ("there twice", |a| a.models.push(a.models[0].clone())),
+            ("sounds like a secret", |a| {
+                a.headers.insert("X-Api-Key".into(), "1".into());
+            }),
+            ("sounds like a secret", |a| {
+                a.headers.insert("authorization".into(), "1".into());
+            }),
+            ("sounds like a secret", |a| {
+                a.headers.insert("X_PAT".into(), "1".into());
+            }),
+            ("a fixed token", |a| {
+                a.command = vec!["echo".into(), "1".into()];
+            }),
+            ("a fixed token", |a| {
+                a.command = vec!["/usr/bin/printf".into(), "1".into()];
+            }),
+            ("a fixed token", |a| {
+                a.command = ["/bin/sh", "-c", " echo 1 | cat"].map(String::from).into();
+            }),
+            ("sounds like a secret", |a| {
+                a.headers.insert("x-gateway".into(), "Bearer 1".into());
+            }),
+            ("not the name of a header", |a| {
+                a.headers.insert("a: b".into(), "1".into());
+            }),
+            ("one line", |a| {
+                a.headers.insert("x-a".into(), "1\nx-b: 2".into());
+            }),
+            ("needs a program", |a| a.command.clear()),
+            ("needs a program", |a| a.command[0] = "./here".into()),
+            ("no terminal shows", |a| a.command[1] = "\u{1b}[2J".into()),
+        ] {
+            let why = with(change);
+            assert!(why.contains(says), "{says}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_prints_a_fixed_token_is_known_and_no_other() {
+        let is_fixed = |command: &[&str]| {
+            let command = command.iter().map(ToString::to_string).collect();
+            let account = ByUse {
+                command,
+                ..account()
+            };
+            account.has_fixed_token()
+        };
+        for line in [
+            "echo made-up",
+            "cd /; echo made-up",
+            "true && /bin/echo made-up",
+            "echo made-up; exit",
+            "true\nprintf made-up",
+            "exec echo made-up",
+            "(echo made-up)",
+        ] {
+            assert!(is_fixed(&["sh", "-c", line]), "{line}");
+        }
+        for command in [
+            &["bash", "-lc", "echo made-up"][..],
+            &["env", "bash", "-c", "echo made-up"],
+        ] {
+            assert!(is_fixed(command), "{command:?}");
+        }
+        for line in [
+            "gateway-login token --json | jq -r .token",
+            "echo Signing in >&2; gateway-login token",
+            "echo > /tmp/began; gateway-login token",
+            "echo $(gateway-login token)",
+        ] {
+            assert!(!is_fixed(&["sh", "-c", line]), "{line}");
+        }
+        assert!(!is_fixed(&["gateway-login", "--sync", "echo"]));
+    }
+}
