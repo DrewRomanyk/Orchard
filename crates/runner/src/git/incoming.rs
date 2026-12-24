@@ -3,18 +3,16 @@
 //! of it has an end. See decision 016.
 
 use std::{
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader},
     path::Path,
-    process::Stdio,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{Commit, FETCH, Project, SignIn, Stood, Upstream, command::said, files::shown};
 use crate::{
     adapter::steers,
     error::{Result, failed, refused},
-    group::spawning,
     text::plain,
 };
 
@@ -28,6 +26,17 @@ const TITLE: usize = 300;
 /// GitHub takes 65,536 characters. That is longer than anything a person reads before a review.
 const TEXT: usize = 20_000;
 const FETCHING: Duration = Duration::from_secs(60);
+/// For everything that is looked up in what arrived. It ends in a moment, so this is for what nobody
+/// thought of.
+const LISTING: Duration = Duration::from_secs(30);
+/// Files and folders in all folders that changed, before and after. A folder that did not change
+/// costs nothing, so a large project does not come near it.
+const MOST_ENTRIES: usize = 200_000;
+/// The lists of these folders, as git keeps them.
+const LARGEST_FOLDERS: u64 = 64 * 1024 * 1024;
+/// Folders inside of each other, and the length of a path. No Mac takes a longer one than 1024.
+const DEEPEST: usize = 100;
+const LONGEST_PATH: usize = 1024;
 
 /// The commits in the folder for the fetch. Nobody else sees these names.
 const THEIRS: &str = "refs/heads/theirs";
@@ -159,7 +168,7 @@ impl Project {
         };
         let first = ask()?;
         match self.bring_in(largest, place, sign_in, first.clone())? {
-            Ok(incoming) => return Ok(incoming),
+            Ok(incoming) => Ok(incoming),
             Err(why) => {
                 let second = ask()?;
                 if second.commit == first.commit {
@@ -261,7 +270,7 @@ impl Project {
         let met = (there.git())
             .args(["merge-base", THEIRS])
             .args(tips)
-            .output(b"")?;
+            .output_within(LISTING, b"")?;
         let met = String::from_utf8_lossy(&met.stdout).into_owned();
         let Some(base) = met.lines().next() else {
             return refused(format!(
@@ -282,66 +291,132 @@ impl Project {
         Ok(Ok(asked.with(base, files)))
     }
 
-    /// Reads no content, so nothing in a file can make this slow.
+    /// What changed, folder by folder. Git's own list walks all of it before it says a word, and a
+    /// few folders inside of each other can stand for more than anybody has time or memory for. It
+    /// reads no file, so nothing in one can make this slow.
     fn changed(&self, largest: u64, base: &Commit, commit: &Commit) -> Result<Vec<Changed>> {
-        let mut command = self
-            .git()
-            .args(["diff", "--raw", "-z", "--no-abbrev", "--no-renames"])
-            .args(["--no-ext-diff", "--no-textconv", "--ignore-submodules=none"])
-            .args([base.as_str(), commit.as_str(), "--"])
-            .command();
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = spawning(&mut command)?;
-        let mut out = child.stdout.take().map(BufReader::new);
-        let mut next = || -> Result<Vec<u8>> {
-            let mut one = Vec::new();
-            if let Some(out) = &mut out {
-                out.read_until(0, &mut one)?;
-            }
-            one.pop_if(|last| *last == 0);
-            Ok(one)
-        };
+        let until = Instant::now() + LISTING;
+        let folder = |of: &Commit| self.tree(of).map(Some);
+        let mut level = vec![(String::new(), folder(base)?, folder(commit)?)];
         let (mut files, mut contents) = (Vec::new(), String::new());
-        // A few folders inside of each other can stand for more files than there is memory.
-        while files.len() <= MOST_FILES {
-            let line = next()?;
-            if line.is_empty() {
-                break;
+        let (mut looked, mut read) = (0, 0);
+        for _ in 0..DEEPEST {
+            level.retain(|(_, old, new)| old != new);
+            if level.is_empty() {
+                files.sort_by(|a: &Changed, b| a.path.cmp(&b.path));
+                let sizes = self.sizes(until, &contents)?;
+                return match sizes > largest {
+                    true => refused(too_large(largest)),
+                    false => Ok(files),
+                };
             }
-            let Some((file, content)) = read_change(&line, &next()?) else {
-                let _ = child.kill();
-                let _ = child.wait();
-                return failed("Git listed changes in an unknown form");
+            let folders = self.folders(until, &level, &mut read)?;
+            let entries = |id: &Option<String>| id.as_ref().map(|id| &folders[id]);
+            let mut below = Vec::new();
+            for (path, old, new) in &level {
+                let nothing = Entries::new();
+                let old = entries(old).unwrap_or(&nothing);
+                let new = entries(new).unwrap_or(&nothing);
+                looked += 1 + old.len() + new.len();
+                if looked > MOST_ENTRIES {
+                    return refused(too_deep());
+                }
+                let gone = old.keys().filter(|name| !new.contains_key(*name));
+                for name in new.keys().chain(gone) {
+                    let (old, new) = (old.get(name), new.get(name));
+                    if old == new {
+                        continue;
+                    }
+                    let path = format!("{path}{}", shown(name));
+                    if path.len() > LONGEST_PATH {
+                        return refused(too_deep());
+                    }
+                    let folder = |one: Option<&Entry>| {
+                        let one = one.filter(|one| one.mode == FOLDER);
+                        one.map(|one| one.id.clone())
+                    };
+                    let (from, to) = (folder(old), folder(new));
+                    if from.is_some() || to.is_some() {
+                        below.push((format!("{path}/"), from, to));
+                    }
+                    let file = |one: Option<&Entry>| match one {
+                        Some(one) if one.mode != FOLDER => kind(one).map(Some),
+                        _ => Ok(None),
+                    };
+                    let (was, is) = (file(old)?, file(new)?);
+                    let (how, kind) = match (was, is) {
+                        (None, None) => continue,
+                        (None, Some(kind)) => (How::Added, kind),
+                        (Some(kind), None) => (How::Removed, kind),
+                        (Some(_), Some(kind)) => (How::Changed, kind),
+                    };
+                    if let (Some(_), Some(new)) = (is, new)
+                        && kind != FileKind::Submodule
+                    {
+                        contents.push_str(&new.id);
+                        contents.push('\n');
+                    }
+                    let steers = steers(&path);
+                    files.push(Changed {
+                        path,
+                        how,
+                        kind,
+                        steers,
+                    });
+                    if files.len() > MOST_FILES {
+                        return refused(format!(
+                            "The pull request changes more than {MOST_FILES} files. GitHub does \
+                             not list more either, and Orchard does not read such a pull request."
+                        ));
+                    }
+                }
+            }
+            level = below;
+        }
+        refused(too_deep())
+    }
+
+    /// What is in each folder of this level. `read` counts the bytes of all of them so far.
+    fn folders(
+        &self,
+        until: Instant,
+        level: &[(String, Option<String>, Option<String>)],
+        read: &mut u64,
+    ) -> Result<HashMap<String, Entries>> {
+        let ids: HashSet<_> = level.iter().flat_map(|(_, old, new)| [old, new]).collect();
+        let ids: Vec<_> = ids.into_iter().flatten().cloned().collect();
+        let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        *read += self.sizes(until, &asked)?;
+        if *read > LARGEST_FOLDERS {
+            return refused(too_deep());
+        }
+        let said = self
+            .git()
+            .args(["cat-file", "--batch"])
+            .run_within(left(until), asked.as_bytes())?;
+        let mut rest = &said[..];
+        let mut all = HashMap::new();
+        for id in ids {
+            let Some((entries, after)) = read_folder(rest) else {
+                return failed("Git gave a folder of the pull request in an unknown form");
             };
-            contents.extend(content.map(|id| id + "\n"));
-            files.push(file);
+            rest = after;
+            all.insert(id, entries);
         }
-        if files.len() > MOST_FILES {
-            let _ = child.kill();
-            let _ = child.wait();
-            return refused(format!(
-                "The pull request changes more than {MOST_FILES} files. GitHub does not list more \
-                 either, and Orchard does not read such a pull request."
-            ));
-        }
-        if !child.wait()?.success() {
-            return failed("Git did not list what the pull request changes");
-        }
-        let sizes = self
+        Ok(all)
+    }
+
+    /// Of all these together, one ID in each line.
+    fn sizes(&self, until: Instant, ids: &str) -> Result<u64> {
+        let said = self
             .git()
             .args(["cat-file", "--batch-check=%(objectsize)"])
-            .run(contents.as_bytes())?;
-        let sizes = String::from_utf8_lossy(&sizes).into_owned();
-        let sizes = sizes.lines().map(str::parse::<u64>);
-        let Ok(sizes) = sizes.collect::<std::result::Result<Vec<_>, _>>() else {
-            return failed("Git did not say how large the changed files are");
-        };
-        match sizes.iter().sum::<u64>() > largest {
-            true => refused(too_large(largest)),
-            false => Ok(files),
+            .run_within(left(until), ids.as_bytes())?;
+        let said = String::from_utf8_lossy(&said).into_owned();
+        let sizes = said.lines().map(|size| size.parse::<u64>().ok());
+        match sizes.sum::<Option<u64>>() {
+            Some(all) => Ok(all),
+            None => failed("Git did not say how large something of the pull request is"),
         }
     }
 }
@@ -405,38 +480,61 @@ impl Asked {
     }
 }
 
-/// From how git lists a change: `:100644 100755 <id> <id> M`. With it the ID of a content that
-/// would be on the disk.
-fn read_change(line: &[u8], path: &[u8]) -> Option<(Changed, Option<String>)> {
-    let line = std::str::from_utf8(line).ok()?.strip_prefix(':')?;
-    let [old, new, _, content, _] = line.split(' ').collect::<Vec<_>>()[..] else {
+/// By name, as git spells it.
+type Entries = BTreeMap<Vec<u8>, Entry>;
+
+#[derive(PartialEq, Eq)]
+struct Entry {
+    mode: String,
+    id: String,
+}
+
+/// How git calls a folder in another one.
+const FOLDER: &str = "40000";
+
+/// `<id> tree <size>`, then the entries: a mode, a name, a zero and the 20 bytes of an ID. With it
+/// what comes after.
+fn read_folder(said: &[u8]) -> Option<(Entries, &[u8])> {
+    let line = said.iter().position(|b| *b == b'\n')?;
+    let head = std::str::from_utf8(&said[..line]).ok()?;
+    let [_, "tree", size] = head.split(' ').collect::<Vec<_>>()[..] else {
         return None;
     };
-    const NONE: &str = "000000";
-    let how = match (old, new) {
-        (NONE, _) => How::Added,
-        (_, NONE) => How::Removed,
-        _ => How::Changed,
-    };
-    let kind = match if how == How::Removed { old } else { new } {
-        "100644" => FileKind::Ordinary,
-        "100755" => FileKind::Program,
+    let (mut inside, after) = said[line + 1..].split_at_checked(size.parse().ok()?)?;
+    let mut entries = Entries::new();
+    while !inside.is_empty() {
+        let space = inside.iter().position(|b| *b == b' ')?;
+        let zero = inside.iter().position(|b| *b == 0)?;
+        let (id, rest) = inside.get(zero + 1..)?.split_at_checked(20)?;
+        let entry = Entry {
+            mode: String::from_utf8(inside[..space].to_vec()).ok()?,
+            id: id.iter().map(|b| format!("{b:02x}")).collect(),
+        };
+        entries.insert(inside.get(space + 1..zero)?.to_vec(), entry);
+        inside = rest;
+    }
+    Some((entries, after.strip_prefix(b"\n")?))
+}
+
+fn kind(of: &Entry) -> Result<FileKind> {
+    Ok(match &*of.mode {
         "120000" => FileKind::Link,
         "160000" => FileKind::Submodule,
-        _ => return None,
-    };
-    let is_here = how != How::Removed && kind != FileKind::Submodule;
-    let path = Some(shown(path)).filter(|path| !path.is_empty())?;
-    let steers = steers(&path);
-    Some((
-        Changed {
-            path,
-            how,
-            kind,
-            steers,
+        // An old git wrote others too, and git reads them as one of these two.
+        mode if mode.starts_with("100") => match u32::from_str_radix(mode, 8) {
+            Ok(mode) if mode & 0o100 != 0 => FileKind::Program,
+            _ => FileKind::Ordinary,
         },
-        is_here.then(|| content.into()),
-    ))
+        _ => return failed("The pull request has a file of an unknown kind"),
+    })
+}
+
+fn left(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
+}
+
+fn too_deep() -> String {
+    "The pull request has more folders, or longer paths, than Orchard looks through.".into()
 }
 
 fn too_large(largest: u64) -> String {
@@ -713,20 +811,37 @@ mod tests {
             assert!(!there.has(&theirs));
             assert_eq!(there.left_over(), 0);
         }
-        // Each folder has the one below ten times, so little stands for a million files.
+    }
+
+    /// Each folder has the one below ten times. So a few hundred bytes stand for more than anybody
+    /// has time or memory for, also if there is no file at the end.
+    #[test]
+    fn folders_that_stand_for_endlessly_many_end_early() {
+        let there = There::new();
         let blob = there.git().args(["hash-object", "-w", "--stdin"]);
-        let mut below = format!("100644 blob {}", blob.word(b"x").unwrap());
-        for _ in 0..6 {
-            let ten: String = (0..10).map(|n| format!("{below}\t{n}\n")).collect();
-            let tree = there.git().args(["mktree"]).word(ten.as_bytes()).unwrap();
-            below = format!("040000 tree {tree}");
+        let file = format!("100644 blob {}", blob.word(b"x").unwrap());
+        let empty = there.git().args(["mktree"]).word(b"").unwrap();
+        let empty = format!("040000 tree {empty}");
+        for (mut below, times, levels, says) in [
+            (file.clone(), 10, 30, "more folders"),
+            (file, 10, 6, "more than 3000 files"),
+            (empty.clone(), 10, 30, "more folders"),
+            (empty, 1, DEEPEST + 5, "more folders"),
+        ] {
+            for _ in 0..levels {
+                let all: String = (0..times).map(|n| format!("{below}\t{n}\n")).collect();
+                let tree = there.git().args(["mktree"]).word(all.as_bytes()).unwrap();
+                below = format!("040000 tree {tree}");
+            }
+            let theirs = there.commit_of(below.rsplit(' ').next().unwrap(), &[&there.base]);
+            there.point("refs/pull/12/head", &theirs);
+            there.says("last", "open", &theirs, &there.base);
+            let began = std::time::Instant::now();
+            let why = there.why(LARGEST);
+            assert!(why.contains(says), "{why}");
+            assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+            assert!(!there.has(&theirs));
         }
-        let theirs = there.commit_of(below.rsplit(' ').next().unwrap(), &[&there.base]);
-        there.point("refs/pull/12/head", &theirs);
-        there.says("last", "open", &theirs, &there.base);
-        let why = there.why(LIMIT);
-        assert!(why.contains("more than 3000 files"), "{why}");
-        assert!(!there.has(&theirs));
     }
 
     #[test]

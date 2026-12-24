@@ -1,0 +1,72 @@
+# 016 · Review a pull request of somebody else
+
+Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109). The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet. Built is [step 1](#steps): the Host can read a pull request. No page offers it, and nothing reviews one yet.
+
+## What the owner gets
+
+They paste the link of a pull request and get a review of exactly its commit. When a newer commit makes that review old, the page says so.
+
+## Reading it
+
+Only pull requests at the [place of the project](014-publishing.md#decision) are read, with the owner's `gh`. A connector can take this over later, so what was looked at has the shape that [the proposal for connectors](https://github.com/DrewRomanyk/Orchard/pull/119) gives it: an `id` with a scope and a name, and a `version`, which is the commit.
+
+1. Orchard asks GitHub for the title, the text, the author, the state, the branch it is for and its commit.
+2. It fetches exactly that commit by its ID. So nothing else can arrive in its place, also from a copy of the repository. If the commit is gone, somebody pushed in between, and Orchard asks once more. After two tries it says that the pull request keeps changing.
+3. It finds the commit where the branch left the one it is for, and lists what changed since.
+
+The fetch runs no hook, follows no submodule and no other address, and leaves files of Git LFS as the short texts that git has. A submodule is in the list as what it is, the name of a commit elsewhere.
+
+**All of it has an end,** because anybody can open a pull request in a public repository:
+
+| What | Limit | Where it comes from |
+|---|---|---|
+| What git sends, and the changed files on the disk, each | 200 MB | GitHub takes no file above 100 MB, so two of the largest fit. Orchard's own number. |
+| Changed files | 3,000 | GitHub's own list ends there |
+| Folders inside of each other, and the length of a path | 100, and 1,024 characters | No Mac takes a longer path |
+| Files and folders in all folders that changed | 200,000, and 64 MB for their lists | A few hundred bytes of folders inside of each other can stand for more files than there is time or memory for, or for no file at all. Orchard's own number. |
+| Files on the page | 500 | As in the changes of a result. The page says how many more there are. |
+| Title and text | 300 and 20,000 characters | GitHub takes 256 and 65,536. The page says when the text goes on there. |
+| Time | 30 seconds for each question, 60 for the fetch, 30 to look through it | As for the project's own branch |
+
+Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. Only what passed goes into its copy of the project. So a refused one leaves nothing on the disk.
+
+## The review
+
+A workflow with one phase that only reads. It starts at the commit of the pull request instead of the base branch.
+
+**The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. It marks a place that is not in the commit. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
+
+**One tap starts it.** Orchard writes a short design with the link, the commit and what to look for, and the tap approves exactly that. Beside it stands which account pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
+
+**A newer commit** gets a new task that names the old one. So one task is always about one commit. While a task is open, Orchard asks about its pull request like about [its own](014-publishing.md), and says "This review is about a1b2c3d. The pull request is at d4e5f6a now." If GitHub does not answer, it says since when nobody knows.
+
+## The code of somebody else
+
+- **The project's checks run it** in [their closed room](../../crates/runner/README.md): no network, no sign-ins. The commands are the owner's, but what they start is not. It can read the package caches that all projects share, as every check can. The owner can start a review without the checks. If the branch is in a copy that belongs to somebody else than the repository's owner, they are off until the owner turns them on for this review. A check that opens this computer's own network never runs here, because on a Mac it could reach other local programs.
+- **The reviewer reads it and is told not to run it. That is only a sentence.** Its commands have no network and no sign-in. It gets no `gh`, no token and no way to answer on GitHub.
+- **A text can give orders.** The strongest are files that a coding tool follows by itself, such as `AGENTS.md`, `CLAUDE.md` or a folder `.claude`, at any depth and however they are spelled. The reviewer's folder gets those as they are at the commit where the branch left its base, and none where there was none. What the pull request makes of them is only in the diff, and the page names them. [One list](../../crates/runner/src/adapter/steers.rs) has all of these names. So that folder is not exactly the commit, and no save may come from it: the commit of the result stays the one that was reviewed.
+- **What remains.** A comment in the code or the title can still talk a reviewer into something. An instruction file can also point to another file, by a link or by its name, and the pull request can change that one. The link has to lead to the old content too. For a name in the text there is no such way. So a review stays an opinion, and decides nothing.
+
+## Choices for Drew to confirm
+
+The project lead made them.
+
+| | Choice | Instead of |
+|---|---|---|
+| Who reads GitHub | Orchard with `gh`, only at the project's own place | Waiting for connectors, which need a closed room first |
+| Files that steer a tool | As they were before the pull request | The exact commit, with a reviewer that follows its author |
+| Approving | One tap for a text that Orchard wrote | Writing and approving a design for each review |
+| A newer commit | A new task | The same task again, with results about two commits |
+| `small` findings beside `clear` | Allowed | Nearly nothing would ever be clear |
+| Checks on a stranger's copy | Off until the owner turns them on | Always on, or never |
+
+## Left out
+
+Sending anything back to GitHub, which is step 3 of the issue. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves.
+
+## Steps
+
+1. Read a pull request: the route, its commit in Orchard's copy, and what it changes. Tested against a folder and a stand-in for `gh`.
+2. The task that starts from its commit, the workflow, the files from before, and the tap with its page.
+3. The list of findings, once the word of decision 012 is there.
+4. The line about a newer commit.

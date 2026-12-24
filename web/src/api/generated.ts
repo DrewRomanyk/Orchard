@@ -667,10 +667,7 @@ export type Incoming = {
   whose: Whose,
   /** Those that a coding tool would follow come first. */
   files: Array<TheirFile>,
-  /**
-   * How many more there are, none of which is one to follow unless `steering` is more than
-   * `files` has.
-   */
+  /** How many more there are. */
   more: number,
   /** How many of all a coding tool would follow. */
   steering: number,

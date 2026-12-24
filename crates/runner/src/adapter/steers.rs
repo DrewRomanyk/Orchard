@@ -1,9 +1,12 @@
 //! The names of files and folders in a project that a coding tool follows as if its owner had
 //! written them. This is the only list of them. A new tool adds its names here.
 
-use std::{ffi::OsStr, path::Path};
+use std::path::Path;
 
-use crate::text::folded;
+use crate::{
+    claude_names::{STEERS, as_read, is_another_spelling},
+    text::folded,
+};
 
 pub(super) const CLAUDE: &[&str] = &["claude.md", "claude.local.md", "agents.md", ".claude"];
 pub(super) const CODEX: &[&str] = &["agents.md", "agents.override.md", ".codex", ".agents"];
@@ -16,7 +19,6 @@ pub(super) const GEMINI: &str = ".gemini";
 /// them.
 const OTHERS: &[&str] = &[
     GEMINI,
-    ".mcp.json",
     ".cursor",
     ".cursorrules",
     ".windsurf",
@@ -36,13 +38,15 @@ const OTHERS: &[&str] = &[
     ".github/agents",
 ];
 
-/// Whether a path of the project has such a name at any depth, also as a folder above it.
+/// Whether a path of the project has such a name at any depth, also as a folder above it. A disk
+/// can ignore letter case and signs that nobody sees, so these do not hide a name.
 pub fn steers(path: &str) -> bool {
-    let parts: Vec<_> = Path::new(path)
-        .iter()
-        .map(|part| folded(OsStr::new(part)))
-        .collect();
-    let all = [CLAUDE, CODEX, CUSTOM, ANTIGRAVITY, OTHERS];
+    let parts = Path::new(path).iter();
+    if (parts.clone()).any(|part| is_another_spelling(part.as_encoded_bytes())) {
+        return true;
+    }
+    let parts: Vec<_> = parts.map(|part| as_read(folded(part).as_bytes())).collect();
+    let all = [CLAUDE, &STEERS, CODEX, CUSTOM, ANTIGRAVITY, OTHERS];
     all.into_iter().flatten().any(|name| {
         let name: Vec<_> = name.split('/').collect();
         parts.windows(name.len()).any(|some| some == name)
@@ -62,6 +66,11 @@ fn a_name_counts_at_any_depth_and_however_it_is_spelled() {
         "b/.cursor/rules/a.mdc",
         ".github/copilot-instructions.md",
         ".github/instructions/a.md",
+        "AGENTS\u{200c}.md",
+        "a/.cl\u{200c}aude/settings.json",
+        "agent\u{17f}.md",
+        ".\u{212a}iro/a.md",
+        "CLAUDE~1/settings.json",
     ] {
         assert!(steers(path), "{path}");
     }
