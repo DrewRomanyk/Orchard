@@ -35,7 +35,7 @@ test("what changed last stands first", async ({ page, orchard }) => {
   await orchard.open("work");
   await expect(page.getByRole("region", { name: "Orchard", exact: true }).getByRole("listitem").getByRole("link")).toHaveText(order);
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
-  await expect(page.getByRole("main").locator("a.cover")).toHaveText(order);
+  await expect(page.getByRole("region", { name: "Tasks" }).locator("a.cover")).toHaveText(order);
 });
 
 test("only what needs the owner is amber", async ({ page, orchard }) => {
@@ -354,7 +354,7 @@ test("one that is still being completed says so, and an unknown one says that it
   Object.assign(initiative!, { state: "completing", confirmedAt: "2026-12-22T21:00:00Z", confirmedBy: "Drew", running: [{ phaseId: "t-late-build", generation: 1 }] });
   await orchard.open("initiatives/i-handoff");
   await expect(page.getByRole("region", { name: "This initiative is being completed" })).toBeVisible();
-  await expect(page.getByText("1 worker is still being stopped.")).toBeVisible();
+  await expect(page.getByText("This worker is still being stopped:").locator("..")).toContainText("Build of Refuse late saves from a stopped worker");
   await page.goto(`${orchard.url}#/initiatives/i-nowhere`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative does not exist");
 });

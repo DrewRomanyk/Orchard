@@ -652,6 +652,8 @@ impl Orchard {
             .find(|one| word(one) == known.pays)
             .map_or_else(String::new, pays);
         shown.starts = Starts::Ask;
+        // Nothing starts by itself on it.
+        shown.runs_as = None;
         let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());

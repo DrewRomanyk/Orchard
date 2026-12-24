@@ -313,7 +313,9 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             at: moment(one.at),
             holds: one.ended.is_none(),
             says: one.says.clone(),
-            stuck: one.phases.iter().find_map(|phase| around.stuck(phase)),
+            stuck: (one.phases.iter())
+                .filter(|_| one.ended.is_none())
+                .find_map(|phase| around.stuck(phase)),
         }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
@@ -423,7 +425,10 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
-        waiting: full.waiting.iter().map(message).collect(),
+        waiting: (full.waiting.iter())
+            .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
+            .map(message)
+            .collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }

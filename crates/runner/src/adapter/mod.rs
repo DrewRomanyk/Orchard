@@ -6,6 +6,7 @@ mod stand_in;
 
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -169,15 +170,35 @@ pub enum LineKind {
 pub struct LogLine {
     pub kind: LineKind,
     pub text: String,
+    /// The file or folder that the text is about. It is shown after it.
+    pub path: Option<String>,
     /// Kept even when the log is full, because it says what left this computer.
     pub always: bool,
 }
 
 impl LogLine {
     pub fn new(kind: LineKind, text: impl Into<String>) -> Self {
-        let text = text.into();
-        let always = false;
-        Self { kind, text, always }
+        Self {
+            kind,
+            text: text.into(),
+            path: None,
+            always: false,
+        }
+    }
+
+    /// As people read it. Paths in `folder`, the worker's own, are short. Nothing else changes, so
+    /// a command or a search is shown as it was.
+    pub(crate) fn shown(&self, folder: &Path) -> String {
+        let short = |path: &str| match Path::new(path).strip_prefix(folder) {
+            Ok(own) if own.as_os_str().is_empty() => ".".into(),
+            Ok(own) => own.to_string_lossy().into_owned(),
+            Err(_) => path.to_owned(),
+        };
+        match &self.path {
+            Some(path) => format!("{} {}", self.text, short(path)),
+            None if self.kind == LineKind::Edited => short(&self.text),
+            None => self.text.clone(),
+        }
     }
 
     pub fn must_see(text: impl Into<String>) -> Self {
@@ -509,6 +530,15 @@ fn installed(name: &str, path: &str) -> PathBuf {
         .map(|dir| dir.join(name))
         .find(|program| program.is_file())
         .unwrap_or_else(|| name.into())
+}
+
+/// pnpm makes no link but a small script, and its last line names what it starts.
+fn started_by(program: &Path) -> Option<PathBuf> {
+    let mut text = String::new();
+    let file = fs::File::open(program).ok()?;
+    file.take(64 * 1024).read_to_string(&mut text).ok()?;
+    let target = text.lines().last()?.strip_prefix("# cmd-shim-target=")?;
+    fs::canonicalize(target).ok()
 }
 
 /// Text at a path inside a JSON value, or nothing.

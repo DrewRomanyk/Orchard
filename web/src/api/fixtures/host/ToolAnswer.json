@@ -12,6 +12,7 @@
       "name": "Codex",
       "pays": "Your plan",
       "reach": "Its worktree",
+      "runsAs": "It runs as whoever is signed in then.",
       "starts": "ask"
     },
     "answered": true,
