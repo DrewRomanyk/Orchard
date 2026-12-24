@@ -28,15 +28,28 @@ const WORKFLOWS: &str = ".github/workflows";
 pub struct Place {
     /// Everybody can read it.
     pub public: bool,
+    /// Everybody in the company that owns it can, and nobody else.
+    pub internal: bool,
     /// Whether it takes changed workflow files from this sign-in. `None` if it does not say, as for
     /// some kinds of sign-in.
     pub takes_workflows: Option<bool>,
+}
+
+/// The changed files of the kind that GitHub runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Programs {
+    /// GitHub can run them, also from a branch that nobody merged.
+    pub run: Vec<String>,
+    /// These are gone. GitHub asks for the same right to take that.
+    pub removed: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct Described {
     full_name: String,
     private: bool,
+    /// Missing on an older GitHub of a company.
+    visibility: Option<String>,
     #[serde(default)]
     archived: bool,
     permissions: Option<Permissions>,
@@ -76,6 +89,7 @@ impl SignIn {
         }
         Ok(Place {
             public: !said.private,
+            internal: said.private && said.visibility.as_deref() == Some("internal"),
             takes_workflows: scopes(head).map(|all| all.contains(&"workflow".into())),
         })
     }
@@ -221,15 +235,20 @@ impl Project {
         }
     }
 
-    /// The files of these changes that GitHub can run, also from a branch that nobody merged.
-    pub fn programs(&self, from: &Commit, to: &Commit) -> Result<Vec<String>> {
-        let changed = self
-            .git()
-            .args(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"])
-            .args([from.as_str(), to.as_str(), "--", WORKFLOWS])
-            .run(b"")?;
-        let paths = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
-        Ok(paths.map(shown).collect())
+    pub fn programs(&self, from: &Commit, to: &Commit) -> Result<Programs> {
+        let changed = |which: &str| -> Result<Vec<String>> {
+            let changed = self
+                .git()
+                .args(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"])
+                .args([which, from.as_str(), to.as_str(), "--", WORKFLOWS])
+                .run(b"")?;
+            let paths = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
+            Ok(paths.map(shown).collect())
+        };
+        Ok(Programs {
+            run: changed("--diff-filter=d")?,
+            removed: changed("--diff-filter=D")?,
+        })
     }
 
     /// Which of these branches cannot be added at the place, because it has one of this name, one

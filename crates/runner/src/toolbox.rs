@@ -15,7 +15,7 @@ use crate::{
     error::Result,
     git::empty_repository,
     run::Launch,
-    sandbox::{CheckRoom, Sandbox},
+    sandbox::{CheckRoom, Network, Sandbox},
     text::one_line,
 };
 
@@ -469,7 +469,7 @@ fn room(assignment: &Assignment) -> Result<CheckRoom> {
         sandbox: Sandbox::try_out(&assignment.private)?,
         readable: assignment.readable.clone(),
         files: assignment.files.clone(),
-        loopback: false,
+        network: Network::Closed,
         path: assignment.path.clone(),
         env: assignment.env.clone(),
     })

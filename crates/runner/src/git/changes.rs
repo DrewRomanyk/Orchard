@@ -9,6 +9,7 @@ use crate::{
     group::spawning,
 };
 
+/// With what changed in them. Of all others only the names are listed.
 const FILES: usize = 500;
 const PATCH: usize = 64 * 1024;
 const PATCHES: usize = 2 * 1024 * 1024;
@@ -53,9 +54,17 @@ impl Becomes {
 pub struct Changes {
     /// At most 500, in path order.
     pub files: Vec<FileChange>,
-    pub more: usize,
-    /// How many of those would have [`FileChange::becomes`].
-    pub more_become: usize,
+    /// All others, without what changed in them.
+    pub more: Vec<ChangedName>,
+}
+
+/// The same as in [`FileChange`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedName {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+    pub becomes: Option<Becomes>,
 }
 
 struct Listed {
@@ -64,6 +73,18 @@ struct Listed {
     counts: Option<(usize, usize)>,
     parts: usize,
     becomes: Option<Becomes>,
+}
+
+impl From<Listed> for ChangedName {
+    fn from(file: Listed) -> Self {
+        let (added, removed) = file.counts.unwrap_or((0, 0));
+        Self {
+            path: file.path,
+            added,
+            removed,
+            becomes: file.becomes,
+        }
+    }
 }
 
 impl Project {
@@ -77,7 +98,7 @@ impl Project {
             return failed("Git listed changes in an unknown form");
         }
         let mut files = Vec::new();
-        for (record, kind) in counted.iter().zip(kinds.chunks(2)).take(FILES) {
+        for (record, kind) in counted.iter().zip(kinds.chunks(2)) {
             let mut fields = record.splitn(3, |b| *b == b'\t');
             let (Some(added), Some(removed), Some(path)) =
                 (fields.next(), fields.next(), fields.next())
@@ -95,11 +116,9 @@ impl Project {
                 becomes: Becomes::of(kind[0]),
             });
         }
-        let more = counted.len() - files.len();
-        let unseen = kinds.chunks(2).skip(files.len());
-        let more_become = unseen.filter(|kind| Becomes::of(kind[0]).is_some()).count();
+        let more = files.split_off(files.len().min(FILES));
         let parts = files.iter().map(|f| f.parts).sum();
-        let mut patches = self.patches(from, to, parts, more > 0)?.into_iter();
+        let mut patches = self.patches(from, to, parts, !more.is_empty())?.into_iter();
         let files = files.into_iter().map(|file| {
             let parts: Option<Vec<String>> = patches.by_ref().take(file.parts).collect();
             let (added, removed) = file.counts.unwrap_or((0, 0));
@@ -113,8 +132,7 @@ impl Project {
         });
         Ok(Changes {
             files: files.collect(),
-            more,
-            more_become,
+            more: more.into_iter().map(ChangedName::from).collect(),
         })
     }
 

@@ -4,20 +4,20 @@
 use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Duration};
 
 use orchard_core::{
-    loose_words::{Does, apart, in_title},
-    point::{Point, Stage},
+    loose_words::{Does, apart, in_title, seen},
+    point::Stage,
 };
 use orchard_runner::{
-    Commit, Found, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author,
+    Commit, Found, Got, Known, OneCommit, Place, Programs, Request, SignIn, Upstream, author,
 };
 use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
     SendingView, Stood, TaskView, There as Has, UpstreamView, within,
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::{
-    Orchard, Reply, SPACE, fault,
+    Orchard, Reply, SPACE, fault, lock,
     owner::{Did, did, outdated, tap},
     runner,
     runs::now,
@@ -29,7 +29,8 @@ use crate::types::{
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
 /// question after ten seconds. A `gh` or a push that an ended Host left behind can wait for a
-/// network much longer, so this is minutes and not seconds.
+/// network much longer, so this is minutes and not seconds. The time of day can jump, so the Host
+/// measures it by itself, and begins anew after a restart.
 const SETTLES: Duration = Duration::from_secs(600);
 
 /// GitHub takes no longer ones.
@@ -83,9 +84,7 @@ impl<'a> Finished<'a> {
         let (Some((_, first, _)), Some((_, _, last))) = (done.first(), done.last()) else {
             return Err(blocked("This task has no phases."));
         };
-        let words = plan.words.iter().rev();
-        let mut merged = words.filter(|word| word.point == Point::Merged && word.result == last.id);
-        if plan.stage == Stage::Done || merged.next().is_some_and(|word| word.reached) {
+        if plan.stage == Stage::Done || show::is_merged(&plan.words, &last.id) {
             return Err(blocked("This task is merged already."));
         }
         let Some(parent) = &first.base else {
@@ -170,13 +169,6 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     ))
 }
 
-/// How many milliseconds something can still arrive.
-fn left_to_settle(since: i64, now: i64) -> i64 {
-    let settles = i64::try_from(SETTLES.as_millis()).unwrap_or(i64::MAX);
-    // A clock that was set back must not make it longer.
-    (since.saturating_add(settles) - now).clamp(0, settles)
-}
-
 fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     (project.upstream.as_ref()).ok_or_else(|| {
         blocked("This project has no place on GitHub yet. Name one in its settings.")
@@ -237,7 +229,7 @@ struct There<'a> {
     sign_in: SignIn,
     said: Place,
     base: Commit,
-    programs: Vec<String>,
+    programs: Programs,
 }
 
 impl Orchard {
@@ -266,12 +258,13 @@ impl Orchard {
         let copy = self.copy_of(&project.id).await?;
         let (from, to) = (finished.parent.clone(), finished.files.clone());
         let programs = runner(move || copy.programs(&from, &to)).await?;
-        if !programs.is_empty() && said.takes_workflows == Some(false) {
+        let changed = [&programs.run[..], &programs.removed].concat();
+        if !changed.is_empty() && said.takes_workflows == Some(false) {
             return Err(blocked(format!(
                 "This task changed {}, and GitHub takes such files only from a sign-in that may \
                  change workflows. Yours in gh may not. To allow it, run gh auth refresh \
                  --hostname {} --scopes workflow in a terminal.",
-                programs.join(", "),
+                changed.join(", "),
                 upstream.host
             )));
         }
@@ -299,10 +292,7 @@ impl Orchard {
             None => None,
             Some(one) => match one.state {
                 SendingState::Half { .. } if one.there.request.is_none() => {
-                    let left = one
-                        .unsure_since
-                        .map_or(0, |since| left_to_settle(since, now()));
-                    let left = (left / 60_000 + i64::from(left % 60_000 > 0)).max(1);
+                    let left = self.can_arrive_for(one).as_secs().div_ceil(60).max(1);
                     let minutes = if left == 1 { "minute" } else { "minutes" };
                     return Err(blocked(format!(
                         "The pull request from before can still arrive, and a new one would be a \
@@ -371,21 +361,31 @@ impl Orchard {
 
         let credit = format!("Made with Orchard by {}", self.who_worked(&finished).await?);
         let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
-        let title = one_line(&view.summary.title);
+        // What they wrote for the one before is still theirs, as long as it is about the same.
+        let before = view.sending.as_ref().map(|old| &old.what);
+        let (title, text) = match before.filter(|old| old.result == finished.last.id) {
+            Some(old) => (old.title.clone(), old.text.clone()),
+            None => (
+                one_line(&seen(&view.summary.title)),
+                finished.text(checks, &credit),
+            ),
+        };
         self.still_the_same(&view, &project).await?;
-        let programs = there.programs.clone();
-        let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
+        let Programs { run, removed } = there.programs.clone();
+        let changed = !run.is_empty() || !removed.is_empty();
+        let unsure = changed && there.said.takes_workflows.is_none();
         let shown = PullRequest {
             sends: Sends {
                 result_id: finished.last.id.clone(),
                 host: upstream.host.clone(),
                 repository: upstream.repository.clone(),
                 public: there.said.public,
+                internal: there.said.internal,
                 base: upstream.branch.clone(),
                 branch,
                 parent: finished.parent.as_str().into(),
                 author,
-                programs,
+                programs: run,
                 not_passed: (checks.iter())
                     .filter(|check| check.state != CheckState::Pass)
                     .map(|check| NotPassed {
@@ -398,7 +398,7 @@ impl Orchard {
             base_commit: there.base.as_str().into(),
             changes,
             programs_unsure: unsure.then_some(true),
-            text: finished.text(checks, &credit),
+            text,
             title_problem: title_problem(&title),
             title,
             instead,
@@ -419,6 +419,7 @@ impl Orchard {
             host: send.sends.host.clone(),
             repository: send.sends.repository.clone(),
             public: send.sends.public,
+            internal: send.sends.internal,
             base: send.sends.base.clone(),
             branch: send.sends.branch.clone(),
             parent: send.sends.parent.clone(),
@@ -543,44 +544,97 @@ impl Orchard {
             ));
         }
         let there = self.there(&project, &Finished::of(view)?).await?;
-        if there.said.public && !one.what.public {
-            return Err(blocked(format!(
-                "Everybody can read {} now, and that was not so when you sent this. Look at all \
-                 of it again and send it anew.",
-                one.what.repository
-            )));
+        let (what, said) = (&one.what, &there.said);
+        let who = if said.public && !what.public {
+            "Everybody"
+        } else if said.internal && !what.internal && !what.public {
+            "Everybody in the company that owns it"
+        } else {
+            return Ok(());
+        };
+        Err(blocked(format!(
+            "{who} can read {} now, and that was not so when you sent this. Look at all of it \
+             again and send it anew.",
+            what.repository
+        )))
+    }
+
+    /// How long what was sent can still arrive, so that it turns out well without the owner. The first
+    /// question about a try begins the time, so that nobody has to have seen its end.
+    fn can_arrive_for(&self, one: &SendingView) -> Duration {
+        if !one.there.is_unsure() || fault::waited() {
+            return Duration::ZERO;
         }
+        let mut settling = lock(&self.settling);
+        let known = settling
+            .get(&one.id)
+            .filter(|(tries, _)| *tries == one.tries);
+        let since = known.map_or_else(Instant::now, |(_, since)| *since);
+        settling.insert(one.id.clone(), (one.tries, since));
+        SETTLES.saturating_sub(since.elapsed())
+    }
+
+    /// Asks what is there of one that is half there, and writes it down. It sends nothing. Two of
+    /// these can overlap.
+    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
+        let SendingState::Half { seen, .. } = &one.state else {
+            return Ok(());
+        };
+        let settled = self.can_arrive_for(one).is_zero();
+        let got = before(one.there);
+        let look = async {
+            let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+            runner(move || copy.look(&request, got, settled)).await
+        };
+        let look = match look.await {
+            Ok(look) => look,
+            Err(refusal) => {
+                if settled && one.there.is_unsure() {
+                    self.still_unsure(one, &refusal.message).await?;
+                }
+                return Err(refusal);
+            }
+        };
+        let (found, got, says) = (look.found, stored(look.got), look.says.unwrap_or_default());
+        // GitHub can have taken all the time that this request has for its changes.
+        if let Found::Ours(found) = found {
+            let (about, state) = ((&*one.id, one.tries), opened(found));
+            within(IN_LINE, self.store.sent(SPACE, about, &state, got)).await?;
+        } else if got == one.there && says == *seen {
+            return Ok(());
+        } else {
+            within(IN_LINE, self.store.looked(SPACE, one, got, &says)).await?;
+        }
+        self.changed();
         Ok(())
     }
 
-    /// Asks what is there of one that is half there, and writes it down. It sends nothing.
-    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
-        let SendingState::Half { why, seen } = &one.state else {
-            return Ok(());
-        };
-        let settled = (one.unsure_since).is_none_or(|since| left_to_settle(since, now()) == 0);
-        let got = before(one.there);
-        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let look = runner(move || copy.look(&request, got, settled)).await?;
-        let (found, got, says) = (look.found, look.got, look.says.unwrap_or_default());
-        // Also so that the time from when nobody knew stays what it was.
-        let same = got == before(one.there) && says == *seen;
-        if same && !matches!(found, Found::Ours(_)) {
+    /// From now on it waits for the owner, who has to hear why nobody knows it still. Git says it a
+    /// little different each time, so only the first reason is kept.
+    async fn still_unsure(&self, one: &SendingView, why: &str) -> Reply<()> {
+        if lock(&self.unsure).get(&one.id) == Some(&one.tries) {
             return Ok(());
         }
-        let state = match &found {
-            Found::Ours(one) => opened(*one),
-            _ => SendingState::Half {
-                why: why.clone(),
-                seen: says,
-            },
-        };
-        let about = (&*one.id, one.tries);
-        // GitHub can have taken all the time that this request has for its changes.
-        let written = self.store.sent(SPACE, about, &state, stored(got));
-        within(IN_LINE, written).await?;
-        self.changed();
+        if matches!(&one.state, SendingState::Half { seen, .. } if seen.is_empty()) {
+            let kept = self.store.looked(SPACE, one, one.there, why);
+            within(IN_LINE, kept).await?;
+        }
+        lock(&self.unsure).insert(one.id.clone(), one.tries);
+        self.everything_changed();
         Ok(())
+    }
+
+    /// The ones that wait for the owner, each with its task. Of one that can still arrive, Orchard
+    /// finds out by itself. After that a look that failed has to say that it is the owner's turn, so
+    /// that nobody is called for something that the first look after a restart settles.
+    pub(super) async fn half_sent(&self) -> Reply<Vec<(String, SendingView)>> {
+        let mut all = self.store.half_sendings(SPACE).await?;
+        let unsure = lock(&self.unsure).clone();
+        all.retain(|(_, one)| {
+            let settled = self.can_arrive_for(one).is_zero();
+            !one.there.is_unsure() || settled && unsure.get(&one.id) == Some(&one.tries)
+        });
+        Ok(all)
     }
 
     /// After a stop or a lost answer nobody knows what is there. The page says it before the owner
@@ -640,6 +694,7 @@ impl Orchard {
                 }
             };
             orchard.keep_how_far(&one, &state, there).await;
+            lock(&orchard.settling).insert(one.id.clone(), (one.tries, Instant::now()));
             orchard.changed();
         });
     }
@@ -667,8 +722,8 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let (asked, got) = (request.clone(), before(one.there));
-        match runner(move || Ok(copy.bring(&asked, got))).await? {
+        let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
+        match runner(move || Ok(there.bring(&asked, got))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
             Err(left) => return Ok((half(left.why), stored(left.got))),
             Ok(None) => {}
@@ -682,7 +737,7 @@ impl Orchard {
             return Ok((SendingState::Sending, there));
         }
         let got = before(there);
-        let opening = runner(move || Ok(request.open(got))).await;
+        let opening = runner(move || Ok(copy.ask_for(&request, got))).await;
         Ok(match opening {
             Ok(Ok(one)) => (opened(one), ALL),
             Ok(Err(left)) => (half(left.why), stored(left.got)),

@@ -39,7 +39,7 @@ The last column is the gap. A cookie belongs to a name and not to a port, and `S
 
 1. **The cookie alone opens nothing.** Signing in gives the page a second value. The page keeps it in `localStorage`, which belongs to the name **and the port**. Both browsers showed nothing of it to another port. The Host asks for it with every request of the owner, also to read, and never gives it out again. This is today's `X-Orchard-CSRF`, which now comes with every `GET /api/session` and is asked only for changes. The page already loads everything with `fetch`, so no link or picture gets lost.
 2. **The program reaches no port but its own.** Then a stolen cookie could not even be tried. The sandbox of macOS can do this: Orchard's port, the internet and listening on another port were refused.
-3. **Ports of their own,** such as 21800 to 21899, on which `orchard serve` refuses to start. So nothing that stays behind meets an Orchard.
+3. **Ports of their own,** such as 21800 to 21899, on which `orchard serve` refuses to start. The room can also connect to its own number, so nothing may listen there before a start. So nothing that stays behind meets an Orchard.
 4. **A new name for each try,** `try-<random>.localhost`. It shares no cookies with the owner's other local programs, as `localhost` would, and none with an earlier try. The link opens a tab of its own, without `opener`.
 
 The first is what protects. The others keep small what is left. The owner can still be fooled by a page that looks like Orchard, so the address is all that tells them apart.
@@ -68,11 +68,13 @@ An answer on the port proves nothing.
 - Everything that listens on this number, at any address, is a process of this try.
 - It listens at `127.0.0.1` or `::1` only. A program that listens on all addresses would show itself to the whole network, so Orchard stops it and says why.
 
-On macOS, `netstat -anv -p tcp` names the process of each port, also for programs of other users, which `lsof` leaves out. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger. That the record is quick enough for a server is still to be shown, in step 2.
+On macOS, `nettop` names the process of each port, also for programs of other users, which `lsof` leaves out. `netstat` does so in a terminal, but below a program without a developer's signature, as Cargo makes Orchard, macOS 27.2 shows it an empty list and no error. A list that Orchard cannot read, or without the server, gives no link. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger. The record alone comes about 0.1 seconds late, also for a server that never left the group, so Orchard looks at the processes again itself whenever it asks. Then 36 of 36 servers were known at once, in the group or in one of their own, as long as what started them stayed for 0.3 seconds. **A server that detaches itself while its parent ends at once is mostly taken for a stranger:** 11 of 12. It gets no link. The same holds for one that hands its socket to a child and ends, because `nettop` goes on naming the one that is gone. So the command has to stay in the foreground, and the page should say so when a try ends because of a stranger.
 
 Between two looks, a tab can meet a stranger. That is another program of this computer, and after the first repair the tab gives it no sign-in that opens anything.
 
-So Orchard may simply pick a number and start. If the number is taken by then, the program ends or a stranger is seen, and the owner reads that.
+**One look can fail for a moment.** A program anywhere on the computer with a line break in its name makes the list unreadable, and `nettop` can take too long. So a failed look takes the link away at once, and the try ends only if a second one fails too.
+
+So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that.
 
 ## The smallest first version
 

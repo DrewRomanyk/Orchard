@@ -223,6 +223,14 @@ export type Changed = {
   projects: Array<string>,
 };
 
+/** The same as in a `FileChange`. */
+export type ChangedName = {
+  path: string,
+  added: number,
+  removed: number,
+  becomes?: FileKind,
+};
+
 /** Says itself what it compares, so files can never be shown under another commit's name. */
 export type Changes = {
   /** The commit or set-aside ref that was asked for, exactly as asked. */
@@ -231,10 +239,8 @@ export type Changes = {
   /** The commit that `of` names. */
   to: string,
   files: Array<FileChange>,
-  /** Files changed beyond the ones listed. */
-  more: number,
-  /** How many of those can be run from now on, or not any more, or are links. */
-  moreBecome?: number,
+  /** All others that changed, without what changed in them. */
+  more: Array<ChangedName>,
 };
 
 export type Check = {
@@ -537,7 +543,8 @@ export type InboxItem = {
   requestId?: string,
 };
 
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
+/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
 
 export type Initiative = {
   warning: CompletionWarning,
@@ -1256,6 +1263,8 @@ export type Sends = {
   repository: string,
   /** Everybody can read it. */
   public: boolean,
+  /** Everybody in the company that owns it can read it, and nobody else. */
+  internal: boolean,
   /** The branch it is for. */
   base: string,
   branch: string,
@@ -1269,7 +1278,7 @@ export type Sends = {
   /** The last line of the commit. The rest is the title. */
   credit: string,
   /**
-   * The changed files that GitHub itself can run. Sending may also start programs that the task
+   * The changed files that GitHub itself can run, without those that are gone. Sending may also start programs that the task
    * does not change, with the repository's secrets and before anybody merges.
    */
   programs: Array<string>,
@@ -1282,6 +1291,8 @@ export type SentPullRequest = {
   /** Send it back with Finish. */
   shown: SendingShown,
   state: SendingState,
+  /** The accepted result that it has. The task can have a later one. */
+  resultId: string,
   host: string,
   repository: string,
   base: string,
@@ -1298,6 +1309,8 @@ export type SentPullRequest = {
   number?: number,
   /** Where to read it. */
   address?: string,
+  /** How it was when Orchard saw it. Present if it was opened. */
+  stands?: Stands,
   /** How far it came and why not further, or what else is in it, in a sentence. */
   problem?: string,
 };
@@ -1377,6 +1390,8 @@ export type SkillText = {
   /** The whole `SKILL.md`, as an agent gets it. */
   text: string,
 };
+
+export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
   requestId: string,
