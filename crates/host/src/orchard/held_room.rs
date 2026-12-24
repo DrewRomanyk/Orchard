@@ -120,7 +120,13 @@ impl Orchard {
             };
             room.start(&needs, &guard, &helper)
         };
-        let (run, events) = runner(start).await?;
+        let started = runner(start).await.map_err(|refusal| {
+            let why = refusal.message;
+            let why = why.strip_prefix("Not into a room: ").unwrap_or(&why);
+            let what = format!("Its closed room could not be built. {}", sentence(why));
+            Refusal::new(refusal.error, what)
+        });
+        let (run, events) = started?;
         Ok(HeldRoom {
             run: Arc::new(run),
             over: self.hear_room(worker, events),

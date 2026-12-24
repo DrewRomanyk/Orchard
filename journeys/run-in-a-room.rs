@@ -67,7 +67,7 @@ def room():
     return {
         "is": "room", "program": os.path.realpath("/usr/bin/python3"),
         "args": ["-I", str(AGENT / "host.py"), *product.get("args", [])],
-        "readable": [str(AGENT)], "servers": [],
+        "readable": [str(AGENT)], "servers": product.get("servers", []),
     }
 
 
@@ -145,7 +145,7 @@ print(json.dumps({"call": ask["call"], **globals()[ask["call"]]()}), flush=True)
 "#;
 
 const PROGRAM: &str = r#"
-import json, os, signal, subprocess, sys, threading, time
+import json, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 agent, home = Path(__file__).parent, Path(os.environ["HOME"])
@@ -166,6 +166,11 @@ if how == "never ready":
     time.sleep(600)
 if how == "breaks at once":
     sys.exit("I broke.")
+if how.startswith("calls "):
+    port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port)) as way_out:
+        way_out.sendall(f"CONNECT {how[6:]} HTTP/1.1\r\n\r\n".encode())
+        print("It got", way_out.recv(100).split(b"\r\n")[0].decode(), flush=True)
 (home / "ready").touch()
 while not (home / "session.json").exists():
     time.sleep(0.02)
@@ -211,6 +216,10 @@ struct Workshop {
 
 impl Workshop {
     fn new(how: &str, script: &str) -> Self {
+        Self::with(&json!({}), how, script)
+    }
+
+    fn with(product: &Value, how: &str, script: &str) -> Self {
         let place = Place::new();
         let (folder, agent) = (place.path("runners/workshop"), place.path("owner/agent"));
         fs::create_dir_all(&folder).unwrap();
@@ -225,7 +234,7 @@ impl Workshop {
             "command": ["python3", "-B", "./plugin.py"], "environment": [],
         });
         fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
-        behaves(&place, &json!({}));
+        behaves(&place, product);
         goes(&place, how);
         plays(&place, script);
 
@@ -578,6 +587,58 @@ fn nothing_starts_in_a_room_that_the_owner_did_not_confirm() {
     });
     let log = shop.log(&task);
     assert!(!log.contains("I am up."), "{log}");
+    shop.host.stop();
+}
+
+/// Nothing is wrong when the owner taps, and then something is missing.
+#[test]
+fn what_is_gone_right_before_the_start_ends_the_run_in_words() {
+    // The name of its server is not found, as without a network. No network ever finds this one.
+    let offline =
+        |shop: &Workshop| behaves(&shop.place, &json!({ "servers": ["gone.invalid:443"] }));
+    let hide = |shop: &Workshop| {
+        let agent = shop.place.path("owner/agent");
+        fs::rename(&agent, agent.with_extension("away")).unwrap();
+    };
+    let one = |point, breaks: fn(&Workshop), words| {
+        let mut shop = Workshop::new("", HANGS);
+        shop.host.stop();
+        let (at, hold) = Hold::at(&shop.place, point);
+        shop.host = again(&shop.place, &[("ORCHARD_HOLD_AT", &at)]);
+        hold.on();
+        let task = shop.begin();
+        hold.until_there();
+        breaks(&shop);
+        hold.go_on();
+        assert_eq!(shop.ended(&task), format!("It could not start. {words}"));
+        shop.until_clean();
+        assert_eq!(shop.count("asked"), 0, "{point}");
+        shop.host.stop();
+    };
+    let unknown = "Orchard cannot find out where gone.invalid:443 is. Look whether this computer is \
+                   online.";
+    let unbuilt = "Its closed room could not be built. Something of it is not there.";
+    one("copied", offline, unknown);
+    one("go recorded", hide, unbuilt);
+}
+
+/// The owner confirmed the server. By now it does not answer, and the agent can work all the same.
+#[test]
+fn a_server_that_is_gone_is_named_in_the_log_and_ends_nothing() {
+    let there = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = there.local_addr().unwrap().to_string();
+    let product = json!({ "servers": [server] });
+    let shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
+    drop(there);
+    let task = shop.begin();
+    shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    let log = shop.log(&task);
+    assert!(log.contains(&format!("{server} did not answer.")), "{log}");
+    assert!(
+        log.contains("in the closed room says: It got HTTP/1.1 5"),
+        "{log}"
+    );
     shop.host.stop();
 }
 
