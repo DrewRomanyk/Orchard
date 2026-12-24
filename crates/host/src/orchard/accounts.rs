@@ -883,6 +883,7 @@ mod tests {
                 budget: Spending::NoLimit,
                 balanced: false,
                 by_use: None,
+                plugin: None,
                 limit: Some(AtLimit {
                     said: said.into(),
                     until: "2026-12-27T09:30:00Z".into(),
