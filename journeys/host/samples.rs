@@ -525,6 +525,26 @@ pub fn trial(state: CheckState) -> Trial {
     }
 }
 
+pub fn preview(state: PreviewState) -> Preview {
+    let ended = state == PreviewState::Ended;
+    let open = state == PreviewState::Open;
+    Preview {
+        id: s("1"),
+        project_id: s("orchard"),
+        project: s("Orchard"),
+        task_id: s("task-1"),
+        title: s("Quiet hours"),
+        phase_id: s("phase-1"),
+        result_id: s("r1"),
+        commit: s("c1"),
+        how_to_try: how_to_try(),
+        state,
+        address: open.then(|| s("http://try-1.localhost:21800/needs")),
+        why: ended.then(|| s("You stopped it.")),
+        output: ended.then(|| s("Ready.")),
+    }
+}
+
 pub fn repository() -> Repository {
     Repository {
         git: s("/code/orchard/.git"),
@@ -776,6 +796,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetHowToTry",
             json!({"requestId": "1", "howToTry": {"command": ["vite"], "opens": "/", "note": "n"},
             "was": {"command": ["vite"], "opens": "/needs"}}),
+        ),
+        (
+            "StartPreview",
+            json!({"requestId": "1", "resultId": "r1", "commit": "c1",
+            "howToTry": {"command": ["vite"], "opens": "/needs"}, "newest": "0"}),
         ),
         (
             "RenewChecks",

@@ -747,6 +747,25 @@ impl OwnerDesk for Orchard {
         Ok(self.trials_of(project))
     }
 
+    async fn previews(&self) -> Reply<Vec<Preview>> {
+        Ok(self.all_previews())
+    }
+
+    async fn start_preview(
+        &self,
+        _: &str,
+        phase: &str,
+        start: StartPreview,
+    ) -> Reply<Vec<Preview>> {
+        self.begin_preview(phase, start).await?;
+        Ok(self.all_previews())
+    }
+
+    async fn stop_preview(&self, _: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
+        self.end_preview(&stop.preview_id)?;
+        Ok(self.all_previews())
+    }
+
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &set.request_id);

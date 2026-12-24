@@ -122,6 +122,11 @@ words! {
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
+    /// - `starting`: there is no link yet, or Orchard has to look again whose program answers.
+    /// - `open`: `address` leads to the page.
+    /// - `stopping`: Orchard ends its programs and removes its copy.
+    /// - `ended`: nothing of it runs any more, unless `why` says so.
+    enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
@@ -208,6 +213,30 @@ sent! {
         state: CheckState,
         ;
         commit: String,
+        output: String,
+    }
+
+    /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
+    /// it stops.
+    struct Preview {
+        id: Id,
+        project_id: Id,
+        /// The name of the project.
+        project: String,
+        task_id: Id,
+        /// Of the task.
+        title: String,
+        phase_id: Id,
+        result_id: Id,
+        commit: String,
+        how_to_try: HowToTry,
+        state: PreviewState,
+        ;
+        /// Only while it is open. Open it in a tab of its own, without `opener`.
+        address: String,
+        /// Why it ended, in plain words.
+        why: String,
+        /// The end of what it printed, once it ended.
         output: String,
     }
 
@@ -1373,6 +1402,20 @@ received! {
         /// The newest trial on screen. Absent if there is none.
         newest: Option<Id>,
     }
+
+    /// Starts the project's program from this result, on this computer only. Not a change, so a
+    /// repeat after a restart of Orchard starts it again.
+    struct StartPreview {
+        request_id: RequestId,
+        result_id: Id,
+        commit: String,
+        /// `Project.howToTry` as it was on screen.
+        how_to_try: HowToTry,
+        /// The one that `GET /api/previews` showed. Absent if there was none.
+        newest: Option<Id>,
+    }
+
+    struct StopPreview { request_id: RequestId, preview_id: Id, }
 
     struct StopTrial { request_id: RequestId, trial_id: Id, }
 

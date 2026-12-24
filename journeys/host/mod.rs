@@ -185,6 +185,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
+        show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -212,6 +213,8 @@ impl OwnerDesk for Desk {
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        tap start_preview(StartPreview) -> Vec<Preview> =
+            vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
@@ -246,6 +249,12 @@ impl OwnerDesk for Desk {
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         self.note(format!("{owner} add_project {}", new.request_id.as_str()));
         Ok(samples::project(None))
+    }
+
+    async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
+        let (id, tap) = (&stop.preview_id, stop.request_id.as_str());
+        self.note(format!("{owner} stop_preview {id} {tap}"));
+        Ok(vec![samples::preview(PreviewState::Open)])
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {

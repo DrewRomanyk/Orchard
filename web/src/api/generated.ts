@@ -1048,6 +1048,39 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
 /**
+ * A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
+ * it stops.
+ */
+export type Preview = {
+  id: string,
+  projectId: string,
+  /** The name of the project. */
+  project: string,
+  taskId: string,
+  /** Of the task. */
+  title: string,
+  phaseId: string,
+  resultId: string,
+  commit: string,
+  howToTry: HowToTry,
+  state: PreviewState,
+  /** Only while it is open. Open it in a tab of its own, without `opener`. */
+  address?: string,
+  /** Why it ended, in plain words. */
+  why?: string,
+  /** The end of what it printed, once it ended. */
+  output?: string,
+};
+
+/**
+ * - `starting`: there is no link yet, or Orchard has to look again whose program answers.
+ * - `open`: `address` leads to the page.
+ * - `stopping`: Orchard ends its programs and removes its copy.
+ * - `ended`: nothing of it runs any more, unless `why` says so.
+ */
+export type PreviewState = "starting" | "open" | "stopping" | "ended";
+
+/**
  * `outdated` means that what was on screen is no longer current.
  * `busy` means that the same can work in a moment.
  */
@@ -1608,6 +1641,20 @@ export type StartByItself = {
   plan: number,
 };
 
+/**
+ * Starts the project's program from this result, on this computer only. Not a change, so a
+ * repeat after a restart of Orchard starts it again.
+ */
+export type StartPreview = {
+  requestId: string,
+  resultId: string,
+  commit: string,
+  /** `Project.howToTry` as it was on screen. */
+  howToTry: HowToTry,
+  /** The one that `GET /api/previews` showed. Absent if there was none. */
+  newest?: string,
+};
+
 export type Starts = "ask" | "balanced";
 
 /**
@@ -1651,6 +1698,11 @@ export type StopCheck = {
   commit: string,
   name: string,
   attempt: number,
+};
+
+export type StopPreview = {
+  requestId: string,
+  previewId: string,
 };
 
 export type StopTrial = {
