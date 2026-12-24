@@ -4,6 +4,7 @@ use std::{
     env, fmt,
     io::ErrorKind,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -28,16 +29,19 @@ impl fmt::Debug for Token {
 }
 
 /// Runs the command as the owner's terminal would, only without a shell. The error is one sentence
-/// for the owner, without anything that the command said, because that can hold a secret. Blocks.
-pub fn new_token(command: &[String], limit: Duration) -> Result<Token, String> {
+/// for the owner, without anything that the command said, because that can hold a secret. Setting `stop` ends it with all that it started. Blocks.
+pub fn new_token(command: &[String], limit: Duration, stop: &AtomicBool) -> Result<Token, String> {
     let (program, args) = command.split_first().ok_or("There is no command.")?;
     let mut asked = Command::new(program);
     asked.args(args).stdin(Stdio::null());
     if let Some(home) = env::home_dir() {
         asked.current_dir(home);
     }
-    let answer = match run_to_end(asked, limit) {
+    let answer = match run_to_end(asked, limit, stop) {
         Ok(Some(answer)) => answer,
+        Ok(None) if stop.load(Ordering::Relaxed) => {
+            return Err("The command for the token was ended.".into());
+        }
         Ok(None) => {
             let limit = limit.as_secs();
             return Err(format!(
@@ -84,15 +88,22 @@ mod tests {
 
     use super::*;
 
+    fn ask(command: &[&str], limit: u64) -> Result<Token, String> {
+        let command: Vec<String> = command.iter().map(ToString::to_string).collect();
+        new_token(
+            &command,
+            Duration::from_secs(limit),
+            &AtomicBool::new(false),
+        )
+    }
+
     fn shell(script: &str) -> Result<Token, String> {
-        let command = ["sh", "-c", script].map(String::from);
-        new_token(&command, Duration::from_secs(20))
+        ask(&["sh", "-c", script], 20)
     }
 
     #[test]
     fn a_command_gives_its_token_and_a_pipe_can_cut_it_out() {
-        let printed = ["printf", "%s\\n", " made-up "].map(String::from);
-        let token = new_token(&printed, Duration::from_secs(20)).unwrap();
+        let token = ask(&["printf", "%s\\n", " made-up "], 20).unwrap();
         assert_eq!(token.text(), "made-up");
         assert!(!format!("{token:?}").contains("made-up"));
         let cut = shell("echo '{\"access_token\":\"made-up\"}' | cut -d'\"' -f4").unwrap();
@@ -118,9 +129,16 @@ mod tests {
             assert!(!why.contains("one ") || why.contains("one line"), "{why}");
             assert!(!why.contains("two") && !why.contains("aaa"), "{why}");
         }
-        let nobody = ["no-such-program".to_owned()];
-        let why = new_token(&nobody, Duration::from_secs(20)).unwrap_err();
+        let why = ask(&["no-such-program"], 20).unwrap_err();
         assert!(why.contains("no program no-such-program"), "{why}");
+    }
+
+    #[test]
+    fn a_token_counts_although_something_that_was_left_behind_holds_the_output_open() {
+        let began = Instant::now();
+        let token = shell("echo made-up; sleep 8 &").unwrap();
+        assert_eq!(token.text(), "made-up");
+        assert!(began.elapsed() < Duration::from_secs(6));
     }
 
     #[test]
@@ -128,10 +146,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let late = folder.path().join("late");
         let script = format!("(sleep 2; echo > '{}') & cat; wait", late.display());
-        let command = ["sh", "-c", &script].map(String::from);
         let began = Instant::now();
-        let why = new_token(&command, Duration::from_secs(1)).unwrap_err();
+        let why = ask(&["sh", "-c", &script], 1).unwrap_err();
         assert!(why.contains("within 1 seconds"), "{why}");
+        let command = ["sh", "-c", &script].map(String::from);
+        let long = Duration::from_secs(20);
+        let why = new_token(&command, long, &AtomicBool::new(true)).unwrap_err();
+        assert!(why.contains("was ended"), "{why}");
         assert!(began.elapsed() < Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(2500));
         assert!(!late.exists());

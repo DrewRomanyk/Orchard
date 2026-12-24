@@ -5,6 +5,7 @@ use std::{
     fmt::{self, Write as _},
     io::{self, BufRead, Write},
     path::Path,
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -48,11 +49,13 @@ fn failed<T>(why: impl Into<String>) -> Result<T, Told> {
     Err(Told::Failed(why.into()))
 }
 
-/// `args` is what follows `orchard account`. `setup` finds the owner's own setup of a tool.
+/// `args` is what follows `orchard account`. `setup` finds the owner's own setup of a tool. `stop`
+/// is called right before the command runs, and what it gives is set when the owner ends that.
 pub fn run(
     args: impl IntoIterator<Item = String>,
     standard: Option<&Path>,
     setup: impl FnOnce(Program) -> Option<Setup>,
+    stop: impl FnOnce() -> io::Result<Arc<AtomicBool>>,
     answers: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<(), Told> {
@@ -77,7 +80,7 @@ pub fn run(
             kept.remove(&name)?;
             writeln!(out, "{name} is gone. Your gateway and its sign-in stay.")?;
         }
-        What::Add(new) => add(new, &kept, setup, answers, out)?,
+        What::Add(new) => add(new, &kept, setup, stop, answers, out)?,
     }
     Ok(())
 }
@@ -86,6 +89,7 @@ fn add(
     new: New,
     kept: &Kept,
     setup: impl FnOnce(Program) -> Option<Setup>,
+    stop: impl FnOnce() -> io::Result<Arc<AtomicBool>>,
     answers: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<(), Told> {
@@ -117,8 +121,16 @@ fn add(
         writeln!(out, "Nothing was run or saved.")?;
         return Ok(());
     }
-    if let Err(why) = new_token(&account.command, LIMIT) {
-        return failed(format!("{why} Nothing was saved."));
+    match new_token(&account.command, LIMIT, &*stop()?) {
+        Err(why) => return failed(format!("{why} Nothing was saved.")),
+        // Not where it stands, because that would show it.
+        Ok(token) if account.holds(&token) => {
+            return failed(
+                "The token that came stands in the account itself, so it is a fixed one. Orchard \
+                 keeps none, so nothing was saved. It needs a command that gets a fresh one.",
+            );
+        }
+        Ok(_) => {}
     }
     kept.save(account)?;
     writeln!(
@@ -221,7 +233,8 @@ struct Sources {
 
 impl New {
     /// The owner's own setup fills in what they left out. A command from there is only for the
-    /// address from there, so its token never goes anywhere else.
+    /// address from there, so its token never goes anywhere else. Without an address there, nobody
+    /// knows where it belongs.
     fn with(&self, setup: Option<Setup>) -> Result<(ByUse, Sources), Told> {
         let mut sources = Sources::default();
         let (mut address, mut command) = (self.address.clone(), self.command.clone());
@@ -267,10 +280,14 @@ impl New {
 
     fn command_of(&self, found: &Found, place: &str) -> Result<Vec<String>, Told> {
         let same = |typed: &String| {
-            let there = found.address.as_deref().unwrap_or("maker");
+            let there = found.address.as_deref().unwrap_or_default();
             typed.trim_end_matches('/') == there.trim_end_matches('/')
         };
         match &found.command {
+            Some(_) if found.address.is_none() => Err(Told::Usage(format!(
+                "{place} has a command for a token, but does not say for which address. So say \
+                 --address, and the command after `--`."
+            ))),
             Some(command) if self.address.as_ref().is_none_or(same) => Ok(command.clone()),
             Some(_) => failed(format!(
                 "The command for a token in {place} belongs to another address. Say the command \
@@ -355,6 +372,7 @@ mod tests {
                 args.iter().map(ToString::to_string),
                 Some(&self.data()),
                 |program| Some(Setup::at(program, file)),
+                || Ok(Arc::default()),
                 &mut answer.as_bytes(),
                 &mut out,
             );
@@ -444,14 +462,14 @@ mod tests {
     fn the_owners_own_setup_fills_in_the_address_and_the_command() {
         let desk = Desk::new();
         desk.setup(
-            r#"{"apiKeyHelper": "echo made-up | cat", "env": {
+            r#"{"apiKeyHelper": "echo made-$((1 + 1))-up | cat", "env": {
                 "ANTHROPIC_BASE_URL": "https://gateway.example/anthropic",
                 "ANTHROPIC_CUSTOM_HEADERS": "x-token: secret"}}"#,
         );
         let (outcome, said) = desk.run(&ADD[..4], "y\n");
         assert_eq!(outcome, Ok(()), "{said}");
         let place = desk.0.path().join("settings").display().to_string();
-        let command = "'echo made-up | cat'";
+        let command = "'echo made-$((1 + 1))-up | cat'";
         for line in [
             format!("  Address  https://gateway.example/anthropic\n           from {place}\n"),
             format!("  Command  /bin/sh -c {command}\n           from {place}\n"),
@@ -477,6 +495,50 @@ mod tests {
     }
 
     #[test]
+    fn a_command_for_an_unknown_address_is_not_taken() {
+        let desk = Desk::new();
+        desk.setup(r#"{"apiKeyHelper": "gateway-login"}"#);
+        for address in [&[][..], &["--address", "maker"]] {
+            let args = [&ADD[..4], address].concat();
+            let why = desk.why(&args, "y\n");
+            assert!(why.contains("does not say for which address"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_token_that_stands_in_the_account_is_not_shown_and_not_saved() {
+        let desk = Desk::new();
+        let maker = ["--address", "maker", "--"];
+        for command in [&["echo", "secret-1"][..], &["sh", "-c", "echo secret-1"]] {
+            let (outcome, said) = desk.run(&[&ADD[..4], &maker, command].concat(), "y\n");
+            let Err(Told::Usage(why)) = outcome else {
+                panic!("{outcome:?}")
+            };
+            assert!(why.contains("is a fixed token") && !why.contains("secret-1"));
+            assert_eq!(said, "");
+        }
+        desk.setup(
+            r#"{"apiKeyHelper": "echo secret-1",
+                "env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}}"#,
+        );
+        let (outcome, said) = desk.run(&ADD[..4], "y\n");
+        assert!(outcome.is_err() && said.is_empty(), "{said}");
+        // With others, only the run shows it.
+        let header = ["--header", "x-mode=secret-1"];
+        let hidden = ["sh", "-c", "a=secret-; echo ${a}1"];
+        for args in [
+            [&ADD[..4], &maker, &["sh", "-c", "a=secret-1; echo $a"]].concat(),
+            [&ADD[..4], &header, &maker, &hidden].concat(),
+            [&ADD[..3], &["secret-1"], &maker, &hidden].concat(),
+        ] {
+            let why = desk.why(&args, "y\n");
+            assert!(why.contains("stands in the account itself"), "{why}");
+            assert!(!why.contains("secret-1"), "{why}");
+        }
+        assert_eq!(desk.kept(), []);
+    }
+
+    #[test]
     fn a_fixed_token_in_the_owners_setup_is_said_and_never_taken() {
         let desk = Desk::new();
         desk.setup(
@@ -491,7 +553,7 @@ mod tests {
         assert!(!why.contains("made-up") && said.is_empty());
         assert_eq!(desk.kept(), []);
         // A command that the owner types is enough.
-        let typed = [&ADD[..], &["echo", "other"]].concat();
+        let typed = [&ADD[..], &["sh", "-c", "echo other-$((1 + 1))"]].concat();
         let (outcome, said) = desk.run(&typed, "y\n");
         assert_eq!(outcome, Ok(()));
         assert!(said.contains("https://gateway.example\n") && !said.contains("made-up"));
@@ -508,11 +570,11 @@ mod tests {
             (&["add", "claude", "--model"], "--model needs a value"),
             (&["add", "claude", "--model", "a"], "names no command"),
             (
-                &["add", "claude", "--model", "a", "--", "echo"],
+                &["add", "claude", "--model", "a", "--", "true"],
                 "--address",
             ),
             (
-                &["add", "claude", "--address", "maker", "--", "echo", "a"],
+                &["add", "claude", "--address", "maker", "--", "true"],
                 "at least one model",
             ),
             (

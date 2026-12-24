@@ -64,14 +64,20 @@ pub struct ByUse {
 }
 
 /// Words in the name of a header that carries a secret.
-const SECRET: [&str; 7] = [
+const SECRET: [&str; 13] = [
+    "apikey",
     "auth",
-    "token",
-    "key",
-    "secret",
+    "authentication",
+    "authorization",
     "cookie",
-    "password",
     "credential",
+    "credentials",
+    "jwt",
+    "key",
+    "pat",
+    "password",
+    "secret",
+    "token",
 ];
 
 impl ByUse {
@@ -108,7 +114,7 @@ impl ByUse {
             let is_token = ["bearer ", "basic "]
                 .iter()
                 .any(|word| said.starts_with(word));
-            if is_token || SECRET.iter().any(|word| small.contains(word)) {
+            if is_token || small.split(['-', '_']).any(|word| SECRET.contains(&word)) {
                 return Some(format!(
                     "The header {name} sounds like a secret. Orchard keeps none, and sends the \
                      token by itself."
@@ -125,9 +131,42 @@ impl ByUse {
                 "The command for the token needs a program, by its name or its whole path.".into(),
             );
         }
+        if self.has_fixed_token() {
+            return Some(
+                "The command only prints what stands in it, and that is a fixed token. Orchard \
+                 keeps none. It needs a command that gets a fresh one."
+                    .into(),
+            );
+        }
         let shown = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
         (!self.command.iter().all(|word| word.chars().all(shown)))
             .then(|| "The command for the token has a character that no terminal shows.".into())
+    }
+}
+
+impl ByUse {
+    /// Whether the command prints its own words, also as the line for a shell.
+    fn has_fixed_token(&self) -> bool {
+        let prints = |program: &str| {
+            let name = program.rsplit('/').next();
+            name.is_some_and(|name| ["echo", "printf"].contains(&name))
+        };
+        match &self.command[..] {
+            [program, ..] if prints(program) => true,
+            [_, flag, line, ..] if flag == "-c" => {
+                let first = line.split_whitespace().next().unwrap_or_default();
+                prints(first) && !line.contains(['$', '`', ';', '&', '\n'])
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether this token stands in anything that would be kept.
+    fn holds(&self, token: &Token) -> bool {
+        let headers = self.headers.iter().flat_map(|(name, value)| [name, value]);
+        let all = self.command.iter().chain(&self.models).chain(headers);
+        let mut all = all.chain(&self.address).chain([&self.name]);
+        all.any(|word| word.contains(token.text()))
     }
 }
 
@@ -310,6 +349,17 @@ mod tests {
             one.misfit().unwrap_or_default()
         };
         assert_eq!(account().misfit(), None);
+        // Whole words count, so these are no secrets.
+        for name in ["x-portkey-provider", "x-author", "x-max-tokens"] {
+            let mut one = account();
+            one.headers.insert(name.into(), "1".into());
+            assert_eq!(one.misfit(), None, "{name}");
+        }
+        let mut asks = account();
+        asks.command = ["sh", "-c", "echo $(gateway-login)"]
+            .map(String::from)
+            .into();
+        assert_eq!(asks.misfit(), None);
         for (says, change) in [
             ("name", (|a| a.name = " Work".into()) as fn(&mut ByUse)),
             ("name", |a| a.name = "Wo\u{1b}rk".into()),
@@ -321,6 +371,18 @@ mod tests {
             }),
             ("sounds like a secret", |a| {
                 a.headers.insert("authorization".into(), "1".into());
+            }),
+            ("sounds like a secret", |a| {
+                a.headers.insert("X_PAT".into(), "1".into());
+            }),
+            ("is a fixed token", |a| {
+                a.command = vec!["echo".into(), "1".into()];
+            }),
+            ("is a fixed token", |a| {
+                a.command = vec!["/usr/bin/printf".into(), "1".into()];
+            }),
+            ("is a fixed token", |a| {
+                a.command = ["/bin/sh", "-c", " echo 1 | cat"].map(String::from).into();
             }),
             ("sounds like a secret", |a| {
                 a.headers.insert("x-gateway".into(), "Bearer 1".into());

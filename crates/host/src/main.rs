@@ -427,6 +427,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
+        orchard_runner::told_to_stop,
         &mut answers,
         &mut out,
     );
