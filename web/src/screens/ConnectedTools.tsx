@@ -68,7 +68,7 @@ function One({ reader, fresh }: { reader: Reader; fresh: boolean }) {
     <article className={cardVariants({ tone: "calm" })} aria-labelledby={`tool-${id}`}>
       <h3 id={`tool-${id}`} tabIndex={-1} className="font-semibold"><Inert text={name} /></h3>
       {cutOff ? (
-        <p className="note"><b>It can’t read any more.</b> Its credential could not be renewed. Take it back, then connect it again.</p>
+        <p className="note"><b>It can’t read any more.</b> Its file could not be written, or somebody changed it. Take it back, then connect it again.</p>
       ) : (
         <p className="text-muted-foreground">You connected it at <When at={allowedAt} />. {lastUsedAt === undefined ? "It has not read since Orchard started." : <>It read last at <When at={lastUsedAt} />.</>}</p>
       )}

@@ -45,7 +45,23 @@ test("each tool says when it read last, and whether it still can", async ({ page
   await expect(one("Used").locator("code").first()).toBeHidden();
   await one("Used").getByText("Its line").click();
   await expect(one("Used").locator("code").first()).toBeVisible();
-  await expect(one("Cut off")).toContainText("Its credential could not be renewed. Take it back, then connect it again.");
+  await expect(one("Cut off")).toContainText("Its file could not be written, or somebody changed it. Take it back, then connect it again.");
   await expect(one("Cut off").getByText("Its line")).toHaveCount(0);
   await audit(page);
+});
+
+test("the list is loaded anew when the page opens, because no event says that a file changed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.world.readers.push(connected("e1", "Mine"));
+  await orchard.open("settings");
+  const link = page.getByRole("link", { name: "Connected tools" });
+  await link.click();
+  const mine = page.getByRole("article", { name: "Mine" });
+  await expect(mine).toContainText("You connected it at");
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("Settings");
+  // Nobody sends an event for this.
+  mock.world.readers[0]!.cutOff = true;
+  await link.click();
+  await expect(mine).toContainText("It can’t read any more.");
 });
