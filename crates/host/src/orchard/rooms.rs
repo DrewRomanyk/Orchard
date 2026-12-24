@@ -672,7 +672,12 @@ mod tests {
             ("192.0.2.7:443", Reach::Outside),
             ("[::1]:4000", Reach::ThisComputer),
         ] {
-            assert_eq!(searches.find("a", address, 1, soon()).await, Ok(reach));
+            let found = searches.find("a", address, 1, soon()).await;
+            match cfg!(target_os = "linux") {
+                true => assert_eq!(found, Ok(reach)),
+                // No room can be built here, so nobody can say where an address is. It was tried.
+                false => assert_eq!(found, Err(not_found(address))),
+            }
         }
         held.clear();
         let later = Instant::now() + Duration::from_secs(20);
