@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
-import type { Project, TaskSummary } from "../api/types.ts";
+import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
@@ -11,13 +11,14 @@ import { stateWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Glyph, Logo } from "./Glyph.tsx";
 import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
-import { isQuiet, QUIET, statesOf, type State } from "./state.ts";
+import { homeOf, isQuiet, live, QUIET, statesOf, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
 export interface Here {
   page: string;
   project?: string | undefined;
   task?: string | undefined;
+  initiative?: string | undefined;
 }
 
 /** Which lists of quiet tasks are unfolded. It outlives the drawer, and ends with the session. */
@@ -38,6 +39,10 @@ export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
   return useMemo(() => {
     const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
+    // Without the initiatives a task could only jump from one place to another. If they are refused, each stands under its project.
+    const groups = initiatives.value ?? (initiatives.refusal && []);
+    const homes = states && groups && tasks.value && new Map(tasks.value.map((task) => [task.id, homeOf(task, states.get(task.id)!, groups)]));
+    const listed = homes && Map.groupBy(tasks.value!, (task) => homes.get(task.id));
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
@@ -45,31 +50,37 @@ export function useWork() {
       needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.leads.length,
       initiatives,
       of: (project: string) => byProject.get(project) ?? [],
+      /** The place of each task in the sidebar, and what is listed at a place. */
+      homes, at: (home: string) => listed?.get(home) ?? [],
     };
   }, [projects, tasks, inbox, initiatives]);
 }
 export type Work = ReturnType<typeof useWork>;
 
 /** The project the owner is in, or else the first one. */
-export const newTaskIn = ({ projects, tasks }: Work, here: Here): string | undefined => {
-  const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId;
+export const newTaskIn = ({ projects, tasks, initiatives }: Work, here: Here): string | undefined => {
+  const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId ?? initiatives.value?.find((one) => one.id === here.initiative)?.projectId;
   return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
 };
 
 const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
 export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
-  const { projects, states, needs, of } = work;
+  const { projects, states, needs, homes, at: listed } = work;
+  const initiatives = work.initiatives.value ?? [];
   const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
-  const project = work.tasks?.find((task) => task.id === here.task)?.projectId;
-  const fold = open && isQuiet(open) && project !== undefined ? foldOf(project, open) : undefined;
+  const home = here.task === undefined ? undefined : homes?.get(here.task);
+  const fold = open && isQuiet(open) && home !== undefined ? foldOf(home, open) : undefined;
+  // What has no row of its own any more is marked at its project.
+  const over = initiatives.find((one) => one.id === here.initiative && one.confirmedAt !== undefined)?.projectId
+    ?? (homes && home === undefined ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
   const [, setFold] = folds;
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
   // it opens or changes its state: afterwards the owner may fold it and look elsewhere.
-  const at = `${here.page} ${here.project ?? here.task ?? ""} ${open ?? ""}`;
+  const at = `${here.page} ${here.project ?? here.task ?? here.initiative ?? ""} ${open ?? ""} ${home ?? ""}`;
   const bring = useRef(false);
   useLayoutEffect(() => {
     bring.current = true;
@@ -115,8 +126,9 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
         <ul className="list-none">
           {projects?.map((one) => (
             <li key={one.id} className="border-b border-border p-2">
-              <ProjectRow project={one} current={here.project === one.id && here.page === "projects"} />
-              {states && <Tasks of={one.id} tasks={of(one.id)} states={states} here={here.task} folds={folds} />}
+              <ProjectRow project={one} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+              {states && homes && <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />}
+              {states && homes && <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />}
             </li>
           ))}
         </ul>
@@ -131,9 +143,31 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
   );
 }
 
-function ProjectRow({ project, current }: { project: Project; current: boolean }) {
+/** Each with its tasks below it. What belongs to none stands above them, under the project itself. */
+function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummary[]; work: Work; states: Map<string, State>; here: Here; folds: Folds }) {
+  return all.length > 0 && (
+    <ul className="list-none">
+      {all.map(({ id, name, state }) => {
+        const tasks = work.at(id);
+        const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
+        return (
+          <li key={id} className="pt-1">
+            <a href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
+              <OneLine text={name} className="flex-1" />
+              {state === "asks" ? <><Glyph state="complete" /><span className="sr-only">, ready to complete</span></>
+                : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
+            </a>
+            <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ProjectRow({ project, current }: { project: Project; current: "page" | "true" | undefined }) {
   return (
-    <a href={href(["projects", project.id])} aria-current={current ? "page" : undefined} className={cn(ROW, "font-bold")}>
+    <a href={href(["projects", project.id])} aria-current={current} className={cn(ROW, "font-bold")}>
       <OneLine text={project.name} className="flex-1" />
     </a>
   );

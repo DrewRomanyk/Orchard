@@ -1,4 +1,4 @@
-import type { InboxItem, TaskSummary } from "../api/types.ts";
+import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { list, phaseWord, stateWord } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. The first seven need them. */
@@ -31,6 +31,19 @@ export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, 
       : phases.some((phase) => phase.status === "working") ? "working"
       : stage === "on_its_way" || stage === "done" ? stage : "waiting"];
   }));
+}
+
+/** Those that the owner has not completed. A completed one is on its own page and under "All work". */
+export const live = (all: InitiativeSummary[]) => all.filter((one) => one.confirmedAt === undefined);
+
+/**
+ * Under what the sidebar lists a task: its initiative, or else its project. Nowhere, if it was dropped or nothing in its
+ * completed initiative needs the owner. Whatever needs them is always listed.
+ */
+export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeSummary[]): string | undefined {
+  const one = initiatives.find(({ id, projectId }) => id === task.initiativeId && projectId === task.projectId);
+  if (state === "dropped" || one?.confirmedAt !== undefined && isQuiet(state)) return undefined;
+  return one && one.confirmedAt === undefined ? one.id : task.projectId;
 }
 
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
