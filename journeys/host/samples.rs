@@ -139,6 +139,7 @@ pub fn phase() -> Phase {
         blocked_by: None,
         branch: None,
         base_commit: None,
+        base_problem: None,
         run: None,
         save: None,
         result: None,
@@ -185,6 +186,7 @@ pub fn full_phase() -> Phase {
         blocked_by: Some(s("Its design is not approved.")),
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
+        base_problem: Some(s("Each has commits that the other has not.")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -469,7 +471,19 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        upstream: lead.as_ref().map(|_| upstream()),
         lead,
+    }
+}
+
+pub fn upstream() -> Upstream {
+    Upstream {
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        branch: s("main"),
+        read_at: Some(s(AT)),
+        problem: Some(s("The branch could not be read.")),
+        problem_since: Some(s(AT)),
     }
 }
 
@@ -740,6 +754,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "n", "base": "next",
             "checks": [{"name": "test", "command": ["true"], "loopback": true}],
             "was": {"name": "m", "base": "main", "checks": []}}),
+        ),
+        (
+            "SetUpstream",
+            json!({"requestId": "1",
+            "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
+            "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
         ),
         (
             "RenewChecks",

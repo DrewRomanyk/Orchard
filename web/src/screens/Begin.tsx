@@ -111,6 +111,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : !task.design.publication ? "Approve the design first."
+    : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
     : notReady(account) ? notReady(account)
@@ -126,6 +127,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 className="text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+      {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : "You need not tap."}</p>}
       {last && (
         <>

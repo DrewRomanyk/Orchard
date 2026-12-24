@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start,
+  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -170,6 +170,13 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** Only a Lead that looked has read what waits, some time after its start. */
+  leadReads(projectId: string): void {
+    for (const one of this.#talk(projectId)) if (one.state === "waits") one.state = "with_lead";
+    this.#log(`lead ${projectId}`, "orchard", "Read your message.");
+    this.changed([], [projectId]);
+  }
+
   /** It has to look at every message before it can finish. */
   leadReplies(projectId: string, text: string): void {
     const talk = this.#talk(projectId);
@@ -190,7 +197,7 @@ export class Mock {
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     const account = this.#account(body.accountId);
-    if (!body.working && !account.available) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
+    if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
     const { lead } = this.project(projectId);
     if (!lead) throw new Refused("blocked", "This project has no Lead.");
     const talk = this.#talk(projectId);
@@ -207,10 +214,11 @@ export class Mock {
       lead.needsReview = false;
       lead.status = "working";
       lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0 };
-      for (const one of talk) if (one.state === "waits") one.state = "with_lead";
-      this.#log(`lead ${projectId}`, "orchard", "Took your message.");
+      this.#log(`lead ${projectId}`, "orchard", "Started for your message.");
       const { generation } = lead.run;
-      this.#later(6, () => lead.run?.generation === generation && lead.status === "working" && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
+      const goesOn = () => lead.run?.generation === generation && lead.status === "working";
+      this.#later(3, () => goesOn() && this.leadReads(projectId));
+      this.#later(9, () => goesOn() && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
     }
     this.changed([], [projectId]);
   }
@@ -404,6 +412,11 @@ export class Mock {
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);
+      return project;
+    }
+    if (kind === "projects" && part === "upstream") {
+      const project = this.project(id);
+      if (!repeat) this.#setUpstream(project, body);
       return project;
     }
     if (kind === "projects" && part === "trials") {
@@ -942,6 +955,15 @@ export class Mock {
       if (all.length) project.olderChecks = all;
     }
     Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  #setUpstream(project: Project, { upstream, was }: SetUpstream): void {
+    const now = project.upstream && { host: project.upstream.host, repository: project.upstream.repository, branch: project.upstream.branch };
+    if (JSON.stringify(now) !== JSON.stringify(was)) throw outdated("This has changed since the page showed it.");
+    if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
+    if (upstream) project.upstream = { ...upstream, readAt: iso() };
+    else delete project.upstream;
     this.changed([], [project.id]);
   }
 

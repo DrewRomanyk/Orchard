@@ -1,6 +1,6 @@
 import * as paths from "../api/paths.ts";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
-import type { Lead, LeadMessage, Run, WriteToLead } from "../api/types.ts";
+import type { Account, Lead, LeadMessage, Run, WriteToLead } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
@@ -25,6 +25,16 @@ export const leadChanged = (was: Terms, now: Terms) =>
 export const ranAs = (run: Run | undefined) =>
   run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail };
 
+/** One sentence for each button that starts the Lead. */
+export function Starts({ account }: { account: Account }) {
+  return <p className="text-muted-foreground">This starts an agent, the Lead, on the account <Inert text={account.name} />. Who pays: <Inert text={account.pays} /></p>;
+}
+
+/** So that nobody takes another start for the first one. */
+export function LastRun({ run }: { run: Run | undefined }) {
+  return run && <p>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.</p>;
+}
+
 /** How the last run ended and its log, with the owner's word that they looked at it. */
 export function LookedAt({ project, run, checked, changed, onTick }: {
   project: string; run: Run | undefined; checked: boolean; changed: boolean; onTick: (on: boolean) => void;
@@ -33,8 +43,8 @@ export function LookedAt({ project, run, checked, changed, onTick }: {
   const seen = useSeenEnd(run && logOf(log, run));
   return (
     <>
+      <LastRun run={run} />
       <p>
-        {run && <>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}. </>}
         It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
       </p>
       <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
@@ -72,9 +82,10 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
   const idle = !text && !(starts && waiting(talk).length > 0);
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
-  const shown = useShown(account && {
+  // Without a field this only starts it. The inbox can be ahead of the project, which still says that the Lead is at work: nothing to decide on.
+  const shown = useShown(account && (written || starts) ? {
     lead: terms(account), needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })),
-  }, {
+  } : undefined, {
     // What a start costs is nothing to a message that starts none. Another account is another reader.
     lead: named((was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now))),
     // A new need is never silent, because a confirmation counts for one run only. That it is met takes nothing from anybody.
@@ -93,9 +104,9 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     : undefined;
   return (
     <>
-      {starts ? account && <p className="text-muted-foreground">{written && <>This starts an agent: the Lead, with <Inert text={account.name} />. </>}Who pays: <Inert text={account.pays} /></p>
+      {starts ? account && <Starts account={account} />
         : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
-      {starts && needsReview && <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {starts && (needsReview ? <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : <LastRun run={run} />)}
       {starts && account && <Through account={account} who="Lead" />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
@@ -106,7 +117,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
         const over = () => written?.tell(undefined);
         if (text) written?.tell(told);
         void change.send<LeadMessage[], WriteToLead>(paths.leadTalk(project), told, {
-          say: "The Lead has your message", shows: paths.read.leadTalk(project), focus, done: over, refused: over, ...(text && written && { sent: written.key }),
+          say: starts ? "The Lead has started and gets your message" : "Sent. The Lead reads it before it ends", shows: paths.read.leadTalk(project), focus, done: over, refused: over, ...(text && written && { sent: written.key }),
         });
       }}>
         {!starts ? "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></> : text ? "Send and start the Lead" : "Start the Lead"}

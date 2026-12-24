@@ -1640,6 +1640,17 @@ finish
     let stop = json!({ "trialId": trial["id"] });
     let path = format!("{trials}/stop");
     taps.tap("POST /api/projects/:id/trials/stop", &path, &stop);
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+    let upstream = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": upstream }));
+    taps.tap(
+        "POST /api/projects/:id/upstream",
+        &path,
+        &json!({ "was": upstream }),
+    );
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);

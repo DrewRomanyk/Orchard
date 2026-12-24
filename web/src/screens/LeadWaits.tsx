@@ -1,9 +1,10 @@
+import { useLayoutEffect } from "react";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Quote, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { ToLead, waiting } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
@@ -17,6 +18,10 @@ export function LeadWaits({ id, project }: { id: string; project: Project | unde
   const lead = project?.lead;
   const waits = waiting(talk.value ?? []);
   const last = waits.at(-1);
+  // The row goes by itself once the Lead starts, also from another window. The focus does not go with it.
+  useLayoutEffect(() => () => {
+    if (document.getElementById(`l-${id}`)?.closest("tr")?.contains(document.activeElement)) focusOn("title");
+  }, [id]);
   return (
     <Line id={`l-${id}`} to={href(["projects", id, "lead"])} where={project?.name} name="Project Lead" state="start" {...(waits[0] && { at: waits[0].at })}
       title={project ? <>Your message to the Lead of “<Inert text={project.name} />” waits.</> : "Your message to the Lead waits."}>
