@@ -15,6 +15,7 @@ mod read;
 mod requests;
 mod results;
 mod runs;
+mod sendings;
 mod sessions;
 mod talk;
 mod tasks;
@@ -45,6 +46,7 @@ pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
+pub use sendings::{NewSending, SendingState, SendingView};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
@@ -103,7 +105,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 11;
+const VERSION: i64 = 12;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

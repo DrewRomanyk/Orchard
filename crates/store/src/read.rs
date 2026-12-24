@@ -16,6 +16,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     PluginRun, Store,
     board::{Board, Look, PlanView},
+    sendings::{SendingView, sending},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
     leads::Lead,
@@ -230,6 +231,8 @@ pub struct TaskView {
     pub closes: Vec<String>,
     /// In the order of the summary's phases.
     pub phases: Vec<PhaseView>,
+    /// What was sent to the place of the project.
+    pub sending: Option<SendingView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -661,7 +664,9 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
+        let sending = sending(&mut tx, space, task).await?;
         Ok(Some(TaskView {
+            sending,
             summary,
             outcome,
             snapshot,
