@@ -196,7 +196,7 @@ fn a_private_repository_can_check_itself() {
     let place = Place::new();
     let bundle = attach(&place);
     let check = |folder: &str| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Command::new(own(env!("CARGO_BIN_EXE_orchard")));
         let ran = command
             .args(["check-bundle", folder])
             .current_dir(&bundle)

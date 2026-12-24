@@ -16,6 +16,12 @@ class Accepts(Runner):
         return None
 
 
+class Trusts_who_pays(Runner):
+    def why_not(self, ask):
+        (account,) = self.describe(None)["accounts"]
+        return super().why_not({**ask, "pays": account["pays"], "reach": account["reach"]})
+
+
 class Rechecks_nothing(Runner):
     def go(self, ask):
         self.why_not = lambda _: None

@@ -26,6 +26,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/settings ChangeProject → Project
+ * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
@@ -71,6 +72,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
+ * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles

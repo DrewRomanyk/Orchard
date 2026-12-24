@@ -177,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, leads: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -197,11 +197,13 @@ impl OwnerDesk for Desk {
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
+        tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];

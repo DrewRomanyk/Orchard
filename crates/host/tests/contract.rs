@@ -57,6 +57,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&project(None).checks[0]), json(&with_loopback())],
     );
     add("OlderChecks", vec![json(&older_checks())]);
+    let unread = Upstream {
+        read_at: None,
+        problem: None,
+        problem_since: None,
+        ..upstream()
+    };
+    add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -145,6 +152,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Inbox {
             items,
             initiatives: 1,
+            plugins: 1,
             leads: vec!["project-1".into()],
         })],
     );
@@ -170,6 +178,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
+    let risk = Risk {
+        accepted_at: None,
+        ..accounts[0].risk.clone().unwrap()
+    };
+    add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -184,9 +197,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         agreed_at: None,
         sign_in: None,
         why: None,
+        blocked: None,
         ..plugin()
     };
     add("Plugin", vec![json(&plugin()), json(&silent)]);
+    add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
         tool: None,
         why: None,
@@ -298,6 +313,7 @@ const PARTS: &[&str] = &[
     "Stop",
     "StopTrial",
     "Take",
+    "UpstreamAt",
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
@@ -357,6 +373,7 @@ fn the_host_reads_what_the_client_sends() {
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
@@ -380,6 +397,7 @@ fn the_host_reads_what_the_client_sends() {
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
+            "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),

@@ -148,7 +148,7 @@ impl Story {
     async fn next_host(&self, script: &str) -> InProcess {
         let host = InProcess::open(Options {
             data: self.place.data(),
-            program: env!("CARGO_BIN_EXE_orchard").into(),
+            program: own(env!("CARGO_BIN_EXE_orchard")),
             packs: vec![],
             bundles: vec![],
             runners: vec![],
@@ -558,7 +558,7 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let account = account_of(&host, &id);
     assert_eq!(account["starts"], "ask");
     assert_eq!(text(&account["name"]), "Script through fake");
-    assert!(text(&account["why"]).contains("cannot start work through a plugin yet"));
+    assert_eq!(account["available"], true, "{account:#}");
 
     // Somebody else signs in behind the same plugin, and that is another account.
     let file = place.path("product/product.json");

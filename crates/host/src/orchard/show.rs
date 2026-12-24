@@ -15,15 +15,16 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{brief, checks::Now};
+use super::{Reply, brief, checks::Now, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
-    /// The newest commit of the project's base branch, if it could be read.
-    pub head: Option<String>,
+    /// The commit that new work in the project starts from, or why there is none. Empty if nobody
+    /// asked, or it takes long.
+    pub head: Option<Reply<String>>,
     /// Accepted branches that did not get to their repository yet.
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
@@ -39,6 +40,10 @@ pub struct Around {
 }
 
 impl Around {
+    fn starts_at(&self) -> Option<&String> {
+        self.head.as_ref()?.as_ref().ok()
+    }
+
     fn account(&self, id: &str) -> String {
         self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
     }
@@ -347,7 +352,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
 /// Where the work on a phase started, or would start now.
 pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<String> {
     let known = view.phases[position].base.clone();
-    known.or_else(|| around.head.clone().filter(|_| position == 0))
+    known.or_else(|| around.starts_at().filter(|_| position == 0).cloned())
 }
 
 fn phase(
@@ -396,8 +401,11 @@ fn phase(
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
         base_moved: first
-            .zip(around.head.as_ref())
+            .zip(around.starts_at())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
+        base_problem: (around.head.as_ref())
+            .filter(|_| position == 0 && base_commit.is_none())
+            .and_then(|head| Some(head.as_ref().err()?.message.clone())),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -497,6 +505,7 @@ pub fn run(run: &store::RunView) -> Run {
             files: aside.files,
         }),
         kept: None,
+        closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
     }
 }
 
@@ -766,7 +775,20 @@ pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
     checks.into_iter().map(stored_check).collect()
 }
 
-pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
+fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
+    Upstream {
+        host: of.host.clone(),
+        repository: of.repository.clone(),
+        branch: of.branch.clone(),
+        read_at: asked.read_at.map(moment),
+        problem: (asked.problem.as_ref())
+            .map(|(_, why)| why.clone())
+            .or_else(|| asked.apart.clone()),
+        problem_since: asked.problem.as_ref().map(|(since, _)| moment(*since)),
+    }
+}
+
+pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
         task_id: older.task.clone(),
@@ -780,6 +802,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
         repo: project.repo.clone(),
         git: project.git.clone(),
         base: project.base.clone(),
+        upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
@@ -874,6 +897,11 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::NotReviewed => {
             "The last worker had its own logins. Look at what it did and say so first."
+        }
+        Blocked::OtherPhaseRuns => {
+            "The agent of another phase of this task may still be working, so nothing starts here \
+             before that is settled. The log of that phase says why. If nobody can prove that it \
+             has ended, you can accept that once for its account, on the Accounts page."
         }
         Blocked::AskOwner => "This needs your tap.",
     }

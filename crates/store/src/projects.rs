@@ -9,6 +9,7 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
+    read::{UpstreamView, upstream},
     values::{json, new_id},
 };
 
@@ -231,6 +232,57 @@ impl Store {
             .bind(project)
             .execute(&mut *tx)
             .await?;
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner says where the project's work goes outside of this computer, or nowhere. `was` is
+    /// what the screen showed.
+    pub async fn set_upstream(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: Option<&UpstreamView>,
+        was: Option<&UpstreamView>,
+    ) -> Result<Tapped<()>> {
+        let words =
+            |one: Option<&UpstreamView>| one.map(|u| json(&(&u.host, &u.repository, &u.branch)));
+        let what = json(&("upstream", project, words(new), words(was)));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
+                .bind(tap.space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !known {
+            return Ok(Refusal::Missing.into());
+        }
+        if upstream(&mut tx, tap.space, project).await?.as_ref() != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        sqlx::query("DELETE FROM upstreams WHERE space=? AND project=?")
+            .bind(tap.space)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(new) = new {
+            sqlx::query(
+                "INSERT INTO upstreams(space,project,kind,host,repository,branch)
+                VALUES (?,?,'github',?,?,?)",
+            )
+            .bind(tap.space)
+            .bind(project)
+            .bind(&new.host)
+            .bind(&new.repository)
+            .bind(&new.branch)
+            .execute(&mut *tx)
+            .await?;
+        }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

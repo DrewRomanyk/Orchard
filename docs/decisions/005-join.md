@@ -22,6 +22,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 |---|---|---|
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
+| `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
@@ -46,6 +47,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/accounts/:id/ask` | | |

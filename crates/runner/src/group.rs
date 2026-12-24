@@ -34,6 +34,14 @@ pub(crate) fn has_ended(child: u32) -> io::Result<bool> {
     Ok(peek(child, WaitIdOptions::EXITED)?)
 }
 
+/// Waits until this child has ended, and does not collect it either.
+pub(crate) fn ends(child: u32) {
+    if let Some(child) = Pid::from_raw(child.cast_signed()) {
+        let how = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let _ = retry_on_intr(|| waitid(WaitId::Pid(child), how));
+    }
+}
+
 /// Whether somebody made this child stand still.
 pub(crate) fn is_stopped(child: u32) -> bool {
     peek(child, WaitIdOptions::STOPPED).unwrap_or(false)

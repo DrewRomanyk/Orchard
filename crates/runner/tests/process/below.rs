@@ -76,8 +76,33 @@ fn a_program_that_hides_ends_with_its_run() {
     assert!(!alive(&nap));
 }
 
-/// Each one starts the next and ends, faster than anybody can look. Or each starts two, until no
-/// place is left.
+/// Programs that do nothing. The more there are, the longer a look at all of them takes.
+struct Crowd(Vec<Child>);
+
+impl Crowd {
+    fn of(many: usize) -> Self {
+        let mut sleep = Command::new("/bin/sleep");
+        sleep.arg("60").stdout(Stdio::null());
+        // If one cannot start, those before it still end with this.
+        let mut crowd = Self(Vec::new());
+        for _ in 0..many {
+            crowd.0.push(sleep.spawn().unwrap());
+        }
+        crowd
+    }
+}
+
+impl Drop for Crowd {
+    fn drop(&mut self) {
+        for one in &mut self.0 {
+            let _ = one.kill();
+            let _ = one.wait();
+        }
+    }
+}
+
+/// Each one starts the next and ends, faster than anybody can look at every process. Or each
+/// starts two, until no place is left.
 #[test]
 fn a_program_that_is_faster_than_any_look_ends_too() {
     for next in ["fork", "fork and fork"] {
@@ -95,7 +120,9 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         let (adapter, launch) = stage.shell(&format!("{start}; {READY}; exec sleep 60"));
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = COUNTED.lock();
-        let guard = limited_guard(&more_processes(500));
+        let _crowd = Crowd::of(400);
+        // The guard wants 300 to start. Other agents of this account need the rest.
+        let guard = limited_guard(&more_processes(400));
         let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
         until(&events, "ready");
@@ -103,19 +130,44 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         wait_for("it starts", || at.exists());
         let first: u64 = count();
         wait_for("it goes on", || count() > first + 1_000);
-        let mut stopped = run.stop(SECOND);
-        // Hitting it takes luck, so the Host may have to ask again, as it does for every run.
-        for _ in 0..5 {
-            if !stopped.confirmed {
-                let record = stage.path("guard");
-                stopped = stop_guarded(run.recorded(), &record, &stopped.known, SECOND).unwrap();
-            }
-        }
+        let stopped = run.stop(SECOND);
         assert!(stopped.confirmed, "{next}: {stopped:?}");
         let last = count();
         sleep(SECOND);
         assert_eq!(count(), last, "{next}: It still runs");
     }
+}
+
+/// Whoever started the Host may ignore the ends of their children, and that is handed on. Linux then
+/// collects them by itself, so the guard would never hear how the agent ended, and a number could be
+/// used again before the guard sends a signal to it.
+#[test]
+fn a_guard_hears_of_every_end_even_if_the_host_ignores_them() {
+    let stage = Stage::new();
+    // Not a shell, because some never ignore this one.
+    let ignore = "$SIG{CHLD} = 'IGNORE'; exec @ARGV or die";
+    let program = guard().program.to_str().unwrap().to_owned();
+    let guard = GuardCommand {
+        program: "/usr/bin/perl".into(),
+        args: vec!["-e".into(), ignore.into(), program],
+    };
+    let ignored = "grep SigIgn /proc/$PPID/status /proc/$$/status > ignored";
+    let (adapter, launch) = stage.shell(&format!("{ignored}; {FINISHED}"));
+    let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let (_, ended) = rest(&events);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    let ignored = fs::read_to_string(stage.path("work/ignored")).unwrap();
+    let masks = ignored
+        .lines()
+        .map(|line| line.rsplit('\t').next().unwrap());
+    let masks: Vec<_> = masks.map(|m| u64::from_str_radix(m, 16).unwrap()).collect();
+    // SIGCHLD is 17.
+    assert!(
+        masks.len() == 2 && masks.iter().all(|mask| mask >> 16 & 1 == 0),
+        "{ignored}"
+    );
 }
 
 /// Its number and that of its group can belong to somebody else once it was collected.

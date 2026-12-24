@@ -2791,7 +2791,14 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     assert_eq!(next, "plugin-t3-code-2");
 
     // The plugin says something else about the first one, and the owner confirms that too. Their
-    // budget stays as long as the same one pays.
+    // budget stays as long as the same one pays. What they accepted about the risk does not, and a
+    // screen from before accepts nothing for what is there now.
+    let risk = async || -> Result<(i64, bool)> {
+        let one = team.two.plugin_accounts("home").await?.remove(0);
+        Ok((one.risk, one.risk_accepted_at.is_some()))
+    };
+    assert_eq!(risk().await?, (0, false));
+    done(team.one.accept_risk(tap(), &id, true, 0).await?);
     set_budget(&team.one, &id, Budget::NoLimit).await?;
     let changed = Offered {
         shown: "a bit different",
@@ -2804,6 +2811,7 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         Ok(all.iter().find(|account| account.id == id).unwrap().budget)
     };
     assert_eq!(budget().await?, Budget::NoLimit);
+    assert_eq!(risk().await?, (2, false));
     let changed = Offered {
         kind: AccountKind::Claude,
         pays: "claude_plan",
@@ -2813,6 +2821,9 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let same = done(team.one.confirm_account(tap(), changed).await?);
     assert_eq!(same, id);
     assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
+    let old = team.two.accept_risk(tap(), &id, true, 2).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(risk().await?, (3, false));
 
     let known = team.two.plugin_accounts("home").await?;
     assert_eq!(
@@ -2830,6 +2841,68 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     assert_eq!(account.kind, AccountKind::Claude, "whose rules hold");
     let names: std::collections::BTreeSet<_> = all.iter().map(|account| &account.name).collect();
     assert_eq!(names.len(), all.len(), "nobody could tell them apart");
+    Ok(())
+}
+
+/// The owner accepts for an account that an end cannot be proven, and can take that back.
+#[tokio::test]
+async fn an_accepted_risk_counts_for_the_runs_that_are_there_when_it_is_taken_back() -> Result<()> {
+    let team = Team::open().await?;
+    let (one, two) = (&team.one, &team.two);
+    let build = &team.phases[0];
+    let worker = team.start(build).await?;
+    let own = one.accept_risk(tap(), "codex", true, 0).await?;
+    assert_eq!(own, Tapped::Refused(Refusal::Missing), "it needs none");
+    one.know_plugin("home", "t3", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3','x','chatgpt_plan','own_logins','')",
+    )
+    .execute(&team.raw)
+    .await?;
+    let shown = async || -> Result<(i64, Option<String>)> {
+        let account = two.plugin_accounts("home").await?.remove(0);
+        Ok((account.risk, account.risk_accepted_at))
+    };
+    assert_eq!(shown().await?, (0, None));
+    assert_eq!(one.accepted_risk(&worker).await?, None);
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    let back = one.accept_risk(tap(), "codex", false, 0).await?;
+    assert_eq!(back, outdated, "nothing to take back");
+
+    let first = tap();
+    done(one.accept_risk(first, "codex", true, 0).await?);
+    let again = two.accept_risk(first, "codex", true, 0).await?;
+    assert_eq!(again, Tapped::Repeat("codex".into()));
+    let other = two.accept_risk(first, "codex", false, 0).await?;
+    assert_eq!(other, Tapped::Refused(Refusal::Conflict));
+    let (number, at) = shown().await?;
+    assert_eq!(number, 1);
+    // Also for a run that waits already.
+    assert_eq!(one.accepted_risk(&worker).await?, at);
+    for (accept, number) in [(true, 0), (true, 1), (false, 0), (false, 2)] {
+        let old = two.accept_risk(tap(), "codex", accept, number).await?;
+        assert_eq!(old, outdated, "{accept} {number}");
+    }
+
+    done(one.accept_risk(tap(), "codex", false, 1).await?);
+    assert_eq!(shown().await?, (2, None));
+    assert_eq!(two.accepted_risk(&worker).await?, at, "it had begun");
+    // The first screen is still open somewhere. It shows that nothing is accepted, as now.
+    let late = two.accept_risk(tap(), "codex", true, 0).await?;
+    assert_eq!(late, outdated, "that yes was for another time");
+
+    // The clock was set back meanwhile, so the next one seems to begin before that.
+    one.fence(&worker).await?;
+    let next = team.resume(build).await?.worker;
+    sqlx::query("UPDATE runs SET started_at='2001-01-01T00:00:00.000Z' WHERE generation=?")
+        .bind(next.generation)
+        .execute(&team.raw)
+        .await?;
+    assert_eq!(two.accepted_risk(&next).await?, None);
+    assert_eq!(two.accepted_risk(&worker).await?, at);
+    done(two.accept_risk(tap(), "codex", true, 2).await?);
+    assert!(two.accepted_risk(&next).await?.is_some());
     Ok(())
 }
 
@@ -2962,7 +3035,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP VIEW unsettled; DROP VIEW risks; DROP TABLE covered_runs; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;
@@ -2993,6 +3066,26 @@ async fn no_lead_follows_one_of_a_plugin_before_its_edits_are_kept() -> Result<(
     team.one.set_aside(&lead, None).await?;
     let next = team.wake(&team.project).await?;
     assert!(matches!(next, LeadStarted::New(_)), "{next:?}");
+    Ok(())
+}
+
+/// The owner accepted that nobody can prove the end. That is no yes to a start without them.
+#[tokio::test]
+async fn no_lead_starts_itself_after_an_end_that_nobody_proved() -> Result<()> {
+    let team = Team::open().await?;
+    team.set_lead(&team.project, Some("codex")).await?;
+    team_question(&team, "A?").await?;
+    let lead = team.lead().await?;
+    assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
+    assert!(team.one.record_go(&lead).await?);
+    team_question(&team, "B?").await?;
+    team.one.finish_lead(&lead, saving(0, "notes")).await?;
+    let at = "2026-12-23T10:00:00.000Z";
+    team.one.record_unproven_end(&lead, at, "Who knows").await?;
+    team.one.confirm_stopped(&lead).await?;
+    team.one.set_aside(&lead, None).await?;
+    let next = team.wake(&team.project).await?;
+    assert_eq!(next, LeadStarted::Skipped(Skip::Unproven));
     Ok(())
 }
 
@@ -3425,9 +3518,14 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
 
 #[tokio::test]
 async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
+    const MOST: u32 = 40;
     let team = Team::open().await?;
     let mut committed = 0;
-    for round in 0..8 {
+    // How often a start pauses after its commit is up to the computer, so go on until one was cut there.
+    for round in 0..MOST {
+        if round >= 8 && committed > 0 {
+            break;
+        }
         for pauses in 0..60 {
             let task = team.new_task(&team.project).await?;
             let phase = team.phases_of(&task).await?.remove(0);
@@ -3453,7 +3551,10 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
             }
         }
     }
-    assert!(committed > 0, "no start was cut short after its commit");
+    assert!(
+        committed > 0,
+        "no start was cut short after its commit in {MOST} rounds"
+    );
     Ok(())
 }
 

@@ -5,6 +5,14 @@
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 
+export type AcceptRisk = {
+  requestId: string,
+  /** False takes it back. It still counts for the runs that are there now. */
+  accept: boolean,
+  /** `Risk.number` on screen, so an old screen changes nothing. */
+  number: number,
+};
+
 export type Account = {
   id: string,
   name: string,
@@ -34,6 +42,13 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * The plugin that starts its agents. `reach` is then to be read before each start, and not
+   * as a small note. Nothing starts by itself.
+   */
+  plugin?: string,
+  /** Present if a run on it can end without a proof that all of it has ended. */
+  risk?: Risk,
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -487,6 +502,8 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
    */
   initiatives: number,
+  /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
+  plugins: number,
   /**
    * The projects in which a message to the Lead waits for a tap of the owner, because
    * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
@@ -630,6 +647,14 @@ export type Message = {
 };
 
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question";
+
+/** A plugin that the owner attached before. */
+export type MissingPlugin = {
+  id: string,
+  name: string,
+  /** Where it was then. */
+  folder: string,
+};
 
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
@@ -786,6 +811,8 @@ export type Phase = {
   branch?: string,
   /** The exact commit the work started from or would start from. */
   baseCommit?: string,
+  /** Why nobody knows what it would start from, and what to do. */
+  baseProblem?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -864,6 +891,8 @@ export type Plugin = {
   signIn?: string,
   /** Why nobody knows its accounts now. */
   why?: string,
+  /** Why it cannot run now, also if the owner agrees to it. They have to repair that first. */
+  blocked?: string,
 };
 
 /**
@@ -874,7 +903,7 @@ export type PluginAccount = {
   /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
   theirs: string,
   name: string,
-  /** What the plugin works through, with its version. */
+  /** What the plugin works through. The version of that is unknown, `Plugin` has its own. */
   product: string,
   pays: string,
   /** Show this where the owner confirms and again at the first start, and not as a small note. */
@@ -898,6 +927,11 @@ export type PluginAccount = {
 export type Plugins = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
+  /**
+   * The same for these. They are not attached, and an agent that only they can end may still
+   * be working. Starting Orchard with `--runner` and the folder brings one back.
+   */
+  missing: Array<MissingPlugin>,
   attached: Array<Plugin>,
 };
 
@@ -931,6 +965,8 @@ export type Project = {
   base: string,
   checks: Array<CheckCommand>,
   openTasks: number,
+  /** Where its work goes outside of this computer. Absent means nowhere. */
+  upstream?: Upstream,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1018,6 +1054,15 @@ export type RevisionLine = {
   at: string,
 };
 
+/** Without a yes to this, a run like that keeps its place and nothing else starts in its task. */
+export type Risk = {
+  says: string,
+  /** Of the newest change, or 0. `AcceptRisk` sends it back. */
+  number: number,
+  /** Since when the owner accepts it for this account. They can take it back. */
+  acceptedAt?: string,
+};
+
 export type Run = {
   /** Goes up with every worker of the phase. Send it back with Start, Continue and Stop. */
   generation: number,
@@ -1042,6 +1087,11 @@ export type Run = {
   setAside?: SetAside,
   /** A folder on this computer with everything it left, because no save could take all of it. */
   kept?: string,
+  /**
+   * True while something of an ended one may still run. Its log can still grow until then, so
+   * nobody has read all of it yet.
+   */
+  closing?: boolean,
 };
 
 export type RunChecks = {
@@ -1157,6 +1207,15 @@ export type SetPlan = {
   /** Absent if the change ships behind no flag. */
   flag?: string,
   waits: Array<NewWait>,
+};
+
+/** Reads the branch before anything is changed, so a wrong name is refused. */
+export type SetUpstream = {
+  requestId: string,
+  /** Absent takes it away. */
+  upstream?: UpstreamAt,
+  /** What was on screen. Absent if there was none. */
+  was?: UpstreamAt,
 };
 
 export type SettingsShown = {
@@ -1374,6 +1433,34 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/**
+ * A branch on GitHub, or on a GitHub of a company. Orchard reads it with the owner's own
+ * sign-in. If it is newer than `base`, new work starts from it.
+ */
+export type Upstream = {
+  /** Such as `github.com`. */
+  host: string,
+  /** Such as `tide/timer`. */
+  repository: string,
+  branch: string,
+  /** When it was last read. Absent if it was not since Orchard started. */
+  readAt?: string,
+  /**
+   * Why it cannot be used now, in plain words. While it cannot be read, what was read last
+   * counts. Without `problem_since` it was read, but does not fit to `base`, and nothing new
+   * starts.
+   */
+  problem?: string,
+  /** Since when it cannot be read. Absent if it can. */
+  problemSince?: string,
+};
+
+export type UpstreamAt = {
+  host: string,
+  repository: string,
+  branch: string,
 };
 
 export type UsageLimit = {
