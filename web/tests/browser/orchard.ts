@@ -39,9 +39,24 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/**
+ * Playwright taps faster than anybody can. A person sees where a button went before they tap it, so
+ * a click waits until the page takes one there again. `page.mouse` does not wait.
+ */
+function tapsLikeAPerson(page: Page): void {
+  const its = Object.getPrototypeOf(page.locator("html")) as Locator & { waits?: true };
+  if (its.waits) return;
+  const { click } = its;
+  its.waits = true;
+  its.click = function (this: Locator, options) {
+    return click.call(this.and(this.page().locator(":not([data-moved])")), options);
+  };
+}
+
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
 async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
   const { url, server } = await serve(mock, dist);
+  tapsLikeAPerson(page);
   const wrong: string[] = [];
   page.on("pageerror", (error) => wrong.push(error.message));
   page.on("console", (message) => {
