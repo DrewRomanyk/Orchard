@@ -184,6 +184,9 @@ fn a_folder_that_was_moved_away_before_a_crash_is_still_named() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_may_be_left_of_a_run_is_named_and_left_alone() {
+    if !alone::is_alone("what_may_be_left_of_a_run_is_named_and_left_alone") {
+        return;
+    }
     let place = Place::new();
     let hide = place.path("hide.sh");
     let script = "cd /\nsetsid -f sh -c 'sleep 600 & echo $! > \"$0.child\"; echo $$ > \"$0\"; wait' \"$0.id\" >/dev/null 2>&1\n\

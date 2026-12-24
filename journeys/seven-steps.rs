@@ -307,19 +307,27 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
 
     // Nothing is left behind, and the owner's repository has only the new branches.
     let own = [orchard.id()];
-    // A guard ends shortly after its agent, also when the result was accepted before that.
+    // A run is tidied up after its result was accepted. That takes many short git commands, so
+    // what runs says nothing while its folders are there. They are looked at first.
+    let left = || {
+        let folders = ["work", "scratch", "readable", "private/runs"].into_iter();
+        let folders = folders.map(|folder| std::fs::read_dir(place.data().join(folder)).unwrap());
+        let files = folders.flatten().map(|entry| entry.unwrap().path());
+        let mut left: Vec<_> = files.map(|path| path.display().to_string()).collect();
+        left.extend(place.processes(&own));
+        left
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !place.processes(&own).is_empty() && Instant::now() < deadline {
+    loop {
+        let left = left();
+        if left.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{left:?}");
         sleep(Duration::from_millis(50));
     }
-    assert_eq!(place.processes(&own), Vec::<String>::new());
     assert!(orchard.stop().success());
-    for folder in ["work", "scratch", "readable", "private/runs"] {
-        let left = std::fs::read_dir(place.data().join(folder))
-            .unwrap()
-            .count();
-        assert_eq!(left, 0, "{folder}");
-    }
+    assert_eq!(left(), Vec::<String>::new());
     place.assert_untouched(&owners);
     let branches = place.git(&["branch", "--list", "--format=%(refname:short)", "orchard/*"]);
     let mut expected = [branch, other];
