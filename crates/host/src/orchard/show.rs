@@ -361,7 +361,11 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
-        store::SendingState::Open { number, as_sent } => {
+        store::SendingState::Opened {
+            number,
+            as_sent,
+            stood,
+        } => {
             let changed = (!as_sent).then(|| {
                 format!(
                     "Somebody changed {} there before Orchard saw #{number}. So it has something \
@@ -369,11 +373,21 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                     what.branch
                 )
             });
-            (SendingState::Open, Some(*number), changed)
+            let stood = match stood {
+                store::Stood::Open => None,
+                store::Stood::Closed => Some(format!("#{number} was closed when Orchard saw it.")),
+                store::Stood::Merged => Some(format!("#{number} was merged when Orchard saw it.")),
+            };
+            let says: Vec<_> = changed.into_iter().chain(stood).collect();
+            (SendingState::Opened, Some(*number), some(&says.join(" ")))
         }
         store::SendingState::Half { why } => {
             let has = match (one.there.branch, one.there.request) {
-                (Some(false), _) => format!("Nothing of it is at {}.", what.repository),
+                (Some(false), Some(_)) => format!("Nothing of it is at {}.", what.repository),
+                (Some(false), None) => format!(
+                    "The branch is not at {}. Nobody knows whether the pull request is open.",
+                    what.repository
+                ),
                 (Some(true), Some(_)) => format!(
                     "The branch is at {}, and there is no pull request yet.",
                     what.repository

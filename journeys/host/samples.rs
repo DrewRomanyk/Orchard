@@ -1011,7 +1011,7 @@ fn sending_shown() -> SendingShown {
 }
 
 pub fn sent(state: SendingState) -> SentPullRequest {
-    let open = state == SendingState::Open;
+    let open = state == SendingState::Opened;
     SentPullRequest {
         shown: sending_shown(),
         state,

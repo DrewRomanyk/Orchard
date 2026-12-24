@@ -991,7 +991,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
 -- `branch_there` and `request_there` say what the place has of it, as far as anybody knows. `as_sent`
--- is 0 if somebody went on with the branch before Orchard saw the pull request.
+-- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
+-- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1012,18 +1013,22 @@ CREATE TABLE IF NOT EXISTS sendings (
     at INTEGER NOT NULL,
     sent_by TEXT NOT NULL,
     commit_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('sending', 'half', 'open', 'set_aside')),
+    state TEXT NOT NULL CHECK (state IN ('sending', 'half', 'opened', 'set_aside')),
     tries INTEGER NOT NULL DEFAULT 1,
     branch_there TEXT NOT NULL DEFAULT 'no' CHECK (branch_there IN ('no', 'yes', 'maybe')),
     request_there TEXT NOT NULL DEFAULT 'no' CHECK (request_there IN ('no', 'yes', 'maybe')),
     number INTEGER,
     as_sent INTEGER NOT NULL DEFAULT 1 CHECK (as_sent IN (0, 1)),
+    stood TEXT CHECK (stood IN ('open', 'closed', 'merged')),
+    unsure_since INTEGER,
     problem TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
-    CHECK ((state = 'open') = (number IS NOT NULL)),
-    CHECK ((state = 'open') = (request_there = 'yes'))
+    CHECK ((state = 'opened') = (number IS NOT NULL)),
+    CHECK ((state = 'opened') = (stood IS NOT NULL)),
+    CHECK ((state = 'opened') = (request_there = 'yes')),
+    CHECK ((unsure_since IS NOT NULL) = ('maybe' IN (branch_there, request_there)))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task) WHERE state <> 'set_aside';

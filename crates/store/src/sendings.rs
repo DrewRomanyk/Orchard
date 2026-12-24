@@ -4,6 +4,7 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
+    board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
     tasks::project_of,
@@ -39,11 +40,29 @@ pub enum SendingState {
     Sending,
     /// It did not get to the end. Only the owner lets it go on.
     Half { why: String },
-    Open {
+    /// It was opened. Nobody follows it from there yet.
+    Opened {
         number: i64,
         /// `false` if it has something else too, because somebody went on with the branch.
         as_sent: bool,
+        /// How it was when Orchard saw it.
+        stood: Stood,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stood {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl Stood {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Open, "open"),
+        (Self::Closed, "closed"),
+        (Self::Merged, "merged"),
+    ];
 }
 
 /// Whether the place has something. `None` if nobody knows, for example after a lost answer.
@@ -60,6 +79,9 @@ pub struct SendingView {
     pub what: NewSending,
     pub state: SendingState,
     pub there: There,
+    /// Since when something of `there` is not known, in milliseconds. What was sent can still
+    /// arrive for a while.
+    pub unsure_since: Option<i64>,
     /// How often the owner tapped to send it.
     pub tries: i64,
 }
@@ -115,10 +137,15 @@ pub(crate) async fn sending(
             commit: row.try_get("commit_id")?,
         },
         state: match (number, &*state) {
-            (Some(number), _) => SendingState::Open {
-                number,
-                as_sent: row.try_get("as_sent")?,
-            },
+            (Some(number), _) => {
+                let word: String = row.try_get("stood")?;
+                let stood = Stood::ALL.iter().find(|(_, name)| *name == word);
+                SendingState::Opened {
+                    number,
+                    as_sent: row.try_get("as_sent")?,
+                    stood: stood.map_or(Stood::Open, |(stood, _)| *stood),
+                }
+            }
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
                 why: row.try_get("problem")?,
@@ -128,6 +155,7 @@ pub(crate) async fn sending(
             branch: known(row.try_get("branch_there")?),
             request: known(row.try_get("request_there")?),
         },
+        unsure_since: row.try_get("unsure_since")?,
         tries: row.try_get("tries")?,
     }))
 }
@@ -161,14 +189,15 @@ async fn still_so(
 
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen
-    /// that did not get to the end, and that this one replaces. Gives the ID of the new one.
+    /// that did not get to the end, and that this one replaces. That has to be one of which nobody
+    /// opened a pull request for certain, or there could be two. Gives what has to be sent.
     pub async fn send(
         &self,
         tap: Tap<'_>,
         task: &str,
         new: &NewSending,
         instead: Option<(&str, i64)>,
-    ) -> Result<Tapped<String>> {
+    ) -> Result<Tapped<SendingView>> {
         let space = tap.space;
         // Without the time and what follows from it, because a repeated tap has a later one.
         let what = json(&(
@@ -198,7 +227,8 @@ impl Store {
             (None, None) => true,
             (Some(old), Some((id, tries))) => {
                 let half = matches!(old.state, SendingState::Half { .. });
-                half && (&*old.id, old.tries) == (id, tries)
+                let none = old.there.request == Some(false);
+                half && none && (&*old.id, old.tries) == (id, tries)
             }
             _ => false,
         };
@@ -241,16 +271,27 @@ impl Store {
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(id.into()))
+        Ok(Tapped::Done(SendingView {
+            id: id.into(),
+            what: new.clone(),
+            state: SendingState::Sending,
+            there: There {
+                branch: Some(false),
+                request: Some(false),
+            },
+            unsure_since: None,
+            tries: 1,
+        }))
     }
 
-    /// The owner lets one go on that did not get to the end, with what was on screen.
+    /// The owner lets one go on that did not get to the end, with what was on screen. Gives what
+    /// has to be sent.
     pub async fn send_on(
         &self,
         tap: Tap<'_>,
         task: &str,
         shown: (&str, i64),
-    ) -> Result<Tapped<()>> {
+    ) -> Result<Tapped<SendingView>> {
         let space = tap.space;
         let what = json(&("send on", task, shown));
         let mut tx = self.write().await?;
@@ -285,7 +326,11 @@ impl Store {
         .await?;
         tap.record(&mut tx, &what, &old.id, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(SendingView {
+            state: SendingState::Sending,
+            tries: old.tries + 1,
+            ..old
+        }))
     }
 
     /// How far the owner's try number `tries` came, or what a look found after it. A late answer
@@ -297,28 +342,41 @@ impl Store {
         state: &SendingState,
         there: There,
     ) -> Result<()> {
-        let (name, number, as_sent, problem) = match state {
+        let (name, number, as_sent, stood, problem) = match state {
             SendingState::Sending => return Ok(()),
-            SendingState::Half { why } => ("half", None, true, &**why),
-            SendingState::Open { number, as_sent } => ("open", Some(*number), *as_sent, ""),
+            SendingState::Half { why } => ("half", None, true, None, &**why),
+            SendingState::Opened {
+                number,
+                as_sent,
+                stood,
+            } => ("opened", Some(*number), *as_sent, Some(*stood), ""),
         };
-        self.change(
-            sqlx::query(
-                "UPDATE sendings SET state=?, number=?, as_sent=?, branch_there=?, request_there=?, problem=?
+        let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
+        let unsure = there.branch.is_none() || there.request.is_none();
+        let mut tx = self.write().await?;
+        let now = tick(&mut tx).await?;
+        let changed = sqlx::query(
+            // A look does not start the time again.
+            "UPDATE sendings SET state=?, number=?, as_sent=?, stood=?,
+                unsure_since=iif(?, iif(state='half', coalesce(unsure_since,?), ?), NULL),
+                branch_there=?, request_there=?, problem=?
                 WHERE space=? AND id=? AND tries=? AND state IN ('sending','half')",
-            )
-            .bind(name)
-            .bind(number)
-            .bind(as_sent)
-            .bind(word(there.branch))
-            .bind(word(there.request))
-            .bind(problem)
-            .bind(space)
-            .bind(id)
-            .bind(tries),
         )
-        .await?;
-        Ok(())
+        .bind(name)
+        .bind(number)
+        .bind(as_sent)
+        .bind(stood.map(|(_, name)| *name))
+        .bind(unsure)
+        .bind(now)
+        .bind(now)
+        .bind(word(there.branch))
+        .bind(word(there.request))
+        .bind(problem)
+        .bind(space)
+        .bind(id)
+        .bind(tries);
+        changed.execute(&mut *tx).await?;
+        tx.commit().await
     }
 
     /// The tasks with one that is half there, and of which something is not known.
@@ -334,14 +392,16 @@ impl Store {
 
     /// Nobody is at them any more. Only for a Host that starts and has the data for itself.
     pub async fn stopped_sending(&self) -> Result<()> {
-        self.change(
-            sqlx::query(
-                "UPDATE sendings SET state='half', request_there='maybe', problem=?,
-                branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
-            )
-            .bind(STOPPED),
+        let mut tx = self.write().await?;
+        let now = tick(&mut tx).await?;
+        sqlx::query(
+            "UPDATE sendings SET state='half', request_there='maybe', problem=?, unsure_since=?,
+            branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
         )
+        .bind(STOPPED)
+        .bind(now)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await
     }
 }

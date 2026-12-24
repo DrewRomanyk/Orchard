@@ -1228,8 +1228,11 @@ export type SendingShown = {
   tries: number,
 };
 
-/** `half` did not get to the end. It goes on only with Finish. */
-export type SendingState = "sending" | "half" | "open";
+/**
+ * `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
+ * the pull request is now.
+ */
+export type SendingState = "sending" | "half" | "opened";
 
 /** All that would leave this computer, besides the files, the title and the text. */
 export type Sends = {

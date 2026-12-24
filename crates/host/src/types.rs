@@ -140,8 +140,9 @@ words! {
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
-    /// `half` did not get to the end. It goes on only with Finish.
-    enum SendingState { Sending, Half, Open, }
+    /// `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
+    /// the pull request is now.
+    enum SendingState { Sending, Half, Opened, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }

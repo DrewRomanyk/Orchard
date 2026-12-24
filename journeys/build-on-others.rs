@@ -4,7 +4,7 @@
 mod program;
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -430,29 +430,33 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     });
 }
 
-/// In place of GitHub's program. It opens number 7 for whatever the branch has there.
+/// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
+/// `public`, `refuses` and `broken` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
 case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
-    echo '{"full_name":"tide/timer","private":true,"permissions":{"push":true}}';;
+    private=true; [ ! -e public ] || private=false
+    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
+    [ ! -e refuses ] || { echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; }
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
-    sha=$(git --git-dir='THERE' for-each-ref --format='%(objectname)' refs/heads/orchard)
-    echo "[{\"number\":7,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}]" > all
-    echo "{\"number\":7,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}";;
+    head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
+    sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
+    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}"
+    echo "[$one]" > all
+    echo "$one";;
 *commits*) echo '[]';;
 *) cat all;;
 esac
 "#;
 
-#[test]
-fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
-    let place = Place::new();
-    scripts(&place);
+/// The place where the project's work goes, and the folder of [`GH`].
+fn made_up_github(place: &Place) -> (PathBuf, PathBuf) {
+    scripts(place);
     let there = place.scripts().join("upstreams/github.com/tide/timer.git");
     std::fs::create_dir_all(there.parent().unwrap()).unwrap();
     place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
@@ -464,14 +468,37 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     let gh = GH.replace("HERE", github.to_str().unwrap());
     let gh = gh.replace("THERE", there.to_str().unwrap());
     place.program_in_scripts("gh", &gh);
+    (there, github)
+}
 
-    let orchard = Orchard::start_and_die_at(&place, Some("send recorded"));
-    let project = orchard.add_project_with(&place, &json!([]));
+/// A project with a finished task.
+fn finished_task(orchard: &Orchard, place: &Place) -> (String, String) {
+    let project = orchard.add_project_with(place, &json!([]));
     let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
     let path = format!("/api/projects/{project}/upstream");
     orchard.tap(&path, &json!({ "upstream": at }));
-    let alarms = orchard.add_task(&project, "Alarms");
-    orchard.accept_all(&alarms);
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.accept_all(&task);
+    (project, task)
+}
+
+/// How it stands once try number `tries` has ended.
+fn ended(orchard: &Orchard, task: &str, tries: i64) -> Value {
+    let sent = || orchard.task(task)["pullRequest"].clone();
+    until("the try has ended", || {
+        let sent = sent();
+        sent["state"] != "sending" && sent["shown"]["tries"] == tries
+    });
+    sent()
+}
+
+#[test]
+fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    let orchard = Orchard::start_and_die_at(&place, Some("send recorded"));
+    let (project, alarms) = finished_task(&orchard, &place);
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
     let path = format!("/api/tasks/{alarms}/pull-request");
     let shown = orchard.get(&path);
     let send = json!({
@@ -495,19 +522,15 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     orchard.died();
     let orchard = Orchard::start(&place);
     let sent = |orchard: &Orchard| orchard.task(&alarms)["pullRequest"].clone();
-    // It says what is there before the owner decides.
-    let nothing = || {
-        let half = sent(&orchard);
-        let says = "Nothing of it is at tide/timer";
-        half["state"] == "half" && text(&half["problem"]).contains(says)
-    };
-    until("it looked", nothing);
+    // Something can be on its way still, so a look that finds nothing proves nothing.
     let half = sent(&orchard);
+    let says = "Nobody knows whether anything of it is at tide/timer";
+    assert!(text(&half["problem"]).contains(says), "{half}");
     assert_eq!(git(&there, &["for-each-ref"]), before);
     // The same tap once more does nothing new, and says how it stands.
     let again = orchard.tap(&path, &first);
     assert_eq!(again["pullRequest"], half);
-    assert_eq!(refused(&orchard, "/title", json!("Another")), 409);
+    assert_eq!(refused(&orchard, "/title", json!("Another")), 422);
 
     // The project's work goes elsewhere now, and the owner did not agree to send this there.
     let finish = format!("{path}/finish");
@@ -521,20 +544,13 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     orchard.tap(&upstream, &json!({ "upstream": at, "was": other }));
 
     // The branch gets there, and the pull request does not.
-    let ended = |tries: i64| {
-        let is = || {
-            let sent = sent(&orchard);
-            sent["state"] != "sending" && sent["shown"]["tries"] == tries
-        };
-        until("the try has ended", is);
-        sent(&orchard)
-    };
     std::fs::write(github.join("broken"), "").unwrap();
     orchard.tap(&finish, &json!({ "shown": half["shown"] }));
-    let half = ended(2);
+    let half = ended(&orchard, &alarms, 2);
     let problem = text(&half["problem"]);
     assert!(problem.contains("HTTP 502"), "{half}");
-    assert!(problem.contains("there is no pull request yet"), "{half}");
+    let says = "Nobody knows whether the pull request is open";
+    assert!(problem.contains(says), "{half}");
     std::fs::remove_file(github.join("broken")).unwrap();
     // From a page that still shows the try before.
     let old = json!({ "shown": { "id": half["shown"]["id"], "tries": 1 } });
@@ -551,10 +567,10 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
         codes
     });
     assert_eq!(both, [200, 409]);
-    let open = ended(3);
+    let open = ended(&orchard, &alarms, 3);
     assert_eq!(
         (&open["state"], &open["number"]),
-        (&json!("open"), &json!(7)),
+        (&json!("opened"), &json!(7)),
         "{open}"
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
@@ -620,6 +636,81 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
         proof.ends_with(&format!("has {}", text(&open["commit"]))),
         "{proof}"
     );
+}
+
+#[test]
+fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    let answers = |how: &str, on: bool| {
+        let file = github.join(how);
+        if on {
+            std::fs::write(file, "").unwrap();
+        } else {
+            std::fs::remove_file(file).unwrap();
+        }
+    };
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "send recorded");
+    let (_, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    let send = |shown: &Value| {
+        let mut send = json!({ "sends": shown["sends"], "title": "Alarms", "text": "Mine" });
+        if let Some(old) = shown.get("instead") {
+            send["instead"] = old.clone();
+        }
+        send
+    };
+
+    // The tap is written down, and then nothing about the task can be read for a while.
+    let first = orchard.get(&path);
+    answers("refuses", true);
+    hold.on();
+    std::thread::scope(|scope| {
+        scope.spawn(|| orchard.try_tap(&path, &send(&first)));
+        hold.until_there();
+        place.sql("ALTER TABLE revisions RENAME TO away; UPDATE clock SET last=last");
+        hold.go_on();
+    });
+    until("it was sent", || github.join("posted").exists());
+    place.sql("ALTER TABLE away RENAME TO revisions; UPDATE clock SET last=last");
+    let half = ended(&orchard, &task, 1);
+    let problem = text(&half["problem"]);
+    assert!(problem.contains("there is no pull request yet"), "{half}");
+
+    // The owner agreed to send it to a repository that only a few could read.
+    answers("public", true);
+    let finish = json!({ "shown": half["shown"] });
+    let (code, why) = orchard.refused(&format!("{path}/finish"), &finish);
+    assert!(code == 422 && why.contains("Everybody can read"), "{why}");
+
+    // GitHub said no to the first one, so another one can take its place at once.
+    let second = orchard.get(&path);
+    assert_eq!(second["instead"], half["shown"]);
+    assert_eq!(second["sends"]["public"], true);
+    assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
+    answers("refuses", false);
+    answers("broken", true);
+    orchard.tap(&path, &send(&second));
+    let half = ended(&orchard, &task, 1);
+    assert_eq!(half["branch"], second["sends"]["branch"]);
+
+    // Of this one only the answer was lost. A third one could be a second pull request.
+    let (code, why) = orchard.try_get(&path).unwrap();
+    let why = text(&why["message"]);
+    assert!(code == 422 && why.contains("in 10 minutes"), "{why}");
+    let mut third = send(&second);
+    third["instead"] = half["shown"].clone();
+    assert_eq!(orchard.refused(&path, &third).0, 422);
+
+    answers("broken", false);
+    place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
+    git(&there, &["update-ref", "-d", &old]);
+    let third = orchard.get(&path);
+    assert_eq!(third["instead"], half["shown"]);
+    orchard.tap(&path, &send(&third));
+    let opened = ended(&orchard, &task, 1);
+    assert_eq!(opened["state"], "opened", "{opened}");
 }
 
 #[test]
