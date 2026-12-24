@@ -82,7 +82,6 @@ pub(crate) struct WayOut {
 struct Shared {
     /// By name and port, exactly as they were confirmed.
     servers: BTreeMap<String, Reach>,
-    tools: Option<Tools>,
     /// This computer is set up to reach others through a proxy.
     behind_a_proxy: bool,
     state: Mutex<State>,
@@ -122,10 +121,10 @@ impl WayOut {
     ) -> Result<Self> {
         // What is there already is somebody else's.
         let door = Arc::new(through(folder, UnixListener::bind)?);
+        let ports = ports(&servers, tools.as_ref());
         let (send, news) = channel();
         let shared = Arc::new(Shared {
             servers,
-            tools,
             behind_a_proxy: behind_a_proxy(),
             state: Mutex::new(State {
                 door: Some(Arc::clone(&door)),
@@ -139,7 +138,7 @@ impl WayOut {
         };
         let socket = folder.join(SOCKET);
         thread::Builder::new().spawn(move || {
-            if let Err(why) = shared.answer(&door, &socket)
+            if let Err(why) = shared.answer(&door, &socket, ports)
                 && !shared.state().is_closed
             {
                 shared.say_once(format!("The room did not hand over its ports: {why}"));
@@ -225,12 +224,16 @@ impl Shared {
 
     /// The first that comes is the room, or nothing starts: whoever comes later finds nobody.
     #[cfg(target_os = "linux")]
-    fn answer(self: &Arc<Self>, door: &UnixListener, socket: &Path) -> io::Result<()> {
+    fn answer(
+        self: &Arc<Self>,
+        door: &UnixListener,
+        socket: &Path,
+        ports: BTreeMap<u16, To>,
+    ) -> io::Result<()> {
         let room = door.accept();
         fs::remove_file(socket)?;
         self.state().door = None;
         let (room, _) = room?;
-        let ports = ports(&self.servers, self.tools.as_ref());
         let numbers: Vec<_> = ports.keys().copied().collect();
         let taken = hand_over::take(&room, &numbers)?;
         for (port, to) in taken
@@ -251,8 +254,13 @@ impl Shared {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn answer(self: &Arc<Self>, _: &UnixListener, _: &Path) -> io::Result<()> {
-        let _ = (Self::listen, ports, To::Asked);
+    fn answer(
+        self: &Arc<Self>,
+        _: &UnixListener,
+        _: &Path,
+        _: BTreeMap<u16, To>,
+    ) -> io::Result<()> {
+        let _ = (Self::listen, To::Asked);
         Err(io::ErrorKind::Unsupported.into())
     }
 
