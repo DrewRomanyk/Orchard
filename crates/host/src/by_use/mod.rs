@@ -133,8 +133,8 @@ impl ByUse {
         }
         if self.has_fixed_token() {
             return Some(
-                "The command only prints what stands in it, and that is a fixed token. Orchard \
-                 keeps none. It needs a command that gets a fresh one."
+                "The command prints words that stand in it, and Orchard takes them for a \
+                 fixed token. It keeps none. It needs a command that gets a fresh one."
                     .into(),
             );
         }
@@ -145,17 +145,30 @@ impl ByUse {
 }
 
 impl ByUse {
-    /// Whether the command prints its own words, also as the line for a shell.
+    /// Whether the command prints its own words, also as a part of the line for a shell. This helps
+    /// against a mistake and guards nothing: it does not know every way to write a word, such as
+    /// `cat <<X` or `python3 -c`. Where the token stands in the account, [`Self::holds`] finds it.
     fn has_fixed_token(&self) -> bool {
         let prints = |program: &str| {
             let name = program.rsplit('/').next();
             name.is_some_and(|name| ["echo", "printf"].contains(&name))
         };
+        let is_fixed = |part: &str| {
+            let mut words = part.split_whitespace();
+            let first = words.find(|word| !["exec", "command", "(", "{"].contains(word));
+            let first = first.unwrap_or_default().trim_start_matches('(');
+            // What goes into a file or to the terminal is no token.
+            prints(first) && !part.contains(['$', '`', '>'])
+        };
+        // Such as `-lc`.
+        let takes_line =
+            |flag: &str| flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c');
         match &self.command[..] {
             [program, ..] if prints(program) => true,
-            [_, flag, line, ..] if flag == "-c" => {
-                let first = line.split_whitespace().next().unwrap_or_default();
-                prints(first) && !line.contains(['$', '`', ';', '&', '\n'])
+            [_, args @ ..] => {
+                let flag = args.iter().position(|arg| takes_line(arg));
+                let line = flag.and_then(|at| args.get(at + 1));
+                line.is_some_and(|line| line.split([';', '&', '|', '\n']).any(is_fixed))
             }
             _ => false,
         }
@@ -375,13 +388,13 @@ mod tests {
             ("sounds like a secret", |a| {
                 a.headers.insert("X_PAT".into(), "1".into());
             }),
-            ("is a fixed token", |a| {
+            ("a fixed token", |a| {
                 a.command = vec!["echo".into(), "1".into()];
             }),
-            ("is a fixed token", |a| {
+            ("a fixed token", |a| {
                 a.command = vec!["/usr/bin/printf".into(), "1".into()];
             }),
-            ("is a fixed token", |a| {
+            ("a fixed token", |a| {
                 a.command = ["/bin/sh", "-c", " echo 1 | cat"].map(String::from).into();
             }),
             ("sounds like a secret", |a| {
@@ -400,5 +413,43 @@ mod tests {
             let why = with(change);
             assert!(why.contains(says), "{says}: {why}");
         }
+    }
+
+    #[test]
+    fn a_line_that_prints_a_fixed_token_is_known_and_no_other() {
+        let is_fixed = |command: &[&str]| {
+            let command = command.iter().map(ToString::to_string).collect();
+            let account = ByUse {
+                command,
+                ..account()
+            };
+            account.has_fixed_token()
+        };
+        for line in [
+            "echo made-up",
+            "cd /; echo made-up",
+            "true && /bin/echo made-up",
+            "echo made-up; exit",
+            "true\nprintf made-up",
+            "exec echo made-up",
+            "(echo made-up)",
+        ] {
+            assert!(is_fixed(&["sh", "-c", line]), "{line}");
+        }
+        for command in [
+            &["bash", "-lc", "echo made-up"][..],
+            &["env", "bash", "-c", "echo made-up"],
+        ] {
+            assert!(is_fixed(command), "{command:?}");
+        }
+        for line in [
+            "gateway-login token --json | jq -r .token",
+            "echo Signing in >&2; gateway-login token",
+            "echo > /tmp/began; gateway-login token",
+            "echo $(gateway-login token)",
+        ] {
+            assert!(!is_fixed(&["sh", "-c", line]), "{line}");
+        }
+        assert!(!is_fixed(&["gateway-login", "--sync", "echo"]));
     }
 }
