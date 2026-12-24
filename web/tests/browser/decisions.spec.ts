@@ -370,6 +370,25 @@ test("reading what changed counts only for what was on screen", async ({ page, o
   await expect(read).toHaveCount(0);
 });
 
+test("a key held down on what changed does not go on to press the button behind it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await page.getByRole("radio", { name: /Codex/ }).check();
+  approveAgain(orchard, "t-logs");
+  orchard.mock.changed();
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await read.focus();
+  await page.keyboard.down("Enter");
+  await expect(read).toHaveCount(0);
+  const next = page.locator(".act > button:focus");
+  await expect(next).toHaveAttribute("aria-disabled", "false");
+  for (let held = 0; held < 3; held++) await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  expect(orchard.sent()).toEqual([]);
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => orchard.sent().length).toBe(1);
+});
+
 test("a Lead whose last run needs a look is asked only after the owner says they looked", async ({ page, orchard }) => {
   leadNeedsALook(orchard);
   await orchard.open("tasks/t-council");
