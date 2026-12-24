@@ -7,7 +7,7 @@ import type {
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
-  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
+  signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
 class Refused extends Error {
