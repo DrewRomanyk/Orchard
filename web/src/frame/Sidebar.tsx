@@ -35,16 +35,18 @@ export function useFolds(): Folds {
 
 /** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
-  const [projects, tasks, inbox] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox)];
+  const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
   return useMemo(() => {
     const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.plugins,
+      /** An initiative that asks whether it is complete and a plugin that waits need the owner too, and belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.plugins,
+      initiatives,
       of: (project: string) => byProject.get(project) ?? [],
     };
-  }, [projects, tasks, inbox]);
+  }, [projects, tasks, inbox, initiatives]);
 }
 export type Work = ReturnType<typeof useWork>;
 

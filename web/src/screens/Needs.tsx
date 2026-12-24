@@ -13,6 +13,7 @@ import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, list, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn, type Option } from "./Choices.tsx";
+import { AsksComplete, asking } from "./AsksComplete.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
 import { Holding } from "./Plugins.tsx";
@@ -29,9 +30,9 @@ function byTask(items: InboxItem[]): InboxItem[] {
   return [...sorted.filter((group) => group.some(isFirst)), ...sorted.filter((group) => !group.some(isFirst))].flat();
 }
 
-const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start" };
+const KINDS = { question: "Questions", result: "Results", design: "Designs", start: "Work to start", initiative: "Initiatives" };
 /** The sign its rows have. */
-const SIGNS: Record<Kind, State> = { question: "question", result: "result", design: "approve_design", start: "start" };
+const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", start: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -45,9 +46,10 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const work = useWork();
   const tasks = useMemo(() => new Map(work.tasks?.map((task) => [task.id, task])), [work.tasks]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
-  const n = needs?.length;
-  // A plugin that waits belongs to no task, so it stands above the table.
-  const all = n === undefined ? undefined : n + inbox.value!.plugins;
+  const asks = asking(work.initiatives.value);
+  const total = work.needs;
+  // A plugin that waits stands above the table.
+  const n = total === undefined ? undefined : total - inbox.value!.plugins;
   const kind = known(KINDS, params.get("kind"));
   const only = projectIn(work.projects, params.get("project"));
   // Only the tasks say which project something belongs to. Without one, what needs the owner waits for nothing else.
@@ -56,8 +58,12 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const fitsProject = (item: InboxItem) => only === undefined || tasks.get(item.taskId)?.projectId === only;
   const fits = (item: InboxItem) => (kind === undefined || kindOf[item.kind] === kind) && fitsProject(item);
   const shown = needs?.filter(fits);
+  const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
+  const many = (shown?.length ?? 0) + completes.length;
+  // Only the inbox says how many initiatives ask. Until their list is here, nobody can say that there is nothing of a kind.
+  const all = inbox.value !== undefined && (inbox.value.initiatives === 0 || work.initiatives.value !== undefined);
   const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || item.kind === "question" && item.section !== "needs_you") ?? [];
-  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
+  const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.initiatives ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
     .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
@@ -65,7 +71,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
         <Title name="Needs you" className="font-sans text-xl font-bold tracking-normal">
-          {all === undefined ? "Needs you" : all === 0 ? "Nothing needs you" : all === 1 ? "One thing needs you" : `${all} things need you`}
+          {total === undefined ? "Needs you" : total === 0 ? "Nothing needs you" : total === 1 ? "One thing needs you" : `${total} things need you`}
         </Title>
         {n ? (
           <p className="text-muted-foreground" data-slot="summary">
@@ -80,21 +86,23 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {work.projects && work.projects.length > 1 && <Choice label="Project" all="Every project" options={work.projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(project) => choose({ project })} />}
           {kinds.length > 0 && <Choice label="Kind" all="Every kind" options={kinds} value={kind} onChange={(next) => choose({ kind: next })} />}
-          <p role="status" className="text-sm text-muted-foreground">{rests.value !== undefined && n ? shown!.length === n ? `${n} in all` : `${shown!.length} of ${n}` : null}</p>
+          <p role="status" className="text-sm text-muted-foreground">{rests.value !== undefined && all && n ? many === n ? `${n} in all` : `${many} of ${n}` : null}</p>
         </div>
       )}
       <Wait of={rests} what="what needs you">
         {() => {
           const { items } = inbox.value!;
           return (<>
-            {items.length === 0 ? (
+            {items.length === 0 && !n ? (
               <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
             ) : n === 0 && <p>Everything else is under <a href={href(["work"])} className="text-primary">All work</a>.</p>}
-            {shown!.length > 0 ? (
-              <Things name={{ "aria-label": "Needs you" }} what="What you decide" at="Waiting since">
+            {many > 0 ? (
+              <Things name={{ "aria-label": "Needs you" }} of={!completes.length ? "Task" : shown!.length ? "Task or initiative" : "Initiative"} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
+                <AsksComplete initiatives={completes} projects={work.projects} />
               </Things>
-            ) : n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
+            ) : all && n! > 0 && <p>None. <a href={href(["needs-you"])} className="text-primary">Show everything that needs you</a></p>}
+            {inbox.value!.initiatives > 0 && !work.initiatives.value && <Wait of={work.initiatives} what="initiatives">{() => null}</Wait>}
             <Lead items={lead.filter((item) => (kind === undefined || kind === "question") && fitsProject(item))} tasks={tasks} />
           </>);
         }}
@@ -109,12 +117,12 @@ const COLUMNS = "lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.5fr)_minmax(0,2fr)_7rem
  * A table with its place first, because that gives the rest its context. Below a wide screen each row stacks.
  * Some browsers forget that something is a table once it is laid out another way, so the roles say it again.
  */
-function Things({ name, what, at, children }: { name: { "aria-label": string } | { "aria-labelledby": string }; what: string; at: string; children: ReactNode }) {
+function Things({ name, of = "Task", what, at, children }: { name: { "aria-label": string } | { "aria-labelledby": string }; of?: string; what: string; at: string; children: ReactNode }) {
   return (
     <table role="table" className="block text-left" {...name}>
       <thead role="rowgroup" className="block max-lg:sr-only">
         <tr role="row" className={`grid border-b border-border px-1 pb-1.5 text-sm text-muted-foreground ${COLUMNS}`}>
-          {["Where", "Task", what, at].map((head) => <th key={head} role="columnheader" scope="col" className="p-0 font-semibold last:text-right">{head}</th>)}
+          {["Where", of, what, at].map((head) => <th key={head} role="columnheader" scope="col" className="p-0 font-semibold last:text-right">{head}</th>)}
         </tr>
       </thead>
       <tbody role="rowgroup" className="block divide-y divide-border">{children}</tbody>
@@ -152,12 +160,18 @@ function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefin
 
 /** One item about one task. All of it leads there, except for what has a button of its own. */
 function Row({ item, task, state, title, children }: { item: InboxItem; task: TaskSummary | undefined; state: State; title: ReactNode; children: ReactNode }) {
-  const id = useId();
   const name = task?.title ?? (item.kind === "question" ? item.detail : item.title);
+  return <Line id={`i-${item.id}`} to={placeOf(item)} where={item.project} name={name} state={state} title={title} at={item.at}>{children}</Line>;
+}
+
+/** A row of the table. All of it is a link, except for what stands above that. */
+export function Line({ id: link, to, where, name, state, title, at, children }: {
+  id: string; to: string; where: string | undefined; name: string; state: State | "complete"; title: ReactNode; at?: string; children: ReactNode;
+}) {
+  const id = useId();
   return (
     <tr role="row" className={`relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-1 py-2.5 align-top hover:bg-hover ${COLUMNS}`}>
-      {/* An initiative would stand below its project. */}
-      <td role="cell" className="p-0 leading-5 max-lg:text-sm max-lg:text-muted-foreground"><span className="line-clamp-2"><Inert text={item.project} /></span></td>
+      <td role="cell" className="p-0 leading-5 max-lg:text-sm max-lg:text-muted-foreground"><span className="line-clamp-2">{where !== undefined && <Inert text={where} />}</span></td>
       <th role="rowheader" scope="row" id={`${id}t`} className="col-span-2 row-start-2 grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2.5 p-0 leading-5 font-normal lg:col-span-1 lg:col-start-2 lg:row-start-1">
         <span className="flex h-5 items-center"><Glyph state={state} /></span>
         <span><Inert text={name} /></span>
@@ -165,7 +179,7 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
       <td role="cell" className="col-span-2 row-start-3 p-0 pl-6.5 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:pl-0">
         <div className="grid content-start gap-1">
           <p>
-            <a id={`i-${item.id}`} href={placeOf(item)} aria-labelledby={`${id}q ${id}t`}
+            <a id={link} href={to} aria-labelledby={`${id}q ${id}t`}
               className="font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid">
               <span id={`${id}q`} className="oneline">{title}</span>
             </a>
@@ -173,7 +187,7 @@ function Row({ item, task, state, title, children }: { item: InboxItem; task: Ta
           {children}
         </div>
       </td>
-      <td role="cell" className="col-start-2 row-start-1 p-0 text-right text-sm leading-5 text-muted-foreground lg:col-start-4"><When at={item.at} /></td>
+      <td role="cell" className="col-start-2 row-start-1 p-0 text-right text-sm leading-5 text-muted-foreground lg:col-start-4">{at !== undefined && <When at={at} />}</td>
     </tr>
   );
 }

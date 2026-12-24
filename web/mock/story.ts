@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
+  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -14,6 +14,7 @@ export interface World {
   /** By pack and name. */
   skillTexts: Map<string, string>;
   tasks: Task[];
+  initiatives: InitiativeSummary[];
   /** Design texts by task, then by revision. */
   texts: Map<string, Map<number, string>>;
   logs: Map<string, LogLine[]>;
@@ -252,6 +253,7 @@ export function story(now = Date.now()): World {
       id: task.id, projectId: task.projectId ?? "prj-orchard", title: task.title, workflow: "Build and review",
       updatedAt: ago(Math.max(1, Math.round(task.age / 10))), outcome: task.outcome, design,
       phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...structuredClone(alone),
+      stage: task.phases.length > 0 && task.phases.every((p) => p.status === "done") ? "done" : "open",
     });
   };
 
@@ -629,5 +631,14 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { id: "fb-1", expected: "A question names its task.", observed: "It named only the phase.", impact: "I had to look it up.", account: "Codex", at: ago(550) },
   ]]]);
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  // Three tasks with one goal. One is done, and the others are not.
+  const initiatives: InitiativeSummary[] = [{
+    id: "i-handoff", projectId: "prj-orchard", name: "Nothing is lost when a worker stops", version: 1, state: "under_way", running: [],
+    goal: "Whatever stops a worker, the next one goes on from what it saved.",
+    reachedWhen: "Every recovery journey passes, and no edit was lost for two weeks.",
+    wantedBy: "2027-01-30", tasks: ["t-index", "t-aside", "t-late"],
+  }];
+  for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
+
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
 }
