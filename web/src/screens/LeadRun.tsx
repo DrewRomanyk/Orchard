@@ -1,6 +1,7 @@
 import * as paths from "../api/paths.ts";
-import type { Run } from "../api/types.ts";
+import type { Account, Run } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
+import { Inert } from "../text/Text.tsx";
 import { More, When } from "../ui/parts.tsx";
 import { useSeenEnd } from "../ui/use.ts";
 import { howItEnded } from "../ui/words.ts";
@@ -19,6 +20,16 @@ export const leadChanged = (was: Terms, now: Terms) =>
 export const ranAs = (run: Run | undefined) =>
   run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail };
 
+/** One sentence for each button that starts the Lead. */
+export function Starts({ account }: { account: Account }) {
+  return <p className="text-muted-foreground">This starts an agent, the Lead, on the account <Inert text={account.name} />. Who pays: <Inert text={account.pays} /></p>;
+}
+
+/** So that nobody takes another start for the first one. */
+export function LastRun({ run }: { run: Run | undefined }) {
+  return run && <p>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.</p>;
+}
+
 /** How the last run ended and its log, with the owner's word that they looked at it. */
 export function LookedAt({ project, run, checked, changed, onTick }: {
   project: string; run: Run | undefined; checked: boolean; changed: boolean; onTick: (on: boolean) => void;
@@ -27,8 +38,8 @@ export function LookedAt({ project, run, checked, changed, onTick }: {
   const seen = useSeenEnd(run && logOf(log, run));
   return (
     <>
+      <LastRun run={run} />
       <p>
-        {run && <>The Lead’s last run {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}. </>}
         It may have used your own logins, and Orchard cannot see everything it did there. Read its log before you ask again.
       </p>
       <More title="The log of its last run">{() => <Log path={log} run={run} />}</More>
