@@ -1821,6 +1821,7 @@ finish
 "#,
     );
     place.script("lead", "hang\n");
+    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -1828,7 +1829,7 @@ finish
         ["Alarms", "Bells", "Quiet hours"].map(|title| orchard.add_task(&project, title));
     let wait = json!({ "on": alarms, "step": "phase", "phase": BUILD, "until": "merged" });
     let version = orchard.task(&bells)["plan"]["version"].clone();
-    let plan = json!({ "version": version, "waits": [wait] });
+    let plan = json!({ "version": version, "flag": "bells", "waits": [wait] });
     orchard.tap(&format!("/api/tasks/{bells}/waits"), &plan);
     let drop = dropping(&orchard.task(&alarms));
     orchard.tap(&format!("/api/tasks/{alarms}/drop"), &drop);
@@ -1867,7 +1868,19 @@ finish
     let made = orchard.tap(&path, &new);
     let to = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("/api/tasks/{bells}/initiative"), &to);
-    // Another project is none of its business.
+    // Nothing can be added to a completed one, and nothing starts by itself on a plugin's account.
+    let old = json!({ "name": "Days", "goal": "Loud.", "reachedWhen": "It rings." });
+    let old = orchard.tap(&path, &old);
+    let old = format!("/api/initiatives/{}", text(&old["id"]));
+    orchard.tap(&format!("{old}/complete"), &completing(&orchard.get(&old)));
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: vec![],
+    };
+    tap_a_plugin(&mut taps, &place);
+    let of_plugin = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
+    let of_plugin = plugin_when(&orchard, "confirmed", of_plugin)["accounts"][0]["account"].clone();
+    // Tasks and initiatives of another project are not in this list.
     place.git(&["branch", "next", "main"]);
     let other = json!({
         "name": "Chimes", "repo": place.repo(), "git": place.repo().join(".git"), "base": "next",
@@ -1889,6 +1902,8 @@ finish
     let bells = &plan["tasks"][0];
     assert_eq!(bells["initiative"], made["id"]);
     assert_eq!(bells["waits"][0]["on"], alarms.as_str());
+    assert_eq!(bells["flag"], "bells");
+    assert!(plan["tasks"][1].get("flag").is_none(), "{plan:#}");
     let first = &bells["phases"][0];
     assert_eq!(
         (&first["name"], &first["status"]),
@@ -1901,6 +1916,7 @@ finish
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
+    assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
 }
 
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the

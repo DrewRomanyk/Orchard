@@ -43,7 +43,7 @@ impl Extra {
     }
 }
 
-fn planned(task: TaskSummary) -> PlannedTask {
+fn planned(task: TaskSummary, flag: Option<String>) -> PlannedTask {
     let phases = task.phases.into_iter().map(|phase| PlannedPhase {
         name: phase.name,
         status: phase.status,
@@ -55,6 +55,7 @@ fn planned(task: TaskSummary) -> PlannedTask {
         stage: task.stage,
         phases: phases.collect(),
         waits: task.waits,
+        flag,
         initiative: task.initiative_id,
     }
 }
@@ -594,6 +595,8 @@ impl WorkerDesk for Orchard {
     async fn read_plan(&self, worker: &Worker) -> Reply<ProjectPlan> {
         let project = self.standing(&holder(worker)).await?.project;
         let tasks = self.store.task_lines(SPACE, Some(&project)).await?;
+        let flags = tasks.iter().filter_map(|task| Some((&*task.id, task.flag.clone()?)));
+        let mut flags: BTreeMap<_, _> = flags.collect();
         let (mut finished, mut open): (Vec<_>, Vec<_>) = (tasks.iter().map(show::summary))
             .partition(|task| matches!(task.stage, TaskStage::Done | TaskStage::Dropped));
         let tasks_left_out = open.len().saturating_sub(PLAN_OPEN) as i64;
@@ -604,7 +607,12 @@ impl WorkerDesk for Orchard {
         let (_, packs) = self.all_packs().await?;
         let accounts = self.store.accounts(SPACE).await?;
         Ok(ProjectPlan {
-            tasks: open.into_iter().map(planned).collect(),
+            tasks: (open.into_iter())
+                .map(|task| {
+                    let flag = flags.remove(&*task.id);
+                    planned(task, flag)
+                })
+                .collect(),
             tasks_left_out,
             finished: (finished.into_iter())
                 .map(|task| FinishedTask {

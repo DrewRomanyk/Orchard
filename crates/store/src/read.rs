@@ -164,6 +164,8 @@ pub struct TaskLine {
     /// The other task and a sentence for each point that is not reached.
     pub waits: Vec<(String, String)>,
     pub waited_for_by: Vec<String>,
+    /// Behind which its change ships.
+    pub flag: Option<String>,
     pub initiative: Option<String>,
 }
 
@@ -571,6 +573,7 @@ impl Store {
                 stage: look.stage(known),
                 waits: look.missing(known),
                 waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
+                flag: known.flag.clone(),
                 initiative: members.remove(&id),
                 id,
             })
@@ -963,6 +966,7 @@ impl TaskSummary {
             stage: self.plan.stage,
             waits: waits.collect(),
             waited_for_by: self.plan.waited_for_by.clone(),
+            flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
         }
     }
