@@ -327,6 +327,122 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/reopen", body: { version: 2 } });
 });
 
+test("a message that waits for the Lead needs the owner, whose tap starts it for exactly what they saw", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("9 things need you");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+  if (phone()) await page.keyboard.press("Escape");
+  const table = page.getByRole("table", { name: "Needs you" });
+  await expect(table.getByRole("columnheader").nth(1)).toHaveText("Task or Lead");
+  await narrow(page, "Kind", "Messages to a Lead (1)");
+  await expect(page.getByRole("status").filter({ hasText: "1 of 9" })).toBeVisible();
+  const row = table.getByRole("row").last();
+  await expect(row).toContainText("Your message to the Lead of “Engineering pack” waits.");
+  await expect(row).toContainText("Start the Lead with Claude Code to get an answer.");
+  await expect(row).toContainText("You wrote: “Is the review skill still too long?”");
+  await expect(row).toContainText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.");
+  await audit(page);
+  // A second one arrives, so the tap would send more than the owner read.
+  mock.leftForLead("prj-pack", "And who uses it?");
+  const button = row.getByRole("button", { name: "Start the Lead" });
+  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
+  await expect(row).toContainText("The last of 2 that wait: “And who uses it?”");
+  await row.getByRole("button", { name: "I read what changed" }).click();
+  await button.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", generation: 0, working: false, newest: 2, reviewed: false } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("text");
+  // It ended without an answer, so the same messages wait again. Its log comes first now.
+  const lead = mock.project("prj-pack").lead!;
+  Object.assign(lead, { status: "stopped", needsReview: true });
+  Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
+  for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
+  mock.changed([], ["prj-pack"]);
+  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
+  await row.getByText("The log of its last run").click();
+  await expect(row).toContainText("Started for your message.");
+  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).scrollIntoViewIfNeeded();
+  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
+  await button.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1, reviewed: true });
+});
+
+test("the row of a Lead waits for the project, says how the last run ended and why nothing can start", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-pack").lead!;
+  const at = new Date().toISOString();
+  const run = { generation: 3, accountId: "acc-claude", startedAt: at, publication: 0, revision: 0 };
+  Object.assign(lead, { status: "working", run });
+  mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  await orchard.open("needs-you");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  // The run ends without an answer. The inbox says so first, and the project is late.
+  let go = () => {};
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/api/projects", async (route) => { await free; await route.continue(); });
+  Object.assign(lead, { status: "idle", run: { ...run, endedAt: at, ending: "failed", detail: "It broke." } });
+  mock.changed([], ["prj-pack"]);
+  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
+  const button = row.getByRole("button", { name: "Start the Lead" });
+  await expect(button).toHaveAccessibleDescription("Off until everything has loaded.");
+  go();
+  await expect(button).toHaveAccessibleDescription("");
+  await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  // It is not the first start.
+  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\./);
+  await audit(page);
+  // Nothing can start while nobody is signed in there, and the Host says why.
+  const claude = mock.world.accounts.find((one) => one.id === "acc-claude")!;
+  Object.assign(claude, { available: false, why: "Claude Code is not signed in. Run claude in a terminal." });
+  mock.changed();
+  await row.getByRole("button", { name: "I read what changed" }).click();
+  await expect(button).toHaveAccessibleDescription("Claude Code is not signed in. Run claude in a terminal.");
+  // At its limit the owner may still try.
+  Object.assign(claude, { limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  mock.changed();
+  await row.getByRole("button", { name: "I read what changed" }).click();
+  await expect(row).toContainText("is at its usage limit");
+  await row.getByRole("button", { name: "Try anyway with Claude Code" }).click();
+  await expect(row).toHaveCount(0);
+  expect(mock.project("prj-pack").lead!.run!.generation).toBe(4);
+});
+
+test("starting the Lead is refused if another window was first, and a lost answer never starts it twice", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-pack").lead!;
+  mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  await orchard.open("needs-you");
+  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
+  const button = row.getByRole("button", { name: "Start the Lead" });
+  await expect(button).toHaveAccessibleDescription("");
+  // Another window started it, it ended without an answer, and this page has not heard of it yet.
+  const at = new Date().toISOString();
+  lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
+  await row.getByRole("button", { name: "I read what changed" }).click();
+  await expect(row).toContainText("The Lead’s last run finished at");
+  // The tap does not arrive, and then only its answer does not.
+  mock.up = false;
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  mock.up = true;
+  await expect(button).toHaveAccessibleDescription("");
+  mock.loseAnswers = true;
+  await button.click();
+  await expect(row).toHaveCount(0);
+  mock.loseAnswers = false;
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  // The row went by itself, and the focus is not lost with it.
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(lead.run.generation).toBe(2);
+});
+
 test("completing an initiative with open work names each task, stops their workers and needs a yes for exactly that", async ({ page, orchard }) => {
   const { mock } = orchard;
   const working = mock.world.tasks.find((t) => t.projectId === "prj-orchard" && t.phaseDetails.some((p) => p.status === "working"))!;

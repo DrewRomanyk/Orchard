@@ -445,15 +445,16 @@ pub(crate) async fn asking(
     Ok(i64::try_from(asks.count()).unwrap_or(i64::MAX))
 }
 
-struct Found {
-    name: String,
-    project: String,
+pub(crate) struct Found {
+    pub name: String,
+    pub project: String,
     version: i64,
-    confirmed: bool,
+    /// The owner said that it is complete.
+    pub confirmed: bool,
 }
 
 impl Found {
-    async fn read(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<Self>> {
+    pub async fn read(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<Self>> {
         let row: Option<(String, String, i64, bool)> = sqlx::query_as(
             "SELECT name, project, version, confirmed IS NOT NULL FROM initiatives
             WHERE space=? AND id=?",

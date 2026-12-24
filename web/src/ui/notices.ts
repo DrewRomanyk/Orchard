@@ -1,4 +1,4 @@
-import type { InboxItem, InitiativeSummary, Project } from "../api/types.ts";
+import type { Inbox, InboxItem, InitiativeSummary, Project } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { href, NEEDS_YOU } from "./route.ts";
 import { stateWord } from "./words.ts";
@@ -48,7 +48,8 @@ const line = (text: string) => {
 };
 
 /** Everything that needs the owner now. */
-export function needsOf(items: InboxItem[], initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+export function needsOf({ items, leads }: Pick<Inbox, "items" | "leads">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+  const inProject = (what: string, id: string) => [what, ...projects.filter((one) => one.id === id).map((one) => line(one.name))].join(" · ");
   return [
     ...items.filter(({ section }) => section === "needs_you").map((item) => ({
       thing: thingOf(item),
@@ -57,9 +58,15 @@ export function needsOf(items: InboxItem[], initiatives: InitiativeSummary[], pr
       body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
       to: placeOf(item),
     })),
+    ...leads.map((id) => ({
+      thing: JSON.stringify(["lead", id]),
+      title: inProject("Lead", id),
+      body: "Your message waits until you start the Lead",
+      to: NEEDS_YOU,
+    })),
     ...initiatives.filter(({ state }) => state === "asks").map(({ id, name, projectId }) => ({
       thing: JSON.stringify(["initiative", id]),
-      title: ["Initiative", ...projects.filter((one) => one.id === projectId).map((one) => line(one.name))].join(" · "),
+      title: inProject("Initiative", projectId),
       body: `Is it complete? ${line(name)}`,
       to: href(["initiatives", id]),
     })),

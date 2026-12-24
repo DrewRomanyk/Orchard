@@ -236,7 +236,12 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     place.git(&["clone", "--quiet", "--bare", ".", there]);
     // The owner's own settings, and none of whoever runs this test.
     let home = place.path("home");
-    std::fs::create_dir_all(&home).unwrap();
+    // Orchard opens tools to a check by where they are in the home folder. Checks run on Node, which
+    // can be in the real one. Nothing else of that one is here.
+    let tools = ".local/share/mise/installs";
+    std::fs::create_dir_all(home.join(tools).parent().unwrap()).unwrap();
+    let real = std::env::home_dir().unwrap().join(tools);
+    std::os::unix::fs::symlink(real, home.join(tools)).unwrap();
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let project = orchard.add_project_with(
         &place,

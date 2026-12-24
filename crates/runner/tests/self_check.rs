@@ -11,6 +11,10 @@
 //! sandbox of the real Codex, without a model. `ORCHARD_CHECK="node scripts/check-repo.mjs"` runs that one command instead of the list.
 #![cfg(target_os = "macos")]
 
+#[path = "common/own_program.rs"]
+#[allow(dead_code)]
+mod own_program;
+
 use std::{
     env, fs,
     io::Write,
@@ -24,6 +28,7 @@ use orchard_runner::{
     Adapter, Assignment, Attempt, CheckRoom, Chosen, Codex, Commit, GuardCommand, McpCommand, Name,
     Project, Repository, RunFolder, Sandbox, Toolbox,
 };
+use own_program::own;
 use serde_json::Value;
 
 const PAGE: &str = "docs/first-tasks/README.md";
@@ -155,7 +160,7 @@ impl Bench {
         command: &str,
     ) -> (bool, String) {
         let leash = GuardCommand {
-            program: env!("CARGO_BIN_EXE_orchard-leash").into(),
+            program: own(env!("CARGO_BIN_EXE_orchard-leash")),
             args: Vec::new(),
         };
         let main = self.extension.join("main.mjs");

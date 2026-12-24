@@ -1837,6 +1837,7 @@ finish
 "#,
     );
     place.script("lead", "hang\n");
+    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -1844,7 +1845,7 @@ finish
         ["Alarms", "Bells", "Quiet hours"].map(|title| orchard.add_task(&project, title));
     let wait = json!({ "on": alarms, "step": "phase", "phase": BUILD, "until": "merged" });
     let version = orchard.task(&bells)["plan"]["version"].clone();
-    let plan = json!({ "version": version, "waits": [wait] });
+    let plan = json!({ "version": version, "flag": "bells", "waits": [wait] });
     orchard.tap(&format!("/api/tasks/{bells}/waits"), &plan);
     let drop = dropping(&orchard.task(&alarms));
     orchard.tap(&format!("/api/tasks/{alarms}/drop"), &drop);
@@ -1876,6 +1877,62 @@ finish
     assert_eq!(told["questions"][0]["ask"], "Where do the cases go?");
     assert_eq!(told["news"], news);
     assert!(told.get("newsLeftOut").is_none(), "{told:#}");
+
+    // What there is now, with every ID that a list of new tasks has to name.
+    let new = json!({ "name": "Nights", "goal": "Quiet.", "reachedWhen": "Nothing rings." });
+    let path = format!("/api/projects/{project}/initiatives");
+    let made = orchard.tap(&path, &new);
+    let to = json!({ "initiativeId": made["id"] });
+    orchard.tap(&format!("/api/tasks/{bells}/initiative"), &to);
+    // Nothing can be added to a completed one, and nothing starts by itself on a plugin's account.
+    let old = json!({ "name": "Days", "goal": "Loud.", "reachedWhen": "It rings." });
+    let old = orchard.tap(&path, &old);
+    let old = format!("/api/initiatives/{}", text(&old["id"]));
+    orchard.tap(&format!("{old}/complete"), &completing(&orchard.get(&old)));
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: vec![],
+    };
+    tap_a_plugin(&mut taps, &place);
+    let of_plugin = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
+    let of_plugin = plugin_when(&orchard, "confirmed", of_plugin)["accounts"][0]["account"].clone();
+    // Tasks and initiatives of another project are not in this list.
+    place.git(&["branch", "next", "main"]);
+    let other = json!({
+        "name": "Chimes", "repo": place.repo(), "git": place.repo().join(".git"), "base": "next",
+        "checks": [],
+    });
+    let other = orchard.tap("/api/projects", &other);
+    let other = text(&other["id"]);
+    orchard.add_task(other, "Theirs");
+    orchard.tap(&format!("/api/projects/{other}/initiatives"), &new);
+    let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+    let ids = |list: &str| {
+        let list = plan[list].as_array().unwrap().iter();
+        list.map(|one| text(&one["id"])).collect::<Vec<_>>()
+    };
+    assert_eq!(ids("tasks"), [&bells, &asks]);
+    assert_eq!(ids("finished"), [&alarms]);
+    assert_eq!(plan["finished"][0]["stage"], "dropped");
+    assert_eq!(ids("initiatives"), [text(&made["id"])]);
+    let bells = &plan["tasks"][0];
+    assert_eq!(bells["initiative"], made["id"]);
+    assert_eq!(bells["waits"][0]["on"], alarms.as_str());
+    assert_eq!(bells["flag"], "bells");
+    assert!(plan["tasks"][1].get("flag").is_none(), "{plan:#}");
+    let first = &bells["phases"][0];
+    assert_eq!(
+        (&first["name"], &first["status"]),
+        (&json!(BUILD), &json!("blocked"))
+    );
+    assert_eq!(plan["tasks"][1]["phases"][0]["status"], "asks");
+    let workflows = ids("workflows");
+    assert!(
+        workflows.contains(&"engineering/build-a-change"),
+        "{workflows:?}"
+    );
+    assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
+    assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
 }
 
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
@@ -2595,7 +2652,7 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     orchard.stop();
 
     place.rows("PRAGMA user_version = 99");
-    let said = Command::new(env!("CARGO_BIN_EXE_orchard"))
+    let said = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
         .args(["serve", "--port", "0", "--data"])
         .arg(place.data())
         .output()
