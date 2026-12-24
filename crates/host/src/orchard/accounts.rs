@@ -384,6 +384,7 @@ impl Tools {
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
                 .then_some(true),
+            signed_in: self.who(&account.id),
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
         }
@@ -436,7 +437,7 @@ impl Known {
     fn shown(&self) -> impl PartialEq + use<> {
         let definite = self.definite.as_ref();
         (
-            definite.map(|known| known.why_not.clone()),
+            definite.map(|known| (known.why_not.clone(), known.who.clone())),
             self.miss.as_ref().map(|miss| miss.why.clone()),
         )
     }

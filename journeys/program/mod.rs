@@ -651,6 +651,19 @@ impl Orchard {
         project["id"].as_str().unwrap().into()
     }
 
+    /// The mark of who is signed in there, as the page reads it. Null if the tool does not say.
+    pub fn signed_in(&self, account: &str) -> Value {
+        let known = self.get("/api/accounts");
+        let mut known = known.as_array().unwrap().iter();
+        known.find(|one| one["id"] == account).unwrap()["signedIn"].clone()
+    }
+
+    /// The same start on another account, for whoever is signed in there now.
+    pub fn choose(&self, body: &mut Value, account: &str) {
+        body["accountId"] = account.into();
+        body["signedIn"] = self.signed_in(account);
+    }
+
     /// A Lead on the stand-in that may start by itself.
     pub fn add_lead(&self, project: &str) {
         self.tap(
@@ -855,6 +868,7 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
     let body = json!({
         "accountId": STAND_IN,
+        "signedIn": STAND_IN,
         "publication": task["design"]["publication"]["number"],
         "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),

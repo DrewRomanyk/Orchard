@@ -14,7 +14,7 @@ use sqlx::{Error, Result, SqliteConnection};
 use crate::{
     Store, Worker,
     beforehand::{ByItself, StartsShown, add},
-    board::{Board, New, settle},
+    board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::Found,
@@ -226,6 +226,9 @@ pub struct ProposalView {
     pub base: String,
     /// The flag, as it is now, of each task that exists and whose flag a line waits for. By ID.
     pub flags: BTreeMap<String, Option<String>>,
+    /// For each wait of a line, in its order, whether it holds nothing back any more. While the list is
+    /// open, that is also a design that the same tap approves. By the key of the line.
+    pub reached: BTreeMap<String, Vec<bool>>,
     /// `None` while it is open.
     pub decision: Option<Decision>,
 }
@@ -459,6 +462,25 @@ impl Store {
         read(&mut *self.0.begin().await?, space, number).await
     }
 
+    /// The newest one of a project, whether it is open or not.
+    pub async fn newest_proposal(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Option<ProposalView>> {
+        let mut tx = self.0.begin().await?;
+        let number: Option<i64> =
+            sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
+                .bind(space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        match number {
+            Some(number) => read(&mut tx, space, number).await,
+            None => Ok(None),
+        }
+    }
+
     /// The project and the number of each one that is open, oldest first.
     pub async fn open_proposals(&self, space: &str) -> Result<Vec<(String, i64)>> {
         sqlx::query_as(
@@ -535,6 +557,35 @@ async fn flags_of(
     Ok(flags)
 }
 
+/// See [`ProposalView::reached`].
+async fn reached_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    list: &List,
+    decision: Option<&Decision>,
+) -> Result<BTreeMap<String, Vec<bool>>> {
+    let board = Board::read(tx, space).await?;
+    let words = board.words();
+    let look = board.look(&words);
+    let is_reached = |wait: &LineWait| match (&wait.on, decision) {
+        (On::New(key), Some(decision)) => {
+            let task = decision.tasks.get(key);
+            task.is_some_and(|task| has_reached(&look, task, wait.until))
+        }
+        _ => list.reaches(&look, wait),
+    };
+    let lines = list.tasks.iter().map(|line| {
+        let waits = line.waits.iter().map(is_reached);
+        (line.key.clone(), waits.collect())
+    });
+    Ok(lines.collect())
+}
+
+fn has_reached(look: &Look<'_>, task: &str, until: Point) -> bool {
+    let task = look.find(task);
+    task.is_some_and(|task| task.reads(until) == Reading::Reached)
+}
+
 async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Option<ProposalView>> {
     type Row = (
         String,
@@ -559,7 +610,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
     let Some((project, phase, generation, account, at, list, workflows, checks, base)) = row else {
         return Ok(None);
     };
-    let list = from_json(&list)?;
+    let list: List = from_json(&list)?;
     let flags = flags_of(tx, space, &list).await?;
     type Decided = (bool, String, String, String, String, String);
     let decided: Option<Decided> = sqlx::query_as(
@@ -577,7 +628,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
                 sqlx::query_as("SELECT line,task FROM proposal_tasks WHERE space=? AND number=?")
                     .bind(space)
                     .bind(number)
-                    .fetch_all(tx)
+                    .fetch_all(&mut *tx)
                     .await?;
             Some(Decision {
                 accepted,
@@ -590,6 +641,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             })
         }
     };
+    let reached = reached_of(tx, space, &list, decision.as_ref()).await?;
     let space = space.to_owned();
     Ok(Some(ProposalView {
         number,
@@ -606,6 +658,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         checks: from_json(&checks)?,
         base,
         flags,
+        reached,
         decision,
     }))
 }
@@ -782,16 +835,9 @@ async fn fits(
         if let Err(why) = check(&own, phases, &all[&own], &all, find) {
             return Ok(line.unfit(Unfit::Wait(why)));
         }
-        let reached = |wait: &LineWait| match &wait.on {
-            On::Task(id) => {
-                (look.find(id)).is_some_and(|other| other.reads(wait.until) == Reading::Reached)
-            }
-            // The same tap approves it. Every such line is looked at here.
-            On::New(key) => wait.until == Point::DesignApproved && lines[&**key].accept,
-        };
         let mut designing = (line.waits.iter()).filter(|wait| wait.step == Step::Designing);
         if line.accept
-            && let Some(wait) = designing.find(|wait| !reached(wait))
+            && let Some(wait) = designing.find(|wait| !list.reaches(&look, wait))
         {
             return Ok(line.unfit(Unfit::DesignWaits(wait.on.clone())));
         }
@@ -818,6 +864,21 @@ async fn fits(
         }
     }
     Ok(Ok(()))
+}
+
+impl List {
+    /// Whether this wait of a list that is open holds nothing back after the tap.
+    fn reaches(&self, look: &Look<'_>, wait: &LineWait) -> bool {
+        match &wait.on {
+            On::Task(id) => has_reached(look, id, wait.until),
+            // The same tap approves it.
+            On::New(key) => {
+                let mut lines = self.tasks.iter();
+                wait.until == Point::DesignApproved
+                    && lines.any(|line| line.key == *key && line.accept)
+            }
+        }
+    }
 }
 
 impl Line {

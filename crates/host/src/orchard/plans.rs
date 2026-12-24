@@ -142,51 +142,89 @@ pub fn point(point: Point) -> Reached {
     }
 }
 
-/// Why a plan cannot be set. `own` is the task that it is for, and `tasks` are all of them.
-pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refusal {
-    let find = |id: &str| tasks.iter().find(|task| task.id == id);
-    let title = |id: &String| find(id).map_or("", |task| &*task.title);
-    // Such as: Implement of “A” waits until “B” is merged.
-    let says = |task: &TaskLine, wait: &Wait<String>| {
-        let step = match wait.step {
-            Step::Designing => "Designing",
-            Step::Merging => "Merging",
-            Step::Phase(place) => {
-                (task.phases.get(place as usize - 1)).map_or("A phase", |phase| &phase.name)
-            }
-        };
-        let step = format!("{step} of “{}”", task.title);
-        sentence(&step, &[(wait, Reading::NotYet)], title).unwrap_or_default()
+/// Such as: Implement of “A” waits until “B” is merged. `step` is the part before the verb.
+pub fn says<'a, Id: PartialEq>(
+    step: &str,
+    wait: &Wait<Id>,
+    title: impl Fn(&Id) -> &'a str,
+) -> String {
+    sentence(step, &[(wait, Reading::NotYet)], title).unwrap_or_default()
+}
+
+/// What of a task waits. `phase` gives the name of one of its phases, counted from 1.
+pub fn step_name<'a>(step: Step, phase: impl Fn(u32) -> &'a str) -> &'a str {
+    match step {
+        Step::Designing => "Designing",
+        Step::Merging => "Merging",
+        Step::Phase(place) => phase(place),
+    }
+}
+
+/// Why these waits are not possible. `title` gives the title of a task, and `phase` the name of one of
+/// its phases, counted from 1.
+pub fn refused<'a, Id: PartialEq>(
+    why: &Refused<Id>,
+    own: &Id,
+    title: impl Fn(&Id) -> &'a str,
+    phase: impl Fn(&Id, u32) -> &'a str,
+) -> String {
+    let says = |task: &Id, wait: &Wait<Id>| {
+        let step = step_name(wait.step, |place| phase(task, place));
+        says(&format!("{step} of “{}”", title(task)), wait, &title)
     };
-    let message = match why {
-        Impossible::Wait(Refused::Itself) => "A task cannot wait for itself.".into(),
-        Impossible::Wait(Refused::NoSuchTask(_)) => {
-            return Refusal::new(Problem::NotFound, "Orchard has no such task to wait for.");
-        }
-        Impossible::Wait(Refused::NoSuchPhase(_)) => "This task has no such phase.".into(),
-        Impossible::Wait(Refused::NoFlag(id)) => format!(
+    match why {
+        Refused::Itself => "A task cannot wait for itself.".into(),
+        Refused::NoSuchTask(_) => "Orchard has no such task to wait for.".into(),
+        Refused::NoSuchPhase(_) => "This task has no such phase.".into(),
+        Refused::NoFlag(id) => format!(
             "“{}” ships behind no flag, so nothing can wait for one.",
             title(id)
         ),
-        Impossible::Wait(Refused::Repeated(wait)) => format!(
+        Refused::Repeated(wait) => format!(
             "Another wait in the list holds this back for as long already: {}",
             says(own, wait)
         ),
-        Impossible::Wait(Refused::Circle(circle)) => {
-            let each = circle
-                .iter()
-                .filter_map(|(id, wait)| Some(says(find(id)?, wait)));
+        Refused::Circle(circle) => {
+            let each = circle.iter().map(|(id, wait)| says(id, wait));
             let each = each.collect::<Vec<_>>().join(" ");
             format!("None of these could ever start. {each}")
+        }
+    }
+}
+
+pub fn title_of<'a>(tasks: &'a [TaskLine], id: &str) -> &'a str {
+    let task = tasks.iter().find(|task| task.id == id);
+    task.map_or("", |task| &task.title)
+}
+
+pub fn phase_of<'a>(tasks: &'a [TaskLine], id: &str, place: u32) -> &'a str {
+    let task = tasks.iter().find(|task| task.id == id);
+    let phase = task.and_then(|task| task.phases.get(place as usize - 1));
+    phase.map_or("A phase", |phase| &phase.name)
+}
+
+/// Why a plan cannot be set. `own` is the task that it is for, and `tasks` are all of them.
+pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refusal {
+    let title = |id: &String| title_of(tasks, id);
+    let (problem, message) = match why {
+        Impossible::Wait(why) => {
+            let problem = match why {
+                Refused::NoSuchTask(_) => Problem::NotFound,
+                _ => Problem::Blocked,
+            };
+            let phase = |id: &String, place| phase_of(tasks, id, place);
+            (problem, refused(why, &own.id, title, phase))
         }
         Impossible::EmptyFlag => return invalid("The flag has no name."),
         Impossible::FlagNeeded(ids) => {
             let titles = ids.iter().map(|id| format!("“{}”", title(id)));
             let titles = titles.collect::<Vec<_>>().join(", ");
-            format!("The flag has to stay, because these tasks wait for it: {titles}.")
+            let message =
+                format!("The flag has to stay, because these tasks wait for it: {titles}.");
+            (Problem::Blocked, message)
         }
     };
-    Refusal::new(Problem::Blocked, message)
+    Refusal::new(problem, message)
 }
 
 pub fn not_theirs(why: NotTheirs) -> Refusal {

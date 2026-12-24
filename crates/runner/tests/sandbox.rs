@@ -332,6 +332,18 @@ fn there_is_no_network() {
     assert!(!room.sh(ask));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn nobody_in_there_sees_who_else_is_connected() {
+    let room = Room::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let look = format!("/usr/sbin/lsof -nP -iTCP:{port}");
+    let sees = |command: &mut Command| command.output().unwrap().status.success();
+    assert!(sees(Command::new("/bin/sh").args(["-c", &look])));
+    assert!(!room.sh(&look));
+}
+
 #[test]
 fn other_programs_are_out_of_reach() {
     let room = Room::new();

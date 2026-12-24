@@ -102,6 +102,9 @@ const PROFILE: &str = r#"(version 1)
 (allow process-exec process-fork)
 ; The leash tries every process there is. Each refusal would fill the owner's system log.
 (deny signal (with no-log))
+; Which programs run and where they are connected. The default does not refuse all of it: without
+; this line lsof sees both. A rule for others alone leaves out those of the same process group.
+(deny process-info*)
 (allow process-info* signal (target same-sandbox))
 (allow sysctl-read)
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
