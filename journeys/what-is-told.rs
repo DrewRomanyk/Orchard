@@ -1775,6 +1775,57 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     known.find(|one| one["name"] == "Work").unwrap().clone()
 }
 
+/// The owner lets the Lead accept, takes a result over from it, and takes the right back.
+fn tap_who_accepts(taps: &mut Taps, place: &Place) {
+    let orchard = taps.orchard;
+    place.git(&["branch", "quiet"]);
+    let new = json!({
+        "name": "Quiet bells", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "quiet", "checks": [],
+    });
+    let project = orchard.tap("/api/projects", &new)["id"].clone();
+    let project = text(&project);
+    orchard.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({ "accountId": STAND_IN, "startsItself": true }),
+    );
+    let phases = ["Implement", "Verify", "Review"].map(|phase| {
+        let who = match phase {
+            "Implement" => "lead_when_sure",
+            _ => "owner",
+        };
+        json!({ "phase": phase, "who": who, "needs": [] })
+    });
+    let mut set = json!({
+        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "phases": phases, "leadAccountId": STAND_IN,
+    });
+    let path = format!("/api/projects/{project}/accepts");
+    orchard.tap(&path, &set);
+    set["was"] = json!(1);
+    let accepts = taps.tap("POST /api/projects/:id/accepts", &path, &set);
+    let number = &accepts["settings"][0]["number"];
+    assert_eq!(number, 2, "sent twice, it is one setting");
+
+    let task = orchard.add_task(project, "Quiet at noon");
+    orchard.start_phase(&task, "Implement");
+    let with = |phase: &Value, who: &str| phase["result"]["offer"]["with"] == who;
+    let said = orchard.until(&task, "Implement", |phase| with(phase, "lead"));
+    let implement = phase(&said, "Implement");
+    let take = json!({ "resultId": implement["result"]["id"] });
+    let route = "POST /api/phases/:id/result/take";
+    let taken = format!("/api/phases/{}/result/take", text(&implement["id"]));
+    let taken = taps.tap(route, &taken, &take);
+    let offer = &phase(&taken, "Implement")["result"]["offer"];
+    let expected = json!({ "with": "owner", "because": "You took it over from the Lead." });
+    assert_eq!(*offer, expected);
+
+    let back = json!({ "numbers": [number] });
+    let route = "POST /api/projects/:id/accepts/take-back";
+    let back = taps.tap(route, &format!("{path}/take-back"), &back);
+    assert!(back["settings"][0]["endedAt"].is_string(), "{back:#}");
+}
+
 /// The owner agrees to a plugin and then to an account that it offers.
 fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let orchard = taps.orchard;
@@ -2217,6 +2268,7 @@ finish
     taps.tap("POST /api/phases/:id/reopen", &path, &reopen);
     place.script("default", QUICK);
     place.script("implement", QUICK);
+    tap_who_accepts(&mut taps, &place);
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);

@@ -127,10 +127,11 @@ impl Store {
     ) -> Result<Tapped<SetNow>> {
         let phases: Vec<_> = new.phases.iter().map(|one| stored(&one.accepts)).collect();
         let phases = json(&phases);
+        // The pack may have changed since, so only what the client sent has to match.
         let what = json(&(
             "who accepts",
             project,
-            (new.workflow, new.snapshot, &phases, new.lead),
+            (new.workflow, &phases, new.lead),
             was,
         ));
         let mut tx = self.write().await?;

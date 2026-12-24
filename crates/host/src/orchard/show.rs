@@ -7,6 +7,7 @@ use std::{
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
+    accept::Need,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     handoff::Blocked,
     initiative::Standing,
@@ -38,6 +39,8 @@ pub struct Around {
     pub given: BTreeMap<String, String>,
     /// What the owner chose before for phases of these names.
     pub chosen: Vec<store::ChosenBefore>,
+    /// The phases whose results the Lead may accept, with what has to hold first.
+    pub by_lead: BTreeMap<String, Vec<Need>>,
     /// The check that runs in the project now.
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
@@ -611,6 +614,8 @@ fn phase(
             }),
             _ => None,
         },
+        lead_accepts_if: (around.by_lead.get(&line.id))
+            .map(|needs| needs.iter().map(|need| accept_need(*need)).collect()),
         starts_without: around.without.get(&line.id).map(StartsWithout::shown),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
@@ -763,6 +768,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             by: decision.by.clone(),
             at: decision.at.clone(),
             note: some(&decision.note),
+            lead_said: decision.lead_said.clone(),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -772,6 +778,14 @@ fn result(result: &store::ResultView) -> PhaseResult {
                 });
                 checks.collect()
             }),
+        }),
+        offer: result.offer.as_ref().map(|offer| LeadOffer {
+            with: match offer.with_lead {
+                true => With::Lead,
+                false => With::Owner,
+            },
+            because: some(&offer.because),
+            note: some(&offer.note),
         }),
         test_it: None,
         review: result.review.map(|word| Reviewed {
@@ -1206,6 +1220,13 @@ pub fn kind(shown: AccountKind) -> Plan {
     }
 }
 
+pub fn accept_need(need: Need) -> AcceptNeed {
+    match need {
+        Need::ChecksPassed => AcceptNeed::ChecksPassed,
+        Need::IndependentReview => AcceptNeed::IndependentReview,
+    }
+}
+
 fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     let needs = accept.needs.iter().flatten();
     let needs = needs.map(|need| match need {
@@ -1582,6 +1603,10 @@ fn phase_item(
             let result = phase.result.as_ref()?;
             InboxItem {
                 kind: InboxKind::Result,
+                section: match &result.offer {
+                    Some(offer) if offer.with_lead => Section::Waiting,
+                    _ => Section::NeedsYou,
+                },
                 detail: result.summary.clone(),
                 at: result.at.clone(),
                 ..base

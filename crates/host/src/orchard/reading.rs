@@ -19,6 +19,8 @@ const PART: usize = 20_000;
 const ROOM: usize = PART - 1_000;
 /// What stands around the text of one piece, beside its name.
 const AROUND: usize = 200;
+/// How many bytes the name of a file has at most in JSON. It stands in every part of that file.
+const NAME: usize = 4_000;
 /// With less room than this, a text starts in the next part.
 const ENOUGH: usize = 1_000;
 
@@ -62,6 +64,10 @@ fn cost(c: char) -> usize {
     }
 }
 
+fn costs(text: &str) -> usize {
+    text.chars().map(cost).sum()
+}
+
 /// How much of this text has room, with its cost. At the end of a line if one is near.
 fn fitting(text: &str, room: usize) -> (usize, usize) {
     let (mut end, mut spent) = (0, 0);
@@ -83,7 +89,7 @@ fn cut(pieces: Vec<ResultPiece>) -> Vec<Vec<ResultPiece>> {
     let (mut parts, mut now, mut room) = (Vec::new(), Vec::new(), ROOM);
     for piece in pieces {
         let name = piece.name.as_deref().unwrap_or_default();
-        let around = AROUND + name.chars().map(cost).sum::<usize>();
+        let around = AROUND + costs(name);
         let (mut text, mut continued) = (&*piece.text, false);
         loop {
             let (end, spent) = fitting(text, room.saturating_sub(around));
@@ -113,14 +119,15 @@ fn cut(pieces: Vec<ResultPiece>) -> Vec<Vec<ResultPiece>> {
 }
 
 /// Each file with what changed in it, and the names of those of which a Lead cannot read all: too
-/// long, no text, or a text in which different bytes would look the same.
+/// long, also in its name, no text, or a text in which different bytes would look the same.
 fn readable(changes: Changes) -> (Vec<(String, String)>, Vec<String>) {
     let mut room = PATCHES;
     let (mut files, mut unread) = (vec![], vec![]);
     for file in changes.files {
         let whole =
             |patch: &String| patch.len() <= room && !patch.contains(char::REPLACEMENT_CHARACTER);
-        match file.patch.filter(whole) {
+        let patch = file.patch.filter(whole);
+        match patch.filter(|_| costs(&file.path) <= NAME) {
             Some(patch) => {
                 room -= patch.len();
                 files.push((file.path, patch));
@@ -428,8 +435,23 @@ mod tests {
             ],
             more: vec![more],
         });
-        let files: Vec<_> = files.into_iter().map(|(path, _)| path).collect();
-        assert_eq!(files, ["fits", "two"]);
+        let names = |files: Vec<(String, String)>| -> Vec<_> {
+            files.into_iter().map(|(path, _)| path).collect()
+        };
+        assert_eq!(names(files), ["fits", "two"]);
         assert_eq!(unread, ["no room", "binary", "latin-1", "file-501"]);
+
+        // A name stands in every part of its file, and each of these signs takes six bytes.
+        let (most, more) = ("\u{1}".repeat(NAME / 6), "\u{1}".repeat(NAME / 6 + 1));
+        let text = "\u{1}".repeat(PATCHES / 2);
+        let (files, unread) = readable(Changes {
+            files: vec![file(&most, Some(&text)), file(&more, Some(&text))],
+            more: vec![],
+        });
+        assert_eq!(unread, [more]);
+        let pieces = files
+            .into_iter()
+            .map(|(path, text)| named(About::Change, path, text));
+        assert!(Reading::of(pieces.collect()).parts() < 20);
     }
 }
