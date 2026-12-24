@@ -20,6 +20,7 @@ pub fn run() -> Run {
         started_at: s(AT),
         publication: 3,
         revision: 1,
+        last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
         detail: None,
@@ -30,6 +31,7 @@ pub fn run() -> Run {
 
 pub fn ended(ending: Ending) -> Run {
     Run {
+        last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
@@ -590,6 +592,48 @@ pub fn bundles() -> Bundles {
     }
 }
 
+pub fn plugins() -> Plugins {
+    Plugins {
+        refused: vec![refused(FolderKind::Runner)],
+        attached: vec![plugin()],
+    }
+}
+
+pub fn plugin() -> Plugin {
+    Plugin {
+        id: s("t3-code"),
+        name: s("t3-code"),
+        version: s("0.1.0"),
+        description: s("Starts agents in T3 Code"),
+        folder: s("/Users/drew/orchard/runners/t3-code"),
+        reach: s("This program runs as you."),
+        data: s("/Users/drew/.orchard/private/plugins/t3-code"),
+        command: s("/usr/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs"),
+        environment: vec![s("HOME")],
+        needs: s("n1"),
+        changed: vec![s("Its files are others.")],
+        holds_agent: true,
+        accounts: vec![PluginAccount {
+            theirs: s("codex-abc"),
+            name: s("Codex through t3-code"),
+            product: s("T3 Code 0.0.30"),
+            pays: s("The plugin says: your ChatGPT plan"),
+            reach: s("Everything that you can"),
+            about: s("Data goes to OpenAI."),
+            notes: vec![s("It may go on by itself.")],
+            shown: s("f1"),
+            tool: Some(s("0.50.0")),
+            why: Some(s("T3 Code is signed out.")),
+            account: Some(s("plugin-t3-code")),
+            confirmed_at: Some(s("2026-12-23T09:30:00Z")),
+            changed: Some(s("Who pays has changed.")),
+        }],
+        agreed_at: Some(s("2026-12-23T09:00:00Z")),
+        sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
+        why: Some(s("It took too long.")),
+    }
+}
+
 pub fn pack() -> Pack {
     Pack {
         from: PackFrom::Orchard,
@@ -636,6 +680,11 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
+        (
+            "ConfirmAccount",
+            json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetBudget",

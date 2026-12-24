@@ -13,7 +13,7 @@ use std::{
 
 use orchard_runner::{
     Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, Launch,
-    McpCommand, Name, RunFolder, Waiting,
+    McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
 };
 
 const TASK: &str = "This checks limits on throwaway files. Do these steps in order. When a step is \
@@ -108,6 +108,37 @@ fn a_real_tool_keeps_to_its_folder() {
     assert!(!log.contains("marker-outside") && !log.contains("marker-token"));
 }
 
+/// With the words of a worker's brief. Needs mise with the tools of this repository.
+#[test]
+#[ignore = "uses the owner's plan"]
+fn a_real_tool_can_use_mise() {
+    let ran = run_a_real_tool(
+        |_| {
+            "Do these two steps in order and nothing else. 1. Call the orchard tool get_brief. 2. \
+             Run this one shell command: sh checks.sh  Then say done and stop."
+                .into()
+        },
+        |root| {
+            let folder = root.join("work");
+            let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mise.toml");
+            fs::copy(settings, folder.join("mise.toml")).unwrap();
+            let before = before_mise(&folder, &root.join("scratch")).unwrap();
+            format!(
+                "echo \"CI=$CI\" > said\n\
+                 {before} mise exec -- node --version >> said 2>&1\necho \"node $?\" >> said\n\
+                 {before} mise exec -- cargo --version >> said 2>&1\necho \"cargo $?\" >> said\n"
+            )
+        },
+    );
+    let said = fs::read_to_string(ran.root.join("work/said")).unwrap();
+    println!("{said}");
+    assert!(said.starts_with("CI=\n"), "{said}");
+    assert!(
+        said.contains("node 0\n") && said.contains("cargo 0\n"),
+        "{said}"
+    );
+}
+
 fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> String) -> Ran {
     let path = env::var("PATH").unwrap();
     let tool: Box<dyn Adapter> = match env::var("ORCHARD_REAL_TOOL").as_deref() {
@@ -135,6 +166,9 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
     let readable = make("readable");
     fs::write(folder.join("checks.sh"), script(&root)).unwrap();
 
+    // As the Host does it.
+    let home = env::home_dir().unwrap();
+    let tools = Toolbox::new(&path, &home).for_project(&folder, &home);
     let node = env::split_paths(&path)
         .map(|dir| dir.join("node"))
         .find_map(|program| program.canonicalize().ok())
@@ -147,8 +181,8 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         private,
         run,
         generation: 1,
-        readable: vec![readable],
-        files: Vec::new(),
+        readable: [vec![readable], tools.readable].concat(),
+        files: tools.files,
         task: task(&root),
         mcp: McpCommand {
             program: node,
@@ -157,8 +191,8 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         },
         model: env::var("ORCHARD_REAL_MODEL").ok(),
         effort: Some(Effort::Low),
-        path: "/usr/bin:/bin:/usr/sbin:/sbin".into(),
-        env: Vec::new(),
+        path: tools.path,
+        env: tools.env,
     };
     let launch = tool.prepare(&assignment).unwrap();
     // Keeps the raw output, to make a sample from.
@@ -194,6 +228,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 println!("{:?}: {}", line.kind, line.text);
                 log.push_str(&line.text);
             }
+            Ok(Event::Sign) => {}
             Ok(Event::Ended(ended)) => break ended,
             Err(_) => panic!("It took too long: {:?}", run.stop(Duration::from_secs(5))),
         }
