@@ -130,6 +130,31 @@ fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
     path.iter().find(protects).map(String::as_str)
 }
 
+/// What only the owner decides about. The last of [`PROTECTED`].
+pub const OWNERS: [&str; 4] = ["Money", "Permissions", "Personal data", "Release"];
+
+/// Those of [`OWNERS`] under which this text says anything. One whose place is not certain counts as
+/// soon as its words stand anywhere in the text.
+pub fn says_something_about(text: &str) -> Vec<&'static str> {
+    let sections = sections(text);
+    let has =
+        |words: &str, name: &str| format!(" {words} ").contains(&format!(" {} ", plain(name)));
+    let unclear = sections.iter().any(|section| section.unclear);
+    let is_filled = |section: &Section| {
+        let mut body = section.body.iter();
+        body.any(|line| !line.trim_matches(BLANK).is_empty())
+    };
+    let whole = plain(text);
+    let says = |name: &&str| {
+        let mut under = sections.iter().filter(|section| {
+            let mut path = section.path.iter();
+            path.any(|heading| has(&plain(heading), name))
+        });
+        under.any(is_filled) || unclear && has(&whole, name)
+    };
+    OWNERS.into_iter().filter(says).collect()
+}
+
 /// The protected name a reader sees in this heading, if it says nothing else.
 #[must_use]
 pub fn protected_name(heading: &str) -> Option<&'static str> {
@@ -255,6 +280,23 @@ mod tests {
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).into()).collect()
+    }
+
+    #[test]
+    fn an_empty_heading_says_nothing_and_a_hidden_one_counts() {
+        assert_eq!(PROTECTED[3..], OWNERS);
+        for (text, expected) in [
+            (DESIGN, &[][..]),
+            ("# A\n\n## Money\n\n \n## Release\n", &[]),
+            ("# A\n\nThis costs no money.\n", &[]),
+            ("# A\n\n## Money\n\nA new plan.\n", &["Money"]),
+            ("# A\n\n## Release\n\n### When\n\nMonday.\n", &["Release"]),
+            ("## What permissions it needs\n\nOne.\n", &["Permissions"]),
+            // A reader sees a heading here that the lines alone do not show.
+            ("# A\n\nPersonal data\n---\n\nNames.\n", &["Personal data"]),
+        ] {
+            assert_eq!(says_something_about(text), expected, "{text}");
+        }
     }
 
     #[test]

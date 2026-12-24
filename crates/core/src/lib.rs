@@ -15,6 +15,7 @@ pub mod question;
 mod random;
 pub mod review;
 pub mod stack;
+pub mod touched;
 pub mod wait;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

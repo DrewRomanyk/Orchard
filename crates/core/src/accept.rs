@@ -1,6 +1,8 @@
 //! Who accepts the result of a phase, as the owner set it for a project. See decision 012. A
 //! workflow only suggests, and this is what counts.
 
+use crate::{review::Word, touched::Touched};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Owner,
@@ -60,6 +62,9 @@ pub enum Misfit {
     OwnerWithNeeds(usize),
     /// No review of what was changed last has come by then.
     NoReviewBefore(usize),
+    /// `clear` can come although a command of the project could not run for the review. So it is
+    /// only a condition together with the checks.
+    ReviewWithoutChecks(usize),
 }
 
 pub fn may_be_set(phases: &[Phase<'_>]) -> Result<(), Misfit> {
@@ -72,8 +77,135 @@ pub fn may_be_set(phases: &[Phase<'_>]) -> Result<(), Misfit> {
         if phase.needs.contains(&Need::IndependentReview) && !reviewed {
             return Err(Misfit::NoReviewBefore(place));
         }
+        if phase.needs == [Need::IndependentReview] {
+            return Err(Misfit::ReviewWithoutChecks(place));
+        }
     }
     Ok(())
+}
+
+/// How the checks of a project stand on the commit of a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checks {
+    /// The project has none.
+    None,
+    Passed,
+    /// At least one failed, is missing, was left out or still runs.
+    NotPassed,
+}
+
+/// What Orchard knows about a result, all from one moment and for exactly its commit and approval.
+#[derive(Clone, Debug)]
+pub struct Seen<'a> {
+    pub checks: Checks,
+    /// The word of the newest review.
+    pub review: Option<Word>,
+    /// Any review that still counts found something.
+    pub found_something: bool,
+    /// The Lead answered a question of that review or wrote to it.
+    pub review_steered: bool,
+    pub names_gaps: bool,
+    /// The Lead answered a question of this phase itself, and the owner did not answer it since.
+    pub lead_answered: bool,
+    /// How often the Lead sent this phase back since the owner last decided there.
+    pub sent_back: usize,
+    /// What the approved design says something about, of [`crate::document::OWNERS`].
+    pub design_says: &'a [&'a str],
+    /// The Lead works on the account that the owner had on screen when they set this.
+    pub same_account: bool,
+    pub touched: &'a Touched,
+}
+
+/// So many times in a row the Lead may send a phase back.
+pub const SENT_BACK: usize = 3;
+
+/// Why the owner decides, although the Lead may accept results of this phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    NoChecks,
+    ChecksNotPassed,
+    NoReview,
+    ReviewSteered,
+    ReviewFound,
+    Gaps,
+    LeadAnswered,
+    SentBack,
+    DesignSays(Vec<String>),
+    OtherAccount,
+    Steering(Vec<String>),
+    CheckChanged(Vec<String>),
+}
+
+impl Doubt {
+    /// Shown to the owner beside the result.
+    pub fn words(&self) -> String {
+        match self {
+            Self::NoChecks => "The project has no checks.".into(),
+            Self::ChecksNotPassed => "Not every check passed.".into(),
+            Self::NoReview => "No independent review of this commit said that it is clear.".into(),
+            Self::ReviewSteered => {
+                "The Lead answered a question of the review or wrote to it, so the review is not \
+                 independent of it."
+                    .into()
+            }
+            Self::ReviewFound => "A review of this commit found something.".into(),
+            Self::Gaps => "The result names a gap.".into(),
+            Self::LeadAnswered => {
+                "The Lead answered a question of this phase, so it would accept its own reading."
+                    .into()
+            }
+            Self::SentBack => format!("The Lead sent this phase back {SENT_BACK} times in a row."),
+            Self::DesignSays(about) => {
+                format!("The design says something under {}.", about.join(", "))
+            }
+            Self::OtherAccount => {
+                "The Lead works on another account than when you allowed this.".into()
+            }
+            Self::Steering(files) => {
+                format!(
+                    "The change touches files that agents follow: {}.",
+                    files.join(", ")
+                )
+            }
+            Self::CheckChanged(files) => {
+                format!(
+                    "The change touches what a check runs: {}.",
+                    files.join(", ")
+                )
+            }
+        }
+    }
+}
+
+/// Everything that speaks for the owner. The Lead may accept only if this is empty. They are signs
+/// and no proof: a worker can leave out a gap, and a test can be weakened.
+pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
+    let needs_review = needs.contains(&Need::IndependentReview);
+    let no_checks = seen.checks == Checks::None && needs.contains(&Need::ChecksPassed);
+    let about = seen.design_says.iter().map(|one| (*one).into()).collect();
+    let touched = seen.touched;
+    let all = [
+        (no_checks, Doubt::NoChecks),
+        (seen.checks == Checks::NotPassed, Doubt::ChecksNotPassed),
+        (needs_review && seen.review.is_none(), Doubt::NoReview),
+        (needs_review && seen.review_steered, Doubt::ReviewSteered),
+        (seen.found_something, Doubt::ReviewFound),
+        (seen.names_gaps, Doubt::Gaps),
+        (seen.lead_answered, Doubt::LeadAnswered),
+        (seen.sent_back >= SENT_BACK, Doubt::SentBack),
+        (!seen.design_says.is_empty(), Doubt::DesignSays(about)),
+        (!seen.same_account, Doubt::OtherAccount),
+        (
+            !touched.steering.is_empty(),
+            Doubt::Steering(touched.steering.clone()),
+        ),
+        (
+            !touched.checks.is_empty(),
+            Doubt::CheckChanged(touched.checks.clone()),
+        ),
+    ];
+    let all = all.into_iter().filter(|(holds, _)| *holds);
+    all.map(|(_, doubt)| doubt).collect()
 }
 
 #[cfg(test)]
@@ -120,6 +252,16 @@ mod tests {
                 Err(Misfit::NoReviewBefore(3)),
             ),
             (&[BUILD, owner(REVIEW)], Err(Misfit::OwnerWithNeeds(1))),
+            (
+                &[
+                    BUILD,
+                    Phase {
+                        needs: &[Need::IndependentReview],
+                        ..REVIEW
+                    },
+                ],
+                Err(Misfit::ReviewWithoutChecks(1)),
+            ),
         ] {
             assert_eq!(may_be_set(phases), expected);
         }
@@ -130,5 +272,82 @@ mod tests {
             assert_eq!(Need::named(need.name()), Some(need));
         }
         assert_eq!(Who::named("lead"), None, "not yet");
+    }
+
+    #[test]
+    fn each_doubt_alone_gives_the_result_to_the_owner() {
+        let (nothing, checks, steering) = (
+            Touched {
+                others: vec!["tests/a.rs".into()],
+                ..Touched::default()
+            },
+            Touched {
+                checks: vec!["check.sh".into()],
+                ..Touched::default()
+            },
+            Touched {
+                steering: vec!["AGENTS.md".into()],
+                ..Touched::default()
+            },
+        );
+        let good = Seen {
+            checks: Checks::Passed,
+            review: Some(Word::Clear),
+            found_something: false,
+            review_steered: false,
+            names_gaps: false,
+            lead_answered: false,
+            sent_back: SENT_BACK - 1,
+            design_says: &[],
+            same_account: true,
+            touched: &nothing,
+        };
+        assert_eq!(
+            doubts(&Need::ALL, &good),
+            [],
+            "a changed test is only named"
+        );
+        type Change<'a> = fn(&mut Seen<'a>);
+        // The last is whether it counts also if the owner named no condition.
+        let cases: [(Change<'_>, Doubt, bool); 9] = [
+            (|s| s.checks = Checks::None, Doubt::NoChecks, false),
+            (
+                |s| s.checks = Checks::NotPassed,
+                Doubt::ChecksNotPassed,
+                true,
+            ),
+            (|s| s.review = None, Doubt::NoReview, false),
+            (|s| s.review_steered = true, Doubt::ReviewSteered, false),
+            (|s| s.found_something = true, Doubt::ReviewFound, true),
+            (|s| s.names_gaps = true, Doubt::Gaps, true),
+            (|s| s.lead_answered = true, Doubt::LeadAnswered, true),
+            (|s| s.sent_back = SENT_BACK, Doubt::SentBack, true),
+            (|s| s.same_account = false, Doubt::OtherAccount, true),
+        ];
+        let try_one = |seen: &Seen<'_>, doubt: &Doubt, always: bool| {
+            assert_eq!(doubts(&Need::ALL, seen), std::slice::from_ref(doubt));
+            assert_eq!(doubts(&[], seen).len(), usize::from(always), "{doubt:?}");
+            assert!(doubt.words().ends_with('.'));
+        };
+        for (change, doubt, always) in &cases {
+            let mut seen = good.clone();
+            change(&mut seen);
+            try_one(&seen, doubt, *always);
+        }
+        let says = Seen {
+            design_says: &["Money"],
+            ..good.clone()
+        };
+        try_one(&says, &Doubt::DesignSays(vec!["Money".into()]), true);
+        for (touched, doubt) in [
+            (&checks, Doubt::CheckChanged(vec!["check.sh".into()])),
+            (&steering, Doubt::Steering(vec!["AGENTS.md".into()])),
+        ] {
+            let seen = Seen {
+                touched,
+                ..good.clone()
+            };
+            try_one(&seen, &doubt, true);
+        }
     }
 }
