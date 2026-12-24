@@ -232,6 +232,9 @@ fn what_may_be_left_of_a_run_is_named_and_left_alone() {
     let (path, body) = resume(&view, BUILD);
     let (_, why) = orchard.refused(&path, &body);
     assert!(why.contains("not confirmed"), "{why}");
+    // Where the numbers are, and what helps.
+    assert!(why.contains("the end of its log"), "{why}");
+    assert!(why.contains("restart your computer"), "{why}");
 
     // The next Host says the same.
     orchard.signal("-KILL");
