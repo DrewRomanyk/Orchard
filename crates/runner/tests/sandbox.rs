@@ -5,7 +5,7 @@ mod common;
 
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -429,6 +429,52 @@ fn reads_what_rust_needs() {
     room.room.env = toolbox.env;
     room.room.readable = toolbox.readable;
     assert!(room.sh("cat \"$CARGO_HOME/registry/package\" \"$RUSTUP_HOME/toolchain\""));
+}
+
+/// All of mise's links lead to its own program. What lies beside that, and what mise knows about the
+/// owner and other projects, stays closed.
+#[test]
+fn a_link_of_mise_works_and_nothing_else_of_it_opens() {
+    let mut room = Room::new();
+    let home = room.desk.root().join("home");
+    let write = |name: &str, text: &str| {
+        let file = home.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    let mise = write(".local/bin/mise", "#!/bin/sh\necho \"started as $0\"\n");
+    let shims = home.join(".local/share/mise/shims");
+    fs::create_dir_all(&shims).unwrap();
+    symlink(&mise, shims.join("made-up")).unwrap();
+    let closed = [
+        ".local/bin/gh",
+        ".config/mise/config.toml",
+        ".local/state/mise/trusted-configs/other",
+        ".local/state/mise/tracked-configs/other",
+        ".local/share/mise/tracked-configs/other",
+        ".local/share/mise/downloads/other",
+        ".cache/mise/other",
+        ".config/gh/hosts.yml",
+    ]
+    .map(|name| write(name, "made-up-token"));
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        shims.display(),
+        mise.parent().unwrap().display()
+    );
+    let toolbox = Toolbox::new(&path, &home);
+    (room.room.path, room.room.env) = (toolbox.path, toolbox.env);
+    (room.room.readable, room.room.files) = (toolbox.readable, toolbox.files);
+    assert!(room.sh("made-up | grep -q '^started as .*/made-up$' && mise | grep -q '/mise$'"));
+    for file in closed {
+        assert_eq!(fs::read_to_string(&file).unwrap(), "made-up-token");
+        assert!(!room.sh(&format!("cat '{}'", file.display())), "{file:?}");
+    }
+    let (list, change) = ("ls -A", "echo x >>");
+    assert!(!room.sh(&format!("{list} '{}'", mise.parent().unwrap().display())));
+    assert!(!room.sh(&format!("{change} '{}'", mise.display())));
 }
 
 /// What is compared and closed would be the link, and not the folder behind it.

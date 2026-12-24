@@ -13,7 +13,7 @@ use orchard_runner::{
 };
 use orchard_store::{ProjectView, Worker};
 
-use super::{Orchard, Reply, blocking, lock, runner, runs};
+use super::{Orchard, Reply, blocking, lock, places::Places, runner, runs};
 use crate::desk::Commands;
 
 /// Tried for every project, besides the programs of its own checks.
@@ -41,9 +41,10 @@ pub struct Programs {
 
 impl Programs {
     /// For the commands of one project, whose files are in this folder. Blocks.
-    pub fn of(&self, path: &str, project: &Path) -> Toolbox {
+    pub fn of(&self, path: &str, places: &Places, project: &Path) -> Toolbox {
         let home = home();
-        let here = self.here.get_or_init(|| Toolbox::new(path, &home));
+        let here = (self.here)
+            .get_or_init(|| Toolbox::new(path, &home).with_chosen(&home, &places.private()));
         here.for_project(project, &home)
     }
 
@@ -75,7 +76,12 @@ impl Orchard {
         let scratch = assignment.scratch.clone();
         let tools = blocking(move || {
             let trust = before_mise(&folder, &scratch);
-            (orchard.programs.of(&orchard.options.path, &folder), trust)
+            (
+                orchard
+                    .programs
+                    .of(&orchard.options.path, &orchard.places, &folder),
+                trust,
+            )
         });
         let (tools, trust) = tools.await?;
         let first = trust.map(|set| first(&set));

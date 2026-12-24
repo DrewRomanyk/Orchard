@@ -2,6 +2,7 @@ use std::{
     env,
     fs::{self, File},
     io::Read,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     thread,
@@ -11,9 +12,9 @@ use std::{
 use rustix::fs::{CWD, Mode, OFlags, openat};
 
 use crate::{
-    adapter::{Adapter, Assignment, asked},
+    adapter::{Adapter, Assignment, answer, asked},
     error::Result,
-    git::empty_repository,
+    git::{empty_repository, unique},
     run::Launch,
     sandbox::{CheckRoom, Network, Sandbox},
     text::one_line,
@@ -21,6 +22,10 @@ use crate::{
 
 /// How long one program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long mise may take to say what the owner chose for every folder. It needs a hundredth of a
+/// second and no network.
+const MISE_ANSWERS: Duration = Duration::from_secs(5);
 
 /// Where a project pins versions for mise. The others in [`MISE_ASKS`] are rare for that.
 const MISE: [&str; 3] = ["mise.toml", ".mise.toml", ".config/mise.toml"];
@@ -53,7 +58,9 @@ pub struct Toolbox {
 impl Toolbox {
     /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
     pub fn new(path: &str, home: &Path) -> Self {
-        let (readable, files) = installed(home).into_iter().partition(|path| path.is_dir());
+        let (readable, mut files): (Vec<_>, Vec<_>) =
+            installed(home).into_iter().partition(|path| path.is_dir());
+        files.extend(mise_itself(path, home));
         let mut toolbox = Self {
             path: path.into(),
             // OpenSSL, and so Node, ends at once if its settings are there and closed to it.
@@ -76,6 +83,27 @@ impl Toolbox {
         toolbox
     }
 
+    /// The same with the tools that the owner chose for every folder in mise's settings. Those are
+    /// closed to workers and checks, because they can hold tokens, so a link of mise to such a tool
+    /// finds no version there. mise itself says where they are, and only these folders are taken
+    /// over. `private` is a folder that no worker reaches.
+    #[must_use]
+    pub fn with_chosen(&self, home: &Path, private: &Path) -> Self {
+        let mut toolbox = self.clone();
+        let said =
+            mise_on(&self.path).and_then(|mise| ask_mise(&mise, home, private, &["bin-paths"]));
+        let all = fs::canonicalize(home.join(INSTALLS));
+        let (Some(said), Ok(all)) = (said, all) else {
+            return toolbox;
+        };
+        let folders = said.lines().filter_map(|line| fs::canonicalize(line).ok());
+        let folders: Vec<_> = folders
+            .filter(|folder| folder.starts_with(&all) && folder.is_dir())
+            .collect();
+        toolbox.path = first(folders, &self.path);
+        toolbox
+    }
+
     /// The same with the versions that a project pins for mise. This only reads its files,
     /// because mise itself can run commands that a worker wrote there.
     #[must_use]
@@ -95,15 +123,61 @@ impl Toolbox {
             }
         }
         folders.dedup();
-        folders.extend(env::split_paths(&self.path));
-        if let Some(path) = env::join_paths(folders)
-            .ok()
-            .and_then(|p| p.into_string().ok())
-        {
-            toolbox.path = path;
-        }
+        toolbox.path = first(folders, &self.path);
         toolbox
     }
+}
+
+/// These folders and then the path.
+fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
+    folders.extend(env::split_paths(path));
+    let joined = env::join_paths(folders).ok();
+    joined
+        .and_then(|path| path.into_string().ok())
+        .unwrap_or_else(|| path.into())
+}
+
+/// The mise that this path leads to, without links.
+fn mise_on(path: &str) -> Option<PathBuf> {
+    let mut folders = env::split_paths(path).filter(|folder| folder.is_absolute());
+    let runs = |file: &PathBuf| {
+        fs::metadata(file).is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o111 != 0)
+    };
+    folders.find_map(|folder| fs::canonicalize(folder.join("mise")).ok().filter(runs))
+}
+
+/// mise's own program, if it is where its installer for Linux puts it. All its links lead there.
+/// Only that file, because anything can lie beside it.
+fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
+    let usual = fs::canonicalize(home.join(".local/bin/mise")).ok()?;
+    (mise_on(path)? == usual).then_some(usual)
+}
+
+/// What mise says about the owner's own choice. It starts in a new, empty folder and looks at none
+/// above it, because the settings of a project can make it run commands that a worker wrote. It
+/// runs nothing that the owner's settings name either. What it says on the side is thrown away.
+fn ask_mise(mise: &Path, home: &Path, private: &Path, question: &[&str]) -> Option<String> {
+    let empty = private.join(format!("ask-mise-{}", unique()));
+    // One that a killed Orchard left goes only if it is empty.
+    let _ = fs::remove_dir(&empty);
+    fs::create_dir(&empty).ok()?;
+    let mut command = std::process::Command::new(mise);
+    command
+        .args(["--no-env", "--no-hooks"])
+        .args(question)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("MISE_CEILING_PATHS", &empty)
+        .env("MISE_OFFLINE", "1")
+        .current_dir(&empty)
+        .stdin(Stdio::null());
+    if let Some(folder) = env::var_os("XDG_CONFIG_HOME") {
+        command.env("XDG_CONFIG_HOME", folder);
+    }
+    let said = answer(command, MISE_ANSWERS);
+    let _ = fs::remove_dir_all(&empty);
+    said.filter(|said| said.success).map(|said| said.out)
 }
 
 /// The variables that let mise use the settings in this folder without asking, if the project has
@@ -150,6 +224,9 @@ fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
     moved.then(|| real.into_os_string().into_string().ok())?
 }
 
+/// Where mise keeps each version of each tool.
+const INSTALLS: &str = ".local/share/mise/installs";
+
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
 /// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
@@ -160,7 +237,7 @@ fn installed(home: &Path) -> Vec<PathBuf> {
         ".cargo/registry",
         ".cargo/git",
         ".rustup",
-        ".local/share/mise/installs",
+        INSTALLS,
         ".local/share/mise/shims",
         ".local/share/uv/python",
         ".local/share/uv/tools",
@@ -367,12 +444,26 @@ fn mise_tools(text: &str) -> Vec<(String, String)> {
 /// Only what is really in the owner's own folders of tools, whatever the project says. mise links
 /// to what it leaves to others: Rust to rustup, and the rest perhaps to Homebrew.
 fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
-    let all = home.join(".local/share/mise/installs");
-    let found = fs::canonicalize(all.join(tool).join(version)).ok()?;
-    let programs = fs::canonicalize(found.join("bin")).unwrap_or(found);
+    let found = fs::canonicalize(home.join(INSTALLS).join(tool).join(version)).ok()?;
+    let programs = programs_in(found);
     let known = installed(home);
     let known = known.iter().any(|folder| programs.starts_with(folder));
     known.then_some(programs)
+}
+
+/// The folder with the programs of one version: `bin`, the one with mise's own links to them, or
+/// the only folder if nothing lies beside it, as uv is packed.
+fn programs_in(version: PathBuf) -> PathBuf {
+    let inside = |name: &str| fs::canonicalize(version.join(name)).ok();
+    let named = ["bin", ".mise-bins"].into_iter().find_map(inside);
+    if let Some(folder) = named.filter(|folder| folder.is_dir()) {
+        return folder;
+    }
+    let entries = fs::read_dir(&version).into_iter().flatten().flatten();
+    let mut seen = entries.filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."));
+    let only = seen.next().filter(|_| seen.next().is_none());
+    let only = only.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    only.map_or(version, |entry| entry.path())
 }
 
 /// One program that was started inside a worker's sandbox.
@@ -691,6 +782,140 @@ mod tests {
         assert_eq!(toolbox.missing, [""; 0]);
         let uv = uv.canonicalize().unwrap();
         assert!(toolbox.path.starts_with(uv.to_str().unwrap()));
+    }
+
+    /// As mise unpacks them. Without `bin`, the version's own folder is on `PATH` only if a program
+    /// can be right in it.
+    #[test]
+    fn a_pinned_tool_is_found_in_every_form_that_mise_unpacks() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let all = home.path().join(".local/share/mise/installs");
+        for file in [
+            "links/1/.mise-bins/links",
+            "links/1/links-x86_64/links",
+            "deep/1/.hidden",
+            "deep/1/deep-x86_64/deep",
+            "flat/1/flat",
+            "flat/1/dist/other",
+            "two/1/a/one",
+            "two/1/b/two",
+        ] {
+            fs::create_dir_all(all.join(file).parent().unwrap()).unwrap();
+            fs::write(all.join(file), "").unwrap();
+        }
+        fs::create_dir(all.join("away")).unwrap();
+        fs::create_dir(all.join("away/1")).unwrap();
+        let secret = home.path().join("secret");
+        std::os::unix::fs::symlink(secret, all.join("away/1/.mise-bins")).unwrap();
+        let text = "[tools]\nlinks = '1'\ndeep = '1'\nflat = '1'\ntwo = '1'\naway = '1'\n";
+        fs::write(project.path().join("mise.toml"), text).unwrap();
+        let toolbox = plain().for_project(project.path(), home.path());
+        let all = format!("{}/", all.canonicalize().unwrap().display());
+        assert_eq!(
+            toolbox.path.replace(&all, ""),
+            "links/1/.mise-bins:deep/1/deep-x86_64:flat/1:two/1:/opt/homebrew/bin:/usr/bin"
+        );
+        assert_eq!(toolbox.missing, ["away 1"]);
+    }
+
+    fn program(at: &Path, script: &str) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Everything beside it stays closed, and so does a file there that Orchard does not run.
+    #[test]
+    fn only_the_mise_that_orchard_uses_is_opened() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        let (usual, other) = (root.join(".local/bin/mise"), root.join("other/mise"));
+        program(&usual, "");
+        program(&root.join(".local/bin/gh"), "");
+        program(&other, "");
+        let bin = |file: &Path| file.parent().unwrap().display().to_string();
+        let opened = |path: &str| -> Vec<PathBuf> {
+            let toolbox = Toolbox::new(path, &root);
+            let own = |list: Vec<PathBuf>| list.into_iter().filter(|p| p.ends_with("mise"));
+            assert_eq!(own(toolbox.readable).count(), 0);
+            own(toolbox.files).collect()
+        };
+        assert_eq!(opened(&bin(&usual)), [&*usual]);
+        let nothing: [PathBuf; 0] = [];
+        assert_eq!(opened("/usr/bin"), nothing);
+        assert_eq!(opened(&format!("{}:{}", bin(&other), bin(&usual))), nothing);
+        fs::remove_file(&usual).unwrap();
+        std::os::unix::fs::symlink(&other, &usual).unwrap();
+        assert_eq!(opened(&bin(&usual)), [&*other], "the file behind the link");
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(opened(&bin(&usual)), nothing, "no program");
+    }
+
+    /// A made-up mise that knows a token, starts in Orchard's own empty folder, and names folders
+    /// that are not all tools.
+    #[test]
+    fn what_the_owner_chose_for_every_folder_comes_after_the_projects_own() {
+        const TOKEN: &str = "made-up-token";
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let root = home.path().canonicalize().unwrap();
+        let (all, private) = (root.join(INSTALLS), root.join("private"));
+        fs::create_dir(&private).unwrap();
+        fs::create_dir_all(all.join("go/2/bin")).unwrap();
+        std::os::unix::fs::symlink("./2", all.join("go/latest")).unwrap();
+        fs::create_dir_all(root.join(".config/mise")).unwrap();
+        let settings = format!("[env]\nTOKEN = '{TOKEN}'\n");
+        fs::write(root.join(".config/mise/config.toml"), settings).unwrap();
+        let (mise, seen) = (root.join(".local/bin/mise"), root.join("seen"));
+        let answers = |more: &str| {
+            let (all, root, seen) = (all.display(), root.display(), seen.display());
+            program(
+                &mise,
+                &format!(
+                    "echo \"$* $(pwd) $(ls -A | wc -l | tr -d ' ') $MISE_CEILING_PATHS\" > {seen}\n\
+                     cat {root}/.config/mise/config.toml\n\
+                     cat {root}/.config/mise/config.toml >&2\n\
+                     printf '%s\\n' {all}/go/latest/bin {root}/.cargo/bin {all}/node/planted/bin \
+                     {all}/gone/bin {all}/../shims bin /usr/bin\n{more}"
+                ),
+            );
+        };
+        answers("");
+        let plain = Toolbox {
+            path: format!("{}:/usr/bin", mise.parent().unwrap().display()),
+            ..plain()
+        };
+        let toolbox = plain.with_chosen(&root, &private);
+        let chosen = all.join("go/2/bin");
+        let expected = Toolbox {
+            path: format!("{}:{}", chosen.display(), plain.path),
+            ..plain.clone()
+        };
+        assert_eq!(toolbox, expected, "nothing else of what it said");
+        assert!(!format!("{toolbox:?}").contains(TOKEN));
+        let seen = fs::read_to_string(&seen).unwrap();
+        let words: Vec<_> = seen.split_whitespace().collect();
+        let folder = Path::new(words[3]);
+        assert_eq!(words[..3], ["--no-env", "--no-hooks", "bin-paths"]);
+        assert!(folder.starts_with(&private), "{seen}");
+        assert_eq!(
+            words[4..],
+            ["0", words[3]],
+            "empty, and none above it counts"
+        );
+        assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+
+        fs::write(project.path().join("mise.toml"), "[tools]\nnode = '22'\n").unwrap();
+        let own = toolbox.for_project(project.path(), &root).path;
+        let first = all.join("node/22.23.4/bin");
+        assert_eq!(own, format!("{}:{}", first.display(), toolbox.path));
+
+        answers("exit 1");
+        assert_eq!(plain.with_chosen(&root, &private), plain, "no answer");
+        answers("exec sleep 30");
+        assert_eq!(plain.with_chosen(&root, &private), plain, "too late");
+        assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+        fs::remove_file(mise).unwrap();
+        assert_eq!(plain.with_chosen(&root, &private), plain, "no mise");
     }
 
     #[test]
