@@ -34,7 +34,7 @@ const LOG_LINES: i64 = 500;
 /// The most news in one answer.
 const NEWS: i64 = 100;
 
-enum Did<T> {
+pub(super) enum Did<T> {
     Now(T),
     /// This tap did it before, and it was about this.
     Before(String),
@@ -48,7 +48,7 @@ fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
     }
 }
 
-fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
+pub(super) fn did<T>(tapped: Tapped<T>) -> Reply<Did<T>> {
     match tapped {
         Tapped::Done(done) => Ok(Did::Now(done)),
         Tapped::Repeat(about) => Ok(Did::Before(about)),
@@ -279,7 +279,7 @@ impl Orchard {
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not_start(account) {
+        match self.why_not_start(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(view),
         }
@@ -295,8 +295,8 @@ impl Orchard {
             account: &account.id,
             publication,
             plan,
-            policy: self.tools.policy(account),
-            reach: self.tools.reach(account),
+            policy: self.policy(account),
+            reach: self.reach(account),
         }
     }
 
@@ -471,7 +471,7 @@ impl OwnerDesk for Orchard {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
-        Ok(accounts.iter().map(|a| self.tools.show(a)).collect())
+        Ok(accounts.iter().map(|a| self.show_account(a)).collect())
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
@@ -505,6 +505,12 @@ impl OwnerDesk for Orchard {
         let orchard = self.clone();
         let (alone, bundles) = blocking(move || orchard.attached()).await?;
         Ok(bundles::shown(alone.refused, bundles))
+    }
+
+    async fn plugins(&self) -> Reply<Plugins> {
+        // As with the accounts, new answers reach the page as a change.
+        self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        Ok(self.show_plugins())
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -1070,17 +1076,60 @@ impl OwnerDesk for Orchard {
         let was = show::spending(set.was);
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
-        Ok(self.tools.show(&self.account(account).await?))
+        Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn agree_to_plugin(
+        &self,
+        owner: &str,
+        plugin: &str,
+        agree: AgreeToPlugin,
+    ) -> Reply<Plugin> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &agree.request_id);
+        self.agree(tap, plugin, &agree.needs).await?;
+        self.everything_changed();
+        self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        Ok(self.show_plugin(self.plugin_called(plugin)?))
+    }
+
+    async fn confirm_account(
+        &self,
+        owner: &str,
+        plugin: &str,
+        confirm: ConfirmAccount,
+    ) -> Reply<Plugin> {
+        let _turn = self.owner_turn.lock().await;
+        let one = self.plugin_called(plugin)?;
+        let tap = tap(owner, &confirm.request_id);
+        // It worked before, and only the answer was lost.
+        let (theirs, shown) = (&confirm.theirs, &confirm.shown);
+        let before = self.store.confirmed_before(tap, plugin, theirs, shown);
+        if let Some(before) = before.await? {
+            did(before)?;
+            return Ok(self.show_plugin(one));
+        }
+        let offered = self.to_confirm(plugin, &confirm)?;
+        did(self.store.confirm_account(tap, offered.of(plugin)).await?)?;
+        self.read_confirmed().await?;
+        self.everything_changed();
+        Ok(self.show_plugin(one))
     }
 
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
         let (view, at) = (self.account(account).await?, self.store.now().await?);
         let called = Instant::now();
-        self.ask_in_time(account).await;
+        let answered = match self.of_plugin(account) {
+            Some(known) => self.ask_plugin_in_time(&known.plugin, called).await,
+            None => {
+                self.ask_in_time(account).await;
+                self.tools.answered_since(account, called)
+            }
+        };
         Ok(ToolAnswer {
-            account: self.tools.show(&view),
+            account: self.show_account(&view),
             at,
-            answered: self.tools.answered_since(account, called),
+            answered,
         })
     }
 

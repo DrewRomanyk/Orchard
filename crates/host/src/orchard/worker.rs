@@ -494,7 +494,7 @@ impl WorkerDesk for Orchard {
     async fn take_messages(&self, worker: &Worker) -> Reply<Digest> {
         let holder = holder(worker);
         let account = self.account_of(&holder).await?;
-        let policy = self.tools.policy(&account);
+        let policy = self.policy(&account);
         let Some(batch) = self.store.lease(&holder, policy).await? else {
             return Err(over());
         };
@@ -715,7 +715,7 @@ impl WorkerDesk for Orchard {
             response: answer.response_id.as_deref(),
             note: &answer.note,
         };
-        let policy = self.tools.policy(&self.account_of(&worker).await?);
+        let policy = self.policy(&self.account_of(&worker).await?);
         match (self.store.interpret(&worker, choice, &answer.basis, policy)).await? {
             Answered::Recorded(_) => {}
             Answered::Already(_) => {
