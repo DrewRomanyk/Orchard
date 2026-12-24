@@ -7,6 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
+import { useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -36,6 +37,10 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
   const id = useId();
   const own = useId();
   const button = useRef<HTMLButtonElement>(null);
+  const moved = useMoved(button);
+  // The tap that began too soon after the page had moved the button, and whether the owner reads that.
+  const early = useRef(false);
+  const [missed, miss] = useState(false);
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
@@ -55,12 +60,19 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         aria-describedby={reason ? id : undefined}
         // A key that is still held down was meant for whatever had the focus before.
         onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
-        // The second tap of a double tap was aimed at whatever was here before.
-        onClick={(event) => { if (!disabled && facts && event.detail < 2) onAct(facts); }}
+        onPointerDown={() => { early.current = moved(); }}
+        // The second tap of a double tap was aimed at whatever was here before, and so was one right after the page moved this. A key was not.
+        onClick={(event) => {
+          if (disabled || !facts || event.detail > 1) return;
+          const late = event.detail === 0 || !early.current;
+          miss(!late);
+          if (late) onAct(facts);
+        }}
       >
         {children}
       </button>
-      {reason && <span className="hint" id={id}>{reason}</span>}
+      {reason ? <span className="hint" id={id}>{reason}</span>
+        : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
       {change.busy && <Sending text={sending} late={late} />}
     </div>
   );

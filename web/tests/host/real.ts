@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
+import { tapsLikeAPerson } from "../browser/orchard.ts";
 
 const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
 /** The page's build. A test can take another one with `test.use`. */
@@ -58,6 +59,7 @@ export const test = base.extend<{ web: string; start: (port?: number) => Promise
       }
       return { link, url: link.split("#")[0]!, repo };
     };
+    tapsLikeAPerson(page);
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(error.message));
     page.on("console", (message) => {

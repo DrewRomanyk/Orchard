@@ -66,8 +66,10 @@ A runner can say `over` while the agent's last call to `finish_phase` is still o
 2. Three waits begin, each with a limit of its own:
    - **Calls on their way** get about 5 seconds to arrive. Then the token takes no new ones.
    - **Calls that arrived** are finished, however long the save is. The bridge gives an answer 5 minutes today, and that stays.
-   - **The last lines** get about 30 seconds and 4 MB. After either the Host keeps what it has and says in the log that the rest may be missing. Then it removes the run's notes, so it never asks for the rest again, and the runner may forget the run and remove what it made in its product. Nothing that the agent handed in is lost. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
+   - **The last lines** get about 30 seconds, and at most 4 MB of them are read. After either the Host keeps what it has and says in the log that the rest may be missing. Then it removes the run's notes, so it never asks for the rest again, and the runner may forget the run and remove what it made in its product. Nothing that the agent handed in is lost. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
 3. Then it records the end in one transaction. The first lasting end counts: a result, a request for help, a stop by the owner, or the runner's word. Whatever comes later is refused and logged.
+
+The log of one run holds 4 MB, and that is the same for a run of Orchard's own ([`room.rs`](../../crates/runner/src/room.rs)). After that one line says that the rest is left out, and the run goes on. The Host still asks for lines and moves `after` on. Two kinds of lines always go in: Orchard's own, such as why the run ended, and up to 2,000 that are `sent`. A run of Orchard's own that sends more is stopped. A plugin's run is not, and the log says that the rest is not shown.
 
 If the Host cannot store lines, it does not move `after` on. The 30 seconds in which an agent may go on talking after it handed in stay as they are.
 

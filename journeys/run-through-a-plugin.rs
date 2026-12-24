@@ -95,6 +95,8 @@ def picture():
     ended = bool(said) and said[-1]["kind"] == "finished"
     said = [line for line in said if line["kind"] != "finished"]
     lines = [{"kind": one["kind"], "text": one["text"][:4000], "sent": False} for one in said]
+    # One look brings at most 200 of them.
+    to = min(place + 200, len(lines))
     state = {"is": "working", "turn": "1"}
     if not alive:
         end = "completed" if ended else "interrupted"
@@ -104,8 +106,8 @@ def picture():
         state = {"is": "waiting", "turn": "1", "on": [wish]}
     facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
     return {
-        "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:],
-        "missing": "nothing", "next": str(len(lines)), "last": not alive,
+        "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:to],
+        "missing": "nothing", "next": str(to), "last": not alive and to == len(lines),
     }
 
 
@@ -566,6 +568,17 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
         assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
         std::thread::sleep(Duration::from_millis(100));
     }
+    shop.host.stop();
+}
+
+/// The same limit as for a run of Orchard's own, see `what-is-told`.
+#[test]
+fn an_agent_that_writes_without_end_goes_on_and_its_end_is_told() {
+    let shop = Workshop::new("yes", WRITES_TOO_MUCH);
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    assert!(!phase(&view, "Implement")["save"]["commit"].is_null());
+    log_is_full_and_has_the_end(&shop.place);
     shop.host.stop();
 }
 

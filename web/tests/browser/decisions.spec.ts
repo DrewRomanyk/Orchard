@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, expect, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
+import { audit, expect, NOTHING_SENT, opened, overview, readWorkerLog, sidebar, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1483,4 +1483,105 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   task.stage = "dropped";
   mock.changed(["t-logs"], []);
   await expect(page.getByText(/^Let .* by themselves/)).toHaveCount(0);
+});
+
+/** What goes away above "Accept" while the owner is about to tap something there. */
+const GOES: Record<string, { before: (o: Orchard) => void; change: (o: Orchard) => void }> = {
+  "a question that somebody else closes": {
+    before: (o) => {
+      const open = o.mock.world.tasks.flatMap((task) => task.requests).find((request) => request.state === "open")!;
+      o.mock.task("t-late").requests.push({ ...structuredClone(open), id: "q-late", taskId: "t-late", phaseId: "t-late-build" });
+    },
+    change: (o) => o.mock.task("t-late").requests.forEach((request) => (request.state = "closed")),
+  },
+  "a revision of the design that is taken back": {
+    before: (o) => void o.mock.addRevision(o.mock.task("t-late"), "## Later\n\nMore.", "Lead"),
+    change: (o) => void delete (o.mock.task("t-late").design as { edit?: unknown }).edit,
+  },
+};
+const accepted = (o: Orchard) => o.sent().filter((sent) => sent.path.endsWith("/result"));
+
+/**
+ * Opens a result with one of these above it, scrolled so that "Accept" comes to the middle of the
+ * screen when it goes. Not every browser keeps the view still when something above it goes, and
+ * those that do cannot always, so here none does.
+ */
+async function goesSoon(page: Page, o: Orchard, before: (o: Orchard) => void): Promise<Locator> {
+  const accept = page.getByRole("button", { name: /^Accept commit/ });
+  const top = () => accept.evaluate((el) => el.getBoundingClientRect().y + scrollY);
+  passing(o);
+  await o.open("tasks/t-late?phase=t-late-build");
+  await expect(accept).toBeVisible();
+  const without = await top();
+  before(o);
+  o.mock.changed(["t-late"], ["prj-orchard"]);
+  await expect.poll(async () => await top() - without).toBeGreaterThan(100);
+  await expect(accept).not.toHaveAttribute("data-moved");
+  await page.evaluate((y) => {
+    document.body.style.overflowAnchor = "none";
+    scrollTo(0, y - innerHeight / 2);
+  }, without);
+  return accept;
+}
+
+/** Lets something happen, and says where one taps a button as soon as it stands elsewhere on the screen. */
+async function lands(button: Locator, meanwhile: () => unknown): Promise<{ x: number; y: number }> {
+  const from = (await button.boundingBox())!.y;
+  const at = button.evaluate((el, from) => new Promise<{ x: number; y: number }>((done) => {
+    const look = () => {
+      const now = el.getBoundingClientRect();
+      if (Math.abs(now.y - from) > 100) done({ x: now.x + 20, y: now.y + now.height / 2 });
+      else requestAnimationFrame(look);
+    };
+    look();
+  }), from);
+  await meanwhile();
+  return at;
+}
+
+for (const [name, { before, change }] of Object.entries(GOES)) {
+  test(`a tap meant for what stood there does not accept: ${name}`, async ({ page, orchard }) => {
+    const accept = await goesSoon(page, orchard, before);
+    const at = await lands(accept, () => {
+      change(orchard);
+      orchard.mock.changed(["t-late"], ["prj-orchard"]);
+    });
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    expect(accepted(orchard)).toEqual([]);
+
+    // The same tap once the owner can see what is there.
+    await expect(accept).not.toHaveAttribute("data-moved");
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => accepted(orchard).length).toBe(1);
+    await expect(page.getByText(NOTHING_SENT)).toBeHidden();
+  });
+}
+
+test("a key accepts at once although the page has just moved the button", async ({ page, orchard }) => {
+  const { before, change } = Object.values(GOES)[0]!;
+  const accept = await goesSoon(page, orchard, before);
+  await accept.evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+  await lands(accept, () => {
+    change(orchard);
+    orchard.mock.changed(["t-late"], ["prj-orchard"]);
+  });
+  await page.keyboard.press("Enter");
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+});
+
+test("a tap right after scrolling accepts, also while news comes in", async ({ page, orchard }) => {
+  passing(orchard);
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const accept = page.getByRole("button", { name: /^Accept commit/ });
+  await expect(accept).toBeVisible();
+  await page.evaluate(() => scrollTo(0, 0));
+  const at = await lands(accept, async () => {
+    // Something that changes nothing here arrives in the same moment.
+    orchard.mock.changed(["t-late"], ["prj-orchard"]);
+    await accept.evaluate((el) => scrollBy(0, el.getBoundingClientRect().y - innerHeight / 2));
+  });
+  await page.mouse.click(at.x, at.y);
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+  await expect(page.getByText(NOTHING_SENT)).toBeHidden();
 });

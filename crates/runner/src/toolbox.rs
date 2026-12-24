@@ -2,6 +2,7 @@ use std::{
     env,
     fs::{self, File},
     io::Read,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     thread,
@@ -11,9 +12,9 @@ use std::{
 use rustix::fs::{CWD, Mode, OFlags, openat};
 
 use crate::{
-    adapter::{Adapter, Assignment, asked},
+    adapter::{Adapter, Assignment, answer, asked},
     error::Result,
-    git::empty_repository,
+    git::{empty_repository, unique},
     run::Launch,
     sandbox::{CheckRoom, Network, Sandbox},
     text::one_line,
@@ -21,6 +22,10 @@ use crate::{
 
 /// How long one program may take to say its version.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long mise may take to say what the owner chose. It needs a hundredth of a second and no
+/// network.
+const MISE_ANSWERS: Duration = Duration::from_secs(5);
 
 /// Where a project pins versions for mise. The others in [`MISE_ASKS`] are rare for that.
 const MISE: [&str; 3] = ["mise.toml", ".mise.toml", ".config/mise.toml"];
@@ -34,6 +39,12 @@ const MISE_ASKS: [&str; 6] = [
     ".config/mise/config.toml",
     ".config/mise/config.local.toml",
 ];
+
+/// Who installs tools from npm. mise keeps such a tool in another place for some of them, so without
+/// this choice of the owner it takes an installed one for missing. No other setting is passed on.
+const NPM_BY: &str = "MISE_NPM_PACKAGE_MANAGER";
+/// What it can be. `auto` is what mise does by itself.
+const NPM_MANAGERS: [&str; 5] = ["npm", "aube", "aube_cli", "bun", "pnpm"];
 
 /// The programs that the commands of workers and checks find.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +64,10 @@ pub struct Toolbox {
 impl Toolbox {
     /// What this computer has on this `PATH`. Asks Apple's tools where they really are.
     pub fn new(path: &str, home: &Path) -> Self {
-        let (readable, files) = installed(home).into_iter().partition(|path| path.is_dir());
+        let (readable, mut files): (Vec<_>, Vec<_>) =
+            installed(home).into_iter().partition(|path| path.is_dir());
+        let mise = mise_itself(path, home);
+        files.extend(mise.clone());
         let mut toolbox = Self {
             path: path.into(),
             // OpenSSL, and so Node, ends at once if its settings are there and closed to it.
@@ -72,7 +86,24 @@ impl Toolbox {
                 toolbox.env.push((name.into(), place));
             }
         }
+        if mise.is_some() {
+            toolbox.path = links_last(&toolbox.path, home);
+        }
         toolbox.path = open_first(&toolbox.path, &toolbox.readable);
+        toolbox
+    }
+
+    /// The same with the owner's choice of who installs tools from npm. It is in mise's own settings,
+    /// which are closed to workers and checks because they can hold tokens. So mise itself is asked,
+    /// the one on `path`, and only a word that it can be is taken over. `private` is a folder that no
+    /// worker reaches.
+    #[must_use]
+    pub fn with_choice_for_npm(&self, path: &str, home: &Path, private: &Path) -> Self {
+        let mut toolbox = self.clone();
+        let said = mise_on(path).and_then(|mise| choice_for_npm(&mise, home, private));
+        let by = said.unwrap_or_default();
+        let by = NPM_MANAGERS.into_iter().find(|name| *name == by.trim());
+        toolbox.env.extend(by.map(|by| (NPM_BY.into(), by.into())));
         toolbox
     }
 
@@ -81,6 +112,9 @@ impl Toolbox {
     #[must_use]
     pub fn for_project(&self, project: &Path, home: &Path) -> Self {
         let mut toolbox = self.clone();
+        if chooses_npm(project) {
+            toolbox.env.retain(|(name, _)| name != NPM_BY);
+        }
         let mut folders = Vec::new();
         for (tool, version) in pins(project) {
             match installed_version(home, &tool, &version) {
@@ -95,15 +129,72 @@ impl Toolbox {
             }
         }
         folders.dedup();
-        folders.extend(env::split_paths(&self.path));
-        if let Some(path) = env::join_paths(folders)
-            .ok()
-            .and_then(|p| p.into_string().ok())
-        {
-            toolbox.path = path;
-        }
+        toolbox.path = first(folders, &self.path);
         toolbox
     }
+}
+
+/// These folders and then the path.
+fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
+    folders.extend(env::split_paths(path).filter(|folder| folder.is_absolute()));
+    let joined = env::join_paths(folders).ok();
+    joined
+        .and_then(|path| path.into_string().ok())
+        .unwrap_or_else(|| path.into())
+}
+
+/// The mise that this path leads to, without links.
+fn mise_on(path: &str) -> Option<PathBuf> {
+    let mut folders = env::split_paths(path).filter(|folder| folder.is_absolute());
+    let runs = |file: &PathBuf| {
+        fs::metadata(file).is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o111 != 0)
+    };
+    folders.find_map(|folder| fs::canonicalize(folder.join("mise")).ok().filter(runs))
+}
+
+/// mise's own program, if it is where its installer for Linux puts it. All its links lead there.
+/// Only that file, because anything can lie beside it.
+fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
+    let usual = fs::canonicalize(home.join(".local/bin/mise")).ok()?;
+    (mise_on(path)? == usual).then_some(usual)
+}
+
+/// What mise says about the owner's own choice. It starts in a new, empty folder and looks at none
+/// above it, because the settings of a project can make it run commands that a worker wrote. Of the
+/// owner's settings it runs no hooks and nothing in `[env]`. It may run a command that they name in
+/// `[tools]` or `[vars]`, outside every sandbox, as in the owner's own terminal. What it says on the
+/// side is thrown away.
+fn choice_for_npm(mise: &Path, home: &Path, private: &Path) -> Option<String> {
+    let empty = private.join(format!("ask-mise-{}", unique()));
+    // mise takes a colon for the start of another folder, and would then look above this one.
+    if empty.to_str().is_none_or(|empty| empty.contains(':')) {
+        return None;
+    }
+    // One that a killed Orchard left goes only if it is empty.
+    let _ = fs::remove_dir(&empty);
+    fs::create_dir(&empty).ok()?;
+    let mut command = std::process::Command::new(mise);
+    command
+        .args([
+            "--no-env",
+            "--no-hooks",
+            "settings",
+            "get",
+            "npm.package_manager",
+        ])
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("MISE_CEILING_PATHS", &empty)
+        .env("MISE_OFFLINE", "1")
+        .current_dir(&empty)
+        .stdin(Stdio::null());
+    if let Some(folder) = env::var_os("XDG_CONFIG_HOME") {
+        command.env("XDG_CONFIG_HOME", folder);
+    }
+    let said = answer(command, MISE_ANSWERS);
+    let _ = fs::remove_dir_all(&empty);
+    said.filter(|said| said.success).map(|said| said.out)
 }
 
 /// The variables that let mise use the settings in this folder without asking, if the project has
@@ -150,6 +241,11 @@ fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
     moved.then(|| real.into_os_string().into_string().ok())?
 }
 
+/// Where mise keeps each version of each tool.
+const INSTALLS: &str = ".local/share/mise/installs";
+/// One link to mise for each program of any of them.
+const SHIMS: &str = ".local/share/mise/shims";
+
 /// Where Rust, Node, Python and Homebrew's tools and their downloads usually are, as far as they
 /// exist here. Leaves out what lies beside them and can hold logins or data, such as
 /// `~/.cargo/credentials.toml`, uv's `credentials`, mise's `tracked-configs` with the paths of
@@ -160,8 +256,8 @@ fn installed(home: &Path) -> Vec<PathBuf> {
         ".cargo/registry",
         ".cargo/git",
         ".rustup",
-        ".local/share/mise/installs",
-        ".local/share/mise/shims",
+        INSTALLS,
+        SHIMS,
         ".local/share/uv/python",
         ".local/share/uv/tools",
         ".npm/_cacache",
@@ -278,6 +374,17 @@ fn project_file(project: &Path, name: &str) -> Option<String> {
     read.is_ok().then_some(text)
 }
 
+/// The path with mise's links behind all others. They start mise, which refuses a project that it
+/// does not trust and a tool whose version only the owner's closed settings name. Without mise the
+/// shell skipped them, so another program of the same name still has to come first.
+fn links_last(path: &str, home: &Path) -> String {
+    let links = fs::canonicalize(home.join(SHIMS)).ok();
+    let is_link = |folder: &PathBuf| links.is_some() && fs::canonicalize(folder).ok() == links;
+    let (links, mut others): (Vec<_>, Vec<_>) = env::split_paths(path).partition(is_link);
+    others.extend(links);
+    first(others, "")
+}
+
 /// The path without relative folders, and with those last that a sandbox may close. Some programs
 /// look for others only up to the first folder that is closed to them, or that a closed link leads
 /// to. The rest stays, because an agent tool itself may be started from there.
@@ -367,12 +474,57 @@ fn mise_tools(text: &str) -> Vec<(String, String)> {
 /// Only what is really in the owner's own folders of tools, whatever the project says. mise links
 /// to what it leaves to others: Rust to rustup, and the rest perhaps to Homebrew.
 fn installed_version(home: &Path, tool: &str, version: &str) -> Option<PathBuf> {
-    let all = home.join(".local/share/mise/installs");
-    let found = fs::canonicalize(all.join(tool).join(version)).ok()?;
-    let programs = fs::canonicalize(found.join("bin")).unwrap_or(found);
+    let all = home.join(INSTALLS);
+    let named = all.join(tool).join(version);
+    let found = fs::canonicalize(&named).ok()?;
+    let programs = match fs::canonicalize(found.join("bin")) {
+        Ok(programs) => programs,
+        // A link such as `0.10` leads to the newest one here, and the project's lock file may name
+        // an older one. mise's own link knows that, so it is left to find the program.
+        Err(_) if named.is_symlink() => found,
+        Err(_) => unpacked(found),
+    };
     let known = installed(home);
     let known = known.iter().any(|folder| programs.starts_with(folder));
     known.then_some(programs)
+}
+
+/// Whether the project may say itself who installs tools from npm. That counts more than the owner's
+/// choice, but not more than a variable. Rather one time too often, because without the variable
+/// everything is as if the owner had chosen nothing.
+fn chooses_npm(project: &Path) -> bool {
+    let speaks = |text: String| {
+        let plain = |c: &char| !c.is_whitespace() && !"\"'".contains(*c);
+        let text: String = text.to_lowercase().chars().filter(plain).collect();
+        let words = [
+            "package_manager",
+            "shell_out",
+            "settings.npm",
+            "npm.bun",
+            "npm={",
+        ];
+        words.iter().any(|word| text.contains(word))
+    };
+    MISE.iter().chain(&MISE_ASKS).any(|name| {
+        let there = || fs::symlink_metadata(project.join(name)).is_ok();
+        project_file(project, name).map_or_else(there, speaks)
+    })
+}
+
+/// The folder with the programs of a version without `bin`: the one with mise's own links to them, or
+/// the only folder if nothing lies beside it, as uv is packed.
+fn unpacked(version: PathBuf) -> PathBuf {
+    let own = fs::canonicalize(version.join(".mise-bins")).ok();
+    if let Some(folder) = own.filter(|folder| folder.is_dir()) {
+        return folder;
+    }
+    let entries = fs::read_dir(&version).into_iter().flatten().flatten();
+    let mut seen = entries.filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."));
+    let only = seen.next().filter(|_| seen.next().is_none());
+    let only = only.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    // A colon would end the folder on `PATH`.
+    let only = only.filter(|entry| !entry.file_name().as_encoded_bytes().contains(&b':'));
+    only.map_or(version, |entry| entry.path())
 }
 
 /// One program that was started inside a worker's sandbox.
@@ -691,6 +843,208 @@ mod tests {
         assert_eq!(toolbox.missing, [""; 0]);
         let uv = uv.canonicalize().unwrap();
         assert!(toolbox.path.starts_with(uv.to_str().unwrap()));
+    }
+
+    /// As mise unpacks them. Without `bin`, the version's own folder is on `PATH` only if a program
+    /// can be right in it.
+    #[test]
+    fn a_pinned_tool_is_found_in_every_form_that_mise_unpacks() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let all = home.path().join(".local/share/mise/installs");
+        for file in [
+            "links/1/.mise-bins/links",
+            "links/1/links-x86_64/links",
+            "deep/1/.hidden",
+            "deep/1/deep-x86_64/deep",
+            "flat/1/flat",
+            "flat/1/dist/other",
+            "two/1/a/one",
+            "two/1/b/two",
+            "colon/1/a:b/colon",
+            "part/1.2.3/part-x86_64/part",
+        ] {
+            fs::create_dir_all(all.join(file).parent().unwrap()).unwrap();
+            fs::write(all.join(file), "").unwrap();
+        }
+        fs::create_dir(all.join("away")).unwrap();
+        fs::create_dir(all.join("away/1")).unwrap();
+        let secret = home.path().join("secret");
+        std::os::unix::fs::symlink(&secret, all.join("away/1/.mise-bins")).unwrap();
+        fs::create_dir_all(all.join("out/1")).unwrap();
+        std::os::unix::fs::symlink(&secret, all.join("out/1/only")).unwrap();
+        std::os::unix::fs::symlink("./1.2.3", all.join("part/1.2")).unwrap();
+        let text = "[tools]\nlinks = '1'\ndeep = '1'\nflat = '1'\ntwo = '1'\naway = '1'\nout = '1'\n\
+            colon = '1'\npart = '1.2'\n\"npm:x\" = '1'\n";
+        fs::write(project.path().join("mise.toml"), text).unwrap();
+        let toolbox = plain().for_project(project.path(), home.path());
+        let all = format!("{}/", all.canonicalize().unwrap().display());
+        assert_eq!(
+            toolbox.path.replace(&all, ""),
+            "links/1/.mise-bins:deep/1/deep-x86_64:flat/1:two/1:out/1:colon/1:\
+             part/1.2.3:/opt/homebrew/bin:/usr/bin"
+        );
+        assert_eq!(toolbox.missing, ["away 1"]);
+    }
+
+    fn program(at: &Path, script: &str) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A link that starts mise can fail where another program of the same name works.
+    #[test]
+    fn mises_links_come_behind_every_open_folder_only_if_mise_was_opened() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        for folder in [SHIMS, ".cargo/bin", ".local/bin"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let folder = |name: &str| root.join(name).display().to_string();
+        let (links, cargo, bin) = (folder(SHIMS), folder(".cargo/bin"), folder(".local/bin"));
+        let before = format!("{links}:{cargo}:{bin}:/usr/bin:/bin");
+        let behind = format!("{links}:{bin}:/usr/bin:/bin:{cargo}");
+        assert!(Toolbox::new(&before, &root).path.starts_with(&links));
+        program(&root.join(".local/bin/mise"), "");
+        for path in [before, behind] {
+            let last = format!(":{links}:{bin}");
+            let path = Toolbox::new(&path, &root).path;
+            assert!(path.contains(&cargo) && path.ends_with(&last), "{path}");
+        }
+    }
+
+    /// Everything beside it stays closed, and so does a file there that Orchard does not run.
+    #[test]
+    fn only_the_mise_that_orchard_uses_is_opened() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        let (usual, other) = (root.join(".local/bin/mise"), root.join("other/mise"));
+        program(&usual, "");
+        program(&root.join(".local/bin/gh"), "");
+        program(&other, "");
+        let bin = |file: &Path| file.parent().unwrap().display().to_string();
+        let opened = |path: &str| -> Vec<PathBuf> {
+            let toolbox = Toolbox::new(path, &root);
+            let own = |list: Vec<PathBuf>| list.into_iter().filter(|p| p.ends_with("mise"));
+            assert_eq!(own(toolbox.readable).count(), 0);
+            own(toolbox.files).collect()
+        };
+        assert_eq!(opened(&bin(&usual)), [&*usual]);
+        let nothing: [PathBuf; 0] = [];
+        assert_eq!(opened("/usr/bin"), nothing);
+        assert_eq!(opened(&format!("{}:{}", bin(&other), bin(&usual))), nothing);
+        fs::remove_file(&usual).unwrap();
+        std::os::unix::fs::symlink(&other, &usual).unwrap();
+        assert_eq!(opened(&bin(&usual)), [&*other], "the file behind the link");
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(opened(&bin(&usual)), nothing, "no program");
+    }
+
+    /// A made-up mise that writes down how it was asked, and says what it is told to.
+    #[test]
+    fn mise_is_asked_in_an_empty_folder_and_only_a_word_it_knows_gets_through() {
+        let home = home();
+        let root = home.path().canonicalize().unwrap();
+        let (private, seen) = (root.join("private"), root.join("seen"));
+        fs::create_dir(&private).unwrap();
+        let mise = root.join("bin/mise");
+        let path = format!("{}:/usr/bin", mise.parent().unwrap().display());
+        let says = |script: &str| {
+            let seen = seen.display();
+            let notes = format!("{{ echo \"$*\"; pwd; ls -A; echo; env; }} > '{seen}'");
+            program(&mise, &format!("{notes}\n{script}"));
+            plain().with_choice_for_npm(&path, &root, &private)
+        };
+        for other in [
+            "echo auto",
+            "",
+            "echo made-up-token",
+            "echo npm; echo made-up-token",
+            "echo NPM",
+            "echo npm; exit 1",
+            "echo npm >&2",
+            "echo npm; exec sleep 30",
+        ] {
+            assert_eq!(says(other), plain(), "{other}");
+        }
+        let by = [(NPM_BY.to_owned(), "bun".to_owned())];
+        assert_eq!(says("echo made-up-token >&2; echo bun").env, by);
+        assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+
+        let notes = fs::read_to_string(&seen).unwrap();
+        let mut notes = notes.lines();
+        let question = "--no-env --no-hooks settings get npm.package_manager";
+        assert_eq!(notes.next(), Some(question));
+        let folder = notes.next().unwrap();
+        assert!(Path::new(folder).starts_with(&private), "{folder}");
+        assert_eq!(notes.next(), Some(""), "the folder is empty");
+        let own = [
+            "PWD",
+            "OLDPWD",
+            "SHLVL",
+            "_",
+            "__CF_USER_TEXT_ENCODING",
+            "XDG_CONFIG_HOME",
+        ];
+        let mut env: Vec<_> = notes
+            .filter(|line| !own.contains(&line.split('=').next().unwrap()))
+            .map(str::to_owned)
+            .collect();
+        env.sort_unstable();
+        let expected = [
+            format!("HOME={}", root.display()),
+            format!("MISE_CEILING_PATHS={folder}"),
+            "MISE_OFFLINE=1".into(),
+            "PATH=/usr/bin:/bin".into(),
+        ];
+        assert_eq!(env, expected, "and nothing else of Orchard's own");
+
+        fs::remove_file(&seen).unwrap();
+        let colon = root.join("a:b");
+        fs::create_dir(&colon).unwrap();
+        assert_eq!(plain().with_choice_for_npm(&path, &root, &colon), plain());
+        assert!(!seen.exists(), "nobody asked");
+        assert_eq!(
+            plain().with_choice_for_npm("/usr/bin", &root, &private),
+            plain()
+        );
+    }
+
+    /// The only one of the owner's settings that a worker or a check gets. What the project says
+    /// about it counts more.
+    #[test]
+    fn the_projects_own_choice_for_npm_counts_more() {
+        let (home, project) = (home(), tempfile::tempdir().unwrap());
+        let by = [(NPM_BY.to_owned(), "bun".to_owned())];
+        let toolbox = Toolbox {
+            env: by.to_vec(),
+            ..plain()
+        };
+        let env = |name: &str, text: &str| {
+            let file = project.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, text).unwrap();
+            let env = toolbox.for_project(project.path(), home.path()).env;
+            fs::remove_file(file).unwrap();
+            env
+        };
+        let silent = "[tools]\npnpm = '12'\n\"npm:x\" = '1'\n[settings]\nlocked = true\n";
+        assert_eq!(env("mise.toml", silent), by);
+        for speaks in [
+            "[settings]\nnpm.package_manager = 'npm'\n",
+            "[settings]\n\"npm\" . bun = false\n",
+            "[settings]\nnpm = { bun = false }\n",
+            "[settings.npm]\nbun = false\n",
+            "[settings]\nnpm = {\n  shell_out = true }\n",
+            "[settings]\nnpm.shell_out = true\n",
+            "[env]\nMISE_NPM_PACKAGE_MANAGER = 'npm'\n",
+        ] {
+            assert_eq!(env("mise.toml", speaks), [], "{speaks}");
+            assert_eq!(env(".config/mise/config.toml", speaks), [], "{speaks}");
+        }
+        std::os::unix::fs::symlink("elsewhere", project.path().join("mise.toml")).unwrap();
+        let unread = toolbox.for_project(project.path(), home.path());
+        assert_eq!(unread.env, [], "nobody read it");
     }
 
     #[test]
