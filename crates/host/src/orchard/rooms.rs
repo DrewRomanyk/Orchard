@@ -2,9 +2,12 @@
 //! It holds what `contracts/runner` lets a plugin name, and where each server is.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    env, fs, io,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    env,
+    ffi::OsString,
+    fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -13,10 +16,11 @@ use orchard_runner::{
     contract::{self, Limit, Planned, RoomFor, RoomPlan, Runner},
 };
 use serde::{Deserialize, Serialize};
+use tokio::{sync::Semaphore, time::timeout_at};
 
 use super::{
     Orchard, blocking,
-    plugins::{fault_in_words, its_words, said},
+    plugins::{SAID, fault_in_words, its_words, said},
     sentence,
 };
 use crate::types::{ClosedRoom, RoomPath, RoomServer};
@@ -30,12 +34,18 @@ pub(super) const NOT_YET: &str = "Orchard cannot start an agent in a closed room
 /// What the owner reads where an agent of a plugin without a room has all their rights.
 pub(super) const REACH: &str = "Orchard keeps the agent in a closed room. It can change its task's \
     own folders. It can read the places and reach the servers that you confirm with its account, \
-    and Orchard's tools for its task. Nothing else of yours is in there.";
+    and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not \
+    check what it puts there.";
 
-/// How long a plugin may take to say what belongs in the room.
+/// How long a plugin may take to say what belongs in one room.
 const ASK: Duration = Duration::from_secs(10);
 /// And the system, to say where all its servers are.
 const FIND: Duration = Duration::from_secs(10);
+/// And both together for all rooms of a plugin. An owner waits 30 seconds for all that it says.
+const ALL: Duration = Duration::from_secs(15);
+/// How many servers are looked for at a time, whoever asks. Nobody can end such a search, and one
+/// without an answer goes on for long after nobody waits for it.
+const SEARCHES: usize = 16;
 /// How long this computer is not tried again after it could not build a room. The owner may repair
 /// that meanwhile.
 const UNFIT: Duration = Duration::from_secs(60);
@@ -52,9 +62,41 @@ const SIGN_INS: [(&str, &str, &str, &str); 3] = [
     ("Gemini", "", ".gemini", "oauth_creds.json"),
 ];
 
-/// The last try to build a room on this computer, or why that failed.
-#[derive(Default)]
-pub(super) struct Tried(tokio::sync::Mutex<Option<(Instant, Result<(), String>)>>);
+pub(super) struct Rooms {
+    /// The last try to build one on this computer, or why that failed.
+    tried: tokio::sync::Mutex<Option<(Instant, Result<(), String>)>>,
+    searches: Searches,
+}
+
+impl Default for Rooms {
+    fn default() -> Self {
+        Self {
+            tried: tokio::sync::Mutex::default(),
+            searches: Searches(Arc::new(Semaphore::new(SEARCHES))),
+        }
+    }
+}
+
+struct Searches(Arc<Semaphore>);
+
+impl Searches {
+    /// `None` if there is no answer until then. A search keeps its place until it has really ended.
+    async fn find<T: Send + 'static>(
+        &self,
+        end: Instant,
+        search: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let found = async {
+            let place = self.0.clone().acquire_owned().await.ok()?;
+            let search = tokio::task::spawn_blocking(move || {
+                let _place = place;
+                search()
+            });
+            search.await.ok()
+        };
+        timeout_at(end.into(), found).await.ok()?
+    }
+}
 
 /// What the owner agrees to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,29 +106,63 @@ pub(super) struct Facts {
     // The order of these two means nothing.
     readable: BTreeSet<String>,
     servers: BTreeMap<String, Reach>,
-}
-
-/// That, and what is known beside it now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Room {
-    pub facts: Facts,
-    /// Which sign-in lies in a place, by its path.
-    sign_ins: BTreeMap<String, &'static str>,
+    /// The tools whose sign-in lies in a place, by its path.
+    sign_ins: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Or in one sentence, why there is none.
-pub(super) type Found = Result<Room, String>;
+pub(super) type Found = Result<Facts, String>;
 
 pub(super) fn needs_one(account: &contract::Account) -> bool {
     account.calls.iter().any(|call| **call == *ROOM)
 }
 
+/// Why the owner could not read all of it as it is. Two rooms never look the same to them.
+fn unclear(plan: &RoomPlan) -> Option<&'static str> {
+    let is_long = |text: &str| text.chars().count() > SAID;
+    let is_other = |text: &str| said(text) != text;
+    if is_long(&command(&plan.program, plan.args.iter().map(|arg| &**arg))) {
+        return Some("Its command is too long to show you all of it.");
+    }
+    if plan.readable.iter().any(|path| is_long(path)) {
+        return Some("One of its paths is too long to show you all of it.");
+    }
+    if plan.args.iter().any(|arg| is_other(arg)) {
+        return Some(
+            "One of its arguments has a line break, spaces or characters in it that the page \
+             cannot show as they are.",
+        );
+    }
+    let mut paths = [&plan.program].into_iter().chain(plan.readable.iter());
+    paths.any(|path| is_other(path)).then_some(
+        "One of its paths has spaces or characters in it that the page cannot show as they are.",
+    )
+}
+
+/// As one line for a shell.
+fn command<'a>(program: &'a str, args: impl Iterator<Item = &'a str>) -> String {
+    let words = [program].into_iter().chain(args);
+    let words = words.map(|word| super::attached::quoted(word.as_ref()));
+    words.collect::<Vec<_>>().join(" ")
+}
+
 impl Facts {
-    fn of(plan: &RoomPlan, servers: BTreeMap<String, Reach>) -> Self {
+    fn of(
+        plan: &RoomPlan,
+        servers: BTreeMap<String, Reach>,
+        known: &[(&'static str, PathBuf)],
+    ) -> Self {
+        let readable: BTreeSet<_> = plan.readable.iter().map(|one| one.to_string()).collect();
+        let sign_ins = readable.iter().filter_map(|path| {
+            let inside = known.iter().filter(|(_, file)| file.starts_with(path));
+            let tools: BTreeSet<_> = inside.map(|(tool, _)| (*tool).to_owned()).collect();
+            (!tools.is_empty()).then(|| (path.clone(), tools))
+        });
         Self {
             program: plan.program.to_string(),
             args: plan.args.iter().map(|one| one.to_string()).collect(),
-            readable: plan.readable.iter().map(|one| one.to_string()).collect(),
+            sign_ins: sign_ins.collect(),
+            readable,
             servers,
         }
     }
@@ -94,12 +170,19 @@ impl Facts {
     /// What is different from the room that the owner confirmed.
     pub fn changed(&self, before: &Self) -> Vec<String> {
         let names = |facts: &Self| facts.servers.keys().cloned().collect::<BTreeSet<_>>();
+        // One that is gone takes nothing from what they confirmed.
+        let mut sign_ins = self.sign_ins.iter();
+        let more_sign_ins = sign_ins.any(|(path, tools)| {
+            let was = before.sign_ins.get(path);
+            was.is_none_or(|was| !tools.is_subset(was))
+        });
         let all = [
             (
                 "what runs in its room",
                 (&self.program, &self.args) != (&before.program, &before.args),
             ),
             ("what its room can read", self.readable != before.readable),
+            ("which of your sign-ins are in its room", more_sign_ins),
             (
                 "which servers its room reaches",
                 names(self) != names(before),
@@ -114,32 +197,18 @@ impl Facts {
             .chain(moved.map(|(name, _)| format!("where {} is", said(name))))
             .collect()
     }
-}
 
-impl Room {
     pub fn show(&self) -> ClosedRoom {
-        let Facts {
-            program,
-            args,
-            readable,
-            servers,
-        } = &self.facts;
-        let command = [program].into_iter().chain(args);
-        let command = command.map(|word| super::attached::quoted(word.as_ref()));
+        let args = self.args.iter().map(|arg| &**arg);
         ClosedRoom {
-            command: said(&command.collect::<Vec<_>>().join(" ")),
-            readable: (readable.iter())
+            command: said(&command(&self.program, args)),
+            readable: (self.readable.iter())
                 .map(|path| RoomPath {
                     path: said(path),
-                    sign_in: self.sign_ins.get(path).map(|tool| {
-                        format!(
-                            "Your sign-in to {tool} is in here. The agent can read all of it, also \
-                             the part that renews it."
-                        )
-                    }),
+                    sign_in: self.sign_ins.get(path).map(sign_in),
                 })
                 .collect(),
-            servers: (servers.iter())
+            servers: (self.servers.iter())
                 .map(|(name, reach)| RoomServer {
                     name: said(name),
                     place: place(*reach).into(),
@@ -151,22 +220,23 @@ impl Room {
 
     /// Nobody can hold these back, so the owner has to know them.
     fn warnings(&self) -> Vec<String> {
-        let Facts {
-            readable, servers, ..
-        } = &self.facts;
-        let places = (!readable.is_empty()).then(|| {
+        let places = (!self.readable.is_empty()).then(|| {
             "The agent can read everything in the places above. Orchard names the sign-ins that it \
              knows. If there is another one, the agent can read that too, also the part that \
-             renews it."
+             renews it. A program that listens in one of these folders can be reached too. \
+             Orchard compares the paths, not what is in them."
                 .to_owned()
         });
-        let names: Vec<_> = servers.keys().map(|name| said(name)).collect();
-        let whoever = names.join(" or ");
-        let signed_in: BTreeSet<_> = self.sign_ins.values().copied().collect();
+        let whoever = match self.servers.len() {
+            0 => None,
+            1 => Some("this server"),
+            _ => Some("one of these servers"),
+        };
+        let signed_in: BTreeSet<_> = self.sign_ins.values().flatten().collect();
         let signed_in: String = (signed_in.iter())
             .map(|tool| format!(" your sign-in to {tool},"))
             .collect();
-        let steers = (!names.is_empty()).then(|| {
+        let steers = whoever.map(|whoever| {
             format!(
                 "Whoever runs {whoever} can steer the program in this room. They can start \
                  programs there and read what is in it: the project,{signed_in} everything else \
@@ -174,7 +244,7 @@ impl Room {
                  stored with them."
             )
         });
-        let trust = (!names.is_empty()).then(|| {
+        let trust = whoever.map(|_| {
             "Say yes only if you trust them with that, and if you may use this account there."
                 .to_owned()
         });
@@ -190,22 +260,37 @@ fn place(reach: Reach) -> &'static str {
     }
 }
 
-/// Which of the owner's sign-ins are in one of these places, whatever leads there.
-fn sign_ins(facts: &Facts, home: &Path) -> BTreeMap<String, &'static str> {
-    let known: Vec<(&str, PathBuf)> = SIGN_INS
-        .iter()
-        .filter_map(|(tool, variable, folder, file)| {
-            let chosen = env::var_os(variable).filter(|folder| !folder.is_empty());
-            let folder = chosen.map_or_else(|| home.join(folder), PathBuf::from);
-            Some((*tool, fs::canonicalize(folder.join(file)).ok()?))
-        })
-        .collect();
-    let holds = |path: &String| {
-        let mut known = known.iter();
-        let found = known.find(|(_, file)| file.starts_with(path))?;
-        Some((path.clone(), found.0))
-    };
-    facts.readable.iter().filter_map(holds).collect()
+/// Beside the place that it is in.
+fn sign_in(tools: &BTreeSet<String>) -> String {
+    let tools: Vec<_> = tools.iter().map(|tool| &**tool).collect();
+    match &tools[..] {
+        [tool] => format!(
+            "Your sign-in to {tool} is in here. The agent can read all of it, also the part that \
+             renews it."
+        ),
+        tools => format!(
+            "Your sign-ins to {} are in here. The agent can read all of them, also the parts that \
+             renew them.",
+            tools.join(" and ")
+        ),
+    }
+}
+
+/// The real files of the owner's sign-ins, where a tool looks for them now and where it usually
+/// does. The variable that chooses another folder may be set for Orchard alone.
+fn sign_ins(
+    home: &Path,
+    chosen: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(&'static str, PathBuf)> {
+    let files = SIGN_INS.iter().flat_map(|(tool, variable, folder, file)| {
+        let chosen = chosen(variable).filter(|folder| !folder.is_empty());
+        let folders = [Some(home.join(folder)), chosen.map(PathBuf::from)];
+        let files = folders.into_iter().flatten();
+        files.map(move |folder| (*tool, folder.join(file)))
+    });
+    files
+        .filter_map(|(tool, file)| Some((tool, fs::canonicalize(file).ok()?)))
+        .collect()
 }
 
 /// Where this server is, or why no room may reach it.
@@ -231,17 +316,30 @@ fn not_found(server: &str) -> String {
 }
 
 impl Orchard {
-    /// The room of an account that needs one. `None` if Orchard closes.
-    pub(super) async fn find_room(&self, id: &str, account: &contract::Account) -> Option<Found> {
-        match self.try_a_room().await {
-            Err(why) => Some(Err(why)),
-            Ok(()) => self.ask_for_room(id, account).await,
+    /// The rooms of these accounts, by the plugin's own IDs. `None` if Orchard closes.
+    pub(super) async fn find_rooms(
+        &self,
+        id: &str,
+        accounts: impl Iterator<Item = &contract::Account>,
+    ) -> Option<HashMap<String, Found>> {
+        let mut rooms = HashMap::new();
+        let mut end = None;
+        for account in accounts.filter(|one| needs_one(one)) {
+            let found = match self.try_a_room().await {
+                Err(why) => Err(why),
+                Ok(()) => {
+                    let end = *end.get_or_insert_with(|| Instant::now() + ALL);
+                    self.ask_for_room(id, account, end).await?
+                }
+            };
+            rooms.insert(account.id.to_string(), found);
         }
+        Some(rooms)
     }
 
     /// Whether this computer can build one at all.
     async fn try_a_room(&self) -> Result<(), String> {
-        let mut tried = self.tried_room.0.lock().await;
+        let mut tried = self.rooms.tried.lock().await;
         if let Some((at, last)) = &*tried
             && (last.is_ok() || at.elapsed() < UNFIT)
         {
@@ -261,14 +359,24 @@ impl Orchard {
         built
     }
 
-    async fn ask_for_room(&self, id: &str, account: &contract::Account) -> Option<Found> {
+    async fn ask_for_room(
+        &self,
+        id: &str,
+        account: &contract::Account,
+        end: Instant,
+    ) -> Option<Found> {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let why = "took too long over the closed rooms of its other accounts.";
+            return Some(Err(format!("The plugin {id} {why}")));
+        }
         let plugin = self.plugins.get(id)?;
         let ask = RoomFor {
             account: account.id.clone(),
         };
         let room = move |limit: &Limit| plugin.room(&ask, limit);
-        let why = match self.call(ASK, room).await.ok()? {
-            Ok(Planned::Room(plan)) => return Some(self.look_at_room(id, *plan).await),
+        let why = match self.call(ASK.min(left), room).await.ok()? {
+            Ok(Planned::Room(plan)) => return Some(self.look_at_room(id, *plan, end).await),
             Ok(Planned::Refused { why }) => its_words(&why),
             Err(fault) => fault_in_words(&fault),
         };
@@ -277,10 +385,16 @@ impl Orchard {
         )))
     }
 
-    async fn look_at_room(&self, id: &str, plan: RoomPlan) -> Found {
+    async fn look_at_room(&self, id: &str, plan: RoomPlan, end: Instant) -> Found {
         let failed = |refusal: crate::types::Refusal| refusal.message;
         let own = self.outside.get().map(|outside| outside.port);
         let own = own.ok_or("Orchard is still starting.")?;
+        let refused = |why: &str| {
+            format!("Orchard refuses the closed room that the plugin {id} asks for. {why}")
+        };
+        if let Some(why) = unclear(&plan) {
+            return Err(refused(why));
+        }
         let others = self.attached.iter().filter(|one| one.id != id);
         let others = others.map(|one| one.folder().to_owned());
         let missing = self.missing.iter().map(|one| PathBuf::from(&one.folder));
@@ -294,28 +408,23 @@ impl Orchard {
         let looked = looked.await.map_err(failed)?;
         let (plan, home) = looked.map_err(|why| {
             let why = why.to_string();
-            let why = sentence(why.strip_prefix("Not into a room: ").unwrap_or(&why));
-            format!("Orchard refuses the closed room that the plugin {id} asks for. {why}")
+            refused(&sentence(
+                why.strip_prefix("Not into a room: ").unwrap_or(&why),
+            ))
         })?;
         // All are asked at once, and one that nobody finds takes long.
-        let asked: Vec<_> = (plan.servers.iter())
-            .map(|server| {
-                let (server, name) = (server.to_string(), server.to_string());
-                let found = tokio::task::spawn_blocking(move || find(&name, own));
-                (server, found)
-            })
-            .collect();
-        let end = tokio::time::Instant::now() + FIND;
-        let mut servers = BTreeMap::new();
-        for (server, found) in asked {
-            let found = tokio::time::timeout_at(end, found).await;
-            let found = found.unwrap_or_else(|_| Ok(Err(not_found(&server))));
-            servers.insert(server, found.map_err(|why| why.to_string())??);
-        }
-        let facts = Facts::of(&plan, servers);
+        let end = end.min(Instant::now() + FIND);
+        let found = plan.servers.iter().map(async |server| {
+            let name = server.to_string();
+            let found = self.rooms.searches.find(end, move || find(&name, own));
+            let found = found.await.unwrap_or_else(|| Err(not_found(server)));
+            found.map(|reach| (server.to_string(), reach))
+        });
+        let servers = futures_util::future::join_all(found).await;
+        let servers = servers.into_iter().collect::<Result<_, _>>()?;
         blocking(move || {
-            let sign_ins = sign_ins(&facts, &home);
-            Room { facts, sign_ins }
+            let known = sign_ins(&home, |name| env::var_os(name));
+            Facts::of(&plan, servers, &known)
         })
         .await
         .map_err(failed)
@@ -334,7 +443,116 @@ mod tests {
             servers: (servers.iter())
                 .map(|(name, reach)| ((*name).into(), *reach))
                 .collect(),
+            sign_ins: BTreeMap::new(),
         }
+    }
+
+    fn plan(args: &[&str], readable: &str) -> RoomPlan {
+        let plan = serde_json::json!({
+            "program": "/opt/agent/host", "args": args, "readable": [readable], "servers": [],
+        });
+        serde_json::from_value(plan).unwrap()
+    }
+
+    #[test]
+    fn two_rooms_never_look_the_same() {
+        let of = |args: &[&str]| unclear(&plan(args, "/opt/agent"));
+        for args in [
+            &["-c", "a b"][..],
+            &["-c", "echo ok # go on"],
+            &["it's", "", "--as=\u{fc}"],
+        ] {
+            assert_eq!(of(args), None, "{args:?}");
+        }
+        for one in [
+            "a  b",
+            " a",
+            "echo ok # go\non",
+            "a\tb",
+            "a\u{200b}b",
+            "a\u{a0}b",
+        ] {
+            let why = of(&["-c", one]).unwrap();
+            assert!(why.contains("One of its arguments"), "{one:?}: {why}");
+        }
+        for readable in ["/opt/a  b", "/opt/a\u{202e}b"] {
+            let why = unclear(&plan(&[], readable)).unwrap();
+            assert!(why.contains("One of its paths has spaces"), "{why}");
+        }
+        // The end is what nobody would see.
+        let long = "a".repeat(1200);
+        let why = of(&[&long, "--unsafe"]).unwrap();
+        assert!(why.contains("Its command is too long"), "{why}");
+        let why = unclear(&plan(&[], &format!("/{long}"))).unwrap();
+        assert!(why.contains("One of its paths is too long"), "{why}");
+        // As much as fits is shown to its last character.
+        let fits = "a".repeat(SAID - "/opt/agent/host ".len());
+        let (plan, more) = (plan(&[&fits], "/opt/agent"), format!("{fits}a"));
+        assert_eq!(unclear(&plan), None);
+        let shown = Facts::of(&plan, BTreeMap::new(), &[]).show().command;
+        assert_eq!(shown, format!("/opt/agent/host {fits}"));
+        assert!(of(&[&more]).is_some());
+    }
+
+    #[test]
+    fn each_sign_in_in_a_place_is_named_and_a_new_one_is_a_change() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let add = |folder: &str, file: &str| {
+            fs::create_dir_all(home.join(folder)).unwrap();
+            fs::write(home.join(folder).join(file), "").unwrap();
+        };
+        let place = home.to_str().unwrap();
+        let look = || {
+            // Codex keeps it elsewhere for Orchard, and in the usual place for the owner.
+            let elsewhere = home.join("elsewhere");
+            let known = sign_ins(&home, |name| {
+                (name == "CODEX_HOME").then(|| elsewhere.clone().into())
+            });
+            Facts::of(&plan(&[], place), BTreeMap::new(), &known)
+        };
+        let beside = |facts: &Facts| facts.show().readable.remove(0).sign_in;
+        let none = look();
+        assert_eq!(beside(&none), None);
+        add(".codex", "auth.json");
+        let codex = look();
+        assert!(beside(&codex).unwrap().contains("Your sign-in to Codex is"));
+        add("elsewhere", "auth.json");
+        assert_eq!(look(), codex);
+        add(".claude", ".credentials.json");
+        let both = look();
+        let named = beside(&both).unwrap();
+        assert!(
+            named.contains("Your sign-ins to Claude and Codex are in here."),
+            "{named}"
+        );
+        let new = ["which of your sign-ins are in its room"];
+        assert_eq!(codex.changed(&none), new);
+        assert_eq!(both.changed(&codex), new);
+        assert_eq!(codex.changed(&both), Vec::<String>::new());
+        // Also in the folder that only Orchard was told.
+        fs::remove_file(home.join(".codex/auth.json")).unwrap();
+        assert_eq!(look(), both);
+    }
+
+    #[tokio::test]
+    async fn only_so_many_searches_go_on_also_if_nobody_waits_for_them() {
+        use std::sync::mpsc::{Receiver, channel};
+        let rooms = Rooms::default();
+        // Each goes on until its other end is gone.
+        let hangs = |until: Receiver<()>| move || until.recv().is_ok();
+        let now = || Instant::now() + Duration::from_millis(50);
+        let mut held = vec![];
+        for _ in 0..SEARCHES {
+            let (goes, until) = channel();
+            assert_eq!(rooms.searches.find(now(), hangs(until)).await, None);
+            held.push(goes);
+        }
+        // Nobody waits for these any more, and yet there is no place.
+        assert_eq!(rooms.searches.find(now(), || true).await, None);
+        held.pop();
+        let soon = Instant::now() + Duration::from_secs(20);
+        assert_eq!(rooms.searches.find(soon, || true).await, Some(true));
     }
 
     #[test]
@@ -365,14 +583,7 @@ mod tests {
 
     #[test]
     fn a_room_without_servers_or_places_warns_of_none() {
-        let shown = |facts| {
-            Room {
-                facts,
-                sign_ins: BTreeMap::new(),
-            }
-            .show()
-            .warnings
-        };
+        let shown = |facts: Facts| facts.show().warnings;
         assert_eq!(shown(facts(&[], &[])), Vec::<String>::new());
         assert_eq!(shown(facts(&["/a"], &[])).len(), 1);
     }

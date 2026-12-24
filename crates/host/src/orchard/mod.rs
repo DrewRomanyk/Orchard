@@ -120,7 +120,7 @@ pub struct Parts {
     /// Attached before, and not now.
     missing: Vec<PluginFolder>,
     confirmed: Mutex<Vec<PluginAccount>>,
-    tried_room: rooms::Tried,
+    rooms: rooms::Rooms,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
@@ -279,7 +279,7 @@ impl Orchard {
             refused_plugins: loaded.refused,
             missing: loaded.missing,
             confirmed: Mutex::default(),
-            tried_room: rooms::Tried::default(),
+            rooms: rooms::Rooms::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
             tokens: Tokens::default(),

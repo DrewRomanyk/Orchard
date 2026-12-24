@@ -112,6 +112,34 @@ test("an account that waits for its sign-in shows by itself that it is ready", a
   await expect(use).toHaveAttribute("aria-disabled", "false");
 });
 
+test("the page does not ask on and on about an account that only waits for Orchard", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  const waiting = { ...roomy(), account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z", why: "Orchard cannot start an agent in a closed room yet." };
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [waiting] });
+  let asked = 0;
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/plugins") asked++; });
+  await page.clock.install();
+  await orchard.open("accounts");
+  await expect(page.getByRole("region", { name: "Codex through t3-code" })).toContainText(waiting.why);
+  // Whatever it asked for until then is counted.
+  const later = async (time: number) => {
+    await page.clock.runFor(time);
+    await page.evaluate(() => fetch("/api/accounts"));
+    return asked;
+  };
+  // It may read everything once more after it has opened.
+  const before = await later(1000);
+  expect(before).toBeGreaterThan(0);
+  expect(await later(25_000)).toBe(before);
+  // Signed out, the owner can do something about it elsewhere, and nobody tells the page.
+  plugin.accounts = [{ ...waiting, why: "Orchard is not signed in to T3 Code yet." }];
+  orchard.mock.changed();
+  await expect(page.getByRole("region", { name: "Codex through t3-code" })).toContainText("not signed in");
+  const then = asked;
+  await page.clock.runFor(7000);
+  await expect.poll(() => asked).toBeGreaterThan(then);
+});
+
 test("a plugin that is broken or missing says what to do, also if nobody can read about it", async ({ page, orchard }) => {
   const plugin = attach(orchard);
   Object.assign(plugin, { holdsAgent: true, changed: ["Its files are others."], blocked: "It needs the program node, which is not on Orchard's PATH." });
@@ -310,10 +338,12 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(beside("/home/drew/.codex/auth.json")).toContainText("Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it.");
   await expect(beside("agents.example.com:443")).toContainText("This server is in your own network.");
   await expect(beside("chatgpt.com:443")).toContainText("This server is on the internet.");
-  await expect(room).toContainText("Whoever runs agents.example.com:443 or chatgpt.com:443 can steer the program in this room.");
+  await expect(room).toContainText("Whoever runs one of these servers can steer the program in this room.");
   await expect(room).toContainText("if you may use this account there");
   await expect(room.getByRole("link")).toHaveCount(0);
-  await expect(account).toContainText("Nothing else of yours is in there.");
+  await expect(room).toContainText("A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.");
+  await expect(account).toContainText("The plugin fills the agent's home folder. Orchard does not check what it puts there.");
+  await expect(account).toContainText("It rests while Orchard runs without this plugin.");
   await expect(account).not.toContainText(FULL);
   await audit(page);
 

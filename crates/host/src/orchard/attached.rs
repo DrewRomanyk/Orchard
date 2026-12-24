@@ -20,6 +20,7 @@ use orchard_store::{AccountView, Offered, PluginAccount, PluginFolder, Reach, Ta
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::task::JoinHandle;
 
 use super::{
     Options, Orchard, Reply, SPACE, Store,
@@ -27,7 +28,7 @@ use super::{
     blocking, lock, nothing_here,
     places::Places,
     plugins::{self, said},
-    rooms::{self, Room},
+    rooms,
 };
 use crate::{
     hash, secret,
@@ -72,6 +73,8 @@ pub(super) struct Attached {
     elsewhere: Option<String>,
     state: Mutex<State>,
     told: Mutex<Told>,
+    /// Held while it is asked about itself and its rooms, so an older answer never comes last.
+    asking: tokio::sync::Mutex<()>,
     /// Held while it is asked for models, so that never happens twice at a time.
     listing: tokio::sync::Mutex<()>,
     listed: Mutex<Lists>,
@@ -134,7 +137,8 @@ struct Needs {
 
 #[derive(Default)]
 struct Told {
-    asked: Option<Instant>,
+    /// When it was asked for that answer, and when that ended.
+    asked: Option<(Instant, Instant)>,
     /// Its last answer, or why there is none.
     answer: Option<Result<Answer, String>>,
 }
@@ -148,7 +152,7 @@ struct Answer {
 }
 
 impl Answer {
-    fn room(&self, account: &contract::Account) -> Option<&Room> {
+    fn room(&self, account: &contract::Account) -> Option<&rooms::Facts> {
         self.rooms.get(&*account.id)?.as_ref().ok()
     }
 
@@ -213,6 +217,7 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
             agreed: Mutex::new(known.agreed.zip(known.agreed_at)),
             state: Mutex::new(State { found, wrong: None }),
             told: Mutex::default(),
+            asking: tokio::sync::Mutex::default(),
             listing: tokio::sync::Mutex::default(),
             listed: Mutex::default(),
         }));
@@ -398,27 +403,23 @@ impl Attached {
 
     /// Whether it answered a moment ago.
     pub(super) fn is_fresh(&self) -> bool {
-        let told = lock(&self.told);
-        // While it is asked, this is a moment to come.
-        let answered = told.asked.filter(|at| *at <= Instant::now());
-        let is_kept = told.answer.is_some() && !super::fault::answers_age();
-        is_kept && answered.is_some_and(|at| at.elapsed() < FRESH)
+        !self.is_due(None) && !super::fault::answers_age()
     }
 
-    /// Without a true answer, it was looked at a moment ago or somebody does it now.
-    fn is_due(&self) -> bool {
-        let mut told = lock(&self.told);
-        let due = told.asked.is_none_or(|at| at.elapsed() >= FRESH);
-        if due {
-            told.asked = Some(Instant::now() + DESCRIBE);
-        }
-        due
+    /// Whether its last answer is too old. Somebody who wants to know it anew takes only one to a
+    /// question from after they `called`.
+    fn is_due(&self, called: Option<Instant>) -> bool {
+        let asked = lock(&self.told).asked;
+        asked.is_none_or(|(began, ended)| match called {
+            Some(called) => began < called,
+            None => ended.elapsed() >= FRESH,
+        })
     }
 
     /// Returns whether that is news.
-    fn hears(&self, answer: Result<Answer, String>) -> bool {
+    fn hears(&self, answer: Result<Answer, String>, began: Instant) -> bool {
         let mut told = lock(&self.told);
-        told.asked = Some(Instant::now());
+        told.asked = Some((began, Instant::now()));
         let news = told.answer.as_ref() != Some(&answer);
         told.answer = Some(answer);
         news
@@ -470,41 +471,58 @@ pub(super) fn quoted(word: &OsStr) -> String {
 }
 
 impl Orchard {
-    /// Asks every plugin about itself, unless that was done a moment ago.
+    /// Asks every plugin about itself, unless that was done a moment ago or somebody does it now.
     pub(super) async fn ask_plugins(&self) {
-        let asking: Vec<_> = (self.attached.iter().enumerate())
-            .filter(|(_, one)| one.is_due())
-            .map(|(n, one)| {
-                let id = one.id.clone();
-                self.spawn(move |orchard| async move {
-                    let one = orchard.attached[n].clone();
-                    let was = one.found();
-                    // Nothing of it runs for this.
-                    let looked = one.clone();
-                    let looked = blocking(move || looked.look()).await;
-                    let answer = match looked {
-                        Ok(Ok(_)) => orchard.describe(&id).await,
-                        Ok(Err(why)) => Some(Err(why)),
-                        Err(_) => None,
-                    };
-                    let Some(answer) = answer else {
-                        return;
-                    };
-                    let now = one.found();
-                    let is_other = (was.0.needs, was.1) != (now.0.needs, now.1);
-                    if is_other {
-                        // A run of it may wait until it can be started again.
-                        orchard.plugins.look_again();
-                    }
-                    if one.hears(answer) || is_other {
-                        orchard.everything_changed();
-                    }
-                })
-            })
-            .collect();
+        let due = self.attached.iter().filter(|one| one.is_due(None));
+        let asking: Vec<_> = due.map(|one| self.ask_plugin(one.clone(), None)).collect();
         for one in asking {
             let _ = one.await;
         }
+    }
+
+    /// Asks this one, also if that was done a moment ago.
+    pub(super) fn ask_plugin_again(&self, id: &str) {
+        if let Ok(one) = self.plugin_called(id) {
+            drop(self.ask_plugin(one.clone(), Some(Instant::now())));
+        }
+    }
+
+    /// If somebody asks it now, whoever `called` waits for that to end and then asks anew.
+    fn ask_plugin(&self, one: Arc<Attached>, called: Option<Instant>) -> JoinHandle<()> {
+        self.spawn(move |orchard| async move {
+            let _alone = match called {
+                Some(_) => one.asking.lock().await,
+                None => match one.asking.try_lock() {
+                    Ok(alone) => alone,
+                    Err(_) => return,
+                },
+            };
+            if !one.is_due(called) {
+                return;
+            }
+            let began = Instant::now();
+            let was = one.found();
+            // Nothing of it runs for this.
+            let looked = one.clone();
+            let looked = blocking(move || looked.look()).await;
+            let answer = match looked {
+                Ok(Ok(_)) => orchard.describe(&one.id).await,
+                Ok(Err(why)) => Some(Err(why)),
+                Err(_) => None,
+            };
+            let Some(answer) = answer else {
+                return;
+            };
+            let now = one.found();
+            let is_other = (was.0.needs, was.1) != (now.0.needs, now.1);
+            if is_other {
+                // A run of it may wait until it can be started again.
+                orchard.plugins.look_again();
+            }
+            if one.hears(answer, began) || is_other {
+                orchard.everything_changed();
+            }
+        })
     }
 
     /// Asks one plugin now, also if that was done a moment ago, and waits as long as a page does.
@@ -513,12 +531,10 @@ impl Orchard {
         let Ok(one) = self.plugin_called(id).cloned() else {
             return false;
         };
-        lock(&one.told).asked = None;
-        let asked = self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        let asked = self.ask_plugin(one.clone(), Some(called));
         let _ = tokio::time::timeout(super::PATIENCE, asked).await;
-        // While it is asked, this is a moment to come.
         let asked = lock(&one.told).asked;
-        asked.is_some_and(|asked| (called..=Instant::now()).contains(&asked))
+        asked.is_some_and(|(_, ended)| called <= ended)
     }
 
     /// `None` if Orchard closes.
@@ -533,11 +549,7 @@ impl Orchard {
                 return Some(Err(why));
             }
         };
-        let mut rooms = HashMap::new();
-        for account in told.accounts.iter().filter(|one| rooms::needs_one(one)) {
-            let found = self.find_room(id, account).await?;
-            rooms.insert(account.id.to_string(), found);
-        }
+        let rooms = self.find_rooms(id, told.accounts.iter()).await?;
         Some(Ok(Answer { told, rooms }))
     }
 
@@ -709,7 +721,7 @@ impl Orchard {
             account: confirmed.map(|known| known.account.clone()),
             confirmed_at: confirmed.map(|known| known.confirmed_at.clone()),
             changed,
-            room: answer.room(account).map(Room::show),
+            room: answer.room(account).map(rooms::Facts::show),
         }
     }
 
@@ -1034,7 +1046,7 @@ impl Facts {
             about: account.about.to_string(),
             can: serde_json::to_value(account.can).unwrap_or_default(),
             calls: account.calls.iter().map(|call| (**call).into()).collect(),
-            room: answer.room(account).map(|room| room.facts.clone()),
+            room: answer.room(account).cloned(),
         }
     }
 

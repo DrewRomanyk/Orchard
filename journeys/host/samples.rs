@@ -938,7 +938,7 @@ pub fn closed_room() -> ClosedRoom {
             name: s("agents.example.com:443"),
             place: s("This server is in your own network."),
         }],
-        warnings: vec![s("Whoever runs it can steer the program.")],
+        warnings: vec![s("Whoever runs this server can steer the program.")],
     }
 }
 

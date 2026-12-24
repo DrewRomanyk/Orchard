@@ -795,7 +795,7 @@ fn an_account_that_says_something_else_is_confirmed_again() {
 fn attach_one_with_a_room(place: &Place) -> (Orchard, PathBuf) {
     attach_the_fake(place);
     let home = place.path("owner").to_path_buf();
-    for folder in ["agent", "history", ".codex"] {
+    for folder in ["agent", "history", ".codex", ".claude"] {
         fs::create_dir_all(home.join(folder)).unwrap();
     }
     fs::write(home.join("agent/host"), "").unwrap();
@@ -875,14 +875,18 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
     assert_eq!(room["servers"], servers);
     let warnings = room["warnings"].to_string();
     for part in [
-        "Whoever runs 10.255.0.1:8443 or 192.0.2.7:443 or localhost:4000 can steer the program",
+        "Whoever runs one of these servers can steer the program",
+        "A program that listens in one of these folders can be reached too.",
+        "Orchard compares the paths, not what is in them.",
         "your sign-in to Codex",
         "access to its task",
         "only if you trust them",
     ] {
         assert!(warnings.contains(part), "{part}: {warnings}");
     }
-    assert!(text(&offered["reach"]).contains("in a closed room"));
+    let reach = text(&offered["reach"]);
+    assert!(reach.contains("in a closed room"));
+    assert!(reach.ends_with("Orchard does not check what it puts there."));
     assert!(
         offered["notes"]
             .to_string()
@@ -964,6 +968,25 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
         confirm(&back);
     }
 
+    // A sign-in that appears in a place is another room, although each path is the same.
+    let new = home.join("history/.credentials.json");
+    std::os::unix::fs::symlink(&new, home.join(".claude/.credentials.json")).unwrap();
+    let before = now(&a_room(&home));
+    assert!(before["changed"].is_null(), "{before:#}");
+    fs::write(&new, "s3cret").unwrap();
+    let signed_in = now(&a_room(&home));
+    let what = "which of your sign-ins are in its room";
+    assert!(text(&signed_in["changed"]).contains(what), "{signed_in:#}");
+    let beside = signed_in["room"]["readable"][1]["signIn"].to_string();
+    assert!(beside.contains("sign-in to Claude"), "{beside}");
+    // Who still looks at the page from before has not read that.
+    assert_eq!(host.refused(accounts, &confirm_shown(&before)).0, 409);
+    confirm(&signed_in);
+    // One that is gone takes nothing from their yes.
+    fs::remove_file(new).unwrap();
+    let gone = now(&a_room(&home));
+    assert!(gone["changed"].is_null(), "{gone:#}");
+
     // What no room may have cannot be confirmed, and the yes to the room from before stands.
     let link = place.path("link").to_path_buf();
     std::os::unix::fs::symlink(home.join("history"), &link).unwrap();
@@ -979,6 +1002,16 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
             "servers",
             json!(["169.254.169.254:80"]),
             "that no room may reach",
+        ),
+        (
+            "args",
+            json!(["-c", "one  two"]),
+            "One of its arguments has a line break, spaces",
+        ),
+        (
+            "args",
+            json!(["a".repeat(1200), "--unsafe"]),
+            "Its command is too long",
         ),
         ("is", json!("refused"), "It says: Not today."),
     ];
@@ -997,6 +1030,91 @@ fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
         let (status, _) = host.refused(accounts, &confirm_shown(&refused));
         assert_eq!(status, 422, "{why}");
     }
+    host.stop();
+}
+
+/// Four accounts, and each needs a room. One question takes as long as `slow` says when it begins.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plugin_is_asked_one_thing_at_a_time_and_its_newest_answer_counts() {
+    let place = Place::new();
+    attach_the_fake(&place);
+    let home = place.path("owner");
+    fs::create_dir_all(home.join("agent")).unwrap();
+    fs::write(home.join("agent/host"), "").unwrap();
+    let say = |name: &str, text: &str| {
+        let new = place.path("new");
+        fs::write(&new, text).unwrap();
+        fs::rename(new, place.path(name)).unwrap();
+    };
+    say("slow", "0");
+    say("about", "It is old.");
+    let script = format!(
+        "import json, time\nfrom product import Product\nfrom runner import Runner, serve\n\
+         root = {:?}\nread = lambda name: open(root + name).read()\n\
+         def note(what):\n    with open(root + 'log', 'a') as log: log.write(what + '\\n')\n\
+         class Slow(Runner):\n    def describe(self, ask):\n        note('describe')\n        \
+         told = super().describe(ask)\n        (one,) = told['accounts']\n        \
+         one['calls'].append('room')\n        one['about'] = read('about')\n        \
+         told['accounts'] = [{{**one, 'id': f'account-{{n}}'}} for n in range(4)]\n        \
+         return told\n    def reply(self, ask):\n        \
+         if ask['call'] != 'room': return super().reply(ask)\n        \
+         note('begins')\n        time.sleep(float(read('slow')))\n        note('ends')\n        \
+         return {{'is': 'room', 'program': {:?}, 'args': [], 'readable': [], 'servers': []}}\n\
+         serve(Slow(Product({:?}, mortal=True)))\n",
+        place.path("").join("").to_str().unwrap(),
+        home.join("agent/host"),
+        place.path("product"),
+    );
+    fs::write(place.path("runners/fake/fake.py"), script).unwrap();
+    let host = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let plugin = agree_to_the_fake(&host);
+    fs::write(Path::new(text(&plugin["data"])).join("sign-in"), "").unwrap();
+    let ready = |plugin: &Value| {
+        let accounts = plugin["accounts"].as_array().unwrap();
+        accounts.len() == 4 && accounts.iter().all(|one| one["why"].is_null())
+    };
+    let offered = plugin_when(&host, "ready", ready)["accounts"][0].clone();
+    let told = host.tap("/api/plugins/fake/accounts", &confirm_shown(&offered));
+    let known = format!(
+        "/api/accounts/{}/ask",
+        text(&told["accounts"][0]["account"])
+    );
+    let log = || fs::read_to_string(place.path("log")).unwrap();
+
+    // One question hangs in the middle of its round. Then the owner asks, and something is new.
+    say("slow", "3");
+    let quiet = log().len();
+    wait_until("it hangs", || {
+        host.get("/api/plugins");
+        log()[quiet..].contains("begins")
+    });
+    say("slow", "0");
+    say("about", "It is new.");
+    assert_eq!(host.tap(&known, &json!({}))["answered"], true);
+    let noted = log();
+    let plugins = host.get("/api/plugins");
+    for one in plugins["attached"][0]["accounts"].as_array().unwrap() {
+        assert!(text(&one["about"]).contains("It is new."), "{one:#}");
+    }
+    // Each round was over before the next one began. The last one may still go on.
+    let rounds: Vec<_> = noted.split("describe\n").skip(1).collect();
+    let (_, over) = rounds.split_last().unwrap();
+    for round in over {
+        assert_eq!(*round, "begins\nends\n".repeat(4), "{noted}");
+    }
+
+    // One that never says it costs the others their turn, but not the owner their answer.
+    say("slow", "60");
+    let began = Instant::now();
+    assert_eq!(host.tap(&known, &json!({}))["answered"], true);
+    assert!(began.elapsed() < Duration::from_secs(22), "all together");
+    let plugins = host.get("/api/plugins");
+    let last = text(&plugins["attached"][0]["accounts"][3]["why"]);
+    assert!(
+        last.contains("took too long over the closed rooms"),
+        "{last}"
+    );
     host.stop();
 }
 

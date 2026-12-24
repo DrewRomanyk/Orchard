@@ -118,7 +118,7 @@ export const offered = (): PluginAccount => ({
 /** The same through a plugin whose agent works in a closed room. */
 export const roomy = (): PluginAccount => ({
   ...offered(), shown: "r1",
-  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. Nothing else of yours is in there.",
+  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not check what it puts there.",
   notes: ["Orchard cannot start an agent in a closed room yet. You can confirm it already."],
   room: {
     command: "/opt/agent/bin/host --server https://agents.example.com",
@@ -131,8 +131,8 @@ export const roomy = (): PluginAccount => ({
       { name: "chatgpt.com:443", place: "This server is on the internet." },
     ],
     warnings: [
-      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it.",
-      "Whoever runs agents.example.com:443 or chatgpt.com:443 can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
+      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it. A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.",
+      "Whoever runs one of these servers can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
       "Say yes only if you trust them with that, and if you may use this account there.",
     ],
   },

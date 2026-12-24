@@ -35,10 +35,13 @@ export function Plugins() {
 /** How often a plugin is asked whether it is ready by now. The Host asks again after five seconds. */
 const SOON = 6000;
 
+/** The Host's reason why nothing starts on a confirmed account with a closed room. No sign-in changes it. Goes once Orchard starts agents there. */
+const NOT_YET = "Orchard cannot start an agent in a closed room yet.";
+
 /** The owner signs in somewhere else, and nobody tells Orchard about that. */
 function useAgain(plugins: All | undefined) {
   const host = useHost();
-  const waits = plugins?.attached.some((one) => one.agreedAt !== undefined && (one.accounts.length === 0 || one.accounts.some(({ why }) => why !== undefined)));
+  const waits = plugins?.attached.some((one) => one.agreedAt !== undefined && (one.accounts.length === 0 || one.accounts.some(({ why }) => why !== undefined && why !== NOT_YET)));
   useEffect(() => {
     if (!waits) return;
     const timer = setInterval(() => { if (!document.hidden) void host.again(paths.read.plugins); }, SOON);
@@ -162,7 +165,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
             ["It says", <Quote text={offered.about} />],
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
-          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes, and ends if you start Orchard without this plugin.</p>
+          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes. It rests while Orchard runs without this plugin.</p>
           {offered.room !== undefined && <Room room={offered.room} />}
           <FullAccess reach={offered.reach} />
           <Confirm plugin={plugin} offered={offered} />
