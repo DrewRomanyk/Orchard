@@ -15,6 +15,7 @@ import { count, list, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn, type Option } from "./Choices.tsx";
 import { NotDelivered } from "./Delivery.tsx";
 import { whyFinal } from "./facts.ts";
+import { Holding } from "./Plugins.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
 
 /** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
@@ -45,6 +46,8 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const tasks = useMemo(() => new Map(work.tasks?.map((task) => [task.id, task])), [work.tasks]);
   const needs = inbox.value?.items.filter((item) => item.section === "needs_you");
   const n = needs?.length;
+  // A plugin that waits belongs to no task, so it stands above the table.
+  const all = n === undefined ? undefined : n + inbox.value!.plugins;
   const kind = known(KINDS, params.get("kind"));
   const only = projectIn(work.projects, params.get("project"));
   // Only the tasks say which project something belongs to. Without one, what needs the owner waits for nothing else.
@@ -62,7 +65,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
         <Title name="Needs you" className="font-sans text-xl font-bold tracking-normal">
-          {n === undefined ? "Needs you" : n === 0 ? "Nothing needs you" : n === 1 ? "One thing needs you" : `${n} things need you`}
+          {all === undefined ? "Needs you" : all === 0 ? "Nothing needs you" : all === 1 ? "One thing needs you" : `${all} things need you`}
         </Title>
         {n ? (
           <p className="text-muted-foreground" data-slot="summary">
@@ -72,6 +75,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
           </p>
         ) : null}
       </div>
+      <Holding />
       {(n || lead.length > 0) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {work.projects && work.projects.length > 1 && <Choice label="Project" all="Every project" options={work.projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(project) => choose({ project })} />}

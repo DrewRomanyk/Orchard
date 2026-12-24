@@ -14,6 +14,7 @@ import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
+import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
@@ -38,7 +39,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
-    ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
+    ...(account ? [["Who pays", <Inert text={account.pays} />], ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] : [])] as [string, ReactNode][] : []),
   ];
 }
 
@@ -177,6 +178,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
+      {account && <Through account={account} />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;

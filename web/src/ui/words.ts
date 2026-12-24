@@ -125,7 +125,8 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
-export const isOver = (run: Run) => run.endedAt !== undefined;
+/** Nothing more comes into its log. The last lines of an agent can still be on their way once it ended. */
+export const isOver = (run: Run) => run.endedAt !== undefined && !run.closing;
 
 export const isRunning = (phase: Phase) => phase.run !== undefined && phase.run.endedAt === undefined;
 

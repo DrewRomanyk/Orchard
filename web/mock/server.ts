@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, Changed, Changes, Check, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary, ToolAnswer,
+  AcceptRisk, Account, AgreeToPlugin, Answer, Approval, AskLead, Changed, Changes, Check, ConfirmAccount, Continue, HelpRequest, InboxItem, InitiativeSummary, LogLine, Message, NewProject, NewRevision,
+  AddBranch, NewTask, Note, Phase, Plugin, Project, Receiver, Refusal, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, Task, TaskSummary, ToolAnswer,
 } from "../src/api/types.ts";
-import { NEWEST, alone, editOf, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, failed: 500,
@@ -278,10 +278,11 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: 0 };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "plugins") return w.plugins;
     if (kind === "initiatives" && !id) return this.initiatives;
     if (kind === "news") return [];
     if (kind === "projects") {
@@ -328,6 +329,22 @@ export class Mock {
       this.changed();
       return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
     }
+    if (kind === "accounts" && part === "risk") {
+      const account = this.#account(id);
+      const { accept, acceptedAt } = body as AcceptRisk;
+      const { acceptedAt: was, ...risk } = found(account.risk);
+      if (repeat) return account;
+      if (was !== acceptedAt) throw outdated("What this is about has changed.");
+      account.risk = accept ? { ...risk, acceptedAt: iso() } : risk;
+      this.changed();
+      return account;
+    }
+    if (kind === "plugins") {
+      const plugin = found(this.world.plugins.attached.find((one) => one.id === id));
+      if (!repeat) part === "agree" ? this.#agree(plugin, body) : this.#confirm(plugin, body);
+      this.changed();
+      return plugin;
+    }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
       const { budget, was } = body as SetBudget;
@@ -358,6 +375,24 @@ export class Mock {
       this.changed([task.id], [task.projectId]);
     }
     return this.#full(task);
+  }
+
+  #agree(plugin: Plugin, body: AgreeToPlugin): void {
+    if (body.needs !== plugin.needs) throw outdated("This plugin changed after it was shown.");
+    Object.assign(plugin, { agreedAt: iso(), changed: [], holdsAgent: false, signIn: SIGN_IN, accounts: [offered()] });
+  }
+
+  #confirm(plugin: Plugin, body: ConfirmAccount): void {
+    const one = found(plugin.accounts.find((account) => account.theirs === body.theirs));
+    if (body.shown !== one.shown) throw outdated("This account changed meanwhile.");
+    const id = `plugin-${plugin.id}`;
+    delete one.changed;
+    Object.assign(one, { account: id, confirmedAt: iso() });
+    if (this.world.accounts.some((account) => account.id === id)) return;
+    this.world.accounts.push({
+      id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id,
+      risk: { says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
+    });
   }
 
   #repository(folder: string): Repository {

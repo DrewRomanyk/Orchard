@@ -41,7 +41,7 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      needs: inbox.value?.items.filter((item) => item.section === "needs_you").length,
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.plugins,
       of: (project: string) => byProject.get(project) ?? [],
     };
   }, [projects, tasks, inbox]);

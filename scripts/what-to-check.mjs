@@ -1,7 +1,7 @@
 // Says which checks a list of changed files needs. Whatever it does not know needs all of them.
 // The rows are tried in order, and the first that fits a file counts.
 
-export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large", "notices", "packs", "reads", "routes", "search",
+export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large", "notices", "packs", "plugins", "reads", "routes", "search",
   "settings", "sidebar", "task", "told", "work", "host"];
 /**
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
