@@ -587,7 +587,7 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     let account = account_of(&host, &id);
     assert_eq!(account["starts"], "ask");
     assert_eq!(text(&account["name"]), "Script through fake");
-    assert!(text(&account["why"]).contains("cannot start work through a plugin yet"));
+    assert_eq!(account["available"], true, "{account:#}");
 
     // Somebody else signs in behind the same plugin, and that is another account.
     let file = place.path("product/product.json");

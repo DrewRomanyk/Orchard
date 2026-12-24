@@ -224,6 +224,14 @@ impl Workshop {
         self.host.tap(&path, &json!({ "accept": accept }))
     }
 
+    fn until_clean(&self) {
+        let began = Instant::now();
+        while !self.is_clean() {
+            assert!(began.elapsed().as_secs() < 20, "something of it is left");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Whether the folder of any run is still there.
     fn is_clean(&self) -> bool {
         let left = |folder: &str| {
@@ -260,17 +268,13 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert!(shop.shown()["risk"].is_null(), "it proves its end");
     let task = shop.begin();
     let done = shop.host.until_checked(&task, "Implement");
-    assert_eq!(phase(&done, "Implement")["status"], "review");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
     let log = shop.log(&task);
     assert!(log.contains("I read the brief."), "{log}");
     has_no_token(&log);
     shop.host.accept(&task, "Implement", false);
     assert_eq!(shop.starts(), 1);
-    let began = Instant::now();
-    while !shop.is_clean() {
-        assert!(began.elapsed().as_secs() < 20, "something of it is left");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    shop.until_clean();
     shop.host.stop();
 }
 
@@ -287,7 +291,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     // The work is there, and nobody else may start.
     let held = shop.host.task(&task);
     let held = phase(&held, "Implement");
-    assert_eq!(held["status"], "review", "{held:#}");
+    assert_eq!(held["status"], "result", "{held:#}");
     assert!(!shop.is_clean());
 
     // The yes counts for the one that waits, and at once.
@@ -298,6 +302,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     assert!(began.elapsed().as_secs() < 10, "the yes did not wake it");
     shop.host.until_checked(&task, "Implement");
     shop.host.accept(&task, "Implement", false);
+    shop.until_clean();
     let ends = shop.place.rows("SELECT why FROM unproven_ends");
     assert_eq!(ends, ["A program can have left the thread"]);
 
@@ -328,7 +333,7 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let view = phase(&view, "Implement");
     assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
-    assert!(shop.is_clean());
+    shop.until_clean();
     assert_eq!(shop.log(&task).matches("It waits for").count(), 1);
     shop.host.stop();
 }
