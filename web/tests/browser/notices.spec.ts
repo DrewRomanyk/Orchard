@@ -29,6 +29,20 @@ async function lookAway(page: Page): Promise<void> {
   });
 }
 
+/** The page then keeps the last answer of the service worker to whether the owner looks. Before it opens. */
+const keepAnswer = (page: Page) => page.addInitScript(() => {
+  const { prototype } = ServiceWorker;
+  const post = prototype.postMessage as (message: unknown, ports: MessagePort[]) => void;
+  prototype.postMessage = function (this: ServiceWorker, message: unknown, [port]: MessagePort[]) {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+      document.documentElement.dataset.seen = `${data}`;
+      port!.postMessage(data);
+    };
+    post.call(this, message, [port2]);
+  } as typeof prototype.postMessage;
+});
+
 /** The Lead hands a question to the owner, who then has one more thing to do. */
 function ask(orchard: Orchard): string {
   const { mock } = orchard;
@@ -124,9 +138,12 @@ test("a test comes at once and as often as the owner wants, with what to do if i
 });
 
 test("nothing comes while the owner looks at Orchard", async ({ page, orchard }) => {
+  await keepAnswer(page);
   await turnOn(page, orchard, "With what it is", true);
   ask(orchard);
   await expect(page).toHaveTitle(/^\(9\)/);
+  // The title changes before the page asks. Looking away earlier would change the answer.
+  await expect(page.locator("html")).toHaveAttribute("data-seen", "true");
   // Something else has to come after it, or this would only show that it is not there yet.
   await lookAway(page);
   asksWhetherComplete(orchard);
