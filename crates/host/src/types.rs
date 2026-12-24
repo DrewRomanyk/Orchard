@@ -1233,8 +1233,8 @@ sent! {
         /// from this one. If not, sending fails.
         programs_unsure: bool,
         /// The files in which this does not fit together with `base_commit`, so that somebody has to
-        /// decide what they say before a merge. It refuses nothing. Absent if git did not say it in
-        /// time: then nobody knows.
+        /// decide what becomes of them before a merge. It refuses nothing. Absent if git could not
+        /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
     }
 

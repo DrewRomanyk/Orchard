@@ -26,7 +26,7 @@ pub struct Sides {
 }
 
 impl Orchard {
-    /// `None` if git did not say it in time. Then nobody knows, and nothing waits for it.
+    /// `None` if git could not tell, or not in time. Then nobody knows, and nothing waits for it.
     pub(super) async fn fits(&self, project: &str, sides: Sides) -> Option<Fits> {
         let known = lock(&self.fits).get(project).cloned();
         if let Some((_, fits)) = known.filter(|(of, _)| *of == sides) {
@@ -44,6 +44,11 @@ impl Orchard {
                 } = &of;
                 let began = Instant::now();
                 let has_it = copy.has_the_work(limit, there, files)?;
+                if has_it {
+                    // That alone decides, so it does not wait for the second answer.
+                    let conflicts = Vec::new();
+                    return Ok(Fits { has_it, conflicts });
+                }
                 let left = limit.saturating_sub(began.elapsed());
                 let conflicts = copy.conflicts(left, parent, there, files)?;
                 Ok(Fits { has_it, conflicts })

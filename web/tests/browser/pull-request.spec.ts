@@ -106,13 +106,14 @@ test("files that conflict with the base branch are named before the send, and ho
   };
   mock.gitIsSlow = true;
   await shows({});
-  await expect(part).toContainText("Nobody knows whether this fits together with next, because git did not say it in time.");
+  await expect(part).toContainText("Nobody knows whether this fits together with next, because git could not tell.");
   await audit(page);
   await shows({ conflicts: ["a", "b", "c", "d", "e", "f"], baseReadAt: "2026-12-21T09:00:00Z" });
   await expect(part).toContainText("in these files:abcdeAnd in 1 more file.");
+  await expect(part).toContainText("until somebody has decided what should become of them.");
   await shows({ conflicts: ["web/src/screens/Needs\u202E.tsx"], baseReadAt: "2026-12-21T09:00:00Z" });
   await expect(part).toContainText("Since this task started, next got other changes that do not fit together with it, in this file:web/src/screens/Needs[U+202E].tsx");
-  await expect(part).toContainText("You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what this file should say.");
+  await expect(part).toContainText("You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what should become of it.");
   await expect(part.locator("time[datetime='2026-12-21T09:00:00Z']")).toBeVisible();
   await audit(page);
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();

@@ -199,9 +199,9 @@ function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }
           <p><b>Since this task started, <Name of={sends.base} /> got other changes that do not fit together with it,</b> in {one ? "this file" : "these files"}:</p>
           <ul className="pl-4.5">{conflicts.slice(0, MOST).map((name) => <li key={name}><Name of={name} /></li>)}</ul>
           {conflicts.length > MOST && <p>And in {count(conflicts.length - MOST, "more file")}.</p>}
-          <p>You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what {one ? "this file" : "each of them"} should say. GitHub calls that a conflict.</p>
+          <p>You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what should become of {one ? "it" : "them"}. GitHub calls that a conflict.</p>
         </>
-      ) : <p><b>Nobody knows whether this fits together with <Name of={sends.base} />,</b> because git did not say it in time. You can still send it. If it does not fit, GitHub says so, and somebody has to solve that before the merge.</p>}
+      ) : <p><b>Nobody knows whether this fits together with <Name of={sends.base} />,</b> because git could not tell. You can still send it. If it does not fit, GitHub says so, and somebody has to solve that before the merge.</p>}
       <p className="text-sm text-muted-foreground">Orchard last read <Name of={sends.base} />: <When at={baseReadAt} />.</p>
     </div>
   );

@@ -1780,11 +1780,11 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     let bare = desk.root().join("private/project.git");
     let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let theirs = bare.join(format!("orchard-stage-{}-0", other.id()));
-    let dead = bare.join("orchard-stage-99999999-0");
+    let dead = ["stage", "merge"].map(|kind| bare.join(format!("orchard-{kind}-99999999-0")));
     fs::create_dir(&theirs).unwrap();
-    fs::create_dir(&dead).unwrap();
+    dead.iter().for_each(|dead| fs::create_dir(dead).unwrap());
     Project::open(&bare).unwrap();
-    assert!(theirs.exists() && !dead.exists());
+    assert!(theirs.exists() && !dead.iter().any(|dead| dead.exists()));
     other.kill().unwrap();
     other.wait().unwrap();
 }
@@ -1887,7 +1887,31 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
     // Nobody waits for it without end.
     let none = Duration::ZERO;
     assert!(project.conflicts(none, &desk.base, &apart, &work).is_err());
+    // An answer that git could not give does not look as if all were well.
+    let nowhere = Commit::parse(&"1".repeat(40)).unwrap();
+    let failed = project.conflicts(LONG, &desk.base, &nowhere, &work);
+    assert!(failed.unwrap_err().to_string().starts_with("git: "));
     assert_eq!(objects(), before);
+}
+
+/// GitHub gets one commit on top of where the task started, and knows of no save before it.
+#[test]
+fn an_earlier_save_that_was_merged_conflicts_with_a_later_one() {
+    let desk = Desk::new();
+    let project = &desk.project;
+    desk.write("b.txt", "first\n");
+    let first = desk.save();
+    desk.write("b.txt", "second\n");
+    let second = project.write_save(&desk.folder, &first, "Save");
+    let second = second.unwrap().commit;
+    let bare = desk.root().join("private/project.git");
+    let fetch = ["fetch", "-q", bare.to_str().unwrap(), first.as_str()];
+    git(&desk.owner, &fetch);
+    git(&desk.owner, &["merge", "-q", "--ff-only", "FETCH_HEAD"]);
+    let there = project.fetch_base(&desk.owner, "main").unwrap();
+    assert_eq!(there, first);
+    let conflicts = project.conflicts(LONG, &desk.base, &there, &second);
+    assert_eq!(conflicts.unwrap(), ["b.txt"]);
 }
 
 #[test]

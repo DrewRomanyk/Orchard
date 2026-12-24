@@ -717,15 +717,34 @@ fn files_that_conflict_with_the_base_branch_are_named_before_the_send() {
     assert!(ran.exists(), "the trap does not work: {ordinary:?}");
     orchard.stop();
 
-    // Git is too slow for the answer about a newer commit.
-    place.before_git("case \"$1\" in merge-tree) sleep 5;; esac");
+    // Somebody brought the work in by hand. That is certain, also if git is too slow for the rest.
+    let fetch = ["fetch", "--quiet", copy.to_str().unwrap(), &accepted];
+    git(&mine, &fetch);
+    git(&mine, &["checkout", "--quiet", "FETCH_HEAD", "--", "."]);
+    git(&mine, &["commit", "--quiet", "-m", "All of it"]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    place.before_git("case \"$*\" in *--merge-base=*) sleep 20;; esac");
     let limit = place.path("limit");
-    std::fs::write(&limit, "300").unwrap();
+    std::fs::write(&limit, "2000").unwrap();
     let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
     let orchard = Orchard::start_as(&place, limited);
+    until("the work is there already", || {
+        let (_, had) = orchard.try_get(&path).unwrap();
+        assert!(
+            had["baseCommit"].is_null() || had["baseCommit"] == *theirs,
+            "{had}"
+        );
+        had["message"] == "main at tide/timer has this task's work already."
+    });
+
+    // Git is too slow for any answer about a newer commit.
+    place.before_git("case \"$1\" in merge-tree) sleep 20;; esac");
+    let theirs = somebody_writes("Theirs again\n");
+    until("the branch is read again", || {
+        orchard.try_get(&path).unwrap().1["baseCommit"] == *theirs
+    });
     let unknown = orchard.get(&path);
     assert_eq!(unknown.get("conflicts"), None, "{unknown}");
-    assert_eq!(unknown["baseCommit"], *theirs);
 
     // Neither of the two holds the owner up.
     let send = json!({ "sends": unknown["sends"], "title": "Alarms", "text": "Mine" });
