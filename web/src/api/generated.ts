@@ -589,8 +589,8 @@ export type LeadMessage = {
   at: string,
   text: string,
   /**
-   * Only for the owner's. What `waits` starts the next run of a Lead that is at work now, on
-   * the account the owner wrote it for. After a run that did not end well it needs a tap.
+   * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+   * `waits` needs a tap.
    */
   state?: TalkState,
 };
@@ -1261,8 +1261,8 @@ export type TakeUpTask = {
 };
 
 /**
- * `waits` is for the Lead's next look or its next run. `with_lead` means the run that goes on
- * has it.
+ * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+ * `with_lead` means that the run that goes on has read it.
  */
 export type TalkState = "waits" | "with_lead" | "answered";
 
