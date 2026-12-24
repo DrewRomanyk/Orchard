@@ -390,7 +390,8 @@ impl Orchard {
                 }
             }
             if !followed.is_sure {
-                followed.is_sure = self.store.has_reached(worker).await.unwrap_or(false);
+                followed.is_sure = self.live.has_called(worker)
+                    || self.store.has_reached(worker).await.unwrap_or(false);
                 if !followed.is_sure && began.elapsed() > NO_SIGN {
                     let what = "Nobody confirmed that it started, and there was no sign of it.";
                     return Err(Refusal::new(Problem::Failed, what));

@@ -136,7 +136,8 @@ words! {
     enum Starts { Ask, Balanced, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
-    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    /// `busy` means that the same can work in a moment.
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
     enum Verdict { Accept, SendBack, }
 }
 
@@ -460,7 +461,8 @@ sent! {
         /// The accepted results of earlier phases that its next worker is told about, as its
         /// workflow says.
         earlier: Vec<Id>,
-        /// Messages the next or current worker has not handled yet.
+        /// Messages the next or current worker has not handled yet. A check that passed is left out,
+        /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         ;
         blocked_by: String,
@@ -951,7 +953,9 @@ pub struct CheckCommand {
     /// Program and arguments. Never a shell string.
     pub command: Vec<String>,
     /// It may use this computer's own network. Then it can reach every program that listens
-    /// there. If it listens on all addresses itself, other computers can reach it on a Mac.
+    /// there. If it listens on all addresses itself, other computers can reach it on a Mac. On Linux
+    /// it changes nothing: a check reaches only servers that it starts itself, and a result that is
+    /// no pass says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loopback: Option<bool>,
 }

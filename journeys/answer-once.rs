@@ -3494,18 +3494,18 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
             verdict: ACCEPT,
             note: "",
         };
-        let decide = team.one.decide(tap(), decide);
+        // Whoever wrote last is not ready again at once, so each of them is that one in turn.
+        let (decides, notes) = match round % 2 {
+            0 => (&team.one, &team.two),
+            _ => (&team.two, &team.one),
+        };
+        let decide = decides.decide(tap(), decide);
         let receiver = Receiver {
             outdates: Some(&result),
             ..ENDED
         };
-        let note = team.two.note(tap(), phase, "Hold off", 1, receiver);
-        let (decided, told) = if round % 2 == 0 {
-            tokio::try_join!(decide, note)?
-        } else {
-            let (told, decided) = tokio::try_join!(note, decide)?;
-            (decided, told)
-        };
+        let note = notes.note(tap(), phase, "Hold off", 1, receiver);
+        let (decided, told) = tokio::try_join!(decide, note)?;
         match (decided, told) {
             (Tapped::Done(()), Tapped::Refused(Refusal::PhaseDone)) => accepted += 1,
             (Tapped::Refused(Refusal::Outdated), Tapped::Done(())) => noted += 1,

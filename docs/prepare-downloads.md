@@ -15,12 +15,12 @@ On Linux the data folder is `${XDG_DATA_HOME:-$HOME/.local/share}/orchard`.
 |---|---|---|
 | Bun | `BUN_INSTALL_CACHE_DIR="$prepared/bun" bun install --frozen-lockfile` | `sh -c 'bun install --frozen-lockfile && bun run test'` |
 | Go | `GOMODCACHE="$prepared/go/mod" go mod download` | `go test ./...` |
-| .NET | `NUGET_PACKAGES="$prepared/nuget" dotnet restore` | `dotnet build -m:1 -nodeReuse:false -p:UseSharedCompilation=false -p:NuGetAudit=false`. `dotnet test <project>` with the same options also needs this computer's own network, see below. |
+| .NET | `NUGET_PACKAGES="$prepared/nuget" dotnet restore` | `dotnet build -m:1 -nodeReuse:false -p:UseSharedCompilation=false -p:NuGetAudit=false`. `dotnet test <project>` with the same options also needs this computer's own network on a Mac, see below. |
 | pnpm, uv | See [Orchard's own checks](first-tasks/README.md#prepare-the-downloads-once) | The same |
 | Cargo, npm | Nothing apart from the usual install. A check reads what your own `cargo fetch` or `npm ci` left. | `cargo test --locked` |
 
 - A check is one program with its arguments. For `&&`, `cd` or a pipe, write `sh -c '…'`.
-- **Tests that open a port** need a check that may use this computer's own network. Such a check can reach every program that listens on this computer, such as a database. On a Mac, other computers in the network can also reach a check that listens on all addresses while it runs. So allow it only for the checks that need it.
+- **Tests that open a port** need, on a Mac, a check that may use this computer's own network. Such a check can reach every program that listens on that Mac, such as a database, and other computers in the network can reach one that listens on all addresses while it runs. So allow it only for the checks that need it. On Linux it changes nothing: each check has a network of its own, in which its tests can open ports, and it reaches only servers that it starts itself.
 - Tests that need Docker or a simulator cannot run as a check. Run them yourself before you merge. Some of them do not fail but wait, and then the check ends after 30 minutes. Orchard runs a project's checks one after the other, so the others wait too.
 - A tool's version has to be installed before, for example with `mise install`.
 - You can change a project's checks later, and try a command before you save it. A task keeps the checks from when you approved its design until you bring it to the present ones.

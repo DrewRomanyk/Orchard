@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Stdin, stdin, stdout},
     sync::{OnceCell, mpsc},
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 
 use crate::RunFile;
@@ -213,12 +213,12 @@ impl Bridge {
             ("initialize", false) => self.reply(id, self.greet(&params)),
             ("ping", false) => self.reply(id, Ok(json!({}))),
             ("server/discover", true) => self.reply(id, Ok(cacheable(whole(discovery())))),
-            ("tools/list", _) => self.later(id, |_| async move {
-                let list = json!({ "tools": bridge.list().await.map_err(failed_list)? });
+            ("tools/list", _) => self.later(id, |_, until| async move {
+                let list = json!({ "tools": bridge.list(until).await.map_err(failed_list)? });
                 Ok(if modern { cacheable(whole(list)) } else { list })
             }),
-            ("tools/call", _) => self.later(id, |number| async move {
-                let result = bridge.call(number, &params).await?;
+            ("tools/call", _) => self.later(id, |number, until| async move {
+                let result = bridge.call(number, &params, until).await?;
                 Ok(if modern { whole(result) } else { result })
             }),
             // It belongs to the other kind of revision.
@@ -266,8 +266,8 @@ impl Bridge {
     }
 
     /// Asked anew each time, because a run that ended has no tools.
-    async fn list(&self) -> Result<Vec<Value>, Failure> {
-        match self.link.tools().await {
+    async fn list(&self, until: Instant) -> Result<Vec<Value>, Failure> {
+        match self.link.tools(until).await {
             Err(Failure::Ended { .. }) => {
                 self.ended.store(true, Ordering::Relaxed);
                 Ok(vec![])
@@ -276,12 +276,14 @@ impl Bridge {
         }
     }
 
-    async fn tools(&self) -> Result<&Vec<Value>, Failure> {
-        self.tools.get_or_try_init(|| self.link.tools()).await
+    async fn tools(&self, until: Instant) -> Result<&Vec<Value>, Failure> {
+        (self.tools)
+            .get_or_try_init(|| self.link.tools(until))
+            .await
     }
 
     /// What the model should know comes back as a result. An error is only for a broken request.
-    async fn call(&self, number: u64, params: &Value) -> Answer {
+    async fn call(&self, number: u64, params: &Value, until: Instant) -> Answer {
         let Some(name) = params["name"].as_str() else {
             return Err(error(INVALID_PARAMS, "`tools/call` needs a `name`."));
         };
@@ -290,7 +292,11 @@ impl Bridge {
         if !arguments.is_object() {
             return Err(error(INVALID_PARAMS, "`arguments` must be an object."));
         }
-        let _turn = self.turn.lock().await;
+        let Ok(_turn) = timeout_at(until, self.turn.lock()).await else {
+            return Ok(problem(&Failure::Unreachable {
+                perhaps_done: false,
+            }));
+        };
         if !self.requests().values().any(|open| *open == number) {
             // It was cancelled while it waited, and nobody reads this.
             return Err(error(INVALID_REQUEST, "This request was cancelled."));
@@ -301,11 +307,11 @@ impl Bridge {
         if self.ended.load(Ordering::Relaxed) {
             return Ok(problem(&over));
         }
-        let answer = match self.tools().await {
+        let answer = match self.tools(until).await {
             Ok(tools) if !tools.iter().any(|tool| tool["name"] == name) => {
                 return Err(error(INVALID_PARAMS, &format!("Unknown tool: {name}")));
             }
-            Ok(_) => self.link.call(name, arguments).await,
+            Ok(_) => self.link.call(name, arguments, until).await,
             Err(failure) => Err(failure),
         };
         let ended = match &answer {
@@ -320,16 +326,16 @@ impl Bridge {
     }
 
     /// Answer once the work is done, unless the client cancels it before. The work gets the
-    /// request's number and always runs to its end.
+    /// request's number and how long the client waits, and it always runs to its end.
     fn later<W: Future<Output = Answer> + Send + 'static>(
         self: &Arc<Self>,
         id: Value,
-        work: impl FnOnce(u64) -> W,
+        work: impl FnOnce(u64, Instant) -> W,
     ) {
         let (bridge, key) = (self.clone(), id.to_string());
         let number = self.received.fetch_add(1, Ordering::Relaxed);
         self.requests().insert(key.clone(), number);
-        let work = work(number);
+        let work = work(number, self.link.until());
         tokio::spawn(async move {
             let answer = work.await;
             let mut open = bridge.requests();

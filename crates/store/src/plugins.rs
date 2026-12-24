@@ -383,7 +383,7 @@ impl Store {
         accepted_at: &str,
         why: &str,
     ) -> Result<()> {
-        sqlx::query(
+        let ended = sqlx::query(
             "INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
             VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
         )
@@ -391,9 +391,8 @@ impl Store {
         .bind(&worker.phase)
         .bind(worker.generation)
         .bind(accepted_at)
-        .bind(why)
-        .execute(&self.0)
-        .await?;
+        .bind(why);
+        self.change(ended).await?;
         Ok(())
     }
 

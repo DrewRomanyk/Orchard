@@ -104,7 +104,7 @@ function TaskRow({ task }: { task: TaskSummary }) {
           <li key={p.id} className={`is-${phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
         ))}
       </ol>
-      <p className="quiet">Changed <When at={task.updatedAt} /></p>
+      <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
     </li>
   );
 }

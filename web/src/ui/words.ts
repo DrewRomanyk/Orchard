@@ -15,7 +15,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
 };
 
 /** What a task is at, or what it needs. */
-export const stateWord: Record<InboxItem["kind"], string> = {
+export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
@@ -27,6 +27,7 @@ export const stateWord: Record<InboxItem["kind"], string> = {
   lead_answered: "The Lead answered",
   done: "Done",
   branch: "Not in your repository",
+  dropped: "Dropped",
 };
 
 /** What the status means for the owner: act, watch, wait or nothing. */
@@ -139,6 +140,19 @@ export function list(items: string[]): string {
 }
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * How long a tool has been silent for sure, in milliseconds. The runner reports signs every 5 seconds and the Host
+ * tells an open page once a minute, so the last sign can be that much newer than the page knows.
+ */
+export const sureSilence = (lastSign: string, now: number): number => now - Date.parse(lastSign) - 65_000;
+
+/** The words for it, once it is worth some. */
+export function silence(sure: number): string | undefined {
+  const minutes = Math.floor(sure / 60_000);
+  if (!(minutes >= 5)) return undefined;
+  return minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour");
+}
 
 /** How this browser's language writes the time. */
 export const usualHours = (): 12 | 24 =>
