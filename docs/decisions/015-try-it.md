@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Nothing of it is built. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
+Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Nothing of it is built. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
 
 A result can change a page, and today the owner needs a terminal to see it. With "Try it", Orchard starts the project's own program from exactly that commit and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
@@ -33,7 +33,7 @@ The last column is the gap. A cookie belongs to a name and not to a port, and `S
 **What the page can do besides:**
 
 - **Sign the owner out,** with the header `Clear-Site-Data` after the jump. That is a nuisance, not a danger.
-- **Stay behind.** Its service worker stays at `orchard.localhost:<its port>`. When a real Orchard started on that port later, both browsers showed the stranger's page in its place.
+- **Stay behind.** Its service worker stays at `orchard.localhost:<its port>`. When a real Orchard started on that port later, both browsers showed the stranger's page in its place. Of three ways that were tried, only a script that removes itself got rid of it in both. So Orchard answers with one when a browser asks for a newer version of a script that is not its own.
 
 ### What repairs it
 
@@ -43,6 +43,15 @@ The last column is the gap. A cookie belongs to a name and not to a port, and `S
 4. **A new name for each try,** `try-<random>.localhost`. It shares no cookies with the owner's other local programs, as `localhost` would, and none with an earlier try. The link opens a tab of its own, without `opener`.
 
 The first is what protects. The others keep small what is left. The owner can still be fooled by a page that looks like Orchard, so the address is all that tells them apart.
+
+**How the owner gets back in** after the first repair:
+
+| What happens | What the owner sees |
+|---|---|
+| The answer to signing in is lost | That Orchard did not answer. If the code is used up, a new link signs them in. |
+| The browser stores nothing, or its storage was emptied | The page works until it loads again, and then asks for a code. If nothing can be stored, it says so. |
+| Orchard starts again | Every session has ended and a new link is needed, as today |
+| A tab from before the repair is still open | It asks for a code, says that it is older than Orchard and has to be loaded again, and leaves the code unused |
 
 ## Is it the result's own program that answers?
 
@@ -54,22 +63,23 @@ An answer on the port proves nothing.
 | Another program takes the same number at `::1` | Both listen. `try-1.localhost` leads to **the other one** in both browsers. |
 | Ours listens on all addresses, another takes `127.0.0.1` later | The other one answers from then on |
 
-**The proof: ask the system who listens.** The link is there only while both of these hold:
+**So Orchard asks the system who listens.** This is best effort and no proof, because it is a look at one moment. The promise is: **within one look a stranger hides the link and ends the try, and a look that fails or is unclear gives no link.** Orchard looks before it shows the link, and then every two seconds. Both of these have to hold:
 
 - Everything that listens on this number, at any address, is a process of this try.
 - It listens at `127.0.0.1` or `::1` only. A program that listens on all addresses would show itself to the whole network, so Orchard stops it and says why.
 
-On macOS, `netstat -anv -p tcp` names the process of each port, also for programs of other users, which `lsof` leaves out. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger, so a mistake hides the link and never shows a wrong page. That the record is quick enough for a server is still to be shown, in step 2.
+On macOS, `netstat -anv -p tcp` names the process of each port, also for programs of other users, which `lsof` leaves out. Which processes belong to the try is written down by the [leash](../../crates/runner/src/leash.rs), which holds every check. The process group is not enough: a child that left it still listened. Whoever is not in that record counts as a stranger. That the record is quick enough for a server is still to be shown, in step 2.
 
-Orchard looks before it shows the link, and then every two seconds. If a stranger appears, it stops the try. In those two seconds a tab can still meet the stranger. That is another program of this computer, and after the first repair it learns nothing from it.
+Between two looks, a tab can meet a stranger. That is another program of this computer, and after the first repair the tab gives it no sign-in that opens anything.
 
 So Orchard may simply pick a number and start. If the number is taken by then, the program ends or a stranger is seen, and the owner reads that.
 
 ## The smallest first version
 
-- **A project has one optional command,** set by the owner like a check: a program, its arguments, and the address to open, such as `/needs`. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
-- **The tap on a result carries what was on screen:** the commit and the command. If one changed, it is refused. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
-- **One at a time in the whole Orchard.** It ends with "Stop", after an hour, when the result is replaced or decided, and with Orchard. Then its copy is removed.
+- **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
+- **The tap on a result carries what was on screen:** the ID of the result, its commit and the command. If one changed, it is refused. If the result is replaced or decided while the try starts, the try ends, no link appears, and the page says why. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
+- **One at a time in the whole Orchard.** If one runs already, a second tap starts nothing. The page names the project and the result of the one that runs and offers "Stop". The same tap again, or a page that loads after a lost answer, finds the running one.
+- **It ends** with "Stop", after an hour, when the result is replaced or decided, and with Orchard. Then its copy is removed.
 - **It says how it stands:** starting, open with the link, or ended with why and the end of the log. If nothing answers after two minutes, it ends.
 - **It is never evidence.** It sets no check and is not stored. After a restart it is gone.
 
@@ -77,13 +87,13 @@ So Orchard may simply pick a number and start. If the number is taken by then, t
 
 **An example.** A result changes what "Needs you" says to a new visitor. The owner taps "Try it". The link appears, opens that page, and the owner accepts.
 
-**A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there. The sandbox refuses 5173, so the try ends and the log says so. The owner never sees the other program as the result.
+**A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there. The sandbox refuses 5173, so the try ends and the log says so. No link appears.
 
 **Left out:** pictures, phones and other computers, two results side by side, data for the page, programs without a page, programs that need a second port, and a restart when files change.
 
 ## Orchard's own page
 
-An `orchard serve --demo` from a result would need two more things. It answers only at `orchard.localhost`, so it cannot get a name of its own, and it shows its sign-in link only in a terminal. It would also build the whole program first. The page with its mock has neither problem and shows every change of the page. What it does not show is a change in the Host.
+An `orchard serve --demo` from a result would need two more things. It answers only at `orchard.localhost`, so it cannot get a name of its own, and it shows its sign-in link only in a terminal. It would also build the whole program first. The page with its mock has neither problem and shows every change of the page. It shows sample data and no change of the Host, and the page of the try says so: the owner can write one line beside the command, which stands beside the link. For Orchard it is "This shows sample data. A change of the Host is not in it."
 
 ## Linux
 
@@ -93,11 +103,11 @@ There a check has a network of its own, which no browser reaches. That proves wh
 
 Each is one small or medium pull request.
 
-1. **Host and page:** the second value, asked for with every request. This helps today, also without the rest. The stand-in above becomes its browser test. **Done when** the program that got the cookie is told to sign in.
+1. **Host and page:** the second value, asked for with every request. This helps today, also without the rest. The stand-in above becomes its browser test. The answer to scripts that a stranger left belongs here too. **Done when** the program that got the cookie is told to sign in.
 2. **Runner:** a room with one port, and the question who listens. **Done when** each row of the table about ports is a test.
 3. **Store, and the project's settings:** the command.
-4. **Host:** start, look, stop, clean up. The range of ports.
-5. **Page:** the tap, the link, the log. Orchard's own `vite` reads `PORT`.
+4. **Host:** start, look, stop, clean up. The range of ports. Orchard's own `vite` reads `PORT`. **Done when** one journey on a Mac has everything together: the real sandbox with its closed files, the prepared downloads, the leash and one port. It shows Orchard's own page.
+5. **Page:** the tap, the link, the log. The owner gets it only after that journey passes.
 6. **Linux:** the way in.
 
 **Done** when a change to Orchard's own page can be seen from its result without a terminal.
