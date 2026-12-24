@@ -26,9 +26,9 @@ mod text;
 mod toolbox;
 
 pub use adapter::{
-    Adapter, Answer, Antigravity, Assignment, Availability, Claude, Codex, Effort, Ending, Exit,
-    Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Reader, Reset, StandIn, Stream,
-    WhyNot, run_to_end, told_to_stop, tool_log_says_why,
+    Adapter, Answer, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort, Ending,
+    Exit, Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Reader, Reset, StandIn,
+    Stream, TokenCommand, WhyNot, run_to_end, told_to_stop, tool_log_says_why,
 };
 pub use attempt::Attempt;
 pub use error::{Error, Result};

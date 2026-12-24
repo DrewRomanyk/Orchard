@@ -50,6 +50,23 @@ impl Goes {
     }
 }
 
+impl Goes {
+    /// The same for an account with an address of its own, once the tool was told to go there.
+    pub fn why_not_there(self, name: &str, address: &str) -> Option<WhyNot> {
+        match self {
+            Self::Elsewhere(place) => {
+                let place = place.unwrap_or_else(|| "another address".into());
+                let own = host(address).unwrap_or_default();
+                Some(WhyNot::definite(format!(
+                    "Settings on this computer that no run can change send {name} through {place} \
+                     instead of {own}"
+                )))
+            }
+            goes => goes.why_not(name, None),
+        }
+    }
+}
+
 /// The Host may have been started in a terminal that sets one of these. A run does not get them.
 const CLAUDE: &[&str] = &[
     "CLAUDE_CONFIG_DIR",
@@ -76,6 +93,42 @@ const LOOK_AT_CODEX: Goes = Goes::Unclear {
 pub fn of_claude(program: &Path) -> Goes {
     probe::ask(program, &["auth", "status", "--text"], CLAUDE, LIMIT)
         .map_or(Goes::Silent, |answer| claude_said(&answer.out))
+}
+
+/// Whether Claude Code would go straight to this address if a run asks it to. Settings that an
+/// organization manages win over that. It gets no setup of the owner's and sends nothing.
+pub fn claude_to(program: &Path, address: &str) -> Goes {
+    let set = [
+        ("CLAUDE_CONFIG_DIR", "/dev/null/none"),
+        ("ANTHROPIC_BASE_URL", address),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ];
+    let args = ["auth", "status", "--text"];
+    probe::ask_with(program, &args, &[], &set, LIMIT)
+        .map_or(Goes::Silent, |answer| claude_goes_to(address, &answer.out))
+}
+
+fn claude_goes_to(address: &str, text: &str) -> Goes {
+    let start = "Anthropic base URL:";
+    let place = |line: &str| {
+        line.trim()
+            .strip_prefix(start)
+            .map(str::trim)
+            .map(String::from)
+    };
+    match (claude_said(text), text.lines().find_map(place)) {
+        // No proxy, and the whole address, because two gateways can share a host.
+        (Goes::ToItsMaker, Some(place)) if place == address => Goes::ToItsMaker,
+        (Goes::ToItsMaker, Some(place)) => Goes::Elsewhere(host(&place)),
+        (Goes::Elsewhere(there), Some(place)) if place == address && there == host(address) => {
+            match text.lines().any(|line| line.trim().starts_with("Proxy:")) {
+                true => Goes::Elsewhere(Some("a proxy".into())),
+                false => Goes::ToItsMaker,
+            }
+        }
+        (Goes::ToItsMaker, None) => LOOK_AT_CLAUDE,
+        (goes, _) => goes,
+    }
 }
 
 fn claude_said(text: &str) -> Goes {
@@ -179,6 +232,46 @@ mod tests {
         assert_eq!(claude_said(cloud), at("Amazon Bedrock"));
         assert_eq!(claude_said(""), LOOK_AT_CLAUDE);
         assert_eq!(claude_said("{\"loggedIn\": true}"), LOOK_AT_CLAUDE);
+    }
+
+    /// Lines from 2.1.357 too.
+    #[test]
+    fn an_account_with_an_address_of_its_own_is_only_sent_there() {
+        let own = "https://gateway.example/anthropic";
+        let line = |url: &str| format!("Anthropic base URL: {url}\nNot logged in. Run claude\n");
+        let maker = "https://api.anthropic.com";
+        for address in [own, maker] {
+            assert_eq!(claude_goes_to(address, &line(address)), Goes::ToItsMaker);
+        }
+        for (address, text, goes) in [
+            (own, line(maker), at("api.anthropic.com")),
+            (maker, line(own), at("gateway.example")),
+            (
+                own,
+                line("https://gateway.example/other"),
+                at("gateway.example"),
+            ),
+            (own, line(own) + "Proxy: http://a.example", at("a proxy")),
+            (
+                own,
+                "API provider: Amazon Bedrock".into(),
+                at("Amazon Bedrock"),
+            ),
+            (
+                own,
+                "Login method: Claude Max account".into(),
+                LOOK_AT_CLAUDE,
+            ),
+            (own, "something new".into(), LOOK_AT_CLAUDE),
+        ] {
+            assert_eq!(claude_goes_to(address, &text), goes, "{text}");
+        }
+        let why = at("other.example").why_not_there("Claude Code", own);
+        assert_eq!(
+            why.unwrap().text,
+            "Settings on this computer that no run can change send Claude Code through \
+             other.example instead of gateway.example"
+        );
     }
 
     /// Lines from 2.1.357 too.

@@ -194,6 +194,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
             args: args.into(),
             tools: vec!["get_brief".into()],
         },
+        token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
         effort: Some(Effort::Low),
         path: tools.path,

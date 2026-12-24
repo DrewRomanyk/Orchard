@@ -19,6 +19,7 @@ pub(crate) fn routes<D: WorkerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Worker, Method::GET, "/worker/tools", list),
         Route::new(Access::Worker, Method::POST, "/worker/tools/{tool}", call),
+        Route::new(Access::Worker, Method::GET, "/worker/token", token),
     ]
 }
 
@@ -30,6 +31,15 @@ async fn list<D: WorkerDesk>(
     let own = Tool::ALL.into_iter().filter(|t| t.is_for(worker.role));
     let own = own.map(|tool| tool.listed(worker.role));
     Ok(Json(json!({ "tools": own.collect::<Vec<_>>() })))
+}
+
+/// Only for the tool itself, through `orchard token`. No list of tools names it.
+async fn token<D: WorkerDesk>(
+    State(app): State<App<D>>,
+    Extension(worker): Extension<Worker>,
+) -> Reply<Json<Value>> {
+    let token = app.desk.fresh_token(&worker).await?;
+    Ok(Json(json!({ "token": token.text() })))
 }
 
 /// What the model reads, and whether its run is over.

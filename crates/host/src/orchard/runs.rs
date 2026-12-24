@@ -16,8 +16,8 @@ use std::{
 
 use orchard_runner::{
     Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind, LeftOut,
-    LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
-    stop_guarded,
+    LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, TokenCommand,
+    Waiting, park, stop_guarded,
 };
 use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
 use tokio::{
@@ -28,6 +28,7 @@ use tokio::{
 use super::{Orchard, Reply, SPACE, blocking, fault, lock, places, runner, sentence};
 use crate::{
     RunFile, Tool,
+    by_use::Token,
     desk::Role,
     hash, secret,
     types::{Changed, Problem, Refusal},
@@ -366,6 +367,13 @@ impl Orchard {
             let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
         })?;
+        // Otherwise the agent starts, and only fails at its first request.
+        if self.tools.token(account).is_some() {
+            tokio::select! {
+                _ = told.wait_for(Option::is_some) => return Ok(None),
+                token = self.token_for(account) => token?,
+            };
+        }
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
         if standing.task.is_some() {
@@ -386,6 +394,14 @@ impl Orchard {
         let file = RunFile::new(outside.port, token, &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
+        assignment.token = self.tools.token(account).map(|_| TokenCommand {
+            program: self.options.program.clone(),
+            args: vec![
+                "token".into(),
+                "--run".into(),
+                path.to_string_lossy().into(),
+            ],
+        });
 
         let guard = GuardCommand {
             program: self.options.program.clone(),
@@ -430,6 +446,13 @@ impl Orchard {
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
+    }
+
+    pub(super) async fn token_for(&self, account: &str) -> Reply<Token> {
+        let none = || Refusal::new(Problem::NotFound, "This account has no token of its own.");
+        let command = self.tools.token(account).ok_or_else(none)?;
+        let token = self.tokens.fresh(command).await;
+        token.map_err(|why| Refusal::new(Problem::Blocked, why))
     }
 
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
@@ -494,6 +517,7 @@ impl Orchard {
                 files: tools.files,
                 task: if lead { LEAD } else { WORKER }.into(),
                 mcp,
+                token: None,
                 model: None,
                 effort: None,
                 path: tools.path,
@@ -616,10 +640,15 @@ impl Orchard {
         if self.is_closing() {
             return;
         }
-        let said = (worker.clone(), refusal.message.clone());
-        if lock(&self.not_finished).insert(said) {
-            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
-            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        let line = format!("Orchard could not finish this run yet. {}", refusal.message);
+        self.say_once(worker, &line).await;
+    }
+
+    /// Adds a problem to the log that comes again and again.
+    pub(super) async fn say_once(&self, worker: &Worker, line: &str) {
+        let is_new = lock(&self.said).insert((worker.clone(), line.into()));
+        if is_new {
+            self.write_down(worker, &[(LogKind::Problem, line)]).await;
         }
     }
 

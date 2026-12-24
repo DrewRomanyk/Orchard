@@ -111,6 +111,27 @@ pub struct McpCommand {
     pub tools: Vec<String>,
 }
 
+/// Such as `orchard token --run <path>`. Other programs can read the arguments, so they hold no
+/// secret.
+#[derive(Debug, Clone)]
+pub struct TokenCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+/// An account that is paid by use. The tool then runs without the owner's own setup and sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByUse {
+    /// Of a gateway, or of the tool's maker.
+    pub address: String,
+    /// What it wants with each request besides the token. No secrets.
+    pub headers: Vec<(String, String)>,
+    /// As it is called there. The tool sends no other name, also for work on the side.
+    pub model: String,
+    /// Another one for another command, address, header or list of models.
+    pub id: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Assignment {
     /// The worker's own copy of the project, or a Lead's notes. The only place it may change.
@@ -130,6 +151,8 @@ pub struct Assignment {
     /// The whole task, never a single model prompt.
     pub task: String,
     pub mcp: McpCommand,
+    /// Prints a fresh token for this run and nothing else. Only for an account that is paid by use.
+    pub token: Option<TokenCommand>,
     /// The tool's own default when absent.
     pub model: Option<String>,
     pub effort: Option<Effort>,

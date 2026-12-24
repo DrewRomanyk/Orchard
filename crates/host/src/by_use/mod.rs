@@ -4,9 +4,11 @@
 //! them in a terminal, and the page cannot. They lie in the private folder, where no sandbox lets a
 //! worker or a check read, because Orchard runs these commands as the owner.
 
+mod helper;
 mod setup;
 mod terminal;
 mod token;
+mod tokens;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -17,11 +19,16 @@ use std::{
 use axum::http::{HeaderName, Uri};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{DataFolder, open_lock, private_folder, read_private, refused, replace};
+use crate::{
+    data::{DataFolder, open_lock, private_folder, read_private, refused, replace},
+    secret::hash,
+};
 
+pub use helper::token_of;
 pub use setup::{Found, Setup};
 pub use terminal::{Told, USAGE, run};
 pub use token::{Token, new_token};
+pub use tokens::Tokens;
 
 /// The tools that can go through a gateway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +87,28 @@ const SECRET: [&str; 13] = [
     "token",
 ];
 
+/// The names of accounts that are there anyway, in small letters.
+const TAKEN: [&str; 4] = ["claude code", "codex", "antigravity", "stand-in"];
+
 impl ByUse {
+    /// Another address is another bill, so it is another account and starts without a budget.
+    pub fn id(&self) -> String {
+        let bill = (&self.name, self.program, &self.address);
+        let bill = serde_json::to_string(&bill).expect("text is JSON");
+        format!("by-use-{}", &hash(&bill)[..12])
+    }
+
+    /// What a run of it gets. The first model does the work.
+    pub fn for_runs(&self) -> orchard_runner::ByUse {
+        let address = self.address.as_deref();
+        orchard_runner::ByUse {
+            address: address.unwrap_or(self.program.own_address()).into(),
+            headers: self.headers.clone().into_iter().collect(),
+            model: self.models.first().cloned().unwrap_or_default(),
+            id: serde_json::to_string(self).expect("an account is JSON"),
+        }
+    }
+
     /// Why this cannot be an account, in one sentence.
     fn misfit(&self) -> Option<String> {
         let plain = |text: &str, most: usize| {
@@ -88,6 +116,9 @@ impl ByUse {
         };
         if !plain(&self.name, 60) || self.name.trim() != self.name {
             return Some("The name needs one line of at most 60 characters.".into());
+        }
+        if TAKEN.contains(&&*self.name.to_lowercase()) {
+            return Some(format!("{} is the name of another account.", self.name));
         }
         if let Some(why) = self.address.as_deref().and_then(wrong_address) {
             return Some(why);
@@ -272,6 +303,27 @@ mod tests {
     }
 
     #[test]
+    fn another_address_is_another_account_and_any_change_ends_an_approval() {
+        let same = |change: fn(&mut ByUse)| {
+            let mut other = account();
+            change(&mut other);
+            let runs = other.for_runs().id == account().for_runs().id;
+            (other.id() == account().id(), runs)
+        };
+        assert_eq!(same(|_| {}), (true, true));
+        assert_eq!(same(|a| a.address = None), (false, false));
+        assert_eq!(same(|a| a.program = Program::Codex), (false, false));
+        assert_eq!(same(|a| a.models.push("b".into())), (true, false));
+        assert_eq!(same(|a| a.command.push("b".into())), (true, false));
+        assert_eq!(same(|a| a.headers.clear()), (true, false));
+        let maker = ByUse {
+            address: None,
+            ..account()
+        };
+        assert_eq!(maker.for_runs().address, "https://api.anthropic.com");
+    }
+
+    #[test]
     fn an_account_comes_back_as_it_was_saved_and_one_name_is_one_account() {
         let data = tempfile::tempdir().unwrap();
         let kept = Kept::of(&data.path().join("data")).unwrap();
@@ -363,6 +415,7 @@ mod tests {
         for (says, change) in [
             ("name", (|a| a.name = " Work".into()) as fn(&mut ByUse)),
             ("name", |a| a.name = "Wo\u{1b}rk".into()),
+            ("name of another", |a| a.name = "claude Code".into()),
             ("at least one model", |a| a.models.clear()),
             ("not the name of a model", |a| a.models[0] = "a b".into()),
             ("there twice", |a| a.models.push(a.models[0].clone())),
