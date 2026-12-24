@@ -1,4 +1,5 @@
-import { audit, expect, opened, test } from "./orchard.ts";
+import type { Page } from "@playwright/test";
+import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -350,4 +351,57 @@ test("the revision one was reading is still there after a look at the overview",
   await tab("Overview").click();
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
+});
+
+/** Opens a task whose worker gave its last sign so many seconds ago, on a device whose clock stands still at `now`. */
+async function silentFor(page: Page, orchard: Orchard, seconds: number, now = Date.now()) {
+  const run = orchard.mock.task("t-pays").phaseDetails.find((p) => p.name === "Review")!.run!;
+  run.lastSign = new Date(Date.now() - seconds * 1000).toISOString();
+  await page.clock.install({ time: now });
+  await orchard.open("tasks/t-pays");
+  const worker = page.getByRole("region", { name: "Worker of Review" });
+  await expect(worker).toBeVisible();
+  return { run, worker, silent: worker.getByText("No sign of Claude Code for 5 minutes. That can be normal, because a long command gives none.") };
+}
+
+test("a worker's silence is told by itself, without an alarm, and not while nobody knows", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { run, worker, silent } = await silentFor(page, orchard, 5 * 60 + 65 - 20);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
+  // No event comes for it.
+  await page.clock.fastForward(25_000);
+  await expect(silent).toBeVisible();
+  await audit(page);
+
+  mock.stop();
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  await expect(silent).toHaveCount(0);
+  mock.up = true;
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0, { timeout: 8000 });
+
+  run.lastSign = new Date().toISOString();
+  mock.changed(["t-pays"]);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
+
+  // The Host forgets it when it starts again. Then nobody knows, so the page says nothing.
+  delete run.lastSign;
+  mock.changed(["t-pays"]);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
+  await expect(worker.getByRole("button", { name: "Stop this worker" })).toBeVisible();
+});
+
+test("a wrong clock on the device does not change how long a worker was silent", async ({ page, orchard }) => {
+  const { silent } = await silentFor(page, orchard, 6 * 60 + 10, Date.now() + 2 * 3600_000);
+  await expect(silent).toBeVisible();
+});
+
+test("a device that slept says nothing about a worker before it hears of the Host again", async ({ page, orchard }) => {
+  const { worker } = await silentFor(page, orchard, 5 * 60 + 65 - 10);
+  // During a sleep the clock goes on, and the timers do not. The page still believes that it is connected.
+  await page.clock.setSystemTime(Date.now() + 3 * 3600_000);
+  await page.clock.runFor(12_000);
+  // The page draws a moment after its timer.
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0, { timeout: 1 });
 });
