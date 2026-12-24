@@ -577,6 +577,8 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         talk().await?,
         [&before[..], &[is("Which?", waits)]].concat()
     );
+    let unread = store.reply_to_owner(&first, "c0", 3, "Both.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked, "it never got that one");
     let more = store.reply_to_owner(&first, "c2", 1, "Both small.").await?;
     assert_eq!(more, LeadSaid::Kept(4));
     assert_eq!(talk().await?[2], is("Which?", waits));
@@ -684,6 +686,7 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
         reviewed: false,
     };
     assert_eq!(done(write("And now?", shown).await?), None);
+    store.talk_for_lead(&lead, 9).await?;
     let said = store.reply_to_owner(&lead, "c10", 12, "More.").await?;
     assert_eq!(said, LeadSaid::TooMany);
     let saving = Saving {

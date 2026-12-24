@@ -206,6 +206,39 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     Ok(())
 }
 
+/// It can guess the number of a message, or a run before it can have had it.
+#[tokio::test]
+async fn an_agent_answers_only_what_it_was_given() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, first) = desk.begin("One", order()).await?;
+    let one = store.talk_for_lead(&first, 20).await?.unwrap().lines[0].seq;
+    done(desk.write(&id, Some("Two")).await?);
+    let two = desk.thread(&id).await?.newest;
+    let unread = store.reply_to_owner(&first, "a", two, "Both.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked);
+    let said = store.reply_to_owner(&first, "b", one, "First.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    // Another word about the same message is fine, and the other one still waits.
+    let said = store.reply_to_owner(&first, "c", one, "More.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    assert_eq!(desk.finishes(&first).await?, Progress::OwnerWaits);
+    assert!(desk.thread(&id).await?.waits);
+
+    // The first run gets it and dies. The next one has to read it as well.
+    store.talk_for_lead(&first, 20).await?.unwrap();
+    store.end_run(&first, Ending::Lost, "", None).await?;
+    desk.is_gone(&first).await?;
+    let second = done(desk.write(&id, None).await?).unwrap().worker;
+    let unread = store.reply_to_owner(&second, "a", two, "Two.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked);
+    store.talk_for_lead(&second, 20).await?.unwrap();
+    let said = store.reply_to_owner(&second, "b", two, "Two.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    assert!(matches!(desk.finishes(&second).await?, Progress::Saved(_)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account() -> Result<()> {
     let desk = Desk::open().await?;
