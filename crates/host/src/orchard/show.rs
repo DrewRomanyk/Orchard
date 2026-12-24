@@ -408,10 +408,16 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                 ),
                 (_, None) => format!("Nobody knows whether anything of it is at {there}."),
             };
+            // What a program says about its failure has no full stop.
+            let end = if why.ends_with(['.', '!', '?', '…']) {
+                ""
+            } else {
+                "."
+            };
+            let first = format!("{why}{end}");
             // The look after a try can find the same as the try.
-            let seen = seen.as_str();
-            let news = (!seen.is_empty() && !why.contains(seen)).then_some(seen);
-            let says: Vec<_> = [Some(&**why), news, Some(&has)]
+            let news = (!seen.is_empty() && !why.contains(&**seen)).then_some(&**seen);
+            let says: Vec<_> = [Some(&*first), news, Some(&*has)]
                 .into_iter()
                 .flatten()
                 .collect();

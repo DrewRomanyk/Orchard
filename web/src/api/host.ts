@@ -77,6 +77,8 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
   return all.some(([, { value }]) => value === undefined) ? NOTHING : { value: Object.fromEntries(all.map(([name, { value }]) => [name, value])) as T };
 }
 const isLog = (path: string) => path.endsWith("/log");
+/** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
+const asksOutside = (path: string) => path.endsWith("/pull-request");
 
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on
@@ -472,6 +474,7 @@ export class Host {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
       if (discard && !isLog(path)) entry.round++;
+      if (entry.users > 0 && !discard && asksOutside(path)) continue;
       if (entry.users > 0) loads.push(this.#load(path, entry));
       else if (!entry.loading) this.#entries.delete(path);
     }

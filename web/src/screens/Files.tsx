@@ -6,22 +6,22 @@ import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
 const BECOMES: Record<FileKind, string> = {
-  program: "It can be run now.",
-  ordinary: "It cannot be run any more, and is an ordinary file.",
-  link: "It is a link to another file now.",
+  program: "can be run now",
+  ordinary: "cannot be run any more",
+  link: "is a link now",
 };
 
-export function Files({ changes: { files, more, moreBecome } }: { changes: Changes }) {
+/** `closed` shows the names only, until one opens a file. */
+export function Files({ changes: { files, more, moreBecome }, closed = false }: { changes: Changes; closed?: boolean }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-muted-foreground">{count(files.length + more, "file")} changed</p>
       {files.map((file) => (
-        <details key={file.path} open={files.length <= 4} className="overflow-clip rounded-md border border-border">
+        <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <Inert text={file.path} />
-            <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span></span>
+            <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span>{file.becomes && <>, <b className="text-foreground">{BECOMES[file.becomes]}</b></>}</span>
           </Summary>
-          {file.becomes && <p className="px-3 pb-2.5">{BECOMES[file.becomes]}</p>}
           {file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
             : <Patch text={file.patch} />}

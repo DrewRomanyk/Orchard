@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetUpstream, SkillText, Start,
+  ConfirmAccount, Continue, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Project, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetLead, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -62,6 +62,10 @@ export class Mock {
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
   noBranch: string | undefined;
+  /** What differs in what would be sent to GitHub, or why nothing can be. */
+  wouldSend: Partial<PullRequest> | string = {};
+  /** What GitHub says to one that is sent. `lost` is an answer that never came. */
+  github: "takes" | "lost" = "takes";
   /** Whether Claude does not say at the moment who is signed in. */
   nobodyNamed = false;
   /** Whether it says that it is a demo. */
@@ -386,6 +390,7 @@ export class Mock {
       if (!id) return summaries(w.tasks);
       const task = this.task(id);
       if (!part) return this.#full(task);
+      if (part === "pull-request") return this.#proposed(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -470,7 +475,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "initiative" ? this.#move(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : this.#send(task, body)) : part === "initiative" ? this.#move(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -553,9 +558,57 @@ export class Mock {
     const task = this.task(id);
     if (task.stage !== "on_its_way") return;
     task.stage = "done";
+    const { pullRequest } = task;
+    if (pullRequest) task.plan.words.push({ number: task.plan.words.length + 1, by: "repository", point: "merged", reached: true, resultId: found(this.#delivered(task)), at: iso(), readAt: iso(), fresh: true, proof: `${pullRequest.base} has ${pullRequest.commit}` });
     task.updatedAt = iso();
     this.#stand(task);
     this.changed([id], [task.projectId]);
+  }
+
+  #proposed(task: Task): PullRequest {
+    if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
+    const { upstream } = this.project(task.projectId);
+    const last = task.phaseDetails.at(-1)!;
+    if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
+    const { host, repository, branch } = upstream;
+    const earlier = task.pullRequest;
+    if (earlier && earlier.state !== "half") throw new Refused("blocked", `Pull request #${earlier.number} was opened for this task already. Orchard cannot send a later result to it yet.`);
+    const own = `orchard/${task.id}`;
+    const { sends, ...more } = this.wouldSend;
+    return {
+      sends: {
+        resultId: last.result.id, host, repository, public: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
+        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
+      },
+      baseCommit: NEWEST,
+      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: 0 },
+      title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...more,
+    };
+  }
+
+  #send(task: Task, { requestId, sends, instead, title }: SendPullRequest): void {
+    const now = this.#proposed(task);
+    if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
+    const { host, repository, base, branch } = sends;
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    this.#later(3, () => this.sent(task));
+  }
+
+  #finish(task: Task, { shown }: FinishPullRequest): void {
+    const one = task.pullRequest;
+    if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
+    delete one.problem;
+    Object.assign(one, { state: "sending", shown: { ...shown, tries: shown.tries + 1 } });
+    this.#later(3, () => this.sent(task));
+  }
+
+  /** GitHub answered, or not. */
+  sent(task: Task): void {
+    const one = found(task.pullRequest);
+    if (this.github === "takes") Object.assign(one, { state: "opened", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
+    this.changed([task.id], [task.projectId]);
   }
 
   /** Also what completing it now would mean. */
