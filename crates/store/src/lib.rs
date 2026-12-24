@@ -23,6 +23,7 @@ mod sendings;
 mod sessions;
 mod talk;
 mod tasks;
+mod threads;
 mod values;
 mod waits;
 mod words;
@@ -63,6 +64,7 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
+pub use threads::ThreadView;
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
@@ -120,7 +122,10 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`].
-const VERSION: i64 = NO_PROJECT;
+const VERSION: i64 = THREADS;
+
+/// The version that brought threads.
+const THREADS: i64 = 23;
 
 /// The version that allows a phase without a project. See [`rebuild::phases`].
 const NO_PROJECT: i64 = 22;
@@ -394,10 +399,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // Since then the start of the work can move.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
     }
+    if version < THREADS {
+        // Since then it names the thread of a phase.
+        tx.execute("DROP VIEW IF EXISTS phase_owners").await?;
+    }
     if version < NO_PROJECT {
         // Since then they know that a phase can be without a project.
         for old in [
-            "DROP VIEW IF EXISTS phase_owners",
             "DROP TRIGGER IF EXISTS kept_insert",
             "DROP TRIGGER IF EXISTS feedback_insert",
         ] {

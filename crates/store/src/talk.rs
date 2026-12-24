@@ -1,8 +1,8 @@
-//! What the owner and a project's Lead write to each other. It belongs to the project, so it
-//! outlives every run of the Lead.
+//! What the owner and an agent write to each other: a project's Lead, or the agent of a thread. It
+//! belongs to the project or to the thread, so it outlives every run.
 
 use orchard_core::{
-    Disposition, Trigger,
+    Disposition, RunFor, Trigger,
     handoff::Blocked,
     lead::{LastRun, may_start_for_owner},
 };
@@ -14,7 +14,7 @@ use crate::{
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
     projects::dispatch,
-    values::json,
+    values::{PhaseFacts, json},
     workers::{Handed, Order, Worker, review, with_pause},
 };
 
@@ -69,12 +69,53 @@ pub enum Said {
     Fenced,
 }
 
-const TALK: &str = "SELECT m.seq, m.written_by, m.says, m.at, CASE
-        WHEN m.speaker='lead' THEN NULL
-        WHEN m.answer IS NOT NULL THEN 'answered'
-        WHEN w.state='active' THEN 'with_lead'
-        ELSE 'waits' END
-    FROM lead_messages m LEFT JOIN workers w USING(space,phase,generation)";
+/// Whose talk it is. Each kind has a table of its own, because a Lead's messages need a project. The
+/// other columns are the same. What a table and its columns are called never comes from outside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Talk {
+    Lead,
+    Thread,
+}
+
+impl Talk {
+    /// The one that a run writes in.
+    async fn of(tx: &mut SqliteConnection, worker: &Worker) -> Result<Self> {
+        let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
+        Ok(match facts.map(|facts| facts.is_for) {
+            Some(RunFor::Thread) => Self::Thread,
+            // A task's worker finds nothing there.
+            _ => Self::Lead,
+        })
+    }
+
+    fn table(self) -> &'static str {
+        match self {
+            Self::Lead => "lead_messages",
+            Self::Thread => "thread_messages",
+        }
+    }
+
+    /// Its messages in the order that they came, as `m`.
+    fn lines(self) -> String {
+        let table = self.table();
+        format!(
+            "SELECT m.seq, m.written_by, m.says, m.at, CASE
+                WHEN m.speaker<>'owner' THEN NULL
+                WHEN m.answer IS NOT NULL THEN 'answered'
+                WHEN w.state='active' THEN 'with_lead'
+                ELSE 'waits' END
+            FROM {table} m LEFT JOIN workers w USING(space,phase,generation)"
+        )
+    }
+
+    /// Which of them belong to a project or a thread, by its ID.
+    fn whose(self) -> &'static str {
+        match self {
+            Self::Lead => "m.project=?2",
+            Self::Thread => "m.phase=(SELECT t.phase FROM threads t WHERE t.space=?1 AND t.id=?2)",
+        }
+    }
+}
 
 type Row = (i64, String, String, String, Option<String>);
 
@@ -236,9 +277,11 @@ impl Store {
             tx.commit().await?;
             return Ok(Said::Fenced);
         }
-        let before: Option<i64> = sqlx::query_scalar(
-            "SELECT seq FROM lead_messages WHERE space=? AND phase=? AND generation=? AND call=?",
-        )
+        let talk = Talk::of(&mut tx, lead).await?;
+        let table = talk.table();
+        let before: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT seq FROM {table} WHERE space=? AND phase=? AND generation=? AND call=?",
+        ))
         .bind(space)
         .bind(phase)
         .bind(generation)
@@ -248,14 +291,14 @@ impl Store {
         if let Some(before) = before {
             return Ok(Said::Kept(before));
         }
-        let (asked, wrote): (bool, i64) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM lead_messages m
-                LEFT JOIN lead_messages a ON a.seq=m.answer
+        let (asked, wrote): (bool, i64) = sqlx::query_as(&format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} m
+                LEFT JOIN {table} a ON a.seq=m.answer
                 WHERE m.space=?1 AND m.phase=?2 AND m.seq=?4 AND m.speaker='owner'
                 AND (m.answer IS NULL OR a.generation=?3)),
-            (SELECT count(*) FROM lead_messages WHERE space=?1 AND phase=?2 AND generation=?3
-                AND speaker='lead')",
-        )
+            (SELECT count(*) FROM {table} WHERE space=?1 AND phase=?2 AND generation=?3
+                AND speaker<>'owner')",
+        ))
         .bind(space)
         .bind(phase)
         .bind(generation)
@@ -268,13 +311,21 @@ impl Store {
         if wrote >= MOST {
             return Ok(Said::TooMany);
         }
-        let seq: i64 = sqlx::query_scalar(
-            "INSERT INTO lead_messages
-                (space,project,speaker,written_by,says,phase,generation,call)
-            SELECT r.space, p.project, 'lead', r.account, ?, r.phase, r.generation, ?
-            FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND r.phase=? AND r.generation=? RETURNING seq",
-        )
+        let seq: i64 = sqlx::query_scalar(match talk {
+            Talk::Lead => {
+                "INSERT INTO lead_messages
+                    (space,project,speaker,written_by,says,phase,generation,call)
+                SELECT r.space, p.project, 'lead', r.account, ?, r.phase, r.generation, ?
+                FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE r.space=? AND r.phase=? AND r.generation=? RETURNING seq"
+            }
+            Talk::Thread => {
+                "INSERT INTO thread_messages
+                    (space,speaker,written_by,says,phase,generation,call)
+                SELECT space, 'agent', account, ?, phase, generation, ?
+                FROM runs WHERE space=? AND phase=? AND generation=? RETURNING seq"
+            }
+        })
         .bind(says.trim())
         .bind(call)
         .bind(space)
@@ -282,10 +333,10 @@ impl Store {
         .bind(generation)
         .fetch_one(&mut *tx)
         .await?;
-        sqlx::query(
-            "UPDATE lead_messages SET answer=? WHERE space=? AND phase=? AND seq<=?
+        sqlx::query(&format!(
+            "UPDATE {table} SET answer=? WHERE space=? AND phase=? AND seq<=?
             AND speaker='owner' AND answer IS NULL",
-        )
+        ))
         .bind(seq)
         .bind(space)
         .bind(phase)
@@ -296,7 +347,7 @@ impl Store {
         Ok(Said::Kept(seq))
     }
 
-    /// What a Lead reads: the last `limit` messages and every one without an answer. If too many
+    /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an answer. If too many
     /// wait, it gets the oldest first and nothing after them. The page shows from now on that this
     /// run read them. `None` means it was fenced.
     pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
@@ -305,23 +356,25 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         }
-        let (last, waits): (i64, i64) = sqlx::query_as(
-            "SELECT coalesce((SELECT seq-1 FROM lead_messages
+        let talk = Talk::of(&mut tx, lead).await?;
+        let (table, lines) = (talk.table(), talk.lines());
+        let (last, waits): (i64, i64) = sqlx::query_as(&format!(
+            "SELECT coalesce((SELECT seq-1 FROM {table}
                     WHERE space=?1 AND phase=?2 AND speaker='owner' AND answer IS NULL
                     ORDER BY seq LIMIT 1 OFFSET ?3),
-                (SELECT max(seq) FROM lead_messages WHERE space=?1 AND phase=?2), 0),
-            (SELECT count(*) FROM lead_messages WHERE space=?1 AND phase=?2 AND speaker='owner'
+                (SELECT max(seq) FROM {table} WHERE space=?1 AND phase=?2), 0),
+            (SELECT count(*) FROM {table} WHERE space=?1 AND phase=?2 AND speaker='owner'
                 AND answer IS NULL)",
-        )
+        ))
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(AT_ONCE)
         .fetch_one(&mut *tx)
         .await?;
-        sqlx::query(
-            "UPDATE lead_messages SET generation=?1 WHERE space=?2 AND phase=?3
+        sqlx::query(&format!(
+            "UPDATE {table} SET generation=?1 WHERE space=?2 AND phase=?3
             AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
-        )
+        ))
         .bind(lead.generation)
         .bind(&lead.space)
         .bind(&lead.phase)
@@ -329,18 +382,18 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         allow_time(&mut tx, lead).await?;
-        let all: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM lead_messages WHERE space=? AND phase=? AND seq<=?",
-        )
+        let all: i64 = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?",
+        ))
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(last)
         .fetch_one(&mut *tx)
         .await?;
         let rows: Vec<Row> = sqlx::query_as(&format!(
-            "{TALK} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
+            "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
-                OR m.seq IN (SELECT seq FROM lead_messages WHERE space=?1 AND phase=?2
+                OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
                     AND seq<=?4 ORDER BY seq DESC LIMIT ?3))
             ORDER BY m.seq"
         ))
@@ -391,17 +444,7 @@ impl Store {
         before: Option<i64>,
         limit: i64,
     ) -> Result<Vec<TalkView>> {
-        let mut rows: Vec<Row> = sqlx::query_as(&format!(
-            "{TALK} WHERE m.space=? AND m.project=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?"
-        ))
-        .bind(space)
-        .bind(project)
-        .bind(before.unwrap_or(i64::MAX))
-        .bind(limit.max(0))
-        .fetch_all(&self.0)
-        .await?;
-        rows.reverse();
-        Ok(rows.into_iter().map(view).collect())
+        (self.lines_before(Talk::Lead, space, project, before, limit)).await
     }
 
     /// The first `limit` messages of a project after one of them, oldest first.
@@ -412,11 +455,45 @@ impl Store {
         after: i64,
         limit: i64,
     ) -> Result<Vec<TalkView>> {
-        let rows: Vec<Row> = sqlx::query_as(&format!(
-            "{TALK} WHERE m.space=? AND m.project=? AND m.seq>? ORDER BY m.seq LIMIT ?"
+        (self.lines_after(Talk::Lead, space, project, after, limit)).await
+    }
+
+    pub(crate) async fn lines_before(
+        &self,
+        talk: Talk,
+        space: &str,
+        of: &str,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<TalkView>> {
+        let (lines, whose) = (talk.lines(), talk.whose());
+        let mut rows: Vec<Row> = sqlx::query_as(&format!(
+            "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC LIMIT ?4"
         ))
         .bind(space)
-        .bind(project)
+        .bind(of)
+        .bind(before.unwrap_or(i64::MAX))
+        .bind(limit.max(0))
+        .fetch_all(&self.0)
+        .await?;
+        rows.reverse();
+        Ok(rows.into_iter().map(view).collect())
+    }
+
+    pub(crate) async fn lines_after(
+        &self,
+        talk: Talk,
+        space: &str,
+        of: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<TalkView>> {
+        let (lines, whose) = (talk.lines(), talk.whose());
+        let rows: Vec<Row> = sqlx::query_as(&format!(
+            "{lines} WHERE m.space=?1 AND {whose} AND m.seq>?3 ORDER BY m.seq LIMIT ?4"
+        ))
+        .bind(space)
+        .bind(of)
         .bind(after)
         .bind(limit.max(0))
         .fetch_all(&self.0)
@@ -427,11 +504,12 @@ impl Store {
 
 /// A message of the owner has no answer, whether this run read it or not, and it may still write.
 pub(crate) async fn owes_answer(tx: &mut SqliteConnection, lead: &Worker) -> Result<bool> {
-    sqlx::query_scalar(
+    let table = Talk::of(tx, lead).await?.table();
+    sqlx::query_scalar(&format!(
         "SELECT coalesce(max(speaker='owner' AND answer IS NULL),0)
-            AND coalesce(sum(speaker='lead' AND generation=?),0) < ?
-        FROM lead_messages WHERE space=? AND phase=?",
-    )
+            AND coalesce(sum(speaker<>'owner' AND generation=?),0) < ?
+        FROM {table} WHERE space=? AND phase=?",
+    ))
     .bind(lead.generation)
     .bind(MOST)
     .bind(&lead.space)

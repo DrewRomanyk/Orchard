@@ -1,0 +1,274 @@
+//! A thread: the owner writes, an agent answers, and it goes on. It belongs to no project, and only
+//! the owner's tap starts a run in it. See decision 017.
+
+use orchard_core::{
+    Disposition, Trigger,
+    handoff::Blocked,
+    lead::{LastRun, may_start_for_owner},
+};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    commands::{Refusal, Tap, Tapped, Touches},
+    leads::{Newest, next_run},
+    pauses::For,
+    projects::dispatch,
+    read::{LeadStatus, RunView, models},
+    talk::{Talk, TalkShown, TalkView},
+    values::{json, new_id, one_line},
+    workers::{Handed, Order, review},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadView {
+    pub id: String,
+    /// Use it for the log.
+    pub phase: String,
+    /// The first line of its first message.
+    pub begins: String,
+    /// Its last message.
+    pub newest: i64,
+    /// When that was written.
+    pub at: String,
+    /// The owner wrote something that has no answer.
+    pub waits: bool,
+    /// `Idle` if its newest run ended normally.
+    pub status: LeadStatus,
+    /// The next run needs the owner's word that they looked at what this one did.
+    pub needs_review: bool,
+    /// The newest one. It says on which account, and with what the owner chose.
+    pub run: RunView,
+}
+
+impl Store {
+    /// The owner begins a thread, which starts its agent with the same tap. This gives the ID of the
+    /// thread, and so does the same tap again. `base` is what its folder holds.
+    pub async fn start_thread(
+        &self,
+        tap: Tap<'_>,
+        says: &str,
+        base: &str,
+        order: Order<'_>,
+    ) -> Result<Tapped<(String, Handed)>> {
+        let (space, says) = (tap.space, says.trim());
+        let what = json(&("start-thread", says, order.account, order.asks));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        if says.is_empty() {
+            return Ok(Refusal::NoteNeeded.into());
+        }
+        match may_start(&mut tx, space, &order).await? {
+            None => return Ok(Refusal::Missing.into()),
+            Some(Disposition::EligibleForDispatch) => {}
+            Some(_) => return Ok(Refusal::Handoff(Blocked::Denied).into()),
+        }
+        let phase = new_id(&mut tx, "p").await?;
+        let id = new_id(&mut tx, "h").await?;
+        sqlx::query(
+            "INSERT INTO phases(space,id,position,name,purpose,proof,read_only,skills)
+            VALUES (?,?,0,'','','',1,'[]')",
+        )
+        .bind(space)
+        .bind(&phase)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO threads(space,id,phase) VALUES (?,?,?)")
+            .bind(space)
+            .bind(&id)
+            .bind(&phase)
+            .execute(&mut *tx)
+            .await?;
+        keep(&mut tx, tap, &phase, says).await?;
+        let handed = next_run(&mut tx, space, &phase, None, base, &order, false).await?;
+        tap.record(&mut tx, &what, &id, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done((id, handed)))
+    }
+
+    /// The owner writes in a thread, and starts its agent with the same tap if it is not at work.
+    /// `None` means that it is, and then the message waits until it looks again, which it has to do
+    /// before it can finish.
+    ///
+    /// As with [`Store::write_to_lead`], a message that is left over starts nothing. It needs another
+    /// tap, which may come without `says`. The next run can be on another account.
+    pub async fn write_in_thread(
+        &self,
+        tap: Tap<'_>,
+        thread: &str,
+        says: Option<&str>,
+        shown: TalkShown,
+        base: &str,
+        order: Order<'_>,
+    ) -> Result<Tapped<Option<Handed>>> {
+        let says = says.map(str::trim).filter(|says| !says.is_empty());
+        let what = json(&(
+            ("write-in-thread", thread, says, order.account, order.asks),
+            (
+                shown.generation,
+                shown.working,
+                shown.reviewed,
+                shown.newest,
+            ),
+        ));
+        let space = tap.space;
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(phase) = phase_of(&mut tx, space, thread).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let (newest, waits): (i64, bool) = sqlx::query_as(
+            "SELECT max(seq), max(speaker='owner' AND answer IS NULL) FROM thread_messages
+            WHERE space=? AND phase=?",
+        )
+        .bind(space)
+        .bind(&phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut run = Newest::read(&mut tx, space, &phase, order.account).await?;
+        let generation = run.worker.as_ref().map_or(0, |last| last.generation);
+        let working = run.last == LastRun::Working;
+        if (generation, working, newest) != (shown.generation, shown.working, shown.newest) {
+            return Ok(Refusal::Outdated.into());
+        }
+        if says.is_none() && (working || !waits) {
+            return Ok(Refusal::NoteNeeded.into());
+        }
+        let answer = may_start(&mut tx, space, &order).await?;
+        let answer = answer.unwrap_or(Disposition::Block);
+        if working && answer != Disposition::EligibleForDispatch {
+            return Ok(Refusal::Handoff(Blocked::Denied).into());
+        }
+        if let Some(says) = says {
+            keep(&mut tx, tap, &phase, says).await?;
+        }
+        let mut handed = None;
+        if !working {
+            if let Some(old) = run.worker.as_ref().filter(|_| shown.reviewed) {
+                review(&mut tx, old, tap.owner).await?;
+                run = Newest::read(&mut tx, space, &phase, order.account).await?;
+            }
+            if let Err(why) = may_start_for_owner(answer, run.last, run.settled) {
+                return Ok(Refusal::Handoff(why).into());
+            }
+            let last = run.worker.as_ref();
+            handed = Some(next_run(&mut tx, space, &phase, last, base, &order, false).await?);
+        }
+        tap.record(&mut tx, &what, thread, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(handed))
+    }
+
+    /// Every thread, the one with the newest message first.
+    pub async fn threads(&self, space: &str) -> Result<Vec<ThreadView>> {
+        let rows = sqlx::query(THREADS).bind(space).bind(None::<&str>);
+        let rows = rows.fetch_all(&self.0).await?;
+        rows.iter().map(ThreadView::from).collect()
+    }
+
+    pub async fn thread(&self, space: &str, thread: &str) -> Result<Option<ThreadView>> {
+        let row = sqlx::query(THREADS).bind(space).bind(thread);
+        let row = row.fetch_optional(&self.0).await?;
+        row.as_ref().map(ThreadView::from).transpose()
+    }
+
+    /// The last `limit` messages of a thread before one of them, or of all, oldest first.
+    pub async fn thread_before(
+        &self,
+        space: &str,
+        thread: &str,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<TalkView>> {
+        (self.lines_before(Talk::Thread, space, thread, before, limit)).await
+    }
+
+    /// The first `limit` messages of a thread after one of them, oldest first.
+    pub async fn thread_after(
+        &self,
+        space: &str,
+        thread: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<TalkView>> {
+        (self.lines_after(Talk::Thread, space, thread, after, limit)).await
+    }
+}
+
+async fn may_start(
+    tx: &mut SqliteConnection,
+    space: &str,
+    order: &Order<'_>,
+) -> Result<Option<Disposition>> {
+    let (account, by) = (order.account, Trigger::OwnerRequest);
+    dispatch(tx, space, account, order.policy, by, For::Thread).await
+}
+
+/// Writes down what the owner says.
+async fn keep(tx: &mut SqliteConnection, tap: Tap<'_>, phase: &str, says: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO thread_messages(space,phase,speaker,written_by,says)
+        VALUES (?,?,'owner',?,?)",
+    )
+    .bind(tap.space)
+    .bind(phase)
+    .bind(tap.owner)
+    .bind(says)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Result<Option<String>> {
+    sqlx::query_scalar("SELECT phase FROM threads WHERE space=? AND id=?")
+        .bind(space)
+        .bind(thread)
+        .fetch_optional(tx)
+        .await
+}
+
+/// With their newest runs. Each has one, because it began with it.
+const THREADS: &str = concat!(
+    "SELECT t.id, r.*, 0 AS revision, w.state, w.stopped, w.automatic,
+        w.own_logins=1 AND w.reviewed_by IS NULL AS unseen, n.seq AS newest, n.at,
+        (SELECT says FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
+            ORDER BY m.seq LIMIT 1) AS begins,
+        EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
+            AND m.speaker='owner' AND m.answer IS NULL) AS waits, ",
+    models!(),
+    "
+    FROM threads t JOIN runs r ON r.space=t.space AND r.phase=t.phase AND r.generation=
+        (SELECT max(generation) FROM runs o WHERE o.space=t.space AND o.phase=t.phase)
+    JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
+    JOIN thread_messages n ON n.space=t.space AND n.seq=
+        (SELECT max(seq) FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase)
+    WHERE t.space=?1 AND t.id=coalesce(?2,t.id) ORDER BY n.seq DESC"
+);
+
+impl ThreadView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        let state: &str = row.try_get("state")?;
+        let ending: Option<&str> = row.try_get("ending")?;
+        let status = match (state, ending) {
+            ("active", _) => LeadStatus::Working,
+            (_, Some("finished")) => LeadStatus::Idle,
+            _ => LeadStatus::Stopped,
+        };
+        let begins: &str = row.try_get("begins")?;
+        Ok(Self {
+            id: row.try_get("id")?,
+            phase: row.try_get("phase")?,
+            begins: one_line(begins).into(),
+            newest: row.try_get("newest")?,
+            at: row.try_get("at")?,
+            waits: row.try_get("waits")?,
+            needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,
+            status,
+            run: RunView::from(row)?,
+        })
+    }
+}

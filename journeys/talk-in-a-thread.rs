@@ -1,0 +1,330 @@
+//! The owner talks with an agent in a thread, which belongs to no project. Only their taps start it,
+//! every message gets its answer or waits for a tap, and nothing of a project is touched. Each case
+//! runs over real connections to one SQLite file. The Host and its agents are stand-ins.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+
+use desk::*;
+use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
+use orchard_store::{
+    Asks, Ending, Handed, LeadSaid, LeadStatus, NO_RESET, Order, Progress, Reach, Refusal, Role,
+    Saving, TalkShown, TalkState, Tapped, ThreadView, Worker,
+};
+use sqlx::Result;
+
+const OLD: Tapped<Option<Handed>> = Tapped::Refused(Refusal::Outdated);
+const NOT_REVIEWED: Refusal = Refusal::Handoff(Blocked::NotReviewed);
+
+/// An account whose tool has the owner's own logins.
+fn free() -> Order<'static> {
+    Order {
+        reach: Reach::OwnLogins,
+        ..order()
+    }
+}
+
+/// What the page shows of a thread when the owner writes.
+fn shown(thread: &ThreadView) -> TalkShown {
+    TalkShown {
+        generation: thread.run.generation,
+        working: thread.status == LeadStatus::Working,
+        reviewed: false,
+        newest: thread.newest,
+    }
+}
+
+trait Threads {
+    async fn begin(&self, says: &str, order: Order<'_>) -> Result<(String, Worker)>;
+    async fn thread(&self, id: &str) -> Result<ThreadView>;
+    /// The owner writes, or sends nothing new, as the page shows it now.
+    async fn write(&self, id: &str, says: Option<&str>) -> Result<Tapped<Option<Handed>>>;
+    /// The agent reads everything and answers the last message.
+    async fn answers(&self, worker: &Worker, says: &str) -> Result<LeadSaid>;
+    async fn finishes(&self, worker: &Worker) -> Result<Progress>;
+    /// Nothing of a run is left.
+    async fn is_gone(&self, worker: &Worker) -> Result<()>;
+    async fn says(&self, id: &str) -> Result<Vec<(String, Option<TalkState>)>>;
+}
+
+impl Threads for Desk {
+    async fn begin(&self, says: &str, order: Order<'_>) -> Result<(String, Worker)> {
+        let (id, handed) = done(self.store.start_thread(tap(), says, "empty", order).await?);
+        Ok((id, handed.worker))
+    }
+
+    async fn thread(&self, id: &str) -> Result<ThreadView> {
+        Ok(self.store.thread("home", id).await?.unwrap())
+    }
+
+    async fn write(&self, id: &str, says: Option<&str>) -> Result<Tapped<Option<Handed>>> {
+        let shown = shown(&self.thread(id).await?);
+        let wrote = (self.store).write_in_thread(tap(), id, says, shown, "empty", order());
+        wrote.await
+    }
+
+    async fn answers(&self, worker: &Worker, says: &str) -> Result<LeadSaid> {
+        let talk = self.store.talk_for_lead(worker, 20).await?.unwrap();
+        let last = talk.lines.last().unwrap().seq;
+        self.store.reply_to_owner(worker, says, last, says).await
+    }
+
+    async fn finishes(&self, worker: &Worker) -> Result<Progress> {
+        let after = self.store.standing(worker).await?.unwrap().after;
+        let saving = Saving {
+            after,
+            files: "empty",
+            handled: &[],
+            note: "",
+        };
+        self.store.finish_lead(worker, saving).await
+    }
+
+    async fn is_gone(&self, worker: &Worker) -> Result<()> {
+        assert!(self.store.confirm_stopped(worker).await?);
+        self.store.set_aside(worker, None).await?;
+        Ok(())
+    }
+
+    async fn says(&self, id: &str) -> Result<Vec<(String, Option<TalkState>)>> {
+        let lines = self.store.thread_before("home", id, None, 50).await?;
+        Ok(lines.into_iter().map(|one| (one.says, one.state)).collect())
+    }
+}
+
+#[tokio::test]
+async fn the_owner_writes_and_each_message_is_answered_by_a_run_that_reads_it_all() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (projects, tasks) = (store.projects("home").await?, store.tasks("home").await?);
+    let cursor = store.changes("home", None).await?.cursor;
+    let (id, first) = desk
+        .begin(" Why is the build slow?\nIt was fast. ", order())
+        .await?;
+    let view = desk.thread(&id).await?;
+    assert_eq!(view.begins, "Why is the build slow?");
+    assert_eq!((view.status, view.waits), (LeadStatus::Working, true));
+    let standing = store.standing(&first).await?.unwrap();
+    assert_eq!(
+        (standing.is_for, standing.read_only),
+        (RunFor::Thread, true)
+    );
+    assert!(store.admit(&first, &format!("{:064}", 1)).await?);
+    let admitted = store.admitted(&format!("{:064}", 1)).await?;
+    assert_eq!(admitted, Some((first.clone(), Role::Thread)));
+
+    // It reads the message, and cannot end without an answer.
+    let talk = store.talk_for_lead(&first, 20).await?.unwrap();
+    assert_eq!(talk.lines.len(), 1);
+    assert_eq!(talk.lines[0].state, Some(TalkState::WithLead));
+    assert_eq!(desk.finishes(&first).await?, Progress::OwnerWaits);
+    assert!(matches!(
+        desk.answers(&first, "No cache.").await?,
+        LeadSaid::Kept(_)
+    ));
+    assert!(matches!(desk.finishes(&first).await?, Progress::Saved(_)));
+    let view = desk.thread(&id).await?;
+    assert_eq!((view.status, view.waits), (LeadStatus::Idle, false));
+    // Until nothing of it is left, no other one starts.
+    let early = desk.write(&id, Some("And now?")).await?;
+    assert_eq!(early, Refusal::Handoff(Blocked::NotStopped).into());
+    desk.is_gone(&first).await?;
+    assert_eq!(
+        desk.says(&id).await?.len(),
+        2,
+        "the refused one is not kept"
+    );
+
+    let second = done(desk.write(&id, Some("And now?")).await?)
+        .unwrap()
+        .worker;
+    assert_eq!((&second.phase, second.generation), (&first.phase, 2));
+    let talk = store.talk_for_lead(&second, 20).await?.unwrap();
+    let read: Vec<_> = talk.lines.iter().map(|one| &*one.says).collect();
+    let all = [
+        "Why is the build slow?\nIt was fast.",
+        "No cache.",
+        "And now?",
+    ];
+    assert_eq!(read, all);
+    assert!(
+        store.talk_for_lead(&first, 20).await?.is_none(),
+        "it is over"
+    );
+
+    // Nothing of this is about a project, and the page hears which thread it is.
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert!(!changes.everything && changes.projects.is_empty() && changes.tasks.is_empty());
+    assert!(changes.threads.iter().all(|one| *one == id) && !changes.threads.is_empty());
+    assert_eq!(store.projects("home").await?, projects);
+    assert_eq!(store.tasks("home").await?, tasks);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (id, first) = desk.begin("One", order()).await?;
+    assert!(matches!(
+        desk.answers(&first, "First").await?,
+        LeadSaid::Kept(_)
+    ));
+    // It starts nothing, and the agent has to read it before it can end.
+    assert_eq!(done(desk.write(&id, Some("Two")).await?), None);
+    assert_eq!(desk.finishes(&first).await?, Progress::OwnerWaits);
+    let nothing = desk.write(&id, None).await?;
+    assert_eq!(nothing, Refusal::NoteNeeded.into(), "it is at work");
+
+    // It ends early all the same. Then nothing starts by itself.
+    let stopped = desk.store.stop(tap(), &first.phase, 1).await?;
+    assert_eq!(stopped, Tapped::Done(first.clone()));
+    desk.store
+        .end_run(&first, Ending::Stopped, "", None)
+        .await?;
+    desk.is_gone(&first).await?;
+    let view = desk.thread(&id).await?;
+    assert_eq!((view.status, view.waits), (LeadStatus::Stopped, true));
+    assert!(!view.needs_review, "it had no logins of its own");
+    let states: Vec<_> = desk.says(&id).await?.into_iter().map(|one| one.1).collect();
+    let (answered, waits) = (Some(TalkState::Answered), Some(TalkState::Waits));
+    assert_eq!(states, [answered, None, waits]);
+
+    // A tap without another word starts the run for it, and once.
+    let once = named("once");
+    let shown = shown(&view);
+    let wrote = async || {
+        let wrote = (desk.store).write_in_thread(once, &id, None, shown, "empty", order());
+        wrote.await
+    };
+    assert_eq!(done(wrote().await?).unwrap().worker.generation, 2);
+    assert_eq!(wrote().await?, Tapped::Repeat(id.clone()));
+    assert_eq!(desk.thread(&id).await?.run.generation, 2);
+    // Another page still shows the run before.
+    let old = (desk.store).write_in_thread(tap(), &id, Some("Three"), shown, "empty", order());
+    assert_eq!(old.await?, OLD);
+    assert_eq!(desk.says(&id).await?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let claude = AccountKind::Claude;
+    store.save_account("home", "other", "Other", claude).await?;
+    let budget = store.set_budget(tap(), "other", Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    let (id, first) = desk.begin("One", free()).await?;
+    let limited = store.end_run(&first, Ending::Failed, "Limit", Some(NO_RESET));
+    assert!(limited.await?);
+    desk.is_gone(&first).await?;
+    let view = desk.thread(&id).await?;
+    assert_eq!(
+        (view.status, view.needs_review),
+        (LeadStatus::Stopped, true)
+    );
+    assert_eq!(desk.write(&id, None).await?, NOT_REVIEWED.into());
+    let asks = Asks {
+        model: Some("large".into()),
+        effort: None,
+    };
+    let other = Order {
+        account: "other",
+        asks: &asks,
+        ..order()
+    };
+    let write = async |shown| {
+        let wrote = store.write_in_thread(tap(), &id, None, shown, "empty", other);
+        wrote.await
+    };
+    assert_eq!(write(shown(&view)).await?, NOT_REVIEWED.into());
+    let looked = TalkShown {
+        reviewed: true,
+        ..shown(&view)
+    };
+    done(write(looked).await?).unwrap();
+    let run = desk.thread(&id).await?.run;
+    assert_eq!(
+        (&*run.account, &run.asks, run.generation),
+        ("other", &asks, 2)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_needs_words_and_an_account_that_may_and_comes_once() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let start = async |tap, says, order| store.start_thread(tap, says, "empty", order).await;
+    let nothing = start(tap(), " \n", order()).await?;
+    assert_eq!(nothing, Refusal::NoteNeeded.into());
+    let unknown = Order {
+        account: "nobody",
+        ..order()
+    };
+    assert_eq!(start(tap(), "One", unknown).await?, Refusal::Missing.into());
+    let mut denied = order();
+    denied.policy.budget = Budget::Spent;
+    let refused = start(tap(), "One", denied).await?;
+    assert_eq!(refused, Refusal::Handoff(Blocked::Denied).into());
+    assert_eq!(store.threads("home").await?, []);
+
+    let (id, _) = done(start(named("once"), "One", order()).await?);
+    assert_eq!(
+        start(named("once"), "One", order()).await?,
+        Tapped::Repeat(id.clone())
+    );
+    let other = start(named("once"), "Two", order()).await?;
+    assert_eq!(other, Refusal::Conflict.into());
+    let (second, _) = desk.begin("Two", order()).await?;
+    let ids = async || -> Result<Vec<String>> {
+        let threads = store.threads("home").await?;
+        Ok(threads.into_iter().map(|one| one.id).collect())
+    };
+    assert_eq!(ids().await?, [second.clone(), id.clone()]);
+    done(desk.write(&id, Some("More")).await?);
+    assert_eq!(ids().await?, [id, second], "the newest message comes first");
+    assert_eq!(store.thread("away", "h1").await?, None);
+    Ok(())
+}
+
+/// A thread is no way around what a project or another thread allows.
+#[tokio::test]
+async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let to_lead = store.write_to_lead(
+        tap(),
+        &desk.project,
+        Some("Plan it."),
+        TalkShown::default(),
+        "base",
+        order(),
+    );
+    let lead = done(to_lead.await?).unwrap().worker;
+    let (one, first) = desk.begin("One", order()).await?;
+    let (other, second) = desk.begin("Two", order()).await?;
+    let theirs = store.talk_for_lead(&second, 20).await?.unwrap().lines[0].seq;
+    let across = store.reply_to_owner(&first, "call", theirs, "Yes").await?;
+    assert_eq!(across, LeadSaid::NotAsked);
+    // The numbers of the two tables can be the same, and still each finds only its own.
+    let asked = store.talk_for_lead(&lead, 20).await?.unwrap();
+    assert_eq!(asked.lines.len(), 1);
+    assert!(matches!(
+        desk.answers(&first, "Mine").await?,
+        LeadSaid::Kept(_)
+    ));
+    let project = store.talk_before("home", &desk.project, None, 50).await?;
+    assert_eq!(project, asked.lines);
+    assert_eq!(desk.says(&other).await?.len(), 1);
+    assert_eq!(desk.says(&one).await?.len(), 2);
+    assert_eq!(desk.says(&desk.project).await?, []);
+    // Orchard goes on with a thread only through its own tap.
+    let phase = store
+        .start(tap(), &first.phase, 1, "base", &[], order())
+        .await;
+    assert!(!matches!(phase, Ok(Tapped::Done(_))), "{phase:?}");
+    Ok(())
+}

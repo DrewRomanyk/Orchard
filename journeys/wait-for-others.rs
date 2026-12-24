@@ -1928,8 +1928,9 @@ async fn whole(file: &Path) -> Result<Whole> {
 async fn with_older_phases(file: &Path, made: &BTreeMap<String, String>) -> Result<()> {
     let table = made["phases"].replace("project TEXT,", "project TEXT NOT NULL,");
     let table = table.replace(",\n    CHECK (project IS NOT NULL OR task IS NULL)", "");
-    let owners = made["phase_owners"].replace("coalesce(project, '')", "project");
-    assert!(table != made["phases"] && owners != made["phase_owners"]);
+    let owners = "CREATE VIEW phase_owners AS SELECT space, id AS phase,
+        iif(task IS NULL, project, '') AS project, coalesce(task, '') AS task FROM phases";
+    assert!(table != made["phases"]);
     let options = SqliteConnectOptions::new().filename(file);
     let options = options
         .foreign_keys(false)
@@ -2032,7 +2033,7 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     Ok(())
 }
 
-/// Nothing makes one yet. Whoever does finds a place for it, and nobody takes it for a Lead.
+/// Whatever it is for, nobody takes it for a Lead. The journey `talk-in-a-thread` has the threads.
 #[tokio::test]
 async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     let desk = Desk::open().await?;
@@ -2097,7 +2098,7 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     assert_eq!(store.hand_up_overdue("home").await?, []);
     assert!(store.is_active(&worker).await?);
 
-    // What only a Lead does is refused, and its end gives nobody's questions away.
+    // What only a Lead does is refused. It ends in the same way, but gives nobody's questions away.
     let list = List {
         why: String::new(),
         tasks: vec![],
@@ -2112,8 +2113,7 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         note: "",
     };
     let finished = store.finish_lead(&worker, saving).await?;
-    assert_eq!(finished, Progress::WrongRole);
-    assert!(store.end_run(&worker, Ending::Finished, "", None).await?);
+    assert!(matches!(finished, Progress::Saved(_)), "{finished:?}");
     assert_eq!(store.projects("home").await?, projects);
     assert_eq!(store.tasks("home").await?, tasks);
     Ok(())

@@ -701,7 +701,8 @@ LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.
 WHERE f.files IS NOT NULL;
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
--- `task` mean the whole space, such as an account. The triggers below cover every write, so no
+-- `task` mean the whole space, such as an account. `project` can also be a thread, because no two
+-- things have the same ID. The triggers below cover every write, so no
 -- caller can forget one.
 CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -787,10 +788,11 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project, and in a thread one of the space.
+-- What happens in a Lead's phase is a change of its project, and in a thread's one of the thread.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT space, id AS phase, iif(task IS NULL, coalesce(project, ''), '') AS project, coalesce(task, '') AS task
-FROM phases;
+SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
+    iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
+FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
@@ -1007,6 +1009,47 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
+
+-- A talk of the owner with an agent that belongs to no project, see decision 017. Its runs are those
+-- of its phase, which nothing else has.
+CREATE TABLE IF NOT EXISTS threads (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    PRIMARY KEY (space, id),
+    UNIQUE (space, phase),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+-- The same as `lead_messages`, for a thread.
+CREATE TABLE IF NOT EXISTS thread_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    speaker TEXT NOT NULL CHECK (speaker IN ('owner', 'agent')),
+    written_by TEXT NOT NULL,
+    says TEXT NOT NULL CHECK (trim(says) <> ''),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    phase TEXT NOT NULL,
+    generation INTEGER,
+    call TEXT,
+    answer INTEGER REFERENCES thread_messages (seq),
+    UNIQUE (space, phase, generation, call),
+    CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS thread_messages_by_phase ON thread_messages (space, phase, seq);
+
+CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_messages_update AFTER UPDATE ON thread_messages BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
+END;
 
 CREATE TRIGGER IF NOT EXISTS lead_messages_insert AFTER INSERT ON lead_messages BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);

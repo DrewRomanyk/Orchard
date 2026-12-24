@@ -39,6 +39,7 @@ macro_rules! models {
         AS models"
     };
 }
+pub(crate) use models;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountView {
@@ -512,6 +513,7 @@ pub struct Changes {
     pub everything: bool,
     pub tasks: Vec<String>,
     pub projects: Vec<String>,
+    pub threads: Vec<String>,
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
@@ -925,20 +927,26 @@ impl Store {
             everything: true,
             tasks: Vec::new(),
             projects: Vec::new(),
+            threads: Vec::new(),
         };
         let Some(after) = after.filter(|after| (0..=cursor).contains(after)) else {
             return Ok(changes);
         };
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT project,task FROM changes WHERE space=? AND seq>? ORDER BY seq")
-                .bind(space)
-                .bind(after)
-                .fetch_all(&mut *tx)
-                .await?;
-        changes.everything = rows.iter().any(|(p, t)| p.is_empty() && t.is_empty());
+        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT project, task, EXISTS (SELECT 1 FROM threads t
+                WHERE t.space=c.space AND t.id=c.project)
+            FROM changes c WHERE space=? AND seq>? ORDER BY seq",
+        )
+        .bind(space)
+        .bind(after)
+        .fetch_all(&mut *tx)
+        .await?;
+        changes.everything = rows.iter().any(|(p, t, _)| p.is_empty() && t.is_empty());
         if !changes.everything {
-            for (project, task) in rows {
-                if task.is_empty() {
+            for (project, task, is_thread) in rows {
+                if is_thread {
+                    changes.threads.push(project);
+                } else if task.is_empty() {
                     changes.projects.push(project);
                 } else {
                     changes.tasks.push(task);
@@ -1183,7 +1191,7 @@ impl TaskSummary {
 }
 
 impl RunView {
-    fn from(row: &SqliteRow) -> Result<Self> {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
