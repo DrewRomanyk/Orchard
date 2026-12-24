@@ -637,6 +637,10 @@ sent! {
         base_commit: String,
         /// Why nobody knows what it would start from, and what to do.
         base_problem: String,
+        /// The newest commit of the base branch, if Continue can bring it into the work first. Never
+        /// do that without asking. Absent for a phase that builds on another one, that only reads or
+        /// that cannot be continued now.
+        newer_base: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -1286,6 +1290,11 @@ pub struct Sends {
     /// commit gets the title. Absent if this opens a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onto: Option<i64>,
+    /// The commit of the base branch that came into the work after `parent`. It becomes the second
+    /// parent, so the commit is a merge, and `changes` compares with this one instead. Only
+    /// together with `onto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1620,6 +1629,10 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
+        /// `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+        /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+        /// `baseCommit` is this one.
+        newer_base: Option<String>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }

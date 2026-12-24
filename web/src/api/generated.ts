@@ -357,6 +357,12 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
+  /**
+   * `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+   * Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+   * `baseCommit` is this one.
+   */
+  newerBase?: string,
 };
 
 export type Corrected = {
@@ -948,6 +954,12 @@ export type Phase = {
   baseCommit?: string,
   /** Why nobody knows what it would start from, and what to do. */
   baseProblem?: string,
+  /**
+   * The newest commit of the base branch, if Continue can bring it into the work first. Never
+   * do that without asking. Absent for a phase that builds on another one, that only reads or
+   * that cannot be continued now.
+   */
+  newerBase?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -1544,6 +1556,12 @@ export type Sends = {
    * commit gets the title. Absent if this opens a new one.
    */
   onto?: number,
+  /**
+   * The commit of the base branch that came into the work after `parent`. It becomes the second
+   * parent, so the commit is a merge, and `changes` compares with this one instead. Only
+   * together with `onto`.
+   */
+  joined?: string,
 };
 
 /** What the owner sent of the task. */

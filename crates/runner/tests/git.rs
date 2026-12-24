@@ -1894,6 +1894,75 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
     assert_eq!(objects(), before);
 }
 
+/// The next worker gets both sides of what does not fit. Only marks that Orchard made hold a result
+/// back, and not other lines that look the same.
+#[test]
+fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
+    let looks = "<<<<<<< mine\n=======\n>>>>>>> 1234567\n";
+    let desk = Desk::with(|owner| {
+        for name in ["b.txt", "gone.txt"] {
+            fs::write(owner.join(name), "base\n").unwrap();
+        }
+        fs::write(owner.join("looks.txt"), looks).unwrap();
+    });
+    let project = &desk.project;
+    let there = |name: &str, text: &str| {
+        fs::write(desk.owner.join(name), text).unwrap();
+        git(&desk.owner, &["add", "-A"]);
+        git(&desk.owner, &["commit", "-qm", "On GitHub"]);
+        project.fetch_base(&desk.owner, "main").unwrap()
+    };
+    let join = |work: &Commit, newer: &Commit| project.join(LONG, work, newer, "Newest main");
+    let bare = desk.root().join("private/project.git");
+    let show = |what: &str| git(&bare, &["show", what]);
+
+    let fits = there("c.txt", "theirs\n");
+    // Without any work of its own there is nothing to bring together.
+    let only = join(&desk.base, &fits).unwrap().unwrap();
+    assert_eq!((only.commit, only.conflicts.len()), (fits.clone(), 0));
+
+    desk.write("b.txt", "mine\n");
+    fs::remove_file(desk.folder.join("gone.txt")).unwrap();
+    let work = desk.save();
+    assert_eq!(join(&work, &desk.base).unwrap(), None);
+    let both = join(&work, &fits).unwrap().unwrap();
+    assert!(both.conflicts.is_empty());
+    let parents = git(&bare, &["show", "-s", "--format=%P", both.commit.as_str()]);
+    assert_eq!(parents.trim(), format!("{work} {fits}"));
+    assert_eq!(show(&format!("{}:c.txt", both.commit)), "theirs\n");
+    assert_eq!(show(&format!("{}:b.txt", both.commit)), "mine\n");
+    assert_eq!(join(&both.commit, &fits).unwrap(), None);
+
+    there("gone.txt", "theirs\n");
+    let apart = there("b.txt", "theirs\n");
+    let both = join(&both.commit, &apart).unwrap().unwrap();
+    assert_eq!(both.conflicts, ["b.txt", "gone.txt"]);
+    let sides = show(&format!("{}:b.txt", both.commit));
+    assert!(sides.contains("mine\n=======\ntheirs\n>>>>>>> "), "{sides}");
+    assert!(sides.contains(apart.as_str()), "{sides}");
+    let left = |of: &Commit, joined: &[Commit]| project.marks_left(of, joined).unwrap();
+    let joined = [apart.clone()];
+    assert_eq!(left(&both.commit, &joined), ["b.txt"]);
+    assert!(left(&both.commit, &[fits]).is_empty());
+    // One half of them left is still too much.
+    let half = sides.replace("=======\ntheirs\n", "");
+    let folder = desk.root().join("work/next");
+    project.copy(&both.commit, &folder).unwrap();
+    let save = |text: &str| {
+        fs::write(folder.join("b.txt"), text).unwrap();
+        project.write_save(&folder, &both.commit, "Save").unwrap()
+    };
+    assert_eq!(left(&save(&half).commit, &joined), ["b.txt"]);
+    assert!(left(&save("both\n").commit, &joined).is_empty());
+    assert!(left(&save(looks).commit, &joined).is_empty());
+
+    assert!(project.join(Duration::ZERO, &work, &apart, "").is_err());
+    git(&desk.owner, &["checkout", "-q", "--orphan", "other"]);
+    git(&desk.owner, &["commit", "-qm", "Another history"]);
+    let other = project.fetch_base(&desk.owner, "other").unwrap();
+    assert!(refused(join(&work, &other)).contains("--unshallow"));
+}
+
 /// GitHub gets one commit on top of where the task started, and knows of no save before it.
 #[test]
 fn an_earlier_save_that_was_merged_conflicts_with_a_later_one() {
@@ -2086,6 +2155,7 @@ impl There {
 fn one_commit(desk: &Desk) -> OneCommit {
     OneCommit {
         parent: desk.base.clone(),
+        joined: None,
         files: desk.save(),
         author: "Kim <kim@example.com>".into(),
         at: 1_700_000_000,

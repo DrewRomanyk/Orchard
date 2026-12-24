@@ -6,7 +6,7 @@ use std::path::Path;
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, TaskView, Worker};
 
-use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
+use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
     secret::hash,
@@ -331,6 +331,7 @@ impl Orchard {
                 design: None,
                 last_save,
                 base_commit: None,
+                newer_base: None,
                 earlier: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
@@ -363,6 +364,9 @@ impl Orchard {
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
+            newer_base: (phase.joined.as_ref())
+                .filter(|joined| !joined.settled)
+                .map(newer::told),
             earlier: earlier(&view, position, &snapshot, &accounts),
             commands: self.programs.told(worker),
             project_files: None,

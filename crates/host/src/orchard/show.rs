@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, brief, checks::Now, merges::StartsWithout, upstream::Asked};
+use super::{Reply, brief, checks::Now, merges::StartsWithout, newer, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -560,6 +560,9 @@ fn phase(
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
+        newer_base: (around.starts_at())
+            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .cloned(),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,

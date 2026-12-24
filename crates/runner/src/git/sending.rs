@@ -291,17 +291,31 @@ impl Project {
                 fs::write(objects.join("info/alternates"), [&own[..], b"\n"].concat())
             })
             .map_err(Into::into)
-            .and_then(|()| {
-                self.git()
-                    .env("GIT_OBJECT_DIRECTORY", &objects)
-                    .args(["merge-tree", "--write-tree", "--no-messages"])
-                    .args(["--name-only", "-z"])
-                    .args(from.map(|from| format!("--merge-base={from}")))
-                    .args([there.as_str(), work.as_str()])
-                    .output_within(limit, b"")
-            });
+            .and_then(|()| self.merge(limit, Some(&objects), from, there, work));
         let _ = fs::remove_dir_all(&objects);
-        let both = made?;
+        made
+    }
+
+    /// The same, and what git writes goes into `objects`, or stays here. Marks for a conflict name
+    /// the two commits.
+    pub(super) fn merge(
+        &self,
+        limit: Duration,
+        objects: Option<&Path>,
+        from: Option<&Commit>,
+        there: &Commit,
+        work: &Commit,
+    ) -> Result<(String, Vec<String>)> {
+        let mut git = self.git();
+        if let Some(objects) = objects {
+            git = git.env("GIT_OBJECT_DIRECTORY", objects);
+        }
+        let both = git
+            .args(["merge-tree", "--write-tree", "--no-messages"])
+            .args(["--name-only", "-z"])
+            .args(from.map(|from| format!("--merge-base={from}")))
+            .args([there.as_str(), work.as_str()])
+            .output_within(limit, b"")?;
         // With conflicts it ends with 1 and names the tree. Git 2.43 also ends with 1 if a commit is
         // missing, and then it names nothing.
         if !matches!(both.status.code(), Some(0 | 1)) || both.stdout.is_empty() {

@@ -69,6 +69,22 @@ pub struct Shown<'a> {
     pub earlier: &'a [String],
     /// The messages that waited for the next worker. See [`crate::PhaseView::waiting`].
     pub waiting: &'a [i64],
+    /// A newer commit of the base branch that they want in the work first. The work counts as begun
+    /// there from then on.
+    pub newer: Option<&'a str>,
+    /// What the Host made of both. Only a tap that comes again can do without it.
+    pub joins: Option<Joins<'a>>,
+}
+
+/// The work so far and the newer commit of the base branch, which the Host joined already.
+#[derive(Clone, Copy, Debug)]
+pub struct Joins<'a> {
+    pub branch: &'a str,
+    /// Both together.
+    pub files: &'a str,
+    /// The files that did not fit.
+    pub conflicts: &'a [String],
+    pub note: &'a str,
 }
 
 /// A new worker and where it starts. It does not run until the Host launches it.
@@ -85,7 +101,7 @@ pub struct Handed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartTap {
     pub phase: String,
-    /// Where the work on the phase began.
+    /// Where the work on the phase began, or begins since this tap.
     pub base: String,
     /// The version of the task's flag and waits, see [`Order::plan`].
     pub plan: i64,
@@ -202,7 +218,7 @@ impl Store {
     ) -> Result<Tapped<Handed>> {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let earlier: BTreeSet<_> = shown.earlier.iter().map(String::as_str).collect();
-        let what = json(&(
+        let seen = (
             (
                 "resume",
                 phase,
@@ -218,7 +234,12 @@ impl Store {
                 shown.reviewed,
                 (&earlier, &waiting),
             ),
-        ));
+        );
+        let what = match shown.newer {
+            // As it was before there was a choice.
+            None => json(&seen),
+            Some(newer) => json(&(&seen.0, &seen.1, newer)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -252,12 +273,23 @@ impl Store {
         if shown.reviewed {
             review(&mut tx, &old, tap.owner).await?;
         }
-        let project = facts.project.clone();
+        let (project, builds_on) = (facts.project.clone(), facts.base.is_some());
         let handed = match hand_over(&mut tx, &old, Asker::Owner, &order, facts).await? {
             Next::Handed(handed) => handed,
             Next::Blocked(why) => return Ok(Refusal::Handoff(why).into()),
             Next::NotFenced => return Ok(Refusal::Outdated.into()),
             Next::Refused(refusal) => return Ok(refusal.into()),
+        };
+        let handed = match (shown.newer, shown.joins) {
+            (None, None) => handed,
+            // Only where the work on the whole task begins.
+            (Some(newer), Some(joins)) if !builds_on => {
+                match join(&mut tx, tap.owner, handed, newer, joins).await? {
+                    Some(handed) => handed,
+                    None => return Ok(Refusal::Outdated.into()),
+                }
+            }
+            _ => return Ok(Refusal::Outdated.into()),
         };
         tap.record(&mut tx, &what, phase, Some(&project)).await?;
         tx.commit().await?;
@@ -271,7 +303,7 @@ impl Store {
         let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
             "SELECT phase, base, plan, at FROM (SELECT c.about AS phase,
                 CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[0][2]'
-                    WHEN 'resume' THEN c.what->>'$[1][1]' END AS base,
+                    WHEN 'resume' THEN coalesce(c.what->>'$[2]', c.what->>'$[1][1]') END AS base,
                 CASE c.what->>'$[0][0]' WHEN 'start' THEN c.what->>'$[1][2]'
                     WHEN 'resume' THEN c.what->>'$[0][4]' END AS plan,
                 CAST(round(unixepoch(c.at,'subsec')*1000) AS INTEGER) AS at
@@ -442,6 +474,45 @@ impl Store {
     pub async fn latest_save(&self, space: &str, phase: &str) -> Result<Option<(i64, String)>> {
         latest_save(&self.0, space, phase).await
     }
+}
+
+/// What was joined becomes the first save of the new worker, which goes on from there. `None` if it
+/// cannot be saved now.
+async fn join(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    handed: Handed,
+    newer: &str,
+    joins: Joins<'_>,
+) -> Result<Option<Handed>> {
+    let saving = Saving {
+        after: handed.after,
+        files: joins.files,
+        note: joins.note,
+        handled: &[],
+    };
+    let Progress::Saved(number) = save_in(tx, &handed.worker, saving).await? else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "INSERT INTO joined(space,phase,save,branch,start,into_work,conflicts,by)
+        VALUES (?,?,?,?,?,?,?,?)",
+    )
+    .bind(&handed.worker.space)
+    .bind(&handed.worker.phase)
+    .bind(number)
+    .bind(joins.branch)
+    .bind(newer)
+    .bind(&handed.files)
+    .bind(json(joins.conflicts))
+    .bind(owner)
+    .execute(tx)
+    .await?;
+    Ok(Some(Handed {
+        after: number,
+        files: joins.files.into(),
+        ..handed
+    }))
 }
 
 /// The number of this exact save, if this worker made it before.

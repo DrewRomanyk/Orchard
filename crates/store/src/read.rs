@@ -285,6 +285,18 @@ pub struct PhaseView {
     pub waiting: Vec<MessageView>,
     /// It began, and now it waits for something in another task. It goes on.
     pub went_ahead: bool,
+    /// The last newer commit of the base branch that came into the work that counts.
+    pub joined: Option<JoinedView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinedView {
+    pub branch: String,
+    pub commit: String,
+    /// The files that did not fit.
+    pub conflicts: Vec<String>,
+    /// A result was handed in since, so nobody has to look at it any more.
+    pub settled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1421,12 +1433,20 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY d.seq";
 
+const JOINED: &str = "SELECT j.phase, j.branch, j.start, j.conflicts,
+    EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
+        AND r.save>=j.save) AS settled
+    FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
+    JOIN phases p ON p.space=j.space AND p.id=j.phase
+    WHERE j.space=?1 AND p.task=?2 ORDER BY j.save";
+
 async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<PhaseView>> {
     let of = (space, task);
     let mut runs = by_phase(tx, RUNS, of, RunView::from).await?;
     let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
+    let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
@@ -1491,6 +1511,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             evidence: evidence.remove(&id).unwrap_or_default(),
             waiting: waiting.remove(&id).unwrap_or_default(),
             went_ahead: facts.went_ahead,
+            joined: joined.remove(&id).and_then(|mut all| all.pop()),
             id,
         })
     });
@@ -1517,6 +1538,17 @@ impl CheckView {
             attempt: row.try_get("attempt")?,
             output: row.try_get("output")?,
             counts: row.try_get("counts")?,
+        })
+    }
+}
+
+impl JoinedView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            branch: row.try_get("branch")?,
+            commit: row.try_get("start")?,
+            conflicts: from_json(row.try_get("conflicts")?)?,
+            settled: row.try_get("settled")?,
         })
     }
 }

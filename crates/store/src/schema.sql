@@ -619,6 +619,23 @@ WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
 
+-- A newer commit of the base branch came into the work on a phase, as the save of this number. From
+-- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
+-- `conflicts` a list of the files that did not fit.
+CREATE TABLE IF NOT EXISTS joined (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    save INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    start TEXT NOT NULL,
+    into_work TEXT NOT NULL,
+    conflicts TEXT NOT NULL CHECK (json_valid(conflicts)),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    by TEXT NOT NULL,
+    PRIMARY KEY (space, phase, save),
+    FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
+) STRICT;
+
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
 -- previous phase was accepted at. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.
@@ -637,8 +654,11 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE s.space = p.space AND s.phase = p.id) AS save,
     (SELECT s.files FROM current_saves s WHERE s.space = p.space AND s.phase = p.id
         ORDER BY s.number DESC LIMIT 1) AS files,
+    coalesce((SELECT j.start FROM joined j JOIN current_saves s
+            ON s.space = j.space AND s.phase = j.phase AND s.number = j.save
+        WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
-        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1) AS started_from,
+        AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
@@ -1096,6 +1116,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     let_be INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1)),
     onto INTEGER,
     later TEXT,
+    joined TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

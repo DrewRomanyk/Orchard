@@ -28,6 +28,9 @@ const ARRIVES: [Duration; 4] = [
 #[derive(Debug, Clone)]
 pub struct OneCommit {
     pub parent: Commit,
+    /// The commit of the base branch that came into the work since `parent`, if one did. It is the
+    /// second parent, or GitHub would count what others did there as part of this.
+    pub joined: Option<Commit>,
     /// The accepted save. Only its files are sent, not what an agent wrote about them.
     pub files: Commit,
     /// Name and address, as [`super::author`] gives them.
@@ -231,6 +234,7 @@ impl Project {
             .env("GIT_COMMITTER_EMAIL", address)
             .args(["commit-tree", &self.tree(&one.files)?])
             .args(["-p", one.parent.as_str()])
+            .args(one.joined.iter().flat_map(|joined| ["-p", joined.as_str()]))
             .word(message.as_bytes())?;
         let commit = Commit::parse(&id)?;
         // Git leaves some signs out of a name. The owner agreed to what they saw.

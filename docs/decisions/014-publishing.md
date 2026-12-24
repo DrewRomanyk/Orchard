@@ -64,12 +64,33 @@ The tap is written down before anything is sent, with everything that goes into 
 | More people can read the repository than at the tap, because it became public or internal | "Finish" is refused. The owner looks again and sends it anew. |
 | A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. The push says which commit it expects there, so it changes nothing if somebody was faster. The title and text of the pull request stay as they are at GitHub, and only the commit gets a line of its own. |
 | A later result, and the pull request is merged or closed | A new branch and a new pull request, whose text names the old one. Its commit goes on top of the newest one that was sent and that the base branch has, and otherwise on the commit that the task started from. After a squash the base branch has none of them, so there it can conflict. If somebody took a part of the merged work back since, Orchard refuses, because only what came later would arrive. |
+| A later result, and the newest base branch came into the work since | The same, and the commit names that one as its second parent. So GitHub does not count what others did there as part of this task. The files that the page shows are all that the task changes on top of it. |
 | Its pull request is merged or closed right before the later commit arrives | The commit is on the branch, and in no pull request. Orchard says so, and "Send it anew" makes another one. |
 | Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |
 
 **Why never on top of the base branch of now.** The accepted files are a whole state of the project, and they do not have what others merged since. On top of the newest base, the commit would take all of that out again. From the older commit, GitHub brings both together, and shows a conflict if there is one.
 
 Tried with two repositories in a folder: the same push twice says "up to date", and a push over somebody else's commit is refused.
+
+## The newest base branch comes into open work
+
+Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/DrewRomanyk/Orchard/issues/252). A worker has a copy without any remote, so it cannot fetch what others merged since. Orchard could only say that files conflict.
+
+**The owner chooses it with Continue, also after a reopen. It never happens by itself.** Orchard merges the last save and the newest base branch in its own copy, as it does to look for conflicts: no program of the project runs. The merge commit is the first save of the next worker, with both as its parents.
+
+**From that save on, the work counts as begun at the newer commit.** "What this task changed" is then everything on top of what others did. One place answers it for the page, the brief, the reviewers, the conflict check and the parent of a pull request. An earlier save keeps the start that it had, so what was accepted before looks the same afterwards.
+
+| Case | What happens |
+|---|---|
+| Lines of a text do not fit | The file gets both sides between marks that name the two commits. The brief names the files and the task to solve them. |
+| One side removed a file, or it is no text | The save has one side. The brief names the file. |
+| The worker hands in a result with such marks in it | It is refused, and the run goes on. Only marks with these two commits count, so a file that shows such lines for another reason holds nothing back. |
+| Nothing conflicts | The brief still asks to check that everything builds and works, because that can break too. The project's checks run on the merge as on every save. |
+| The base branch got another commit since the page was loaded | The tap is refused, as for Start |
+| Nothing was saved yet | The next worker starts at the newer commit |
+| The work was merged as a squash and goes on | Git can name conflicts between the two copies of the same change. The worker solves them. |
+
+**Only the phase where the work begins can get it, and only if it may change files.** Later phases build on its accepted result, and a reviewer cannot solve a conflict. For them the owner reopens the first one. What this means for [a merge that a later phase waited for](009-waiting.md#what-this-costs) stays open in [issue 100](https://github.com/DrewRomanyk/Orchard/issues/100).
 
 ## A part of Orchard, or a connector?
 
@@ -89,7 +110,7 @@ Then the task has a `pullRequest` with a state: `sending`, `half` (with what is 
 
 ## Left out
 
-Merging and auto-merge. Drafts, reviewers and labels. Comments and check results from GitHub (that is the connector for reading). Several pull requests for one task, and stacks. Forks. Resolving conflicts: GitHub shows them. Moving the owner's own branches. A pull request for a task with an open phase that the owner did not leave out. Signed commits: if a repository demands them, GitHub refuses the merge.
+Merging and auto-merge. Drafts, reviewers and labels. Comments and check results from GitHub (that is the connector for reading). Several pull requests for one task, and stacks. Forks. Resolving conflicts on GitHub. Moving the owner's own branches. A pull request for a task with an open phase that the owner did not leave out. Signed commits: if a repository demands them, GitHub refuses the merge.
 
 ## Steps
 

@@ -767,7 +767,33 @@ impl Store {
             }
             from = before;
         }
-        Ok(from.map(|(_, base)| base))
+        let Some((_, first)) = from else {
+            return Ok(None);
+        };
+        // An earlier save keeps the start that it had. This has to agree with `phase_facts`.
+        let moved: Option<String> = sqlx::query_scalar(
+            "SELECT j.start FROM joined j JOIN saves s USING(space,phase)
+            WHERE s.space=? AND s.phase=? AND s.files=? AND j.save<=s.number
+            ORDER BY s.number, j.save DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(of)
+        .fetch_optional(&mut *tx)
+        .await?;
+        Ok(Some(moved.unwrap_or(first)))
+    }
+
+    /// The commits of the base branch that did not fit when they came into the work on a phase.
+    pub async fn joined_apart(&self, space: &str, phase: &str) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT into_work, start FROM joined
+            WHERE space=? AND phase=? AND conflicts<>'[]' ORDER BY save",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&self.0)
+        .await
     }
 }
 

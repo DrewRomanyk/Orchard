@@ -243,6 +243,9 @@ told! {
         /// Where the work on this phase started. Its difference to the files is what was done.
         #[serde(skip_serializing_if = "Option::is_none")]
         base_commit: Option<String>,
+        /// The base branch came into the work, and nobody handed in a result since.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        newer_base: Option<NewerBase>,
         /// The accepted results of the phases before this one that the workflow names.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         earlier: Vec<EarlierResult>,
@@ -253,6 +256,14 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         project_files: Option<String>,
         skills: Vec<SkillToRead>,
+    }
+
+    struct NewerBase {
+        branch: String,
+        commit: String,
+        /// The files that did not fit.
+        conflicts: Vec<String>,
+        to_do: String,
     }
 
     struct EarlierResult {

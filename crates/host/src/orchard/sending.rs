@@ -417,6 +417,7 @@ impl Orchard {
             Some(one) => Commit::parse(&one.what.commit)?,
             None => there.from.clone(),
         };
+        let mut joined = None;
         if onto.is_some() {
             let (copy, of) = (self.copy_of(&project.id).await?, finished.files.clone());
             let before = parent.clone();
@@ -425,6 +426,12 @@ impl Orchard {
                     "This result has the same files as what you sent before, so there is nothing \
                      to send.",
                 ));
+            }
+            // The base branch came into the work since, and GitHub has to know it.
+            let copy = self.copy_of(&project.id).await?;
+            let (start, before) = (finished.parent.clone(), parent.clone());
+            if !runner(move || copy.is_ancestor(&start, &before)).await? {
+                joined = Some(finished.parent.as_str().to_owned());
             }
         }
         let There {
@@ -474,7 +481,7 @@ impl Orchard {
         let changes = self.compare(
             copy,
             finished.last.commit.clone(),
-            parent.as_str().into(),
+            joined.as_deref().unwrap_or(parent.as_str()).into(),
             move |_| Ok(Some(to)),
         );
         let changes = changes.await?;
@@ -526,6 +533,7 @@ impl Orchard {
                     .collect(),
                 credit: credit.clone(),
                 onto: onto.as_ref().map(|one| one.number),
+                joined,
             },
             base_commit: there.base.as_str().into(),
             base_read_at: show::moment(there.read_at),
@@ -565,6 +573,7 @@ impl Orchard {
             at: now() / 1000,
             commit: String::new(),
             onto: send.sends.onto,
+            joined: send.sends.joined.clone(),
         };
         if self.store.was_made(tap).await? {
             // It only says whether that was the same one.
@@ -840,6 +849,7 @@ impl Orchard {
     async fn commit_of(&self, project: &str, what: &NewSending) -> Reply<Commit> {
         let one = OneCommit {
             parent: Commit::parse(&what.parent)?,
+            joined: what.joined.as_deref().map(Commit::parse).transpose()?,
             files: Commit::parse(&what.files)?,
             author: what.author.clone(),
             at: what.at,
@@ -966,9 +976,13 @@ impl Orchard {
         let (there, was) = (base.clone(), sent.clone());
         let (from, gone) = runner(move || {
             let newest = copy.newest_there(&was, &there)?;
-            let Some(newest) = newest.filter(|newest| *newest != start) else {
+            let Some(newest) = newest else {
                 return Ok((start, false));
             };
+            // Also if the base branch with what was merged came into the work since.
+            if copy.is_ancestor(&newest, &start)? {
+                return Ok((start, false));
+            }
             let gone = copy.was_taken_back(limit, &start, &there, &newest)?;
             Ok((newest, gone))
         })

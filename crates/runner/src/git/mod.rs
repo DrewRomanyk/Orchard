@@ -2,6 +2,7 @@ mod changes;
 mod command;
 mod files;
 mod folder;
+mod newer;
 mod owner;
 mod plain;
 mod publish;
@@ -21,6 +22,7 @@ pub use changes::{Becomes, ChangedName, Changes, FileChange};
 pub use files::{LeftOut, Reason};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
+pub use newer::Joined;
 pub use owner::{Chosen, Repository};
 pub use publish::{Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Stood};
 pub use sending::{Place, Programs, author};
@@ -256,13 +258,18 @@ impl Project {
     }
 
     fn commit(&self, tree: &str, parent: &Commit, note: &str) -> Result<Commit> {
+        self.commit_on(tree, &[parent], note)
+    }
+
+    fn commit_on(&self, tree: &str, parents: &[&Commit], note: &str) -> Result<Commit> {
         let mut note = crate::text::plain(note.as_bytes(), 10_000);
         if note.trim().is_empty() {
             note = "Save".into();
         }
         let id = self
             .git()
-            .args(["commit-tree", tree, "-p", parent.as_str()])
+            .args(["commit-tree", tree])
+            .args(parents.iter().flat_map(|parent| ["-p", parent.as_str()]))
             .word(note.as_bytes())?;
         Commit::parse(&id)
     }

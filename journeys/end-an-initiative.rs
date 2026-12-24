@@ -1142,6 +1142,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         at: 1,
         commit: "sent".into(),
         onto: None,
+        joined: None,
     };
     let said = store.send(tap(), &undecided, &new, None).await?;
     check("send", said == Tapped::Refused(NO)).await?;
@@ -1186,6 +1187,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     let said = store.resume(tap(), &of_half, shown, order).await?;
     check("resume", said == Tapped::Refused(NO)).await?;

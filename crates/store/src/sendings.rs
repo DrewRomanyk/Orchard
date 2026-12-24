@@ -38,6 +38,9 @@ pub struct NewSending {
     /// The number of the open pull request that gets this on top of `parent`. Without one, this
     /// opens a pull request of its own.
     pub onto: Option<i64>,
+    /// The commit of the base branch that came into the work after `parent`. The commit names it
+    /// as its second parent.
+    pub joined: Option<String>,
 }
 
 /// The last one of a task that was opened before the one that counts now.
@@ -185,6 +188,7 @@ fn what(row: &SqliteRow) -> Result<NewSending> {
         at: row.try_get("at")?,
         commit: row.try_get("commit_id")?,
         onto: row.try_get("onto")?,
+        joined: row.try_get("joined")?,
     })
 }
 
@@ -356,9 +360,11 @@ impl Store {
             (&new.parent, &new.author, &new.credit),
             (&new.title, &new.text),
         );
-        let what = new
-            .onto
-            .map_or_else(|| json(&all), |onto| json(&(&all, onto)));
+        let what = match (new.onto, &new.joined) {
+            (None, None) => json(&all),
+            (Some(onto), None) => json(&(&all, onto)),
+            (onto, Some(joined)) => json(&(&all, onto, joined)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(&new.result))
@@ -406,8 +412,8 @@ impl Store {
         });
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,onto,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                files,author,title,text,credit,at,sent_by,commit_id,onto,joined,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -429,6 +435,7 @@ impl Store {
         .bind(tap.owner)
         .bind(&new.commit)
         .bind(new.onto)
+        .bind(&new.joined)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
