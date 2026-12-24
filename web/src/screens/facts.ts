@@ -25,6 +25,7 @@ export const undecided = ({ status, result }: Phase) =>
 
 /** Why the owner cannot correct the Lead's answer now. The Host refuses it for the same two reasons. */
 export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {
+  if (task.stage === "dropped") return "This task is dropped. To correct this answer, take the task up again first.";
   const older = task.design.publication?.number !== request.publication;
   if (phase.status !== "done") return older ? "The design has a newer approval, so this can no longer be corrected here. Leave the worker a note instead." : undefined;
   return older ? `${phase.name} is accepted and the design has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`

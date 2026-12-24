@@ -16,7 +16,8 @@ type Which = keyof typeof STATES;
 const GROUPS = { project: "By project", state: "By state" };
 type Group = keyof typeof GROUPS;
 
-const fits = (which: Which, state: State) => which === "all" || which === (isQuiet(state) ? state : "needs");
+/** Nothing is left to do for a dropped task either, so it stands with those that are done. Its own word says what became of it. */
+const fits = (which: Which, state: State) => which === "all" || which === (state === "dropped" ? "done" : isQuiet(state) ? state : "needs");
 
 /** Every task, by project or by what it is at. What is chosen stands in the address, so that Back from a task finds it again. */
 export function WorkPage({ params }: { params: URLSearchParams }) {
@@ -37,7 +38,9 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
     if (group === "project") {
       return from.map((project) => {
         const all = work.of(project.id);
-        return { key: project.id, name: <Inert text={project.name} />, detail: `${all.filter((task) => states.get(task.id) === "done").length} of ${all.length} done`, tasks: shown(all) };
+        const many = (one: State) => all.filter((task) => states.get(task.id) === one).length;
+        const dropped = many("dropped");
+        return { key: project.id, name: <Inert text={project.name} />, detail: `${many("done")} of ${all.length - dropped} done${dropped ? `, ${dropped} dropped` : ""}`, tasks: shown(all) };
       });
     }
     const all = shown(from.flatMap((project) => work.of(project.id)));

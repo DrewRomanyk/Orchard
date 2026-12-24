@@ -136,7 +136,8 @@ words! {
     enum Starts { Ask, Balanced, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
-    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    /// `busy` means that the same can work in a moment.
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
     enum Verdict { Accept, SendBack, }
 }
 
@@ -460,7 +461,8 @@ sent! {
         /// The accepted results of earlier phases that its next worker is told about, as its
         /// workflow says.
         earlier: Vec<Id>,
-        /// Messages the next or current worker has not handled yet.
+        /// Messages the next or current worker has not handled yet. A check that passed is left out,
+        /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         ;
         blocked_by: String,

@@ -20,6 +20,7 @@ const RING: Partial<Record<State, [color: string, shape: ReactNode]>> = {
   working: ["text-working", <>{ring({ opacity: ".3" })}<path d="M8 2a6 6 0 0 1 6 6" strokeWidth="2" /></>],
   waiting: ["text-input", ring({ strokeDasharray: "2.4 2.3" })],
   done: ["text-done", <>{ring()}<path d="m5.4 8.2 1.8 1.8 3.5-3.8" strokeWidth="1.7" /></>],
+  dropped: ["text-muted-foreground", <>{ring()}<path d="M5.4 8h5.2" strokeWidth="1.7" /></>],
 };
 
 export function Glyph({ state }: { state: State }) {

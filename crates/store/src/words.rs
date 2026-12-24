@@ -296,17 +296,18 @@ impl Store {
         task: Option<&str>,
     ) -> Result<()> {
         let (source, name) = named(source);
-        sqlx::query(
-            "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
+        self.change(
+            sqlx::query(
+                "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
             AND source<>'owner' AND task IN (SELECT id FROM tasks
                 WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+            )
+            .bind(space)
+            .bind(source)
+            .bind(name)
+            .bind(project)
+            .bind(task),
         )
-        .bind(space)
-        .bind(source)
-        .bind(name)
-        .bind(project)
-        .bind(task)
-        .execute(&self.0)
         .await?;
         Ok(())
     }

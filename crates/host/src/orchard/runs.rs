@@ -107,6 +107,8 @@ struct One {
     tell: watch::Sender<Option<Why>>,
     /// Its agent asked which tools Orchard has.
     knows_tools: bool,
+    /// Its agent called one of them, whatever came of it.
+    called: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
     /// When the pages last heard of it.
@@ -123,6 +125,7 @@ impl Live {
         let one = One {
             tell,
             knows_tools: false,
+            called: false,
             last_sign: None,
             told: None,
         };
@@ -157,6 +160,17 @@ impl Live {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.knows_tools = true;
         }
+    }
+
+    pub fn called(&self, worker: &Worker) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.called = true;
+        }
+    }
+
+    fn has_called(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_some_and(|one| one.called)
     }
 
     fn knows_tools(&self, worker: &Worker) -> bool {
@@ -550,7 +564,8 @@ impl Orchard {
             Some(why) => return End::new(Ending::Stopped, why.words()),
             None => {}
         }
-        let reached = self.store.has_reached(worker).await.unwrap_or(true);
+        let reached =
+            self.live.has_called(worker) || self.store.has_reached(worker).await.unwrap_or(true);
         match exit {
             Exit::Stopped => End::new(Ending::Stopped, ""),
             // Without Orchard's tools an agent can still talk and end well.

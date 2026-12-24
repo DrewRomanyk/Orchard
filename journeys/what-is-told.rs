@@ -35,6 +35,17 @@ fn at(phase: &Value, rest: &str) -> String {
     format!("/api/phases/{}/{rest}", text(&phase["id"]))
 }
 
+/// The test calls the tools itself, so it can be faster than the Host, which still writes down the
+/// process of the worker. That changes the task too.
+fn until_noted(place: &Place) {
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+}
+
 /// Two options with one name differ only in what follows from them.
 #[test]
 fn a_worker_can_tell_two_options_with_the_same_name_apart() {
@@ -296,6 +307,50 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     let numbers: Vec<_> = lines.iter().map(n).collect();
     assert_eq!(numbers, (1..=last).collect::<Vec<_>>());
     assert!(page("?before=1").is_empty());
+}
+
+/// On a busy computer one write can take seconds. A result that came meanwhile was refused, and the
+/// agent, which had done its work, ended without one.
+#[test]
+fn a_result_waits_for_its_turn_to_be_written() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = json!({"summary": "Done", "gaps": []});
+        let result = call(&place, phase(&view, BUILD), "finish_phase", &finish);
+        assert!(result.is_ok(), "{result:?}");
+    });
+    orchard.until_status(&task, BUILD, "result");
+    assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
+}
+
+/// Whoever waits hears it while Orchard still answers. How the run ended is recorded once the
+/// database is free, and nothing is left for the next start.
+#[test]
+fn a_call_that_waits_when_orchard_stops_is_answered() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = scope.spawn(|| {
+            let finish = json!({"summary": "Done", "gaps": []});
+            call(&place, phase(&view, BUILD), "finish_phase", &finish)
+        });
+        sleep(Duration::from_secs(1));
+        assert!(orchard.stop().success());
+        let refused = finish.join().unwrap().unwrap_err();
+        assert!(refused.contains("too busy"), "{refused}");
+    });
+    assert_eq!(place.rows("SELECT summary FROM results"), [""; 0]);
+    let ended = "SELECT ending || stopped FROM runs JOIN workers USING(space,phase,generation)";
+    assert_eq!(place.rows(ended), ["stopped1"]);
 }
 
 #[test]
@@ -915,12 +970,8 @@ hang
     orchard.resume(task, BUILD);
     orchard.until_status(task, BUILD, "result");
     let view = orchard.until_checked(task, BUILD);
-    let passed = format!("Reads well: pass, on commit {}", commit(&view));
-    assert_eq!(
-        checks(&view),
-        [&*passed],
-        "the failure is about files that nobody works on"
-    );
+    // The failure is about files that nobody works on, and a pass gives nobody anything to do.
+    assert_eq!(checks(&view), [""; 0]);
 
     let (path, mut body) = decide(&view, BUILD, "send_back");
     body["note"] = "Check the file.".into();
@@ -933,6 +984,7 @@ hang
         .filter(|m| m["kind"] == "check")
         .map(|m| text(&m["text"]))
         .collect();
+    let passed = format!("Reads well: pass, on commit {}", commit(&view));
     // Some containers cannot keep one promise, and every result says so.
     let sandbox = Sandbox::try_out(&place.data().join("private")).unwrap();
     let notice = sandbox.notice.map(|notice| format!("\n\n{notice}"));
@@ -1090,20 +1142,18 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
-    // The test calls the tools itself, so it can be faster than the Host, which still notes the
-    // process of the worker. That changes the task too.
-    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !place.rows(not_noted).is_empty() {
-        assert!(Instant::now() < deadline, "the process was never noted");
-        sleep(Duration::from_millis(40));
-    }
-
-    let (seen, kept) = (orchard.task(task), everything(&place));
+    until_noted(&place);
+    // A last line of the log can still come in and change when something last happened.
+    let shown = || {
+        let mut shown = orchard.task(task);
+        shown.as_object_mut().unwrap().remove("updatedAt").unwrap();
+        shown
+    };
+    let (seen, kept) = (shown(), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
     assert_eq!(everything(&place), kept);
-    assert_eq!(orchard.task(task), seen);
+    assert_eq!(shown(), seen);
     // Only the save is new, and what waited still waits.
     assert_eq!(second["lastSave"]["note"], "Half");
     second.as_object_mut().unwrap().remove("lastSave");
