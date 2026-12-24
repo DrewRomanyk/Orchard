@@ -82,6 +82,9 @@ const CLAUDE: &[&str] = &[
     "http_proxy",
 ];
 
+/// Without it, this mere question already says hello to its maker.
+pub const QUIET: (&str, &str) = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+
 const LOOK_AT_CLAUDE: Goes = Goes::Unclear {
     look: "claude auth status --text",
 };
@@ -91,8 +94,14 @@ const LOOK_AT_CODEX: Goes = Goes::Unclear {
 
 /// Only the text for people names the address, not the JSON.
 pub fn of_claude(program: &Path) -> Goes {
-    probe::ask(program, &["auth", "status", "--text"], CLAUDE, LIMIT)
-        .map_or(Goes::Silent, |answer| claude_said(&answer.out))
+    probe::ask_with(
+        program,
+        &["auth", "status", "--text"],
+        CLAUDE,
+        &[QUIET],
+        LIMIT,
+    )
+    .map_or(Goes::Silent, |answer| claude_said(&answer.out))
 }
 
 /// Whether Claude Code would go straight to this address if a run asks it to. Settings that an
@@ -101,7 +110,7 @@ pub fn claude_to(program: &Path, address: &str) -> Goes {
     let set = [
         ("CLAUDE_CONFIG_DIR", "/dev/null/none"),
         ("ANTHROPIC_BASE_URL", address),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        QUIET,
     ];
     let args = ["auth", "status", "--text"];
     probe::ask_with(program, &args, &[], &set, LIMIT)

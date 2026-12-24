@@ -59,7 +59,7 @@ const QUIET: &[(&str, &str)] = &[
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("CLAUDE_CODE_DISABLE_CRON", "1"),
-    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    gateway::QUIET,
     ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
 ];
 
@@ -268,8 +268,14 @@ impl Adapter for Claude {
             };
         }
         let limit = Duration::from_secs(10);
-        let status = probe::ask(&self.program, &["auth", "status"], OWN, limit)
-            .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        let status = probe::ask_with(
+            &self.program,
+            &["auth", "status"],
+            OWN,
+            &[gateway::QUIET],
+            limit,
+        )
+        .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
         // The same person can have a plan of their own and one of a team.
         let who = status.as_ref().and_then(|s| {
             let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);

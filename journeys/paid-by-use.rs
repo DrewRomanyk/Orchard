@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
+    /// What the commands of an answer do. The stand-in for Claude Code needs none.
+    commands: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,7 +49,8 @@ impl Gateway {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/anthropic", listener.local_addr().unwrap());
         let asked = Arc::<Mutex<Vec<Asked>>>::default();
-        let all = asked.clone();
+        let commands = Arc::<Mutex<Vec<String>>>::default();
+        let (all, next) = (asked.clone(), commands.clone());
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = BufReader::new(stream.unwrap());
@@ -60,26 +63,76 @@ impl Gateway {
                     body: Value::Null,
                     answered: 200,
                 };
-                let mut body = vec![0; one.header("content-length").parse().unwrap()];
+                let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
                 stream.read_exact(&mut body).unwrap();
-                one.body = serde_json::from_slice(&body).unwrap();
+                one.body = serde_json::from_slice(&body).unwrap_or_default();
                 let mut all = all.lock().unwrap();
                 let token = one.header("authorization").to_owned();
                 let used = all.iter().filter(|a| a.header("authorization") == token);
                 one.answered = if used.count() < 2 { 200 } else { 401 };
-                let status = one.answered;
+                let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
+                    true => (
+                        "text/event-stream",
+                        stream_of(&one.body, &next.lock().unwrap()),
+                    ),
+                    false => ("application/json", "{}".into()),
+                };
+                let answer = format!(
+                    "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
+                     Content-Length: {}\r\n\r\n{said}",
+                    one.answered,
+                    said.len()
+                );
                 all.push(one);
-                let answer = "HTTP/1.1 {status} So\r\nContent-Length: 2\r\n\r\n{}";
-                let answer = answer.replace("{status}", &status.to_string());
-                stream.get_mut().write_all(answer.as_bytes()).unwrap();
+                // Whoever asked may be gone already.
+                let _ = stream.get_mut().write_all(answer.as_bytes());
             }
         });
-        Self { address, asked }
+        Self {
+            address,
+            asked,
+            commands,
+        }
     }
 
     fn asked(&self) -> Vec<Asked> {
         self.asked.lock().unwrap().clone()
     }
+}
+
+/// An answer in Anthropic's format: the next of the commands, or a last word after all of them.
+fn stream_of(body: &Value, commands: &[String]) -> String {
+    let messages = body["messages"].as_array().into_iter().flatten();
+    let parts = messages.filter_map(|one| one["content"].as_array());
+    let done = parts.flatten().filter(|one| one["type"] == "tool_result");
+    let done = done.count();
+    let (block, delta, why) = match commands.get(done) {
+        Some(command) => (
+            json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": "Bash", "input": {} }),
+            json!({ "type": "input_json_delta",
+                "partial_json": json!({ "command": command }).to_string() }),
+            "tool_use",
+        ),
+        None => (
+            json!({ "type": "text", "text": "" }),
+            json!({ "type": "text_delta", "text": "All done" }),
+            "end_turn",
+        ),
+    };
+    let usage = json!({ "input_tokens": 1, "output_tokens": 1 });
+    let events = [
+        json!({ "type": "message_start", "message": { "id": "msg_1", "type": "message",
+            "role": "assistant", "model": body["model"], "content": [], "stop_reason": null,
+            "stop_sequence": null, "usage": usage } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "usage": usage,
+            "delta": { "stop_reason": why, "stop_sequence": null } }),
+        json!({ "type": "message_stop" }),
+    ];
+    let lines = events.map(|event| format!("event: {}\ndata: {event}\n\n", text(&event["type"])));
+    lines.concat()
 }
 
 /// What Orchard uses of Claude Code 2.1.357, as it was measured: where it goes, its helper through a
@@ -309,4 +362,155 @@ fn accounts_that_do_not_fit_take_no_other_away() {
         "{names:?}"
     );
     host.stop();
+}
+
+/// With the real Claude Code, in a network where every address in the world is this test. Its folder,
+/// and the one of `socat` that its sandbox needs, have to be in `PATH`. No account is used: the home
+/// folder is an empty one, and the owner's settings and sign-ins are covered.
+#[test]
+#[ignore = "needs Claude Code"]
+#[cfg(target_os = "linux")]
+fn the_real_claude_code_asks_only_the_gateway() {
+    if !real::is_apart("the_real_claude_code_asks_only_the_gateway") {
+        return;
+    }
+    let elsewhere = real::everywhere();
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    fs::create_dir_all(place.path("tools")).unwrap();
+    for name in ["claude", "socat"] {
+        std::os::unix::fs::symlink(real::find(name), place.path("tools").join(name)).unwrap();
+    }
+    keep(&place, &gateway.address, &counts(&place));
+    let commands = [
+        "echo made > here.txt",
+        "cat here.txt",
+        "env",
+        "echo $((40 + 2))",
+    ];
+    *gateway.commands.lock().unwrap() = commands.map(Into::into).into();
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    assert_eq!(account["available"], true, "{account:#}");
+    let log = work(&host, &place, text(&account["id"]));
+    host.stop();
+
+    let asked = gateway.asked();
+    let seen = || elsewhere.lock().unwrap().clone();
+    assert_eq!(seen(), [""; 0]);
+    // That would have been noticed.
+    drop(std::net::TcpStream::connect("203.0.113.1:443").unwrap());
+    thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(seen(), ["203.0.113.1:443: "]);
+
+    assert!(asked.iter().any(|one| one.answered == 401));
+    assert!(
+        log.contains("All done"),
+        "it went on with a new token\n{log}"
+    );
+    let last = asked.last().unwrap().body["messages"].to_string();
+    for said in ["\"made\"", "PATH=", "\"42\""] {
+        assert!(last.contains(said), "its commands ran\n{last}");
+    }
+    for one in &asked {
+        assert!(one.path.starts_with("/anthropic/v1/messages"), "{one:?}");
+        assert_eq!(one.body["model"], "main.models.opus");
+        assert_eq!(one.header("x-team"), "bells");
+        // Its commands see no token.
+        assert!(!one.body.to_string().contains("made-up-token"));
+    }
+    assert_eq!(holding(&place.path(""), "made-up-token"), [""; 0]);
+}
+
+#[cfg(target_os = "linux")]
+mod real {
+    use std::{
+        env,
+        io::Read,
+        net::{TcpListener, UdpSocket},
+        path::PathBuf,
+        process::Command,
+        sync::{Arc, Mutex},
+        thread,
+        time::Duration,
+    };
+
+    const APART: &str = "ORCHARD_TEST_APART";
+
+    pub fn find(name: &str) -> PathBuf {
+        let path = env::var_os("PATH").unwrap();
+        let mut all = env::split_paths(&path).map(|folder| folder.join(name));
+        let found = all.find(|program| program.is_file());
+        found.unwrap_or_else(|| panic!("{name} is not in PATH"))
+    }
+
+    /// Whether this is the inner one, which does the work in a network of its own.
+    pub fn is_apart(test: &str) -> bool {
+        if env::var_os(APART).is_some() {
+            return true;
+        }
+        let new = tempfile::tempdir_in(env::home_dir().unwrap().join(".cache")).unwrap();
+        // Every address leads back here, and so does every name.
+        let script = r#"set -e
+            ip link set lo up
+            ip route add local 0.0.0.0/0 dev lo
+            echo nameserver 127.0.0.1 > "$NEW/names"
+            mount --bind "$NEW/names" "$(readlink -f /etc/resolv.conf)"
+            for own in .claude .codex; do
+                if [ -d "$HOME/$own" ]; then mount -t tmpfs none "$HOME/$own"; fi
+            done
+            if [ -f "$HOME/.claude.json" ]; then mount --bind /dev/null "$HOME/.claude.json"; fi
+            # A short name, because the sandbox of Claude Code makes sockets below it.
+            mount --bind "$NEW" /srv
+            HOME=/srv; export HOME
+            exec "$@""#;
+        let done = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "--mount"])
+            .args(["sh", "-c", script, "apart"])
+            .arg(env::current_exe().unwrap())
+            .args(["--ignored", "--exact", test, "--nocapture"])
+            .env("NEW", new.path())
+            .env(APART, "1")
+            .status()
+            .unwrap();
+        assert!(done.success());
+        false
+    }
+
+    /// Everything that is asked of any other address, and each name that is looked up.
+    pub fn everywhere() -> Arc<Mutex<Vec<String>>> {
+        let seen = Arc::<Mutex<Vec<String>>>::default();
+        for port in [80, 443] {
+            let (seen, all) = (seen.clone(), TcpListener::bind(("0.0.0.0", port)).unwrap());
+            thread::spawn(move || {
+                for stream in all.incoming() {
+                    let mut stream = stream.unwrap();
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                    let mut start = [0; 300];
+                    let read = stream.read(&mut start).unwrap_or(0);
+                    let start = String::from_utf8_lossy(&start[..read]).into_owned();
+                    let place = stream.local_addr().unwrap();
+                    seen.lock().unwrap().push(format!("{place}: {start}"));
+                }
+            });
+        }
+        let (all, names) = (seen.clone(), UdpSocket::bind("127.0.0.1:53").unwrap());
+        thread::spawn(move || {
+            let mut question = [0; 600];
+            while let Ok((read, who)) = names.recv_from(&mut question) {
+                let name = String::from_utf8_lossy(&question[12..read]).into_owned();
+                all.lock().unwrap().push(format!("name: {name:?}"));
+                // One address of the documentation, so that the next step is seen as well.
+                let end = 12 + question[12..read].iter().position(|b| *b == 0).unwrap() + 5;
+                let is_plain = question[end - 3] == 1;
+                let mut answer = question[..2].to_vec();
+                answer.extend([0x81, 0x80, 0, 1, 0, is_plain.into(), 0, 0, 0, 0]);
+                answer.extend(&question[12..end]);
+                if is_plain {
+                    answer.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 1]);
+                }
+                let _ = names.send_to(&answer, who);
+            }
+        });
+        seen
+    }
 }
