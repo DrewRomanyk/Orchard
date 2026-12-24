@@ -11,7 +11,7 @@ import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
-import { accountName, count, isFinished, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
+import { accountName, count, isFinished, isRunning, list, modelWord, phaseTone, runWord, short } from "../ui/words.ts";
 import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
@@ -261,12 +261,13 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
           older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
         )}</More>
       )}
-      {runs.length > 1 && (
+      {(runs.length > 1 || (!isRunning(phase) && runs[0]?.models)) && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
           <ol className="grid list-none gap-2">
             {runs.map((run) => (
               <li key={run.generation}>
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+                {run.models && <> <Inert text={modelWord(run)!} />.</>}
                 {run.detail && <> <Inert text={run.detail} /></>}
               </li>
             ))}

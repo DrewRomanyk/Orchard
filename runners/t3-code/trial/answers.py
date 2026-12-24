@@ -400,6 +400,15 @@ class Answers(unittest.TestCase):
             thread["runs"][-1]["executedModel"] = model
             self.assertEqual(self.t3.look()["state"]["is"], "working")
 
+    def test_the_model_that_was_asked_for_is_not_said_to_have_answered(self):
+        thread = self.t3.begin()
+        thread["runs"][-1]["model"] = "gpt-one"
+        facts = self.t3.look()["facts"]
+        self.assertEqual((facts["model"], facts["asked"]), (None, "gpt-one"))
+        thread["runs"][-1]["executedModel"] = "gpt-two"
+        facts = self.t3.look()["facts"]
+        self.assertEqual((facts["model"], facts["asked"]), ("gpt-two", "gpt-one"))
+
     def test_long_text_is_cut_and_no_answer_has_too_many_lines(self):
         thread = self.t3.begin()
         thread["items"] = [item(at, commandInput=LONG if at % 2 else "ls") for at in range(300)]
