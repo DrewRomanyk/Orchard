@@ -17,6 +17,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod incoming;
 mod lead;
 mod lists;
 mod merges;
@@ -60,7 +61,7 @@ pub(crate) use runs::{LEAD, WORKER};
 
 use crate::{
     Feed, HostKey,
-    by_use::{Kept, Tokens},
+    by_use::{BY_USE, Kept, Tokens},
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
@@ -253,8 +254,13 @@ impl Orchard {
                 Tools::new(&options.path, &options.data, stand_in, &by_use)
             }
         };
-        for (id, name, plan, balanced) in tools.all() {
-            store.know_account(SPACE, id, name, plan, balanced).await?;
+        let by_use = tools.all().filter(|one| one.by_use.is_some());
+        let by_use: Vec<_> = by_use.map(|one| one.id).collect();
+        store.forget_by_use(SPACE, BY_USE, &by_use).await?;
+        for one in tools.all() {
+            let known =
+                store.know_account(SPACE, one.id, one.name, one.kind, one.itself, one.by_use);
+            known.await?;
         }
         let loaded = attached::load(&options, &places, &store).await?;
         let orchard = Self(Arc::new(Parts {

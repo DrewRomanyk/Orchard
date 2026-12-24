@@ -121,17 +121,11 @@ pub async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> T {
 const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
-/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`].
-const VERSION: i64 = THREADS;
+/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
+/// merged takes the next free number.
+const VERSION: i64 = 25;
 
-/// The version that brought threads.
-const THREADS: i64 = 23;
-
-/// The version that allows a phase without a project. See [`rebuild::phases`].
-const NO_PROJECT: i64 = 22;
-
-/// The version that brought the start of the work that can move. Whoever is merged takes the next
-/// free number, because data with a higher one would skip this step.
+/// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
 
 #[derive(Debug, Clone, Copy)]
@@ -376,14 +370,31 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // It allowed no later one beside one that was opened.
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
-    // What the owner asks a tool for. It adds only what is missing, so it needs no number.
-    for (table, column) in [
-        ("runs", "asked_model"),
-        ("runs", "asked_effort"),
-        ("beforehand", "asked_model"),
-        ("beforehand", "asked_effort"),
-        ("projects", "lead_model"),
-        ("projects", "lead_effort"),
+    // What the owner asks a tool for, what a review says, and which accounts are paid by use. It
+    // adds only what is missing, so it needs no number.
+    for (table, column, is) in [
+        ("runs", "asked_model", "TEXT"),
+        ("runs", "asked_effort", "TEXT"),
+        ("beforehand", "asked_model", "TEXT"),
+        ("beforehand", "asked_effort", "TEXT"),
+        ("projects", "lead_model", "TEXT"),
+        ("projects", "lead_effort", "TEXT"),
+        (
+            "phases",
+            "review",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1))",
+        ),
+        (
+            "results",
+            "review",
+            "TEXT CHECK (review IN ('clear', 'findings'))",
+        ),
+        (
+            "accounts",
+            "by_use",
+            "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
+        ),
+        ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -391,7 +402,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             .await?;
         // A table that is not there yet gets it with the schema.
         if !there.is_empty() && !there.iter().any(|known| known == column) {
-            let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+            let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
             tx.execute(&*add).await?;
         }
     }
@@ -399,19 +410,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // Since then the start of the work can move.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
     }
-    if version < THREADS {
-        // Since then it names the thread of a phase.
-        tx.execute("DROP VIEW IF EXISTS phase_owners").await?;
-    }
-    if version < NO_PROJECT {
-        // Since then they know that a phase can be without a project.
-        for old in [
-            "DROP TRIGGER IF EXISTS kept_insert",
-            "DROP TRIGGER IF EXISTS feedback_insert",
-        ] {
-            tx.execute(old).await?;
-        }
-        rebuild::phases(&mut tx).await?;
+    rebuild::phases(&mut tx).await?;
+    // The view says whether it is the old one, because data can have this number from another build.
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
+        AND sql NOT LIKE '%threads%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP VIEW phase_owners").await?;
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

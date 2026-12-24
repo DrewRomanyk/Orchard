@@ -323,7 +323,7 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
     assert_eq!(desk.says(&desk.project).await?, []);
     // Orchard goes on with a thread only through its own tap.
     let phase = store
-        .start(tap(), &first.phase, 1, "base", &[], order())
+        .start(tap(), &first.phase, "base", &[], &[], order())
         .await;
     assert!(!matches!(phase, Ok(Tapped::Done(_))), "{phase:?}");
     Ok(())

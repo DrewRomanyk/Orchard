@@ -332,6 +332,7 @@ impl Team {
             purpose: "",
             proof: "It is quiet",
             read_only: false,
+            review: false,
             skills: &[],
         };
         let task = NewTask {
@@ -500,7 +501,7 @@ impl Team {
         self.one.lease(worker, OPEN).await?;
         match self
             .one
-            .finish(worker, saving(after, files), "", &[])
+            .finish(worker, saving(after, files), "", &[], None)
             .await?
         {
             Finished::Proposed(id) => Ok(id),
@@ -986,7 +987,7 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
     ] {
         let asked = team.one.ask(&worker, wrong, &asking("A?"), OPEN).await?;
         assert_eq!(asked, Asked::NotSaved(why));
-        let finished = team.one.finish(&worker, wrong, "", &[]).await?;
+        let finished = team.one.finish(&worker, wrong, "", &[], None).await?;
         assert!(matches!(finished, Finished::NotSaved(_)));
     }
     // Neither can repeating an old save, which would skip what a new one checks.
@@ -1004,7 +1005,7 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
             team.one.act(&saver, "comment", "Hi").await?;
         }
         let old = saving(after, ["c1", "c2", "c3"][after as usize]);
-        let finished = team.one.finish(&saver, old, "", &[]).await?;
+        let finished = team.one.finish(&saver, old, "", &[], None).await?;
         assert_eq!(finished, Finished::NotSaved(why));
         let asked = team.one.ask(&saver, old, &asking("A?"), OPEN).await?;
         assert!(matches!(asked, Asked::NotSaved(_)), "{asked:?}");
@@ -1169,11 +1170,11 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     }
     let gaps = ["Ramps".to_string()];
     let save = saving(1, "c1");
-    let finished = team.one.finish(&worker, save, "Built", &gaps).await?;
+    let finished = team.one.finish(&worker, save, "Built", &gaps, None).await?;
     let Finished::Proposed(result) = finished else {
         panic!()
     };
-    let again = team.two.finish(&worker, save, "Built", &gaps).await?;
+    let again = team.two.finish(&worker, save, "Built", &gaps, None).await?;
     assert_eq!(again, Finished::Already(result.clone()));
     assert_eq!(attach(&worker).await?, Attached::Fenced);
     let view = team.phase(build).await?;
@@ -1344,6 +1345,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             purpose: "",
             proof: "It is quiet",
             read_only: true,
+            review: false,
             skills: &["review".into()],
         }],
     };
@@ -2012,7 +2014,7 @@ async fn a_crash_while_asking_or_finishing_leaves_all_or_nothing() -> Result<()>
     cuts(
         fresh_worker,
         async |_, host, _, worker, _| {
-            let finished = host.finish(worker.unwrap(), saving(0, "c1"), "", &[]);
+            let finished = host.finish(worker.unwrap(), saving(0, "c1"), "", &[], None);
             match finished.await? {
                 Finished::Proposed(_) => Ok(true),
                 Finished::Already(_) => Ok(false),
@@ -2349,7 +2351,10 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     let question = asking("E?");
     let asked = team.one.ask(&lead, saving(0, "x"), &question, OPEN);
     assert_eq!(asked.await?, wrong);
-    let finished = team.one.finish(&lead, saving(0, "x"), "", &[]).await?;
+    let finished = team
+        .one
+        .finish(&lead, saving(0, "x"), "", &[], None)
+        .await?;
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
     let attached = team.one.attach(&lead, "", "", "").await?;
     assert_eq!(attached, Attached::WrongRole);
@@ -2594,6 +2599,137 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     assert_eq!(woken, LeadStarted::Skipped(Skip::NotAllowed));
     assert_eq!(team.wake(project).await?, LeadStarted::NothingWaits);
     assert_eq!(team.two.repair("home").await?.leads, Vec::<String>::new());
+    Ok(())
+}
+
+/// Decision 003: the owner's yes for the account and the one in the project both have to be there,
+/// and the first one is only for the settings that the account had then.
+#[tokio::test]
+async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Result<()> {
+    let team = Team::open().await?;
+    let project = &team.project;
+    let claude = AccountKind::Claude;
+    let know = async |id: &str, mark: Option<&str>| {
+        let known = team.one.know_account("home", id, id, claude, false, mark);
+        known.await
+    };
+    let shown = async |id: &str| {
+        let all = team.two.accounts("home").await?;
+        Ok::<_, sqlx::Error>(all.into_iter().find(|one| one.id == id).unwrap())
+    };
+    let allow = async |may: bool| {
+        let shown = shown("work").await?.by_use.unwrap();
+        done(team.one.set_starts(tap(), "work", may, &shown).await?);
+        Ok::<_, sqlx::Error>(())
+    };
+    let ask = async || {
+        let id = team.question_from(project, &asking("Louder?")).await?;
+        team.with(&id).await
+    };
+    let not_allowed = skipped(Skip::NotAllowed);
+
+    know("work", Some("a")).await?;
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    team.set_lead(project, Some("work")).await?;
+    let ticked = Some(("work".into(), true));
+    assert_eq!(team.lead_now(project).await?, ticked);
+    assert_eq!(ask().await?, not_allowed, "only the project's yes");
+    // The tap of another page comes late: it was allowed and taken back since.
+    let (late, before) = (tap(), shown("work").await?.by_use.unwrap());
+    allow(true).await?;
+    allow(false).await?;
+    let old = team.two.set_starts(late, "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    assert!(!shown("work").await?.balanced);
+    // Nor does one for other settings, and the same tap again only says what it did.
+    let now = shown("work").await?.by_use.unwrap();
+    let mark = "b".into();
+    let other = orchard_store::PaidByUse { mark, ..now };
+    let old = team.one.set_starts(tap(), "work", true, &other).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    let first = tap();
+    done(team.one.set_starts(first, "work", true, &now).await?);
+    let again = team.two.set_starts(first, "work", true, &now).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let more = team.two.set_starts(first, "work", true, &other).await?;
+    assert_eq!(more, Refusal::Conflict.into());
+    let was = Some(("work", true));
+    let without = (team.one).set_lead(tap(), project, Some("work"), false, was, None);
+    done(without.await?);
+    assert_eq!(ask().await?, not_allowed, "only the account's yes");
+    team.set_lead(project, Some("work")).await?;
+    set_budget(&team.one, "work", Budget::NotSet).await?;
+    assert_eq!(ask().await?, not_allowed, "no budget");
+    set_budget(&team.one, "work", Budget::NoLimit).await?;
+    // The same settings at the next start change nothing.
+    know("work", Some("a")).await?;
+    assert_eq!(ask().await?, WITH_LEAD);
+
+    // The Host knows it as a plan, whatever is stored.
+    let task = team.new_task(project).await?;
+    let worker = team.start(&team.phases_of(&task).await?[0]).await?;
+    let plan = RoutePolicy {
+        route: claude.route(),
+        ..OPEN
+    };
+    let question = asking("?");
+    let asked = (team.one).ask(&worker, saving(0, "c"), &question, plan);
+    let Asked::New(id) = asked.await? else {
+        panic!()
+    };
+    assert_eq!(team.with(&id).await?, not_allowed);
+
+    // Other settings, and then a plan in its place.
+    know("work", Some("b")).await?;
+    assert!(!shown("work").await?.balanced);
+    assert_eq!(ask().await?, not_allowed);
+    allow(true).await?;
+    assert_eq!(ask().await?, WITH_LEAD);
+    let before = shown("work").await?.by_use.unwrap();
+    know("work", None).await?;
+    assert!(!shown("work").await?.balanced);
+    let old = team.one.set_starts(tap(), "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    done(team.one.set_balanced(tap(), "work", true, false).await?);
+    assert_eq!(ask().await?, not_allowed, "a plan");
+
+    // One that was taken away and comes back is as a new one. The others keep their choices.
+    know("work", Some("b")).await?;
+    allow(true).await?;
+    team.one.forget_by_use("home", "by-use-", &["work"]).await?;
+    assert_eq!(ask().await?, WITH_LEAD, "it is still there");
+    let codex = shown("codex").await?;
+    let before = shown("work").await?.by_use.unwrap();
+    // One of these went before there were marks, and only its ID tells.
+    know("by-use-old", None).await?;
+    set_budget(&team.one, "by-use-old", Budget::NoLimit).await?;
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
+    assert_eq!(shown("codex").await?, codex);
+    let old = shown("by-use-old").await?;
+    assert_eq!(old.budget, Budget::NotSet);
+    team.one.forget_by_use("home", "by-use-", &[]).await?;
+    assert_eq!(shown("by-use-old").await?, old);
+    know("work", Some("b")).await?;
+    let back = shown("work").await?;
+    assert_eq!((back.balanced, back.budget), (false, Budget::NotSet));
+    let old = team.one.set_starts(tap(), "work", true, &before).await?;
+    assert_eq!(old, Refusal::Outdated.into());
+    assert_eq!(ask().await?, not_allowed);
+
+    // Data that calls a plan paid by use is put right before anything starts.
+    let wrong = "UPDATE accounts SET by_use='a', balanced=1 WHERE id='claude'";
+    sqlx::query(wrong).execute(&team.raw).await?;
+    know("claude", None).await?;
+    assert!(!shown("claude").await?.balanced);
+    set_budget(&team.one, "claude", Budget::NoLimit).await?;
+    team.set_lead(project, Some("claude")).await?;
+    assert_eq!(
+        team.lead_now(project).await?,
+        Some(("claude".into(), false))
+    );
+    assert_eq!(ask().await?, not_allowed);
+    let none = "UPDATE accounts SET kind='antigravity', by_use='a' WHERE id='claude'";
+    assert!(sqlx::query(none).execute(&team.raw).await.is_err());
     Ok(())
 }
 
@@ -3550,7 +3686,7 @@ async fn proposed_after_an_interpretation(team: &Team, files: &str) -> Result<(S
         handled,
         ..saving(1, files)
     };
-    match team.one.finish(&next, saving, "", &[]).await? {
+    match team.one.finish(&next, saving, "", &[], None).await? {
         Finished::Proposed(result) => Ok((id, result)),
         other => panic!("{other:?}"),
     }
@@ -4205,7 +4341,7 @@ async fn a_repeated_end_of_a_run_has_to_bring_the_same_save() -> Result<()> {
     // The same files again are a save of their own, and only the last one ended the run.
     team.one.save(&next, saving(1, "c")).await?;
     let result = team.finish(&next, 2, "c").await?;
-    let finish = |saving| team.two.finish(&next, saving, "", &[]);
+    let finish = |saving| team.two.finish(&next, saving, "", &[], None);
     let same = saving(2, "c");
     assert_eq!(finish(same).await?, Finished::Already(result));
     let earlier = Saving { after: 1, ..same };
@@ -4263,7 +4399,11 @@ async fn a_worker_cannot_finish_past_a_message_it_never_got() -> Result<()> {
     let build = &team.phases[0];
     let worker = team.start(build).await?;
     let unread = Finished::NotSaved(Progress::Unread);
-    let finish = async |after| team.one.finish(&worker, saving(after, "c1"), "", &[]).await;
+    let finish = async |after| {
+        team.one
+            .finish(&worker, saving(after, "c1"), "", &[], None)
+            .await
+    };
 
     done(
         team.one

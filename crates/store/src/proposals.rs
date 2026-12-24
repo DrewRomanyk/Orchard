@@ -125,6 +125,9 @@ pub struct WorkflowPhase {
     pub purpose: String,
     pub proof: String,
     pub read_only: bool,
+    /// A list from before a review had to end with a word says nothing of it.
+    #[serde(default)]
+    pub review: bool,
     pub skills: Vec<String>,
 }
 
@@ -711,6 +714,7 @@ async fn create(
         purpose: &phase.purpose,
         proof: &phase.proof,
         read_only: phase.read_only,
+        review: phase.review,
         skills: &phase.skills,
     });
     let new = NewTask {
