@@ -23,7 +23,7 @@ mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Id, id};
+pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
 
@@ -79,8 +79,8 @@ pub struct CheckRoom {
     /// computer's own address from one on all addresses, so other computers in the same network
     /// can reach a check that listens on all of them while it runs.
     ///
-    /// On Linux this changes nothing. There every check can use servers that it started itself, and
-    /// never reaches another one.
+    /// On Linux this changes nothing, see [`CheckRoom::LOOPBACK_OPENS`]. There every check can use
+    /// servers that it started itself, and never reaches another one.
     pub loopback: bool,
     /// Both from a [`crate::Toolbox`].
     pub path: String,
@@ -88,6 +88,9 @@ pub struct CheckRoom {
 }
 
 impl CheckRoom {
+    /// Whether `loopback` opens anything on this system. Where it does not, tell the owner.
+    pub const LOOPBACK_OPENS: bool = cfg!(not(target_os = "linux"));
+
     /// The command, wrapped so that it runs in this room. Start it with [`crate::Waiting`].
     ///
     /// **Not for a check.** On Linux only [`CheckRoom::leashed`] looks at the folders again once

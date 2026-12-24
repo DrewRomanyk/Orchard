@@ -30,11 +30,11 @@ const OPEN_FILTER_AND_STAY: &str =
     r#"trap '' TERM INT HUP; filter=$1; shift; exec "$@" 9<"$filter""#;
 
 /// Programs and libraries. Often links into the first.
-const SYSTEM: [&str; 7] = [
+pub(crate) const SYSTEM: [&str; 7] = [
     "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
 ];
 /// What programs need to start, of a folder that can also hold keys, logins and other settings.
-const SETTINGS: [&str; 21] = [
+pub(crate) const SETTINGS: [&str; 21] = [
     "/etc/alternatives",
     "/etc/ca-certificates",
     "/etc/crypto-policies",
@@ -58,7 +58,7 @@ const SETTINGS: [&str; 21] = [
     "/etc/timezone",
 ];
 /// Settings and data of servers that the owner installed by hand.
-const SERVERS: [&str; 2] = ["/usr/local/etc", "/usr/local/var"];
+pub(crate) const SERVERS: [&str; 2] = ["/usr/local/etc", "/usr/local/var"];
 const DEVICES: [&str; 5] = [
     "/dev/null",
     "/dev/zero",
