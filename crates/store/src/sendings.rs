@@ -1,6 +1,6 @@
 //! What the owner sent to the place of a project, one pull request for each tap. See decision 014.
 
-use sqlx::{FromRow, Result, SqliteConnection};
+use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Everything that is sent, as the owner saw it.
-#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSending {
     /// The accepted result of the whole task.
     pub result: String,
@@ -30,7 +30,6 @@ pub struct NewSending {
     pub credit: String,
     /// Seconds since 1970, for the author and the committer.
     pub at: i64,
-    #[sqlx(rename = "commit_id")]
     pub commit: String,
 }
 
@@ -62,19 +61,6 @@ pub struct SendingView {
     pub tries: i64,
 }
 
-#[derive(FromRow)]
-struct Row {
-    id: String,
-    #[sqlx(flatten)]
-    what: NewSending,
-    state: String,
-    tries: i64,
-    branch_there: String,
-    request_there: String,
-    number: Option<i64>,
-    problem: String,
-}
-
 fn known(word: &str) -> Option<bool> {
     match word {
         "yes" => Some(true),
@@ -99,25 +85,44 @@ pub(crate) async fn sending(
     space: &str,
     task: &str,
 ) -> Result<Option<SendingView>> {
-    let row: Option<Row> =
-        sqlx::query_as("SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside'")
-            .bind(space)
-            .bind(task)
-            .fetch_optional(tx)
-            .await?;
-    Ok(row.map(|row| SendingView {
-        id: row.id,
-        what: row.what,
-        state: match (row.number, &*row.state) {
+    let row = sqlx::query("SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside'")
+        .bind(space)
+        .bind(task)
+        .fetch_optional(tx)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let state: String = row.try_get("state")?;
+    let number: Option<i64> = row.try_get("number")?;
+    Ok(Some(SendingView {
+        id: row.try_get("id")?,
+        what: NewSending {
+            result: row.try_get("result")?,
+            host: row.try_get("host")?,
+            repository: row.try_get("repository")?,
+            public: row.try_get("public")?,
+            base: row.try_get("base")?,
+            branch: row.try_get("branch")?,
+            parent: row.try_get("parent")?,
+            files: row.try_get("files")?,
+            author: row.try_get("author")?,
+            title: row.try_get("title")?,
+            text: row.try_get("text")?,
+            credit: row.try_get("credit")?,
+            at: row.try_get("at")?,
+            commit: row.try_get("commit_id")?,
+        },
+        state: match (number, &*state) {
             (Some(number), _) => SendingState::Open(number),
             (None, "sending") => SendingState::Sending,
-            _ => SendingState::Half { why: row.problem },
+            _ => SendingState::Half {
+                why: row.try_get("problem")?,
+            },
         },
         there: There {
-            branch: known(&row.branch_there),
-            request: known(&row.request_there),
+            branch: known(row.try_get("branch_there")?),
+            request: known(row.try_get("request_there")?),
         },
-        tries: row.tries,
+        tries: row.try_get("tries")?,
     }))
 }
 

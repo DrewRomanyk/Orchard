@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use orchard_core::point::{Point, Source};
 use orchard_runner::Commit;
-use orchard_store::{ProjectView, Report, Taken, TaskView};
+use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView};
 use tokio::time::{Instant, timeout_at};
 
 use super::{Orchard, Reply, SPACE, lock, runner, upstream::name};
@@ -146,9 +146,6 @@ impl Orchard {
         let copy = self.copy_of(&project.id).await?;
         let commits = new.iter().map(|one| Commit::parse(&one.commit));
         let commits = commits.collect::<orchard_runner::Result<Vec<_>>>()?;
-        // What was accepted and what was sent of it are two commits, and one of them is enough.
-        let same =
-            |at: usize| (0..new.len()).filter(move |other| new[*other].result == new[at].result);
         let heads = branches.iter().map(|(_, at)| Commit::parse(at));
         let heads = heads.collect::<orchard_runner::Result<Vec<_>>>()?;
         let has = runner(move || {
@@ -157,25 +154,24 @@ impl Orchard {
         });
         let has = has.await?;
         let mut said = Vec::new();
+        // What was accepted and what was sent of it are two commits, and one of them is enough.
+        let mut by_result: Vec<(&AcceptedCommit, Vec<_>)> = Vec::new();
         for (at, one) in new.iter().enumerate() {
-            if same(at).next() != Some(at) {
-                continue;
+            let answers = branches.iter().zip(&has);
+            let answers = answers.map(|(branch, has)| (branch, &one.commit, has[at]));
+            match by_result.iter_mut().find(|(of, _)| of.result == one.result) {
+                Some((_, all)) => all.extend(answers),
+                None => by_result.push((one, answers.collect())),
             }
-            let by_branch = || {
-                let of = same(at).flat_map(|at| {
-                    branches
-                        .iter()
-                        .zip(has.iter().map(move |has| (at, has[at])))
-                });
-                of.map(|(branch, (at, has))| (branch, &new[at].commit, has))
-            };
-            let holder = by_branch().find(|(.., has)| *has == Some(true));
+        }
+        for (one, answers) in by_result {
+            let holder = answers.iter().find(|(.., has)| *has == Some(true));
             match holder {
                 Some(((name, at), commit, _)) => {
                     let proof = format!("{name} at {at} has {commit}");
                     said.push((one, proof, &[(Point::Merged, true)]));
                 }
-                None if all && by_branch().all(|(.., has)| has == Some(false)) => {
+                None if all && answers.iter().all(|(.., has)| *has == Some(false)) => {
                     let proof = format!("{head} does not have {}", one.commit);
                     said.push((one, proof, &[(Point::Merged, false)]));
                 }

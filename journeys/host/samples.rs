@@ -454,6 +454,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         plan: plan(),
         starts_itself: None,
         starts_before: None,
+        pull_request: None,
     }
 }
 

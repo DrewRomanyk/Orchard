@@ -323,16 +323,19 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     assert_eq!(code, 200, "{sent}");
     let main = place.git(&["rev-parse", "main"]);
     let branch = format!("orchard/{alarms}-alarms-fixes-12");
-    assert_eq!(sent["branch"], *branch);
-    assert_eq!(sent["parent"], *main);
+    assert_eq!(sent["sends"]["branch"], *branch);
+    assert_eq!(sent["sends"]["parent"], *main);
     assert_eq!(sent["baseCommit"], *main);
-    assert_eq!(sent["author"], "Kim <kim@example.com>");
-    assert_eq!(sent["credit"], "Made with Orchard by Stand-in");
-    assert_eq!(sent["public"], true);
-    assert_eq!(sent["programs"], json!([".github/workflows/test.yml"]));
+    assert_eq!(sent["sends"]["author"], "Kim <kim@example.com>");
+    assert_eq!(sent["sends"]["credit"], "Made with Orchard by Stand-in");
+    assert_eq!(sent["sends"]["public"], true);
+    assert_eq!(
+        sent["sends"]["programs"],
+        json!([".github/workflows/test.yml"])
+    );
     assert_eq!(sent["changes"]["files"][1]["path"], "notes.txt");
     let failed = json!([{ "name": "Never", "state": "fail" }]);
-    assert_eq!(sent["notPassed"], failed);
+    assert_eq!(sent["sends"]["notPassed"], failed);
     assert!(text(&sent["titleProblem"]).contains("fixes #12"), "{sent}");
     let about = text(&sent["text"]);
     assert!(
@@ -356,7 +359,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     says(json!({}));
     scopes("");
     let (_, sent) = shown();
-    assert_eq!(sent["public"], false);
+    assert_eq!(sent["sends"]["public"], false);
     assert_eq!(sent["programsUnsure"], true);
 
     // A task that changed nothing, and one that was dropped.
@@ -380,15 +383,15 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 
     // Somebody has a branch of this name, and then ones that leave no room for it.
     git(Path::new(there), &["branch", &branch, "main"]);
-    let other = text(&shown().1["branch"]).to_owned();
+    let other = text(&shown().1["sends"]["branch"]).to_owned();
     assert!(other.starts_with(&branch.replace('/', "-")), "{other}");
     git(Path::new(there), &["branch", "-D", &branch]);
     let below = format!("{branch}/old");
     git(Path::new(there), &["branch", &below, "main"]);
-    assert_eq!(shown().1["branch"], *other);
+    assert_eq!(shown().1["sends"]["branch"], *other);
     git(Path::new(there), &["branch", "-D", &below]);
     git(Path::new(there), &["branch", "orchard", "main"]);
-    assert_eq!(shown().1["branch"], *other);
+    assert_eq!(shown().1["sends"]["branch"], *other);
     git(Path::new(there), &["branch", &other, "main"]);
     refused("that leave no room for");
 
@@ -420,6 +423,173 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         let (code, answer) = shown();
         code == 422 && text(&answer["message"]).contains("has this task's work already")
     });
+}
+
+/// In place of GitHub's program. It opens number 7 for whatever the branch has there.
+const GH: &str = r#"#!/bin/sh
+cd 'HERE'
+echo "$*" >> asked
+case "$*" in
+*--include*)
+    printf 'HTTP/2.0 200 OK\n\n'
+    echo '{"full_name":"tide/timer","private":true,"permissions":{"push":true}}';;
+*POST*)
+    cat > posted
+    [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
+    sha=$(git --git-dir='THERE' for-each-ref --format='%(objectname)' refs/heads/orchard)
+    echo "[{\"number\":7,\"head\":{\"sha\":\"$sha\"}}]" > all
+    echo "{\"number\":7,\"head\":{\"sha\":\"$sha\"}}";;
+*commits*) echo '[]';;
+*) cat all;;
+esac
+"#;
+
+#[test]
+fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
+    let place = Place::new();
+    scripts(&place);
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+    place.git(&["config", "user.name", "Kim"]);
+    place.git(&["config", "user.email", "kim@example.com"]);
+    let github = place.path("github");
+    std::fs::create_dir_all(&github).unwrap();
+    std::fs::write(github.join("all"), "[]").unwrap();
+    let gh = GH.replace("HERE", github.to_str().unwrap());
+    let gh = gh.replace("THERE", there.to_str().unwrap());
+    place.program_in_scripts("gh", &gh);
+
+    let orchard = Orchard::start_and_die_at(&place, Some("send recorded"));
+    let project = orchard.add_project_with(&place, &json!([]));
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("/api/projects/{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": at }));
+    let alarms = orchard.add_task(&project, "Alarms");
+    orchard.accept_all(&alarms);
+    let path = format!("/api/tasks/{alarms}/pull-request");
+    let shown = orchard.get(&path);
+    let send = json!({
+        "sends": shown["sends"], "title": "Ring at the right time", "text": "My \"own\" words",
+    });
+    let before = git(&there, &["for-each-ref"]);
+    let refused = |orchard: &Orchard, field: &str, value: Value| {
+        let mut other = send.clone();
+        *other.pointer_mut(field).unwrap() = value;
+        orchard.refused(&path, &other).0
+    };
+    let elsewhere = json!("tide/clock");
+    assert_eq!(refused(&orchard, "/sends/repository", elsewhere), 409);
+    assert_eq!(refused(&orchard, "/title", json!("Fixes #12")), 400);
+    assert_eq!(refused(&orchard, "/text", json!("x".repeat(65_537))), 400);
+
+    // Everything stops right after the tap. Nothing goes on without the owner.
+    let mut first = send.clone();
+    first["requestId"] = new_id().into();
+    assert!(orchard.try_tap(&path, &first).is_none());
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    let sent = |orchard: &Orchard| orchard.task(&alarms)["pullRequest"].clone();
+    let half = sent(&orchard);
+    assert_eq!(half["state"], "half");
+    assert!(
+        text(&half["problem"]).contains("Nobody knows whether anything"),
+        "{half}"
+    );
+    assert_eq!(git(&there, &["for-each-ref"]), before);
+    // The same tap once more does nothing new, and says how it stands.
+    let again = orchard.tap(&path, &first);
+    assert_eq!(again["pullRequest"], half);
+    assert_eq!(refused(&orchard, "/title", json!("Another")), 409);
+
+    // The branch gets there, and the pull request does not.
+    let finish = format!("{path}/finish");
+    let ended = |tries: i64| {
+        let is = || {
+            let sent = sent(&orchard);
+            sent["state"] != "sending" && sent["shown"]["tries"] == tries
+        };
+        until("the try has ended", is);
+        sent(&orchard)
+    };
+    std::fs::write(github.join("broken"), "").unwrap();
+    orchard.tap(&finish, &json!({ "shown": half["shown"] }));
+    let half = ended(2);
+    let problem = text(&half["problem"]);
+    assert!(problem.contains("HTTP 502"), "{half}");
+    assert!(problem.contains("there is no pull request yet"), "{half}");
+    std::fs::remove_file(github.join("broken")).unwrap();
+    // From a page that still shows the try before.
+    let old = json!({ "shown": { "id": half["shown"]["id"], "tries": 1 } });
+    assert_eq!(orchard.refused(&finish, &old).0, 409);
+    orchard.tap(&finish, &json!({ "shown": half["shown"] }));
+    let open = ended(3);
+    assert_eq!(
+        (&open["state"], &open["number"]),
+        (&json!("open"), &json!(7)),
+        "{open}"
+    );
+    assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
+
+    let posted = std::fs::read_to_string(github.join("posted")).unwrap();
+    let posted: Value = serde_json::from_str(&posted).unwrap();
+    let branch = text(&shown["sends"]["branch"]);
+    assert_eq!(
+        posted,
+        json!({ "title": send["title"], "body": send["text"], "head": branch, "base": "main" })
+    );
+    let commit = git(
+        &there,
+        &["log", "-1", "--format=%H%n%an <%ae>%n%P%n%B", branch],
+    );
+    let main = place.git(&["rev-parse", "main"]);
+    let wanted = format!(
+        "{}\nKim <kim@example.com>\n{}\n{}\n\nMade with Orchard by Stand-in",
+        text(&open["commit"]),
+        main.trim(),
+        text(&send["title"])
+    );
+    assert_eq!(commit.trim(), wanted);
+    let accepted = branch_of(&orchard, &place, &alarms);
+    let tree = |git: String| git.trim().to_owned();
+    assert_eq!(
+        tree(git(&there, &["rev-parse", &format!("{branch}^{{tree}}")])),
+        tree(place.git(&["rev-parse", &format!("{accepted}^{{tree}}")]))
+    );
+    let (code, why) = orchard.try_get(&path).unwrap();
+    assert!(code == 422 && text(&why["message"]).contains("#7"), "{why}");
+
+    // Their merge has the commit that was sent and not the accepted one.
+    let mine = place.path("mine");
+    place.git(&[
+        "clone",
+        "--quiet",
+        there.to_str().unwrap(),
+        mine.to_str().unwrap(),
+    ]);
+    let theirs = format!("origin/{branch}");
+    git(
+        &mine,
+        &["merge", "--quiet", "--no-ff", "-m", "Alarms", &theirs],
+    );
+    git(
+        &mine,
+        &["push", "--quiet", "origin", "main", &format!(":{branch}")],
+    );
+    // A start of something that waits for it looks at once.
+    let bells = orchard.add_task(&project, "Bells");
+    waits_for(&orchard, &bells, &alarms);
+    until("the merge is seen", || {
+        let (path, body) = start(&orchard.task(&bells), "Implement");
+        orchard.try_tap(&path, &body).unwrap();
+        orchard.task(&alarms)["stage"] == "done"
+    });
+    let words = orchard.task(&alarms)["plan"]["words"].clone();
+    let proof = text(&words.as_array().unwrap().last().unwrap()["proof"]).to_owned();
+    assert!(
+        proof.ends_with(&format!("has {}", text(&open["commit"]))),
+        "{proof}"
+    );
 }
 
 #[test]

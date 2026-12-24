@@ -294,7 +294,7 @@ impl Orchard {
         let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
         let title = one_line(&view.summary.title);
         self.still_the_same(&view, &project).await?;
-        let programs = there.programs;
+        let programs = there.programs.clone();
         let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
         let shown = PullRequest {
             sends: Sends {

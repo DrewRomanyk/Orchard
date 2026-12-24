@@ -42,7 +42,7 @@ pub(super) enum Did<T> {
     Before(String),
 }
 
-fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
+pub(super) fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
     Tap {
         space: SPACE,
         owner,
