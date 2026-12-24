@@ -104,7 +104,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
-  const [asking, ask] = useAsks(phase, chosen);
+  // Whoever goes on in this phase with the same account is asked for the same.
+  const choosing = useAsks(`${phase.id} ${last?.generation ?? 0}`, (id) => (last?.accountId === id ? last.asks : undefined));
+  const asking = choosing.of(chosen);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
@@ -194,12 +196,12 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}
-      {account && <ChooseAsks phase={phase} account={account} asking={asking} onAsk={ask} />}
+      {account && <ChooseAsks phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
-        const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
+        const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), sent: choosing.draft, focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, reviewed, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),

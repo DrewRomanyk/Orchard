@@ -16,16 +16,29 @@ export interface Asking {
   other: boolean;
 }
 
-/**
- * What the next worker is asked for, and how to change it. At first that is what the last worker of this
- * phase was asked for, if it goes on with the same account, and else nothing. Another account has other
- * models, so a choice never goes along to it.
- */
-export function useAsks(phase: Phase, account: string | undefined): [Asking, (next: Asking) => void] {
-  const [kept, keep] = useDraft<Asking & { about: string }>(`asks ${phase.id}`);
-  const about = `${account} ${phase.run?.generation ?? 0}`;
-  const last = phase.run?.accountId === account ? phase.run?.asks : undefined;
-  return [kept?.about === about ? kept : { asks: last ?? {}, other: false }, (next) => keep({ ...next, about })];
+/** What is chosen for each account. The same tool with another account has other models. */
+export interface Choosing {
+  of: (account: string | undefined) => Asking;
+  ask: (account: string, next: Asking) => void;
+  /** The draft that holds it. Whoever sends the choice names it, so that it goes. */
+  draft: string;
+}
+
+/** `first` is what an account is asked for until the owner chooses. */
+export function useAsks(about: string, first: (account: string) => Asks | undefined = () => undefined): Choosing {
+  const draft = `asks ${about}`;
+  const [kept = {}, keep] = useDraft<Record<string, Asking>>(draft);
+  const before = (account: string): Asking => ({ asks: first(account) ?? {}, other: false });
+  return {
+    draft,
+    of: (account) => (account === undefined ? { asks: {}, other: false } : kept[account] ?? before(account)),
+    ask: (account, next) => {
+      const others = Object.entries(kept).filter(([id]) => id !== account);
+      const all = same(next, before(account)) ? others : [...others, [account, next] as const];
+      // The page loads itself again after an update only once nothing is left that the owner began.
+      keep(all.length ? Object.fromEntries(all) : undefined);
+    },
+  };
 }
 
 /** Why nothing can be started with this. */

@@ -31,6 +31,13 @@ test("the owner chooses the model and the effort of a start, and the page always
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
   expect(orchard.sent()[0]!.body.asks).toEqual({ model: "gpt-small", effort: "low" });
   await expect(page.getByRole("region", { name: "Worker of Build" })).toContainText("gpt-small with low effort");
+
+  // Nothing of it is left behind that would keep the page from loading itself again after an update.
+  orchard.mock.build = (html) => html.replace("<html", '<html data-build="newer"');
+  orchard.mock.endSessions();
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("html[data-build=newer]")).toHaveCount(1);
 });
 
 test("a model that is in no list goes to the tool as the owner writes it", async ({ page, orchard }) => {
