@@ -1241,6 +1241,9 @@ sent! {
         /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
         /// from this one. If not, sending fails.
         programs_unsure: bool,
+        /// Something of this task was merged before, and others changed the same lines since. So
+        /// nobody can tell whether all of it is still there. Say it before the tap.
+        merged_unsure: bool,
         /// The files in which this does not fit together with `base_commit`, so that somebody has to
         /// decide what becomes of them before a merge. It refuses nothing. Absent if git could not
         /// tell, or not in time: then nobody knows.

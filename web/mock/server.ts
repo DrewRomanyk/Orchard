@@ -654,7 +654,7 @@ export class Mock {
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: onto ? `${task.title}: later changes` : task.title, text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
-      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text }), ...more,
+      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...more,
     };
   }
 
