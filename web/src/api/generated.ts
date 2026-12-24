@@ -6,6 +6,8 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+export type AcceptNeed = "checks_passed" | "independent_review";
+
 /** All tasks of the list on screen, or nothing. */
 export type AcceptProposal = {
   requestId: string,
@@ -96,6 +98,12 @@ export type AgreeToPlugin = {
   requestId: string,
   /** From the plugin on screen, so it gets nothing that the owner did not see. */
   needs: string,
+};
+
+export type AllowReader = {
+  requestId: string,
+  /** The owner's own words for it. One line of at most 100 characters. */
+  name: string,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -325,6 +333,12 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+export type CheckThen = {
+  name: string,
+  state: CheckState,
+  attempt: number,
+};
+
 export type ChosenBefore = {
   accountId: string,
   asks: Asks,
@@ -405,6 +419,11 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+  /**
+   * Every required check as it was at that moment, by name. One can run again later. Absent
+   * for a decision from before Orchard kept this.
+   */
+  checks?: Array<CheckThen>,
 };
 
 export type DeclineProposal = {
@@ -1544,6 +1563,25 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+/**
+ * A connected tool: any tool that the owner lets read what needs them and how every project
+ * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ */
+export type Reader = {
+  id: string,
+  name: string,
+  allowedAt: string,
+  /** What its tool starts: a program and its arguments, for no shell. */
+  command: Array<string>,
+  /**
+   * Its file has no credential that counts, because Orchard could not write it at its last
+   * start or somebody changed it. It reads nothing until the owner connects it again.
+   */
+  cutOff: boolean,
+  /** Absent if it did not read since Orchard started. Nobody writes that down. */
+  lastUsedAt?: string,
+};
+
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */
 export type Refusal = {
   error: Problem,
@@ -2176,9 +2214,22 @@ export type StopTrial = {
   trialId: string,
 };
 
+export type SuggestedAccept = {
+  by: SuggestedWho,
+  /** What has to hold for exactly the commit of the result. */
+  needs: Array<AcceptNeed>,
+};
+
+/** `lead_when_sure` is the Lead, and the owner if something hints at a doubt. */
+export type SuggestedWho = "lead_when_sure" | "lead";
+
 export type Take = {
   requestId: string,
   version: number,
+};
+
+export type TakeBackReader = {
+  requestId: string,
 };
 
 export type TakeUpTask = {
@@ -2484,6 +2535,13 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  /** Present if it is the independent review, which ends with a word. */
+  review?: boolean,
+  /**
+   * Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
+   * acts on it: the owner accepts every result.
+   */
+  accept?: SuggestedAccept,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */

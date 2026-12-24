@@ -26,6 +26,7 @@ mod serve;
 pub mod stand_in;
 mod text;
 mod toolbox;
+mod way_out;
 
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort,
@@ -53,3 +54,4 @@ pub use text::plain;
 pub use toolbox::{
     Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
 };
+pub use way_out::{MOST_TO_TOOLS, Reach, Tools};

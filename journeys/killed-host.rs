@@ -5,7 +5,7 @@
 mod program;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     fs,
     path::PathBuf,
     process::Command,
@@ -51,8 +51,8 @@ struct Story {
     task: String,
     lives: usize,
     starts: usize,
-    /// How long each of the next Hosts may live.
-    killed_after: Vec<Duration>,
+    /// When each of the next Hosts dies: so many points after its start, and so many ms later.
+    deaths: VecDeque<(u64, u64)>,
     born: Instant,
 }
 
@@ -74,7 +74,10 @@ impl Story {
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
         host.stop();
-        let host = Orchard::start_and_die_at(&place, point);
+        let host = match point {
+            Some(_) => Orchard::start_and_die_at(&place, point),
+            None => Self::start(&place),
+        };
         Self {
             place,
             host: Some(host),
@@ -84,8 +87,24 @@ impl Story {
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
-            killed_after: vec![],
+            deaths: VecDeque::new(),
             born: Instant::now(),
+        }
+    }
+
+    /// It lives until [`Self::let_it_die`].
+    fn start(place: &Place) -> Orchard {
+        let file = place.path("die-soon");
+        let _ = fs::remove_file(&file);
+        Orchard::start_as(place, Some(("ORCHARD_DIE_SOON", file.to_str().unwrap())))
+    }
+
+    /// If there is one more death to come.
+    fn let_it_die(&mut self) {
+        if let Some((points, wait)) = self.deaths.pop_front() {
+            let (new, file) = (self.place.path("die-new"), self.place.path("die-soon"));
+            fs::write(&new, format!("{points} {wait}")).unwrap();
+            fs::rename(new, file).unwrap();
         }
     }
 
@@ -98,7 +117,7 @@ impl Story {
     fn restart(&mut self) {
         self.host.take().unwrap().died();
         let before = self.place.processes(&[]);
-        let host = Orchard::start(&self.place);
+        let host = Self::start(&self.place);
         self.lives += 1;
         self.born = Instant::now();
         let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
@@ -126,24 +145,19 @@ impl Story {
             self.until_given(text(&implement["branch"]));
         }
         self.host = Some(host);
+        self.let_it_die();
     }
 
     fn until_given(&self, branch: &str) {
         let deadline = Instant::now() + LONG;
-        while self.place.git(&["branch", "--list", branch]).is_empty() {
+        while !self.is_given(branch) {
             assert!(Instant::now() < deadline, "{branch} never came");
             sleep(SOON);
         }
     }
 
-    /// Kills it now if its time is over.
-    fn maybe_kill(&mut self) {
-        let over = self.killed_after.first();
-        if over.is_some_and(|limit| self.born.elapsed() > *limit) {
-            self.killed_after.remove(0);
-            self.host().signal("-9");
-            self.restart();
-        }
+    fn is_given(&self, branch: &str) -> bool {
+        !self.place.git(&["branch", "--list", branch]).is_empty()
     }
 
     /// Repeats the same request until a Host answers, and only a yes is an answer.
@@ -223,13 +237,12 @@ impl Story {
     }
 
     fn go_on(&mut self) {
-        let deadline = Instant::now() + LONG;
+        self.born = Instant::now();
         loop {
-            self.maybe_kill();
             let task = self.task();
             let implement = phase(&task, "Implement");
             // Each life of the Host can cost one run. More means that a script is refused.
-            if Instant::now() > deadline || self.starts > self.lives + 2 {
+            if self.born.elapsed() > LONG || self.starts > self.lives + 2 {
                 panic!("{implement:#}\n{}", self.host().log_text(implement));
             }
             // Someone's login has nothing to do with the stand-in.
@@ -279,7 +292,8 @@ impl Story {
                     let (path, body) = decide(&task, "Implement", "accept");
                     self.tap(&path, body);
                 }
-                "done" => return,
+                // A Host that dies before it gave the work away is noticed at the next look.
+                "done" if self.is_given(text(&implement["branch"])) => return,
                 _ => sleep(SOON),
             }
         }
@@ -299,7 +313,6 @@ impl Story {
     fn assert_whole(&mut self) {
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
-        self.until_given(text(&implement["branch"]));
         // The last run may still be tidied up.
         self.until_tidy();
         self.assert_each_action_once(&implement);
@@ -465,7 +478,6 @@ impl Story {
     fn until_tidy(&mut self) {
         let deadline = Instant::now() + LONG;
         loop {
-            self.maybe_kill();
             self.task();
             let work = self.place.data().join("work");
             let left = fs::read_dir(work).into_iter().flatten();
@@ -571,20 +583,25 @@ fn nobody_dies() {
     assert_eq!(Story::new(Kind::Routine, None).play(), 1);
 }
 
-/// Moments that nobody chose. The seeds only make a failure repeatable.
+/// Moments that nobody chose, counted in what the Host did. A time would let it get further on a
+/// faster computer. The seeds only make a failure repeatable.
 #[test]
 fn it_dies_again_and_again_at_any_moment() {
     for seed in [7_u64, 4242] {
         let mut story = Story::new(Kind::Routine, None);
         let mut state = seed;
-        let mut random = || {
+        let mut random = |most: u64| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);
-            Duration::from_millis(50 + (state >> 33) % 900)
+            (state >> 33) % most
         };
-        story.killed_after = (0..8).map(|_| random()).collect();
-        assert!(story.play() > 5, "seed {seed}");
+        // The last lives are long enough for the question, the Lead and the result.
+        for least in [1, 1, 1, 1, 1, 10, 10, 10] {
+            story.deaths.push_back((least + random(10), random(20)));
+        }
+        story.let_it_die();
+        assert_eq!(story.play(), 9, "each death happens, seed {seed}");
     }
 }
 

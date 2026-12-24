@@ -16,10 +16,17 @@ use crate::{
 };
 
 pub(crate) fn routes<D: WorkerDesk>() -> Vec<Route<D>> {
+    let mut routes = tools();
+    let token = Route::new(Access::Worker, Method::GET, "/worker/token", token);
+    routes.push(token);
+    routes
+}
+
+/// All that a run in a closed room gets.
+pub(crate) fn tools<D: WorkerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Worker, Method::GET, "/worker/tools", list),
         Route::new(Access::Worker, Method::POST, "/worker/tools/{tool}", call),
-        Route::new(Access::Worker, Method::GET, "/worker/token", token),
     ]
 }
 
@@ -45,8 +52,8 @@ async fn token<D: WorkerDesk>(
 /// What the model reads, and whether its run is over.
 #[derive(Debug, Serialize)]
 pub(crate) struct Said {
-    text: String,
-    ended: bool,
+    pub text: String,
+    pub ended: bool,
 }
 
 async fn call<D: WorkerDesk>(
@@ -113,6 +120,8 @@ async fn perform<D: WorkerDesk>(
         Tool::ProposeTasks => tell(desk.propose_tasks(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
+        Tool::ReadResult => tell(desk.read_result(worker, read(given)?).await),
+        Tool::AnswerResult => tell(desk.answer_result(worker, call, read(given)?).await),
         Tool::ReplyToOwner => tell(desk.reply_to_owner(worker, call, read(given)?).await),
         Tool::SubmitFeedback => tell(desk.submit_feedback(worker, call, read(given)?).await),
         Tool::FinishPhase => tell(desk.finish_phase(worker, call, read(given)?).await),
@@ -120,7 +129,7 @@ async fn perform<D: WorkerDesk>(
     }
 }
 
-fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
+pub(crate) fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
     serde_json::from_value(arguments).map_err(|error| {
         Refusal::new(
             Problem::Invalid,
@@ -129,7 +138,7 @@ fn read<T: DeserializeOwned>(arguments: Value) -> Reply<T> {
     })
 }
 
-fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
+pub(crate) fn tell<T: Serialize>(answer: Reply<T>) -> Reply<String> {
     let value = answer?;
     Ok(serde_json::to_string_pretty(&value).expect("an answer is JSON"))
 }
@@ -158,6 +167,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::SubmitFeedback, _) => "Recorded. Nobody answers it.",
         (Tool::AnswerQuestion, _) => "Answered. The owner can correct it.",
         (Tool::PassUp, _) => "The owner has it now.",
+        (Tool::ReadResult, _) => "Next: the other parts. After the last one, answer_result.",
+        (Tool::AnswerResult, _) => {
+            "Next: the other results and questions. If this one is with the owner, leave it there."
+        }
         (Tool::ReplyToOwner, _) => "The owner can read it now.",
         (Tool::RequestHelp, _) => {
             "Your work is saved and the question is sent. This run has ended. End your turn now."
@@ -332,6 +345,11 @@ mod tests {
                 "requestId": "q-1", "version": 1, "responseId": "a",
                 "note": "In journeys/.", "basis": "Publication 2, Scope",
             }),
+        );
+        fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));
+        fits::<AnswerResult>(
+            Tool::AnswerResult,
+            json!({"resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear."}),
         );
         fits::<ReplyToOwner>(
             Tool::ReplyToOwner,

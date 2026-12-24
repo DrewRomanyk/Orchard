@@ -6,7 +6,7 @@ import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
-import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -116,6 +116,7 @@ export class Mock {
   readonly #openedAgain = new Map<string, string>();
   /** The number of the newest word about a point. */
   #words = 1;
+  #connected = 0;
   /** The number of the newest pause of a project, also of one that ended. */
   readonly #pauses = new Map<string, number>();
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
@@ -592,6 +593,7 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "plugins") return w.plugins;
+    if (kind === "readers") return w.readers;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
@@ -702,6 +704,13 @@ export class Mock {
       account.risk = { ...risk, number: number + 1, ...(accept ? { acceptedAt: iso() } : {}) };
       this.changed();
       return account;
+    }
+    if (kind === "readers") {
+      const { readers } = this.world;
+      if (!repeat && part === "take-back") readers.splice(readers.indexOf(found(readers.find((one) => one.id === id))), 1);
+      else if (!repeat) readers.push(connected(`e${this.#connected += 1}`, (body as T.AllowReader).name));
+      this.changed();
+      return readers;
     }
     if (kind === "plugins") {
       const plugin = found(this.world.plugins.attached.find((one) => one.id === id));
@@ -1879,13 +1888,14 @@ export class Mock {
       const now = this.#required(phase, task, b.commit);
       if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");
+      const checksThen = now.map(({ name, state, attempt }) => ({ name, state, attempt })).sort((a, b) => (a.name < b.name ? -1 : 1));
       if (b.decision === "send_back") {
-        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "" };
+        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
         withdraw(phase);
         return this.#deliver(task, phase.id, "note", b.note ?? "");
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
-      result.decision = { kind: "accepted", by: this.world.owner, at: iso(), ...(b.note && { note: b.note }) };
+      result.decision = { kind: "accepted", by: this.world.owner, at: iso(), checks: checksThen, ...(b.note && { note: b.note }) };
       phase.takenUp = [];
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;

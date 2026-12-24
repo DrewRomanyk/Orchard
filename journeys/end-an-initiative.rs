@@ -935,6 +935,11 @@ impl Desk {
 
 /// What can still happen while a task is dropped, and why.
 const STILL: &[(&str, &str)] = &[
+    ("offer_result", "refused, see lead-accepts.rs"),
+    ("give_unreadable", "only gives a result to the owner"),
+    ("accept_as_lead", "refused, see lead-accepts.rs"),
+    ("hand_up_result", "refused, see lead-accepts.rs"),
+    ("take_result", "refused, see lead-accepts.rs"),
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -958,6 +963,8 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("change_project", "about a project"),
     ("set_upstream", "about a project"),
+    ("set_who_accepts", "about a project"),
+    ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
     ("set_lead", "about a project"),
     ("pause", "about a project"),
@@ -977,6 +984,9 @@ const STILL: &[(&str, &str)] = &[
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("accept_risk", "about an account"),
+    ("allow_reader", "about a connected tool"),
+    ("renew_reader", "about a connected tool"),
+    ("take_back_reader", "about a connected tool"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),

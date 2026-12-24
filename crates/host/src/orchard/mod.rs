@@ -29,6 +29,8 @@ mod plugins;
 mod previews;
 mod programs;
 mod projects;
+mod readers;
+mod reading;
 mod repair;
 mod reviews;
 mod runs;
@@ -127,8 +129,12 @@ pub struct Parts {
     /// Why a run could not be finished, as its log says already.
     said: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
+    /// The projects whose new results Orchard looks at for the Lead.
+    offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
+    /// When each connected tool read last, in Unix milliseconds, by its ID.
+    readers_used: Mutex<HashMap<String, i64>>,
     heads: Mutex<HashMap<String, projects::Head>>,
     upstreams: Mutex<HashMap<String, upstream::Asked>>,
     /// The try of each half one that can still arrive, and when it ended.
@@ -282,8 +288,10 @@ impl Orchard {
             tokens: Tokens::default(),
             said: Mutex::default(),
             checks: checks::Checks::default(),
+            offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
+            readers_used: Mutex::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
             settling: Mutex::default(),
@@ -318,6 +326,7 @@ impl Orchard {
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
         }
+        self.tell_readers().await?;
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
@@ -556,6 +565,11 @@ impl Orchard {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
     }
+}
+
+/// Nothing makes a run for one, so nobody sees this before the first step that does.
+fn no_threads_yet() -> Refusal {
+    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
 }
 
 fn nothing_here(what: &str) -> Refusal {

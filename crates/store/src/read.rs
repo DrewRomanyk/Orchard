@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use orchard_core::{
-    AccountKind, Budget, Disposition, RoutePolicy,
+    AccountKind, Budget, Disposition, RoutePolicy, RunFor,
     document::{Edit, compare},
     handoff::{Blocked, Fenced, may_replace},
     lead::{LastRun, QUESTIONS, Skip},
@@ -24,10 +24,11 @@ use crate::{
     pauses::{self, For, PauseView},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
+    results::CheckShown,
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
-    values::{FACTS, PhaseFacts, from_json},
+    values::{FACTS, PhaseFacts, from_json, is_for},
     workers::{Asks, Worker},
 };
 
@@ -213,6 +214,18 @@ pub struct Decision {
     pub note: String,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
+    /// What it rested on. `None` for one from before Orchard kept that.
+    pub rested_on: Option<RestedOn>,
+}
+
+/// As it was when somebody decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestedOn {
+    /// The number of the setting that counted for the phase, see [`crate::InForce`].
+    pub setting: Option<i64>,
+    pub checks: Vec<CheckShown>,
+    /// What the reviews of the same commit said, by the ID of each result, oldest first.
+    pub reviews: Vec<(String, Word)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -488,13 +501,6 @@ pub struct LogLine {
     pub at: String,
     pub kind: LogKind,
     pub text: String,
-}
-
-/// Where a phase belongs. A Lead's has no task.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub project: String,
-    pub task: Option<String>,
 }
 
 /// What a Host that restarted has to look into before anything else.
@@ -829,14 +835,15 @@ impl Store {
         Ok(found.remove(request).unwrap_or_default())
     }
 
-    pub async fn place(&self, space: &str, phase: &str) -> Result<Option<Place>> {
-        let found: Option<(String, Option<String>)> =
+    /// Where a phase belongs.
+    pub async fn place(&self, space: &str, phase: &str) -> Result<Option<RunFor>> {
+        let found: Option<(Option<String>, Option<String>)> =
             sqlx::query_as("SELECT project,task FROM phases WHERE space=? AND id=?")
                 .bind(space)
                 .bind(phase)
                 .fetch_optional(&self.0)
                 .await?;
-        Ok(found.map(|(project, task)| Place { project, task }))
+        Ok(found.map(|(project, task)| is_for(project, task)))
     }
 
     /// Lines after number `after`, oldest first and at most `limit`.
@@ -932,8 +939,8 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let overdue = sqlx::query_scalar(
-            "SELECT request FROM lead_queue WHERE space=? AND deadline<=unixepoch()
-            ORDER BY request",
+            "SELECT coalesce(request,result) AS id FROM lead_queue
+            WHERE space=? AND deadline<=unixepoch() ORDER BY id",
         )
         .bind(space)
         .fetch_all(&mut *tx)
@@ -1270,6 +1277,26 @@ fn named(models: Option<&str>) -> Result<Option<Vec<Named>>> {
     Ok(Some(models.collect()))
 }
 
+impl RestedOn {
+    fn from(row: &SqliteRow) -> Result<Option<Self>> {
+        let Some(checks) = row.try_get::<Option<&str>, _>("rested_checks")? else {
+            return Ok(None);
+        };
+        let checks: Vec<(String, String, i64)> = from_json(checks)?;
+        let checks = checks.into_iter();
+        let checks = checks.map(|(name, state, run)| (name, CheckState::named(&state), run));
+        let reviews: Vec<(String, String)> = from_json(row.try_get("rested_reviews")?)?;
+        let reviews = reviews.into_iter();
+        Ok(Some(Self {
+            setting: row.try_get("rested_setting")?,
+            checks: checks.collect(),
+            reviews: reviews
+                .filter_map(|(id, word)| Some((id, Word::named(&word)?)))
+                .collect(),
+        }))
+    }
+}
+
 impl ResultView {
     fn from(row: &SqliteRow) -> Result<Self> {
         let decision = match row.try_get::<Option<&str>, _>("decision")? {
@@ -1279,6 +1306,7 @@ impl ResultView {
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
                 despite_checks: row.try_get("despite_checks")?,
+                rested_on: RestedOn::from(row)?,
             }),
             None => None,
         };
@@ -1384,8 +1412,11 @@ async fn phase_summaries(
         runs.insert(row.try_get::<String, _>("phase")?, RunView::from(row)?);
     }
     let rows = sqlx::query(
-        "SELECT r.*, b.revision FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
+        d.reviews AS rested_reviews
+        FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)

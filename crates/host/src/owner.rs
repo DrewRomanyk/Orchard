@@ -112,6 +112,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.news(part).await.map(Json)
             },
         ),
+        show!("/api/readers", readers),
         show!("/api/accounts", accounts),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/packs", packs),
@@ -179,6 +180,13 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.add_project(&by.owner, new).await.map(Json)
             },
         ),
+        change(
+            "/api/readers",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(allow)| {
+                app.desk.allow_reader(&by.owner, allow).await.map(Json)
+            },
+        ),
+        tap!("/api/readers/{id}/take-back", take_back_reader),
         change(
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {

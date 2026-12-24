@@ -43,8 +43,16 @@ name = "sign-in"
 path = "../../journeys/sign-in.rs"
 
 [[test]]
+name = "connected-tool"
+path = "../../journeys/connected-tool.rs"
+
+[[test]]
 name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
+
+[[test]]
+name = "closed-room"
+path = "../../journeys/closed-room.rs"
 
 [[test]]
 name = "seven-steps"

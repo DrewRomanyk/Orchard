@@ -15,6 +15,9 @@ export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
 
+export const readers = "/api/readers";
+export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
+
 export const read = {
   inbox: "/api/inbox" as Read<T.Inbox>,
   projects: "/api/projects" as Read<T.Project[]>,
@@ -24,6 +27,8 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   plugins: "/api/plugins" as Read<T.Plugins>,
+  /** The connected tools, which only read. Oldest first. */
+  readers: readers as Read<T.Reader[]>,
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
