@@ -176,11 +176,17 @@ impl Adapter for Claude {
             return Availability {
                 version: None,
                 why_not: Some(WhyNot::no_version(&self.program, "Claude Code")),
+                who: None,
             };
         };
         let limit = Duration::from_secs(10);
         let status = probe::ask(&self.program, &["auth", "status"], OWN, limit)
             .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        // The same person can have a plan of their own and one of a team.
+        let who = status.as_ref().and_then(|s| {
+            let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);
+            Some(format!("{email} {team}"))
+        });
         let why_not = match status {
             None => Some(WhyNot::passing(
                 "Claude Code did not say whether it is signed in",
@@ -196,11 +202,12 @@ impl Adapter for Claude {
         Availability {
             version: Some(version),
             why_not,
+            who,
         }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.

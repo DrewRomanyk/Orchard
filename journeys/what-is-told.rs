@@ -1334,6 +1334,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             wrong
         }
+        Value::Object(shown) if shown.contains_key("holds") => {
+            let (number, holds) = (shown["number"].as_i64().unwrap(), &shown["holds"]);
+            vec![
+                Value::Null,
+                json!({ "number": number + 1, "holds": holds }),
+                json!({ "number": number, "holds": holds == false }),
+            ]
+        }
         Value::Object(_) => vec![Value::Null],
         Value::Array(all) => {
             let mut more = all.clone();
@@ -1569,7 +1577,19 @@ finish
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
-    taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let task = taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    // A later phase, so nothing starts yet.
+    let shown = approval(&task);
+    let starts = json!({
+        "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
+        "before": { "number": 0, "holds": false },
+        "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
+    });
+    let path = format!("/api/tasks/{id}/start-by-itself");
+    let task = taps.tap("POST /api/tasks/:id/start-by-itself", &path, &starts);
+    let ask = json!({ "number": task["startsItself"]["number"] });
+    let path = format!("/api/tasks/{id}/ask-first");
+    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
     let path = format!("{project}/settings");
     taps.tap("POST /api/projects/:id/settings", &path, &settings);
     let path = format!("/api/tasks/{id}/checks");

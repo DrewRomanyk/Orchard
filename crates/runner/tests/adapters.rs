@@ -3,11 +3,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Error, Exit, Failure,
-    LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
+    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Error, Exit, Failure, Kind,
+    Launch, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -36,6 +37,7 @@ fn assignment(dir: &TempDir) -> Assignment {
         run,
         generation: 2,
         readable: vec![make("tools")],
+        files: Vec::new(),
         task: "Do the whole task".into(),
         mcp: McpCommand {
             program: root.join("orchard"),
@@ -304,15 +306,56 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         };
         refuse(&|a| a.readable.push(odd.clone()));
         refuse(&|a| a.readable.push(link.clone()));
+        refuse(&|a| a.files.push(odd.clone()));
+        refuse(&|a| a.files.push(link.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
         // A folder that is open to the worker cannot hold the private one either.
         refuse(&|a| a.folder = root.clone());
         refuse(&|a| a.readable.push(root.clone()));
+        refuse(&|a| a.files.push(root.clone()));
         refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
         refuse(&|a| a.mcp.tools.push("*".into()));
+    }
+}
+
+/// The Host lists the tools once, and one of them can remove a file of its own until a worker
+/// starts.
+#[test]
+fn a_file_of_a_tool_that_is_gone_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let gone = root.join("index.db-shm");
+    // Whether it stands in what the tool is started with, or in a file that was written for it.
+    let named = |launch: &Launch| {
+        let grep = Command::new("/usr/bin/grep")
+            .args(["-r", "-q", "index.db-shm"])
+            .arg(root.join("private/run-1"))
+            .status();
+        let written = grep.unwrap().success();
+        written || launch.args.iter().any(|arg| arg.contains("index.db-shm"))
+    };
+    for tool in tools() {
+        let mut listed = assignment(&dir);
+        fs::write(&gone, "").unwrap();
+        listed.files.push(gone.clone());
+        let launch = tool.prepare(&listed).unwrap();
+        // The stand-in has no sandbox.
+        assert_eq!(named(&launch), tool.kind() != Kind::StandIn);
+        fs::remove_file(&gone).unwrap();
+        let launch = tool.prepare(&listed).unwrap();
+        assert!(!named(&launch), "{:?}", tool.kind());
+        // A folder of a tool, or what a project names, must be there.
+        let mut missing = assignment(&dir);
+        missing.readable.push(gone.clone());
+        let refused = tool.prepare(&missing);
+        assert!(
+            matches!(refused, Err(Error::Refused(_))),
+            "{:?}",
+            tool.kind()
+        );
     }
 }
 
@@ -1188,6 +1231,13 @@ fn a_tool_says_whether_its_answer_is_definite() {
 
     let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
     assert_eq!(claude(plan), None);
+    let who = |said: &str| {
+        let program = program(&dir, &format!("echo '{said}'"));
+        Claude { program }.available().who
+    };
+    let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
+    assert_eq!(who(known).as_deref(), Some("a@b.c 7"));
+    assert_eq!(who(&known.replace("orgId", "org")), None, "half is nobody");
     let out = "Claude Code is signed out. Run claude auth login";
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";

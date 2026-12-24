@@ -108,6 +108,7 @@ impl Host {
             closes: &[],
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         done(self.approve(tap(4), &task, approve).await?);
         let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", self.file.display())).await?;
