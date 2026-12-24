@@ -313,6 +313,32 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host.stop();
 }
 
+/// The shell of a product knows nothing of what the project pins.
+#[test]
+fn the_brief_of_a_run_through_a_plugin_says_where_the_programs_are() {
+    let shop = Workshop::new("yes", "call get_brief {}\nhang\n");
+    let project = shop.host.add_project(&shop.place);
+    shop.place
+        .add_to_main("mise.toml", "[tools]\nnode = \"0.0.1\"\n");
+    let task = shop.begin_in(&project);
+    let view = shop.host.task(&task);
+    let brief = call(
+        &shop.place,
+        phase(&view, "Implement"),
+        "get_brief",
+        &json!({}),
+    )
+    .unwrap();
+    let commands = &brief["commands"];
+    assert!(
+        text(&commands["triedIn"]).contains("run in Workshop"),
+        "{commands:#}"
+    );
+    let missing = "node 0.0.1: the project pins it, but it is not installed here";
+    assert_eq!(commands["doNotRun"], json!([missing]));
+    shop.host.stop();
+}
+
 /// As with T3 Code: its thread is closed, and nobody can prove that nothing got away.
 #[test]
 fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {

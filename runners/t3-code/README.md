@@ -1,6 +1,6 @@
 # T3 Code as a runner
 
-This plugin runs one agent in the T3 Code of this computer. It speaks the [runner contract](../../contracts/runner/README.md) and was tried with T3 Code 0.1.17 on a Mac, with a stand-in agent and no model. No real agent has run through it yet.
+This plugin runs one agent in the T3 Code of this computer. It speaks the [runner contract](../../contracts/runner/README.md) and was tried with T3 Code 0.1.17 on a Mac, with a stand-in agent and no model. On December 24 Codex did several real tasks through it, on a second T3 Code.
 
 It is Node 22.13 or newer without packages, like the [extensions](../../extensions/README.md), so there is nothing to build. The lock that ends with its process comes from Node's own SQLite.
 
@@ -104,4 +104,4 @@ The full check of this repository runs the last two, and so does `--changed` aft
 | `a_hint_only_reaches…`, `a_hint_answers_no_question` | A message in T3 Code is not bound to a turn and starts one if none runs. `hint` is not offered. |
 | `a_lost_line_about_what_was_sent…` | The plugin cannot see what leaves the computer, and says so in `seesSent`. |
 
-Not tried: Linux, a real Codex, Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.
+Not tried: Linux, a real Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.
