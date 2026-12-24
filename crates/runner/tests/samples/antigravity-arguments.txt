@@ -12,7 +12,7 @@ stream-json
 --add-dir
 /R/private/run-1/antigravity
 --log-file
-/R/private/run-1/antigravity.log
+/R/private/run-1/tool.log
 --model
 some-model
 --effort
