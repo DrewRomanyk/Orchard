@@ -8,11 +8,13 @@ They paste the link of a pull request and get a review of exactly its commit. Wh
 
 ## Reading it
 
-Only pull requests at the [place of the project](014-publishing.md#decision) are read, with the owner's `gh`. A connector can take this over later, so what was looked at has the shape that [the proposal for connectors](https://github.com/DrewRomanyk/Orchard/pull/119) gives it: an `id` with a scope and a name, and a `version`, which is the commit.
+Only open pull requests at the [place of the project](014-publishing.md#decision) are read, with the owner's `gh`. A connector can take this over later, so what was looked at has the shape that [the proposal for connectors](https://github.com/DrewRomanyk/Orchard/pull/119) gives it: an `id` with a scope and a name, and a `version`, which is the commit.
 
-1. Orchard asks GitHub for the title, the text, the author, the state, the branch it is for and its commit.
-2. It fetches exactly that commit by its ID. So nothing else can arrive in its place, also from a copy of the repository. If the commit is gone, somebody pushed in between, and Orchard asks once more. After two tries it says that the pull request keeps changing.
-3. It finds the commit where the branch left the one it is for, and lists what changed since.
+1. Orchard asks GitHub for the title, the text, the author, the state, the branch it is for and its commit. One that is closed or merged ends here: whoever merged it has decided already, and where it left its branch is not certain any more.
+2. It fetches the branch as it is now, and then exactly that commit by its ID. So nothing else can arrive in its place, also from a copy of the repository. If the commit is gone, somebody pushed in between, and Orchard asks once more. After two tries it says that the pull request keeps changing.
+3. It finds the commit where the pull request left that branch, and lists what changed since. If the branch has all of it already, somebody merged it a moment ago, and Orchard says so.
+
+A folder with only a part of its history cannot tell where a pull request began, and could show the owner's own work as a stranger's. So Orchard reads none there, and names the command that brings the rest.
 
 The fetch runs no hook, follows no submodule and no other address, and leaves files of Git LFS as the short texts that git has. A submodule is in the list as what it is, the name of a commit elsewhere.
 
@@ -21,6 +23,8 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 | What | Limit | Where it comes from |
 |---|---|---|
 | What git sends, and the changed files on the disk, each | 200 MB | GitHub takes no file above 100 MB, so two of the largest fit. Orchard's own number. |
+| New commits | 10,000, and 8 MB for all that they say | Git reads each as a whole to see how they hang together, and a few with endless texts would fill the memory. Orchard's own number. |
+| One commit, folder or file | 128 MB of memory while it arrives | A few MB can unpack to any size, and git does that before anybody can ask how large it is. GitHub's largest file fits. |
 | Changed files | 3,000 | GitHub's own list ends there |
 | Folders inside of each other, and the length of a path | 100, and 1,024 characters | No Mac takes a longer path |
 | Files and folders in all folders that changed | 200,000, and 64 MB for their lists | A few hundred bytes of folders inside of each other can stand for more files than there is time or memory for, or for no file at all. Orchard's own number. |
@@ -28,7 +32,9 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 | Title and text | 300 and 20,000 characters | GitHub takes 256 and 65,536. The page says when the text goes on there. |
 | Time | 30 seconds for each question, 60 for the fetch, 30 to look through it | As for the project's own branch |
 
-Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. Only what passed goes into its copy of the project. So a refused one leaves nothing on the disk.
+Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. Only what passed goes into its copy of the project, as whole packs that arrived already. So a refused one leaves nothing on the disk, and one that is cut short leaves no part of a pack.
+
+Whoever makes commits by hand can write what git never would: a folder with one name twice, entries in another order, a name that is a path, `.git`, or another spelling of what kind of file it is. Each tool reads those in another way, so the list could show one thing and the disk get another. Orchard refuses all of them.
 
 ## The review
 

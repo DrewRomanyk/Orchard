@@ -50,6 +50,7 @@ export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeS
 
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
 export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
+  if (state === "waiting" && about.some((item) => item.section === "paused")) return "Waits, because its project is paused";
   if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
   const without = withoutOf(task.phases);
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;

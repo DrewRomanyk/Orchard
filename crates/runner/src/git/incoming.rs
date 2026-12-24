@@ -1,11 +1,11 @@
-//! A pull request that somebody opened at the project's place, brought into Orchard's copy at
-//! exactly the commit that GitHub named. All of it can be a stranger's: nothing of it runs, and all
-//! of it has an end. See decision 016.
+//! An open pull request at the project's place, brought into Orchard's copy at exactly the commit that
+//! GitHub named. All of it can be a stranger's: nothing of it runs, and all of it has an end. See
+//! decision 016.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    path::Path,
+    fs, io,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -25,6 +25,13 @@ const MOST_FILES: usize = 3000;
 const TITLE: usize = 300;
 /// GitHub takes 65,536 characters. That is longer than anything a person reads before a review.
 const TEXT: usize = 20_000;
+/// Commits, and all that they say. Git reads each of them as a whole to find out how they hang
+/// together, and one can have a text of any length.
+const MOST_COMMITS: usize = 10_000;
+const LARGEST_COMMITS: u64 = 8 * 1024 * 1024;
+/// The most memory that git may take at once while something arrives, which is one commit, folder or
+/// file. A little of what was sent can stand for any size. GitHub's largest file fits.
+const LARGEST_PIECE: &str = "128m";
 const FETCHING: Duration = Duration::from_secs(60);
 /// For everything that is looked up in what arrived. It ends in a moment, so this is for what nobody
 /// thought of.
@@ -37,11 +44,16 @@ const LARGEST_FOLDERS: u64 = 64 * 1024 * 1024;
 /// Folders inside of each other, and the length of a path. No Mac takes a longer one than 1024.
 const DEEPEST: usize = 100;
 const LONGEST_PATH: usize = 1024;
+/// Of one file or folder. No usual disk takes a longer one.
+const LONGEST_NAME: usize = 255;
+
+/// Git ends itself when it would take more. Only its own tests name this, so a test here looks
+/// whether it still holds.
+const PIECES: &str = "GIT_ALLOC_LIMIT";
 
 /// The commits in the folder for the fetch. Nobody else sees these names.
 const THEIRS: &str = "refs/heads/theirs";
 const NOW: &str = "refs/heads/now";
-const THEN: &str = "refs/heads/then";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Incoming {
@@ -49,7 +61,6 @@ pub struct Incoming {
     pub text: Text,
     /// `None` if that account was removed.
     pub author: Option<String>,
-    pub stood: Stood,
     /// The branch it is for, which can be another one than the project's.
     pub onto: String,
     pub from: Source,
@@ -155,70 +166,6 @@ impl Drop for Held {
     }
 }
 
-/// Fetches into `there` and looks at all of it, before anything reaches the copy that nobody ever
-/// cleans up.
-fn look_into(
-    largest: u64,
-    there: &Project,
-    place: &Upstream,
-    sign_in: &SignIn,
-    asked: Asked,
-) -> Result<std::result::Result<Incoming, String>> {
-    let Asked {
-        stood,
-        onto,
-        commit,
-        then,
-        ..
-    } = &asked;
-    let branch = format!("refs/heads/{onto}");
-    let valid = there.git().args(["check-ref-format", &branch]);
-    if !valid.output(b"")?.status.success() {
-        return failed("GitHub named a branch that git does not take");
-    }
-    let mut wanted = vec![format!("{commit}:{THEIRS}"), format!("{then}:{THEN}")];
-    // The branch has gone on since the merge, and has all of this now.
-    if *stood == Stood::Open {
-        wanted.push(format!("{branch}:{NOW}"));
-    }
-    let objects = there.dir.join("objects");
-    let fits = || match size(&objects) > largest {
-        true => refused(too_large(largest)),
-        false => Ok(()),
-    };
-    let fetched = there
-        .toward(place, Some(sign_in))
-        .args(FETCH)
-        .arg("--")
-        .arg(&place.address)
-        .args(wanted)
-        .output_while(FETCHING, &fits)?;
-    if !fetched.status.success() {
-        return Ok(Err(format!(
-            "The commit {commit} of the pull request could not be read from {}: {}",
-            place.repository,
-            said(&fetched.stderr, 300)
-        )));
-    }
-    let mut tips = vec![THEN];
-    tips.extend((*stood == Stood::Open).then_some(NOW));
-    // With two of them it is the newest that it shares with either.
-    let met = (there.git())
-        .args(["merge-base", THEIRS])
-        .args(tips)
-        .output_within(LISTING, b"")?;
-    let met = String::from_utf8_lossy(&met.stdout).into_owned();
-    let Some(base) = met.lines().next() else {
-        return refused(format!(
-            "The pull request shares no commit with {onto} that Orchard knows, so nobody can \
-             tell what it changes."
-        ));
-    };
-    let base = Commit::parse(base)?;
-    let files = there.changed(largest, &base, commit)?;
-    Ok(Ok(asked.with(base, files)))
-}
-
 impl Project {
     /// Reads it. If its commit is gone by then, it asks once more, because somebody may have pushed
     /// another one in between. This copy gets nothing before [`Project::take_in`].
@@ -238,8 +185,19 @@ impl Project {
         sign_in: &SignIn,
         number: u64,
     ) -> Result<(Incoming, Held)> {
+        if self.is_cut_off() {
+            return refused(
+                "Your folder of this project has only a part of its history, so Orchard cannot tell \
+                 where a pull request left its branch. Run git fetch --unshallow there, and then \
+                 look at the pull request again.",
+            );
+        }
         let ask = || match sign_in.numbered(place, number)? {
-            Ok(one) => Asked::of(place, one),
+            Ok(one) => match one.stood() {
+                Stood::Open => Asked::of(place, one),
+                Stood::Merged => refused(not_open(number, "merged")),
+                Stood::Closed => refused(not_open(number, "closed")),
+            },
             Err(why) => refused(why),
         };
         let first = ask()?;
@@ -278,19 +236,15 @@ impl Project {
             commit: asked.commit.clone(),
         };
         self.lend_to(&held.there)?;
-        let read = look_into(largest, &held.there, place, sign_in, asked)?;
+        let read = held.there.look_into(largest, place, sign_in, asked)?;
         Ok(read.map(|incoming| (incoming, held)))
     }
 
     /// Brings the commit of a look into this copy, for good. Safe to repeat.
     pub fn take_in(&self, held: &Held) -> Result<()> {
-        self.git()
-            .args(FETCH)
-            .arg("--update-shallow")
-            .arg("--")
-            .arg(&held.there.dir)
-            .arg(format!("{THEIRS}:refs/orchard/incoming/{}", held.commit))
-            .run_within(FETCHING, b"")?;
+        self.take_packs(&held.there.dir.join("objects/pack"))?;
+        let name = format!("refs/orchard/incoming/{}", held.commit);
+        (self.git().args(["update-ref", &name, held.commit.as_str()])).run(b"")?;
         Ok(())
     }
 
@@ -305,8 +259,158 @@ impl Project {
         let own = [own.as_encoded_bytes(), b"\n"].concat();
         fs::create_dir_all(dir.join("objects/info"))?;
         fs::write(dir.join("objects/info/alternates"), own)?;
-        if self.is_cut_off() {
-            fs::copy(self.dir.join("shallow"), dir.join("shallow"))?;
+        Ok(())
+    }
+
+    /// Fetches into this folder and looks at all of it, before anything reaches the copy that nobody
+    /// ever cleans up.
+    fn look_into(
+        &self,
+        largest: u64,
+        place: &Upstream,
+        sign_in: &SignIn,
+        asked: Asked,
+    ) -> Result<std::result::Result<Incoming, String>> {
+        let Asked { onto, commit, .. } = &asked;
+        let branch = format!("refs/heads/{onto}");
+        let valid = self.git().args(["check-ref-format", &branch]);
+        if !valid.output(b"")?.status.success() {
+            return failed("GitHub named a branch that git does not take");
+        }
+        let packs = self.dir.join("objects/pack");
+        // The branch first, so that the second pack is only what the pull request brings.
+        let mut known = Vec::new();
+        for (wanted, what) in [
+            (format!("{branch}:{NOW}"), format!("The branch {onto}")),
+            (
+                format!("{commit}:{THEIRS}"),
+                format!("The commit {commit} of the pull request"),
+            ),
+        ] {
+            known = files_in(&packs, "idx")?;
+            let had = size(&packs);
+            let fits = || match size(&packs) > had + largest {
+                true => refused(too_large(largest)),
+                false => Ok(()),
+            };
+            let fetched = self
+                .toward(place, Some(sign_in))
+                .env(PIECES, LARGEST_PIECE)
+                // Always as one pack, never as loose files.
+                .set("fetch.unpackLimit", "1")
+                .args(FETCH)
+                .arg("--")
+                .arg(&place.address)
+                .arg(wanted)
+                .output_while(FETCHING, &fits)?;
+            if said(&fetched.stderr, 5000).contains("attempting to allocate") {
+                return refused(format!(
+                    "{what} has something in it that is larger than Orchard lets git read."
+                ));
+            }
+            if !fetched.status.success() {
+                return Ok(Err(format!(
+                    "{what} could not be read from {}: {}",
+                    place.repository,
+                    said(&fetched.stderr, 300)
+                )));
+            }
+        }
+        let mut new = files_in(&packs, "idx")?;
+        new.retain(|index| !known.contains(index));
+        self.commits_fit(&new)?;
+        let met = (self.git())
+            .args(["merge-base", THEIRS, NOW])
+            .output_within(LISTING, b"")?;
+        let met = String::from_utf8_lossy(&met.stdout).into_owned();
+        let Some(base) = met.lines().next() else {
+            return refused(format!(
+                "The pull request shares no commit with {onto}, so nobody can tell what it changes."
+            ));
+        };
+        let base = Commit::parse(base)?;
+        if base == *commit {
+            return refused(format!(
+                "{onto} has everything of this pull request already. Somebody may have merged it a \
+                 moment ago."
+            ));
+        }
+        let files = self.changed(largest, &base, commit)?;
+        self.can_be_laid_out(commit)?;
+        Ok(Ok(asked.with(base, files)))
+    }
+
+    /// Whether git can read all new commits without filling the memory. The index of a pack names
+    /// everything in it, and git knows the size of each without reading it.
+    fn commits_fit(&self, indexes: &[PathBuf]) -> Result<()> {
+        let until = Instant::now() + LISTING;
+        let (mut count, mut all) = (0, 0);
+        for index in indexes {
+            let listed = self.git().args(["show-index"]);
+            let listed = listed.run_within(left(until), &fs::read(index)?)?;
+            let listed = String::from_utf8_lossy(&listed).into_owned();
+            let ids = listed.lines().filter_map(|line| line.split(' ').nth(1));
+            let ids: String = ids.map(|id| format!("{id}\n")).collect();
+            let known = self
+                .git()
+                .args(["cat-file", "--batch-check=%(objecttype) %(objectsize)"])
+                .run_within(left(until), ids.as_bytes())?;
+            let known = String::from_utf8_lossy(&known).into_owned();
+            for size in known
+                .lines()
+                .filter_map(|line| line.strip_prefix("commit "))
+            {
+                count += 1;
+                all += size.parse().unwrap_or(LARGEST_COMMITS);
+            }
+        }
+        match count > MOST_COMMITS || all > LARGEST_COMMITS {
+            true => refused(format!(
+                "The pull request brings more than {MOST_COMMITS} commits, or commits with more \
+                 than {} MB of text. Orchard does not read such a pull request.",
+                LARGEST_COMMITS / 1024 / 1024
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Git itself says whether it would write all of these names to a disk. Ask only after
+    /// [`Self::changed`], which makes sure that the list has an end.
+    fn can_be_laid_out(&self, commit: &Commit) -> Result<()> {
+        let index = self.scratch("index");
+        let read = self
+            .indexed(&index)
+            .args(["read-tree", commit.as_str()])
+            .output_within(LISTING, b"");
+        let _ = fs::remove_file(&index);
+        let read = read?;
+        match read.status.success() {
+            true => Ok(()),
+            false => refused(format!(
+                "The pull request has files that git does not write to a disk: {}",
+                said(&read.stderr, 300)
+            )),
+        }
+    }
+
+    /// Takes over whole packs from a folder beside this one. Each is there at once or not at all, so
+    /// a crash leaves at most one that nothing names, and never a part of one.
+    fn take_packs(&self, from: &Path) -> Result<()> {
+        let to = self.dir.join("objects/pack");
+        fs::create_dir_all(&to)?;
+        // Git takes a pack for whole as soon as it sees the index.
+        for kind in ["pack", "rev", "idx"] {
+            for file in files_in(from, kind)? {
+                let Some(name) = file.file_name() else {
+                    continue;
+                };
+                match fs::hard_link(&file, to.join(name)) {
+                    Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                        return Err(error.into());
+                    }
+                    _ => {}
+                }
+            }
         }
         Ok(())
     }
@@ -319,7 +423,7 @@ impl Project {
         let folder = |of: &Commit| self.tree(of).map(Some);
         let mut level = vec![(String::new(), folder(base)?, folder(commit)?)];
         let (mut files, mut contents) = (Vec::new(), String::new());
-        let (mut looked, mut read) = (0, 0);
+        let (mut looked, mut listed, mut read) = (0, 0, 0);
         for _ in 0..DEEPEST {
             level.retain(|(_, old, new)| old != new);
             if level.is_empty() {
@@ -330,7 +434,7 @@ impl Project {
                     false => Ok(files),
                 };
             }
-            let folders = self.folders(until, &level, &mut read)?;
+            let folders = self.folders(until, &level, &mut read, &mut listed)?;
             let entries = |id: &Option<String>| id.as_ref().map(|id| &folders[id]);
             let mut below = Vec::new();
             for (path, old, new) in &level {
@@ -348,7 +452,7 @@ impl Project {
                         continue;
                     }
                     let path = format!("{path}{}", shown(name));
-                    if path.len() > LONGEST_PATH {
+                    if path.len() > LONGEST_PATH || name.len() > LONGEST_NAME {
                         return refused(too_deep());
                     }
                     let folder = |one: Option<&Entry>| {
@@ -360,10 +464,10 @@ impl Project {
                         below.push((format!("{path}/"), from, to));
                     }
                     let file = |one: Option<&Entry>| match one {
-                        Some(one) if one.mode != FOLDER => kind(one).map(Some),
-                        _ => Ok(None),
+                        Some(one) if one.mode != FOLDER => Some(kind(one)),
+                        _ => None,
                     };
-                    let (was, is) = (file(old)?, file(new)?);
+                    let (was, is) = (file(old), file(new));
                     let (how, kind) = match (was, is) {
                         (None, None) => continue,
                         (None, Some(kind)) => (How::Added, kind),
@@ -396,12 +500,14 @@ impl Project {
         refused(too_deep())
     }
 
-    /// What is in each folder of this level. `read` counts the bytes of all of them so far.
+    /// What is in each folder of this level. `read` counts the bytes of all of them so far, and
+    /// `listed` what is in them.
     fn folders(
         &self,
         until: Instant,
         level: &[(String, Option<String>, Option<String>)],
         read: &mut u64,
+        listed: &mut usize,
     ) -> Result<HashMap<String, Entries>> {
         let ids: HashSet<_> = level.iter().flat_map(|(_, old, new)| [old, new]).collect();
         let ids: Vec<_> = ids.into_iter().flatten().cloned().collect();
@@ -417,9 +523,7 @@ impl Project {
         let mut rest = &said[..];
         let mut all = HashMap::new();
         for id in ids {
-            let Some((entries, after)) = read_folder(rest) else {
-                return failed("Git gave a folder of the pull request in an unknown form");
-            };
+            let (entries, after) = read_folder(rest, listed)?;
             rest = after;
             all.insert(id, entries);
         }
@@ -447,10 +551,7 @@ struct Asked {
     title: String,
     text: Text,
     author: Option<String>,
-    stood: Stood,
     onto: String,
-    /// The newest commit of `onto` that GitHub knew, which can be an older one.
-    then: Commit,
     from: Source,
     commit: Commit,
 }
@@ -477,8 +578,6 @@ impl Asked {
                 cut: whole.chars().count() > TEXT,
             },
             author: (one.user.as_ref()).map(|who| plain(who.login.as_bytes(), 100)),
-            stood: one.stood(),
-            then: Commit::parse(&one.base.sha)?,
             onto: one.base.name,
             from,
             commit: Commit::parse(&one.head.sha)?,
@@ -490,7 +589,6 @@ impl Asked {
             title: self.title,
             text: self.text,
             author: self.author,
-            stood: self.stood,
             onto: self.onto,
             from: self.from,
             commit: self.commit,
@@ -512,41 +610,89 @@ struct Entry {
 /// How git calls a folder in another one.
 const FOLDER: &str = "40000";
 
+/// Everything that git writes, and what a very old one wrote for a file. Git takes any number here
+/// and drops what is too much of it, so another spelling can be a file to one reader and a folder to
+/// the next.
+const MODES: [&str; 6] = [FOLDER, "100644", "100755", "100664", "120000", "160000"];
+
 /// `<id> tree <size>`, then the entries: a mode, a name, a zero and the 20 bytes of an ID. With it
-/// what comes after.
-fn read_folder(said: &[u8]) -> Option<(Entries, &[u8])> {
+/// what comes after. `listed` counts the entries of all folders so far.
+fn read_folder<'a>(said: &'a [u8], listed: &mut usize) -> Result<(Entries, &'a [u8])> {
+    let strange = || failed("Git gave a folder of the pull request in an unknown form");
+    let Some((mut inside, after)) = one_folder(said) else {
+        return strange();
+    };
+    let mut entries = Entries::new();
+    let mut last = Vec::new();
+    while !inside.is_empty() {
+        let Some((mode, name, id, rest)) = one_entry(inside) else {
+            return strange();
+        };
+        *listed += 1;
+        if *listed > MOST_ENTRIES {
+            return refused(too_deep());
+        }
+        if !MODES.iter().any(|known| known.as_bytes() == mode) {
+            return refused(format!(
+                "The pull request writes a file or a folder in a way that git does not use any more \
+                 (mode {}), so Orchard does not read it.",
+                plain(mode, 20)
+            ));
+        }
+        // As a path it would lead somewhere else than the list says, and git takes it.
+        if name.is_empty() || name.contains(&b'/') {
+            return refused(
+                "The pull request has a file whose name is a path. Git never writes that, so Orchard \
+                 does not read it.",
+            );
+        }
+        // Git's order, in which a folder counts as if its name ended with a slash. A folder with one
+        // name twice would show one thing here and another on the disk.
+        let mut place = name.to_vec();
+        place.extend((mode == FOLDER.as_bytes()).then_some(b'/'));
+        let entry = Entry {
+            mode: String::from_utf8_lossy(mode).into_owned(),
+            id: id.iter().map(|b| format!("{b:02x}")).collect(),
+        };
+        if place <= last || entries.insert(name.to_vec(), entry).is_some() {
+            return refused(
+                "The pull request has a folder with one name twice, or in an order that git never \
+                 writes. That can hide what it changes, so Orchard does not read it.",
+            );
+        }
+        last = place;
+        inside = rest;
+    }
+    Ok((entries, after))
+}
+
+fn one_folder(said: &[u8]) -> Option<(&[u8], &[u8])> {
     let line = said.iter().position(|b| *b == b'\n')?;
     let head = std::str::from_utf8(&said[..line]).ok()?;
     let [_, "tree", size] = head.split(' ').collect::<Vec<_>>()[..] else {
         return None;
     };
-    let (mut inside, after) = said[line + 1..].split_at_checked(size.parse().ok()?)?;
-    let mut entries = Entries::new();
-    while !inside.is_empty() {
-        let space = inside.iter().position(|b| *b == b' ')?;
-        let zero = inside.iter().position(|b| *b == 0)?;
-        let (id, rest) = inside.get(zero + 1..)?.split_at_checked(20)?;
-        let entry = Entry {
-            mode: String::from_utf8(inside[..space].to_vec()).ok()?,
-            id: id.iter().map(|b| format!("{b:02x}")).collect(),
-        };
-        entries.insert(inside.get(space + 1..zero)?.to_vec(), entry);
-        inside = rest;
-    }
-    Some((entries, after.strip_prefix(b"\n")?))
+    let (inside, after) = said[line + 1..].split_at_checked(size.parse().ok()?)?;
+    Some((inside, after.strip_prefix(b"\n")?))
 }
 
-fn kind(of: &Entry) -> Result<FileKind> {
-    Ok(match &*of.mode {
+/// The mode, the name and the ID of the first one, and the rest.
+type First<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [u8]);
+
+fn one_entry(inside: &[u8]) -> Option<First<'_>> {
+    let space = inside.iter().position(|b| *b == b' ')?;
+    let zero = inside.iter().position(|b| *b == 0)?;
+    let (id, rest) = inside.get(zero + 1..)?.split_at_checked(20)?;
+    Some((&inside[..space], inside.get(space + 1..zero)?, id, rest))
+}
+
+fn kind(of: &Entry) -> FileKind {
+    match &*of.mode {
         "120000" => FileKind::Link,
         "160000" => FileKind::Submodule,
-        // An old git wrote others too, and git reads them as one of these two.
-        mode if mode.starts_with("100") => match u32::from_str_radix(mode, 8) {
-            Ok(mode) if mode & 0o100 != 0 => FileKind::Program,
-            _ => FileKind::Ordinary,
-        },
-        _ => return failed("The pull request has a file of an unknown kind"),
-    })
+        "100755" => FileKind::Program,
+        _ => FileKind::Ordinary,
+    }
 }
 
 fn left(until: Instant) -> Duration {
@@ -565,12 +711,24 @@ fn too_large(largest: u64) -> String {
     )
 }
 
-/// Of what git wrote there so far.
-fn size(objects: &Path) -> u64 {
-    let entries = |at: &Path| fs::read_dir(at).into_iter().flatten().flatten();
-    let files = entries(objects).flat_map(|folder| entries(&folder.path()).collect::<Vec<_>>());
-    let sizes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
-    sizes.sum()
+fn not_open(number: u64, stood: &str) -> String {
+    format!("Pull request #{number} is {stood} already. Orchard reads only open ones.")
+}
+
+/// Of what git wrote there so far, also of a pack that is not whole yet.
+fn size(packs: &Path) -> u64 {
+    let files = fs::read_dir(packs).into_iter().flatten().flatten();
+    files
+        .filter_map(|file| Some(file.metadata().ok()?.len()))
+        .sum()
+}
+
+fn files_in(folder: &Path, kind: &str) -> io::Result<Vec<PathBuf>> {
+    let all = fs::read_dir(folder)?.map(|file| Ok(file?.path()));
+    let all = all.collect::<io::Result<Vec<_>>>()?.into_iter();
+    Ok(all
+        .filter(|path| path.extension().is_some_and(|end| end == kind))
+        .collect())
 }
 
 #[cfg(test)]
@@ -735,7 +893,7 @@ mod tests {
             assert_eq!(read.title, "Ring [31mlater");
             assert_eq!(read.author.as_deref(), Some("sam"));
             assert_eq!(read.from, Source::OthersCopy(Some("sam/timer".into())));
-            assert_eq!((read.stood, &*read.onto), (Stood::Open, "main"));
+            assert_eq!(read.onto, "main");
             assert!(read.text.cut && read.text.text.chars().count() == TEXT + 1);
             let files = read.files.iter();
             let files = files.map(|one| (&*one.path, one.how, one.kind, one.steers));
@@ -918,16 +1076,169 @@ mod tests {
     }
 
     #[test]
-    fn a_merged_one_shows_what_it_changed_then() {
+    fn only_an_open_one_is_read() {
         let there = There::new();
         there.write("a.txt", "one and two\n");
         let theirs = there.commit(&[&there.base]);
-        let merge = there.commit(&[&there.base, &theirs]);
-        there.point("refs/heads/main", &merge);
-        there.says("last", "merged", &theirs, &there.base);
+        there.point("refs/pull/12/head", &theirs);
+        for state in ["merged", "closed"] {
+            there.says("last", state, &theirs, &there.base);
+            let why = there.why(LARGEST);
+            assert!(why.contains(&format!("is {state} already")), "{why}");
+        }
+        // It is merged between GitHub's answer and the look at its branch.
+        there.says("last", "open", &theirs, &there.base);
+        there.point("refs/heads/main", &theirs);
+        let why = there.why(LARGEST);
+        assert!(why.contains("main has everything"), "{why}");
+        assert_eq!(there.left_over(), 0);
+    }
+
+    /// The branch had a commit once, and its owner took it back since. So the pull request would
+    /// bring it again, whatever GitHub remembers.
+    #[test]
+    fn what_the_branch_does_not_have_now_is_new() {
+        let there = There::new();
+        there.write("back.txt", "no\n");
+        let taken_back = there.commit(&[&there.base]);
+        there.write("a.txt", "one and two\n");
+        let theirs = there.commit(&[&taken_back]);
+        there.point("refs/pull/12/head", &theirs);
+        there.says("last", "open", &theirs, &taken_back);
         let read = there.read(LARGEST).unwrap();
-        assert_eq!((read.stood, &read.base), (Stood::Merged, &there.base));
-        assert_eq!(read.files.len(), 1);
+        let files: Vec<_> = read.files.iter().map(|one| &*one.path).collect();
+        assert_eq!(
+            (&read.base, &files[..]),
+            (&there.base, &["a.txt", "back.txt"][..])
+        );
+    }
+
+    #[test]
+    fn a_copy_without_its_whole_history_reads_none() {
+        let there = There::new();
+        there.write("a.txt", "one and two\n");
+        let theirs = there.commit(&[&there.base]);
+        there.point("refs/pull/12/head", &theirs);
+        there.says("last", "open", &theirs, &there.base);
+        let cut = there.at("copy/shallow");
+        fs::write(&cut, format!("{}\n", there.base)).unwrap();
+        let why = there.why(LARGEST);
+        assert!(why.contains("git fetch --unshallow"), "{why}");
+        fs::remove_file(cut).unwrap();
+        there.read(LARGEST).unwrap();
+    }
+
+    /// Small as git sends it, and huge for whoever reads the commits.
+    #[test]
+    fn endless_commits_are_not_read() {
+        let there = There::new();
+        let tree = there
+            .git()
+            .args(["rev-parse", &format!("{}^{{tree}}", there.base)]);
+        let tree = tree.word(b"").unwrap();
+        let mut theirs = there.base.clone();
+        for _ in 0..3 {
+            let next = there
+                .git()
+                .args(["commit-tree", &tree, "-p", theirs.as_str()]);
+            theirs = Commit::parse(&next.word(&vec![b'x'; 3_000_000]).unwrap()).unwrap();
+        }
+        there.point("refs/pull/12/head", &theirs);
+        there.says("last", "open", &theirs, &there.base);
+        let why = there.why(LARGEST);
+        assert!(why.contains("MB of text"), "{why}");
+        assert!(!there.has(&theirs));
+        assert_eq!(there.left_over(), 0);
+    }
+
+    /// Before anybody can ask how large it is, git has to unpack it.
+    #[test]
+    fn one_endless_commit_does_not_fill_the_memory_while_it_arrives() {
+        let there = There::new();
+        let tree = format!("{}^{{tree}}", there.base);
+        let commit = there.git().args(["commit-tree", &tree, "-m"]).arg("x");
+        let small = commit.word(b"").unwrap();
+        let commit = there.git().args(["commit-tree", &tree]);
+        let huge = commit.word(&vec![b'x'; 140_000_000]).unwrap();
+        there.point("refs/pull/12/head", &Commit::parse(&huge).unwrap());
+        let theirs = Commit::parse(&huge).unwrap();
+        there.says("last", "open", &theirs, &there.base);
+        let why = there.why(LARGEST);
+        assert!(why.contains("larger than Orchard lets git read"), "{why}");
+        assert!(!there.has(&theirs));
+        assert_eq!(there.left_over(), 0);
+        // Here the other side has the same limit, because it is on this computer. So the side that
+        // receives is asked alone too.
+        for (id, arrives) in [(small, true), (huge, false)] {
+            let pack = there.git().args(["pack-objects", "--stdout", "--quiet"]);
+            let pack = pack.run(id.as_bytes()).unwrap();
+            assert!(pack.len() < 1_000_000);
+            let receive = there.copy.git().env(PIECES, LARGEST_PIECE);
+            let receive = receive.args(["index-pack", "--stdin"]);
+            assert_eq!(receive.output(&pack).unwrap().status.success(), arrives);
+        }
+    }
+
+    /// Git shows, checks out and lists each of these in another way.
+    #[test]
+    fn folders_that_hide_something_are_refused() {
+        let there = There::new();
+        let put = |kind: &str, content: &[u8]| {
+            let hash = ["hash-object", "-w", "--literally", "-t", kind, "--stdin"];
+            there.git().args(hash).word(content).unwrap()
+        };
+        let folder = |entries: &[(&str, &str, &str)]| {
+            let mut all = Vec::new();
+            for (mode, name, id) in entries {
+                all.extend_from_slice(format!("{mode} {name}\0").as_bytes());
+                let bytes = (0..20).map(|n| u8::from_str_radix(&id[2 * n..][..2], 16).unwrap());
+                all.extend(bytes);
+            }
+            put("tree", &all)
+        };
+        let blob = put("blob", b"x");
+        let (old, new) = (
+            folder(&[("100644", "a", &blob)]),
+            folder(&[("100644", "AGENTS.md", &blob)]),
+        );
+        let long = "n".repeat(300);
+        for (theirs, says) in [
+            (
+                folder(&[("40000", "d", &new), ("40000", "d", &old)]),
+                "name twice",
+            ),
+            (
+                folder(&[
+                    ("100644", "d", &blob),
+                    ("100644", "d-x", &blob),
+                    ("40000", "d", &old),
+                ]),
+                "name twice",
+            ),
+            (
+                folder(&[("100644", "b", &blob), ("100644", "a", &blob)]),
+                "name twice",
+            ),
+            (folder(&[("40000", ".git", &old)]), "does not write"),
+            (folder(&[("40000", "..", &old)]), "does not write"),
+            (folder(&[("40000", "git~1", &old)]), "does not write"),
+            (folder(&[("100644", "a/b", &blob)]), "name is a path"),
+            (folder(&[("100644", &long, &blob)]), "longer paths"),
+            (folder(&[("040000", "d", &old)]), "mode 040000"),
+            // To git a folder, a link and a submodule, because it drops the first digits.
+            (folder(&[("10040000", "d", &new)]), "mode 10040000"),
+            (folder(&[("10120000", "d", &blob)]), "mode 10120000"),
+            (folder(&[("10160000", "d", &blob)]), "mode 10160000"),
+        ] {
+            let theirs = there.commit_of(&theirs, &[&there.base]);
+            there.point("refs/pull/12/head", &theirs);
+            there.says("last", "open", &theirs, &there.base);
+            let read = there.read(LARGEST);
+            let why = read.err().map(|why| why.to_string()).unwrap_or_default();
+            assert!(why.contains(says), "{says}: {why}");
+            assert!(!there.has(&theirs));
+        }
+        assert_eq!(there.left_over(), 0);
     }
 
     /// Another way to be large each time: what git sends, and what the files are on the disk.

@@ -52,12 +52,18 @@ impl Orchard {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
-            // If it may not start by itself, the store says no in any case.
-            let (ready, offered) = match asked.starts_itself {
+            let held = self.store.pause_holds_lead(SPACE, project).await?;
+            // If it may not start by itself or the project is paused, the store says no in any case.
+            // Then its tool is not asked for nothing.
+            let (ready, offered) = match asked.starts_itself && !held {
                 true => self.is_ready(&asked).await?,
                 false => (true, true),
             };
             let turn = self.owner_turn.lock().await;
+            // The owner can end the pause meanwhile, and then the tool has to be asked after all.
+            if self.store.pause_holds_lead(SPACE, project).await? != held {
+                continue;
+            }
             let Some(lead) = self.project_view(project).await?.lead else {
                 return Ok(());
             };

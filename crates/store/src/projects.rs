@@ -1,5 +1,5 @@
 use orchard_core::{
-    AccountKind, Budget, Disposition, ExecutionRoute, RoutePolicy, Trigger, lead::Skip,
+    AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
 };
 use sqlx::{Result, SqliteConnection};
 
@@ -9,6 +9,7 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
+    pauses::{For, pace},
     read::{HowToTry, UpstreamView, how_to_try, upstream},
     reviews::review,
     values::{json, new_id},
@@ -499,7 +500,8 @@ impl Store {
                 balanced: true,
                 ..policy
             };
-            let answer = decided.evaluate(Trigger::LeadQuestion);
+            // A pause ends, and this setting stays.
+            let answer = decided.evaluate(Trigger::LeadQuestion, Pace::Runs);
             may_ever = answer == Disposition::EligibleForDispatch;
         }
         let mut fenced: Option<(String, i64)> = None;
@@ -584,17 +586,20 @@ pub(crate) async fn stored_policy(
 }
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
-/// transaction that starts the work, so a budget that just ran out counts. `None` means there is
-/// no such account.
+/// transaction that starts the work, so a budget that just ran out counts, and so does a pause.
+/// `None` means there is no such account.
 pub(crate) async fn dispatch(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
     policy: RoutePolicy,
     trigger: Trigger,
+    start: For<'_>,
 ) -> Result<Option<Disposition>> {
     let stored = stored_policy(tx, space, account).await?;
-    Ok(stored.map(|stored| stored.evaluate(trigger).min(policy.evaluate(trigger))))
+    let pace = pace(tx, space, start).await?;
+    let answer = |policy: RoutePolicy| policy.evaluate(trigger, pace);
+    Ok(stored.map(|stored| answer(stored).min(answer(policy))))
 }
 
 const KINDS: [(AccountKind, &str); 4] = [

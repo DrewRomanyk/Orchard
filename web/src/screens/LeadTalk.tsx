@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import { together } from "../api/host.ts";
-import type { Account, Lead, LeadMessage } from "../api/types.ts";
+import type { Account, Lead, LeadMessage, Paused } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
@@ -32,7 +32,7 @@ export function LeadTalkPage({ id }: { id: string }) {
               {lead && <Now lead={lead} accounts={accounts} project={id} />}
             </div>
             <Messages key={id} project={id} talk={talk} accounts={accounts} working={lead?.status === "working"} />
-            {lead ? <Write project={id} lead={lead} talk={talk} />
+            {lead ? <Write project={id} paused={project.paused} lead={lead} talk={talk} />
               : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one on the project’s page</a>, and then you can write to it.</p>}
             <End ready={accounts !== undefined} />
           </div>
@@ -157,7 +157,7 @@ function stateOf({ state }: LeadMessage, working: boolean): string {
 
 const FIELD = "to-lead";
 
-function Write({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
+function Write({ project, paused, lead, talk }: { project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[] }) {
   const key = `lead ${project}`;
   const [text = "", set] = useDraft<string>(key);
   const [told, tell] = useDraft<ToldLead>(`${key} sent`);
@@ -183,7 +183,7 @@ function Write({ project, lead, talk }: { project: string; lead: Lead; talk: Lea
       <Textarea ref={field} id={FIELD} rows={3} className="scroll-mb-32" disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
       {waits > 0 && !told && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. The Lead gets {waits === 1 ? "it" : "them"} as soon as you start it, also without more words.</p>}
-      <ToLead project={project} lead={lead} talk={talk} written={{ text, key, told, tell }} focus={FIELD} change={change} />
+      <ToLead project={project} paused={paused} lead={lead} talk={talk} written={{ text, key, told, tell }} focus={FIELD} change={change} />
     </section>
   );
 }
