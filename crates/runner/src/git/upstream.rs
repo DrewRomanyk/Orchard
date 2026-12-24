@@ -219,6 +219,10 @@ mod tests {
         use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
+        for program in ["openssl", "node"] {
+            let found = Command::new(program).arg("version").output();
+            assert!(found.is_ok(), "This test needs {program} in the PATH.");
+        }
         let made = Command::new("openssl")
             .args([
                 "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
