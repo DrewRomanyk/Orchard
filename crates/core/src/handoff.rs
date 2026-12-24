@@ -36,6 +36,8 @@ pub enum Blocked {
     /// The next worker's clean copy would lose what the old one left.
     EditsNotKept,
     NotReviewed,
+    /// The agent of another phase of this task may still be working. The worker itself is fine.
+    OtherPhaseRuns,
     AskOwner,
 }
 

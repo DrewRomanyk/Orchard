@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, OpenInitiative,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
+  AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -293,7 +293,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, leads: [] };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: 0, leads: [] };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -334,6 +334,7 @@ export class Mock {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "initiatives") return this.#initiative(repeat ? this.initiative(repeat) : this.#newInitiative(id, body));
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);
@@ -363,14 +364,14 @@ export class Mock {
     }
     if (kind === "initiatives") {
       const one = this.initiative(id);
-      if (!repeat) part === "complete" ? this.#complete(one, body) : this.#openAgain(one, body);
+      if (!repeat) part === "complete" ? this.#complete(one, body) : part === "reopen" ? this.#openAgain(one, body) : this.#changeInitiative(one, body);
       return this.#initiative(one);
     }
     let task: Task;
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "initiative" ? this.#move(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -382,7 +383,11 @@ export class Mock {
       act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
-      if (task.stage === "dropped" && part !== "take-up" && !(part === "checks" && more === "stop")) throw new Refused("blocked", "This task was dropped. Take it up again first.");
+      // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
+      const free = part === "take-up" || part === "stop" || (part === "checks" && more === "stop");
+      if (task.stage === "dropped" && !free) throw new Refused("blocked", "This task was dropped. Take it up again first.");
+      const over = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
+      if (over && !free && part !== "reopen" && part !== "branch") throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
       act();
       this.#stand(task);
       const lead = this.project(task.projectId).lead;
@@ -441,6 +446,31 @@ export class Mock {
     } };
   }
 
+  /** The limits of the Host, in `plans.rs`. */
+  #aim(aim: { name: string; goal: string; reachedWhen: string }): void {
+    for (const [what, text, most] of [["The name", aim.name, 80], ["The goal", aim.goal, 1200], ["How one sees that the goal is reached", aim.reachedWhen, 1200]] as const) {
+      if (!text.trim()) throw new Refused("invalid", `${what} is empty.`);
+      if ([...text.trim()].length > most) throw new Refused("invalid", `${what} is longer than ${most} characters.`);
+    }
+  }
+
+  #newInitiative(projectId: string, { requestId: _, ...aim }: NewInitiative): InitiativeSummary {
+    this.#aim(aim);
+    const one: InitiativeSummary = { id: `i-${randomUUID()}`, projectId: this.project(projectId).id, version: 1, state: "empty", tasks: [], running: [], ...aim };
+    this.initiatives.push(one);
+    this.changed([], [projectId]);
+    return one;
+  }
+
+  #changeInitiative(one: InitiativeSummary, { requestId: _, version, ...aim }: ChangeInitiative): void {
+    this.#aim(aim);
+    if (one.confirmedAt) throw new Refused("blocked", `“${one.name}” is complete. Open it again first.`);
+    if (one.version !== version) throw outdated("This initiative has changed.");
+    delete one.wantedBy;
+    Object.assign(one, aim, { version: version + 1 });
+    this.changed(one.tasks, [one.projectId]);
+  }
+
   #complete(one: InitiativeSummary, { requestId: _, version, ...seen }: Complete): void {
     const { warning } = this.#initiative(one);
     const now = { ...warning, open: warning.open.map(({ taskId, state }) => ({ taskId, state })) };
@@ -463,6 +493,18 @@ export class Mock {
     if (one.version !== version || !one.confirmedAt) throw outdated("This initiative has changed.");
     this.#openAnew(one);
     this.changed(one.tasks, [one.projectId]);
+  }
+
+  #move(task: Task, { was, initiativeId }: MoveTask): void {
+    if (task.initiativeId !== was) throw outdated("This task belongs to another initiative now.");
+    const [from, to] = [was, initiativeId].map((id) => (id === undefined ? undefined : this.initiative(id)));
+    const over = [from, to].find((one) => one?.confirmedAt);
+    if (over) throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
+    if (from) from.tasks = from.tasks.filter((id) => id !== task.id);
+    to?.tasks.push(task.id);
+    if (to) task.initiativeId = to.id;
+    else delete task.initiativeId;
+    if (from) from.state = this.#standing(from);
   }
 
   /** The last accepted result, once every phase has one. */

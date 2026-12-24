@@ -553,18 +553,18 @@ async fn a_crash_during_the_tap_leaves_all_or_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Number 9 had no lists.
+/// Number 10 had no lists.
 #[tokio::test]
-async fn data_of_number_9_gets_the_lists() -> Result<()> {
+async fn data_of_number_10_gets_the_lists() -> Result<()> {
     let mut desk = Desk::open().await?;
     let before = "DROP TABLE proposal_tasks; DROP TABLE proposal_decisions; DROP TABLE proposals;
-        PRAGMA user_version = 9;";
+        PRAGMA user_version = 10;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     let lead = desk.lead().await?;
     desk.restart().await?;
     let version = sqlx::query_scalar("PRAGMA user_version");
     let version: i64 = version.fetch_one(&desk.raw).await?;
-    assert!(version > 9, "an Orchard of number 9 would open this");
+    assert!(version > 10, "an Orchard of number 10 would open this");
     let number = desk.sends(&lead, "c1", &example()).await?;
     done(desk.accepts(tap(), number).await?.unwrap());
     Ok(())

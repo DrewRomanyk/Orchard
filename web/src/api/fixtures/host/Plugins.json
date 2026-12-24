@@ -13,7 +13,7 @@
               "It may go on by itself."
             ],
             "pays": "The plugin says: your ChatGPT plan",
-            "product": "T3 Code 0.0.30",
+            "product": "T3 Code",
             "reach": "Everything that you can",
             "shown": "f1",
             "theirs": "codex-abc",
@@ -22,6 +22,7 @@
           }
         ],
         "agreedAt": "2026-12-23T09:00:00Z",
+        "blocked": "runner.json is missing.",
         "changed": [
           "Its files are others."
         ],
@@ -40,6 +41,13 @@
         "signIn": "ORCHARD_PLUGIN_DATA=/private node sign-in.mjs",
         "version": "0.1.0",
         "why": "It took too long."
+      }
+    ],
+    "missing": [
+      {
+        "folder": "/Users/drew/runners/workshop",
+        "id": "workshop",
+        "name": "workshop"
       }
     ],
     "refused": [

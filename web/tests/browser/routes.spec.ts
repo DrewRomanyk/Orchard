@@ -10,6 +10,8 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from when initiatives got a page": [
     ["#/initiatives/i-handoff", "Nothing is lost when a worker stops", undefined],
+    ["#/initiatives/i-handoff/change", "Change Nothing is lost when a worker stops", undefined],
+    ["#/projects/prj-orchard/new-initiative", "New initiative", "Orchard"],
   ],
   "from when a project got settings": [
     ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],

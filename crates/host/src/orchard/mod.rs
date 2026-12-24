@@ -24,6 +24,7 @@ mod projects;
 mod repair;
 mod runs;
 mod show;
+mod through;
 mod tool_logs;
 mod trials;
 mod worker;
@@ -37,7 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, PluginAccount, ProjectView, Store, Worker};
+use orchard_store::{AccountView, PluginAccount, PluginFolder, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -102,10 +103,12 @@ pub struct Parts {
     plugins: plugins::Plugins,
     attached: Vec<Arc<attached::Attached>>,
     refused_plugins: Vec<orchard_packs::Invalid>,
+    /// Attached before, and not now.
+    missing: Vec<PluginFolder>,
     confirmed: Mutex<Vec<PluginAccount>>,
     /// One change of the owner at a time, so what the Host compared still holds when the store
-    /// makes the change.
-    owner_turn: tokio::sync::Mutex<()>,
+    /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
+    owner_turn: Arc<tokio::sync::Mutex<()>>,
     live: runs::Live,
     /// Why a run could not be finished, as its log says already.
     not_finished: Mutex<HashSet<(Worker, String)>>,
@@ -218,7 +221,7 @@ impl Orchard {
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
         }
-        let (attached, refused_plugins) = attached::load(&options, &places, &store).await?;
+        let loaded = attached::load(&options, &places, &store).await?;
         let orchard = Self(Arc::new(Parts {
             store,
             places,
@@ -226,10 +229,11 @@ impl Orchard {
             tools,
             programs: programs::Programs::default(),
             plugins: plugins::Plugins::default(),
-            attached,
-            refused_plugins,
+            attached: loaded.attached,
+            refused_plugins: loaded.refused,
+            missing: loaded.missing,
             confirmed: Mutex::default(),
-            owner_turn: tokio::sync::Mutex::default(),
+            owner_turn: Arc::default(),
             live: runs::Live::default(),
             not_finished: Mutex::default(),
             checks: checks::Checks::default(),
@@ -433,8 +437,22 @@ impl Orchard {
     /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
-        // A plugin looks itself who is signed in and who pays, before it starts anything.
-        if self.of_plugin(id).is_some() || self.tools.is_fresh(id) {
+        if let Some(known) = self.of_plugin(id) {
+            let called = Instant::now();
+            // If it is not attached, that is said in a moment, like all that it answers.
+            let one = self.plugin_called(&known.plugin).ok();
+            // Only a good answer counts for a moment. What was in the way may be settled by now.
+            let is_unsure = |one: &Arc<attached::Attached>| {
+                !one.is_fresh() || self.why_no_plugin(&known).is_some()
+            };
+            let is_due = one.is_some_and(is_unsure);
+            if is_due && !self.ask_plugin_in_time(&known.plugin, called).await {
+                let why = format!("The plugin {} gave no answer in time.", known.plugin);
+                return Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")));
+            }
+            return Ok(());
+        }
+        if self.tools.is_fresh(id) {
             return Ok(());
         }
         self.ask_right_now(id).await
