@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, OpenInitiative,
+  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
   AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
@@ -371,7 +371,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "initiative" ? this.#move(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -383,7 +383,11 @@ export class Mock {
       act = () => (part === "checks" && more === "stop" ? this.#stopCheck(phase, body) : this.#work(part ?? "", phase, task, body));
     }
     if (!repeat) {
-      if (task.stage === "dropped" && part !== "take-up" && !(part === "checks" && more === "stop")) throw new Refused("blocked", "This task was dropped. Take it up again first.");
+      // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
+      const free = part === "take-up" || part === "stop" || (part === "checks" && more === "stop");
+      if (task.stage === "dropped" && !free) throw new Refused("blocked", "This task was dropped. Take it up again first.");
+      const over = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
+      if (over && !free && part !== "reopen" && part !== "branch") throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
       act();
       this.#stand(task);
       const lead = this.project(task.projectId).lead;
@@ -489,6 +493,18 @@ export class Mock {
     if (one.version !== version || !one.confirmedAt) throw outdated("This initiative has changed.");
     this.#openAnew(one);
     this.changed(one.tasks, [one.projectId]);
+  }
+
+  #move(task: Task, { was, initiativeId }: MoveTask): void {
+    if (task.initiativeId !== was) throw outdated("This task belongs to another initiative now.");
+    const [from, to] = [was, initiativeId].map((id) => (id === undefined ? undefined : this.initiative(id)));
+    const over = [from, to].find((one) => one?.confirmedAt);
+    if (over) throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
+    if (from) from.tasks = from.tasks.filter((id) => id !== task.id);
+    to?.tasks.push(task.id);
+    if (to) task.initiativeId = to.id;
+    else delete task.initiativeId;
+    if (from) from.state = this.#standing(from);
   }
 
   /** The last accepted result, once every phase has one. */
