@@ -82,7 +82,7 @@ function One({ reader, fresh }: { reader: Reader; fresh: boolean }) {
           <Lines command={reader.command} />
         </details>
       )}
-      {(!cutOff || reader.mayDraft) && <MayDraft reader={reader} />}
+      {(!cutOff || reader.mayDraft) && <MayDraft key={String(reader.mayDraft)} reader={reader} />}
       <TakeBack reader={reader} />
     </article>
   );
@@ -122,7 +122,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
     return (
       <>
         <p><b>It may leave drafts of new tasks.</b> They wait under <a href={href(["needs-you"], { kind: "draft" })} className="text-primary">Needs you</a>, at most 5 at once. If you end this, those that are there stay.</p>
-        <Act key="end" change={change} shown={shown} onAct={set(false)}><span>No more drafts from <Inert text={name} /></span></Act>
+        <Act change={change} shown={shown} onAct={set(false)}><span>No more drafts from <Inert text={name} /></span></Act>
       </>
     );
   }
@@ -133,7 +133,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
         <p>Then you can say in a conversation there: “Write that down as a task in Orchard.” The draft waits here for you. It starts nothing, and no worker and no Lead reads it. You read it, change it, and create the task or throw it away.</p>
         <p><b>This tool also reads what workers wrote.</b> So a worker could get it to write a task that you never asked for. That is why you always read the whole draft first.</p>
         <p>Every program that you start can use the file of this tool, and then it can leave drafts too.</p>
-        <Act key="allow" change={change} shown={shown} onAct={set(true)}><span>Let <Inert text={name} /> leave drafts</span></Act>
+        <Act change={change} shown={shown} onAct={set(true)}><span>Let <Inert text={name} /> leave drafts</span></Act>
       </div>
     </details>
   );

@@ -29,7 +29,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await orchard.open("needs-you?kind=draft");
   const row = page.getByRole("row", { name: /Read a draft by Claude Code/ });
   await expect(row).toContainText("The tool says: “Say in the log why a check was skipped”");
-  await expect(row).toContainText("It is thrown away on");
+  await expect(row).toContainText("It is thrown away at");
   await expect(row.getByRole("button")).toHaveCount(0);
   await audit(page);
 
@@ -45,11 +45,11 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   const { title, outcome, design, create } = form(page);
   await expect(title).toHaveValue("Say in the log why a check was skipped");
   await expect(outcome).toHaveValue("Whoever reads the log of a check sees why it did not run.");
-  await expect(design).toHaveCount(0);
+  // Also before a workflow is chosen: the owner reads what they were given first.
+  await expect(design).toHaveValue(/Buy a server\.$/);
   await create.click();
   await expect(page.getByRole("alert")).toHaveText("Choose a workflow.");
   await page.getByRole("radio").first().check();
-  await expect(design).toHaveValue(/Buy a server\.$/);
   for (const field of [title, outcome, design]) await allInSight(field);
   await audit(page);
 
@@ -160,6 +160,8 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   expect(orchard.sent().at(-1)).toMatchObject({ body: { allow: false, choice: 1 } });
   await expect(page.getByRole("region", { name: "2 drafts for you" })).toBeVisible();
   await audit(page);
+  // They came after the owner opened the page, so the tap first asks whether they saw that.
+  await tool.getByRole("button", { name: "I read what changed" }).click();
   await tool.getByRole("button", { name: "Take back from Claude Code" }).click();
   await expect(page.getByText("No tool is connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);

@@ -13,7 +13,7 @@ test("the owner lets a tool read, copies its line and takes it back", async ({ p
   // What it means stands beside the tap, before it.
   const connect = page.getByRole("region", { name: "Let a connected tool read" });
   await expect(connect).toContainText("The names, titles, questions and summaries of every project go to the provider of that tool’s model. Who that is depends on the tool.");
-  await expect(connect).toContainText("Whoever can open it can read the same as this tool");
+  await expect(connect).toContainText("Whoever can open it can do the same as this tool, and so can every program that you start.");
   await audit(page);
 
   await page.getByLabel("Name").fill(" My laptop ");

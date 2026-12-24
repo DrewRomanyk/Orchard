@@ -22,12 +22,15 @@ export function DraftWaits({ number, draft, project }: { number: number; draft: 
   return (
     <Line id={`d-${number}`} to={draft ? pageOf(draft) : NEEDS_YOU} where={project?.name} name="New task" state="approve_design" {...(draft && { at: draft.at })}
       title={draft ? <>Read a draft by <Inert text={draft.tool} /></> : "Read a draft"}>
-      {draft && <p className="line-clamp-3 text-sm text-muted-foreground">The tool says: <Quote text={draft.title} /> <Goes draft={draft} /></p>}
+      {draft && <>
+        <p className="text-sm text-muted-foreground">The tool says: <Quote text={draft.title} /></p>
+        <p className="text-sm text-muted-foreground"><Goes draft={draft} /></p>
+      </>}
     </Line>
   );
 }
 
-const Goes = ({ draft: { goesAt } }: { draft: Draft }) => <>It is thrown away on <When at={goesAt} />, unless you open it.</>;
+const Goes = ({ draft: { goesAt } }: { draft: Draft }) => <>It is thrown away at <When at={goesAt} />, unless you open it.</>;
 
 /** All that wait, also those of paused projects, where nothing else asks for them. */
 export function Drafts({ projects }: { projects: Project[] | undefined }) {
@@ -74,7 +77,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
   const pick = others ? " You can also pick another project." : "";
   return (
     <div className="note">
-      <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> on <When at={draft.at} />. It is no task yet, and no agent has read it.</p>
+      <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> at <When at={draft.at} />. It is no task yet, and no agent has read it.</p>
       <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or throw the draft away.</p>
       {under.length > 0 && <p>Its design says something under <b>{list(under)}</b>. Look there first. That decides nothing.</p>}
       {somewhere.length > 0 && <p>Its design speaks of <b>{list(somewhere)}</b>, and where is not certain. That decides nothing.</p>}

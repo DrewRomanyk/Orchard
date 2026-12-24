@@ -3,6 +3,7 @@ import { LONGEST_DESIGN, LONGEST_TITLE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
@@ -185,13 +186,13 @@ function Form({ projectId, projects, packs, begun, onPick }: {
           )))}
         </ul>
       </fieldset>
-      {chosen && (
+      {(chosen || draft.design !== undefined && begun) && (
         <>
-          <Field label="Design" hint={`Starts from the workflow’s template, with your outcome in it. Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
+          <Field label="Design" hint={`${begun?.draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it." : "The tool wrote this."} Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
             {(ids) => <textarea {...ids} className={begun ? "design-text grows" : "design-text"} rows={begun ? linesOf(design) : 18} value={design} onChange={(e) => write(e.target.value)} />}
           </Field>
-          {begun && kept && !begun.gone && <button type="button" className="link" onClick={() => keep(undefined)}>Go back to what the tool wrote</button>}
-          {draft.design !== undefined && draft.design !== untouched && (
+          {begun && kept && !begun.gone && <Button variant="outline" onClick={() => keep(undefined)}>Go back to what the tool wrote</Button>}
+          {chosen && draft.design !== undefined && draft.design !== untouched && (
             <button type="button" className="link" onClick={() => {
               const { design: _, hint: __, ...rest } = draft;
               set(rest);
