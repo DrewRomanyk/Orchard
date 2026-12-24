@@ -183,6 +183,8 @@ sent! {
         ;
         /// Where its work goes outside of this computer. Absent means nowhere.
         upstream: Upstream,
+        /// Absent if the owner did not say how.
+        how_to_try: HowToTry,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -1226,6 +1228,21 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// How the owner tries a result of the project themselves, in a browser. It is no check and proves
+/// nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct HowToTry {
+    /// Program and arguments. Never a shell string.
+    pub command: Vec<String>,
+    /// The address to open there, from its first slash, such as `/needs`.
+    pub opens: String,
+    /// The owner's line beside the link, such as what it does not show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1302,6 +1319,15 @@ received! {
         upstream: Option<UpstreamAt>,
         /// What was on screen. Absent if there was none.
         was: Option<UpstreamAt>,
+    }
+
+    /// Starts nothing.
+    struct SetHowToTry {
+        request_id: RequestId,
+        /// Absent takes it away.
+        how_to_try: Option<HowToTry>,
+        /// `Project.howToTry` as it was on screen.
+        was: Option<HowToTry>,
     }
 
     /// The answer comes before anything is sent. Then the task says how far it is.

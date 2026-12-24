@@ -8,7 +8,7 @@ use std::{
 };
 
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
-use orchard_store::{Given, LogKind, Owed, ProjectView, UpstreamView, Worker};
+use orchard_store::{Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker};
 
 use tokio::{sync::OwnedMutexGuard, time::timeout};
 
@@ -83,19 +83,45 @@ pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
         return refuse(format!("A project has at most {MOST_CHECKS} checks."));
     }
     for (n, check) in checks.iter().enumerate() {
-        let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
         if !plain(&check.name) || check.name.chars().count() > 100 {
             return refuse("Each check needs a name of at most 100 characters.");
         }
         if checks[..n].iter().any(|other| other.name == check.name) {
             return refuse(format!("Two checks are called {}.", check.name));
         }
-        if check.command.is_empty() || !check.command.iter().all(|word| plain(word)) {
+        if !is_command(&check.command) {
             return refuse(format!(
                 "The check {} needs a program and its arguments.",
                 check.name
             ));
         }
+    }
+    Ok(())
+}
+
+fn plain(text: &str) -> bool {
+    !text.trim().is_empty() && !text.chars().any(char::is_control)
+}
+
+fn is_command(words: &[String]) -> bool {
+    !words.is_empty() && words.iter().all(|word| plain(word))
+}
+
+pub fn check_how_to_try(how: &HowToTry) -> Reply<()> {
+    if !is_command(&how.command) {
+        return refuse("Trying a result needs a program and its arguments.");
+    }
+    // Another start could lead a browser to another server.
+    let opens = &how.opens;
+    let here = opens.starts_with('/') && !opens.starts_with("//") && !opens.contains('\\');
+    if !here || !plain(opens) || opens.contains(char::is_whitespace) || opens.len() > 500 {
+        return refuse(
+            "The address to open starts with one \"/\", such as /needs, and has no spaces. Orchard \
+             puts the name and the port before it.",
+        );
+    }
+    if how.note.chars().any(char::is_control) || how.note.chars().count() > 200 {
+        return refuse("The line beside it is one line of at most 200 characters.");
     }
     Ok(())
 }

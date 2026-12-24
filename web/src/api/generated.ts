@@ -548,6 +548,19 @@ export type HelpRequest = {
 
 export type HelpState = "open" | "answered" | "closed";
 
+/**
+ * How the owner tries a result of the project themselves, in a browser. It is no check and proves
+ * nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
+ */
+export type HowToTry = {
+  /** Program and arguments. Never a shell string. */
+  command: Array<string>,
+  /** The address to open there, from its first slash, such as `/needs`. */
+  opens: string,
+  /** The owner's line beside the link, such as what it does not show. */
+  note?: string,
+};
+
 export type Inbox = {
   items: Array<InboxItem>,
   /**
@@ -1056,6 +1069,8 @@ export type Project = {
   openTasks: number,
   /** Where its work goes outside of this computer. Absent means nowhere. */
   upstream?: Upstream,
+  /** Absent if the owner did not say how. */
+  howToTry?: HowToTry,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1495,6 +1510,15 @@ export type SetBudget = {
   budget: BudgetChoice,
   /** The setting on screen before the change. */
   was: Budget,
+};
+
+/** Starts nothing. */
+export type SetHowToTry = {
+  requestId: string,
+  /** Absent takes it away. */
+  howToTry?: HowToTry,
+  /** `Project.howToTry` as it was on screen. */
+  was?: HowToTry,
 };
 
 export type SetLead = {

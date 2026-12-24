@@ -83,6 +83,7 @@ desk! {
         add_project(owner: &str, new: NewProject) -> Project;
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
+        set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
         /// The project's present checks count for this task from now on.
         renew_checks(owner: &str, task: &str, renew: RenewChecks) -> Task;
         /// Runs a command as a check would, and answers before it ends.

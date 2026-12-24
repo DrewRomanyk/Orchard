@@ -1745,6 +1745,14 @@ finish
         &path,
         &json!({ "was": upstream }),
     );
+    let try_it = json!({ "command": ["vite"], "opens": "/needs", "note": "Sample data." });
+    let path = format!("{project}/how-to-try");
+    orchard.tap(&path, &json!({ "howToTry": try_it }));
+    taps.tap(
+        "POST /api/projects/:id/how-to-try",
+        &path,
+        &json!({ "was": try_it }),
+    );
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);

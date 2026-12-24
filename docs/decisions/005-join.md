@@ -23,6 +23,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
+| `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
