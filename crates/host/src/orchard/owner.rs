@@ -465,19 +465,7 @@ impl Orchard {
 
 impl OwnerDesk for Orchard {
     async fn inbox(&self) -> Reply<Inbox> {
-        let known = self.store.inbox(SPACE).await?;
-        let items = show::inbox(
-            &known.tasks,
-            &self.around(None).await?,
-            &self.half_sent().await?,
-        );
-        let lists = self.store.open_proposals(SPACE).await?.into_iter();
-        let more = show::More {
-            leads: self.store.leads_to_start(SPACE).await?,
-            proposals: lists.map(|(project, _)| project).collect(),
-            plugins: self.holding_plugins(),
-        };
-        Ok(show::needs(&known, items, more))
+        Ok(self.needs().await?.1)
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -1645,6 +1633,23 @@ impl OwnerDesk for Orchard {
         self.plugins.look_again();
         self.everything_changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn readers(&self) -> Reply<Vec<Reader>> {
+        self.show_readers().await
+    }
+
+    async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
+        self.let_read(owner, &allow).await
+    }
+
+    async fn take_back_reader(
+        &self,
+        owner: &str,
+        reader: &str,
+        take: TakeBackReader,
+    ) -> Reply<Vec<Reader>> {
+        self.take_back(owner, reader, &take).await
     }
 
     async fn agree_to_plugin(

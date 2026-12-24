@@ -15,6 +15,7 @@ mod plugins;
 mod projects;
 mod proposals;
 mod read;
+mod readers;
 mod requests;
 mod results;
 mod runs;
@@ -51,6 +52,7 @@ pub use proposals::{
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
+pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
@@ -125,11 +127,12 @@ const VERSION: i64 = WHO_ACCEPTS;
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
 
-/// The version that brought the word of a review. Whoever is merged takes the next free number.
-const REVIEWED: i64 = 23;
+/// The version that brought connected tools, which only read. Whoever is merged takes the next free
+/// number.
+const READERS: i64 = 24;
 
 /// The version that brought who accepts what, and what a decision rested on.
-const WHO_ACCEPTS: i64 = REVIEWED + 1;
+const WHO_ACCEPTS: i64 = READERS + 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

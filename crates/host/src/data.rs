@@ -171,6 +171,11 @@ pub(crate) fn private_folder(path: &Path) -> io::Result<()> {
     private::check(path, &about)
 }
 
+/// Write a small file that only its owner can open, as a whole or not at all.
+pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    private::replace(path, text)
+}
+
 /// Read a small file that only its owner can open, in a folder only its owner can open.
 pub(crate) fn read_private(path: &Path) -> io::Result<String> {
     let folder = path.canonicalize()?;
