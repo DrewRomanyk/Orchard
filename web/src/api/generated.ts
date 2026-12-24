@@ -1305,8 +1305,11 @@ export type SentPullRequest = {
 export type Session = {
   signedIn: boolean,
   owner?: string,
-  /** Send as `X-Orchard-CSRF` with every change. */
-  csrf?: string,
+  /**
+   * Only in the answer to signing in. Keep it and send it as `X-Orchard-Page-Key` with every
+   * request. The cookie alone opens nothing.
+   */
+  pageKey?: string,
   /** Only stand-ins work here, and everything is gone when Orchard stops. */
   demo?: boolean,
 };

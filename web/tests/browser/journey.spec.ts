@@ -18,7 +18,7 @@ test("a code in the address signs in and leaves no trace", async ({ page, orchar
   await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   expect(page.url()).toBe(orchard.url);
-  expect(await page.evaluate(() => [document.cookie, localStorage.length, sessionStorage.length])).toEqual(["", 0, 0]);
+  expect(await page.evaluate(() => [document.cookie, Object.keys(localStorage), sessionStorage.length])).toEqual(["", ["orchard.page-key"], 0]);
   await page.goBack();
   expect(page.url()).not.toContain("code");
 });

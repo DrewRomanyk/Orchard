@@ -572,6 +572,7 @@ impl Running {
             ("Origin", format!("http://{}", own_name(self.port))),
             ("Sec-Fetch-Site", "same-origin".into()),
             ("Content-Type", "application/json".into()),
+            (PAGE_KEY, String::new()),
         ]
     }
 
@@ -610,7 +611,7 @@ impl Running {
         let cookie = answer.header("set-cookie").unwrap();
         Owner {
             cookie: cookie.split(';').next().unwrap().into(),
-            csrf: answer.json()["csrf"].as_str().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
         }
     }
 
@@ -623,8 +624,7 @@ impl Running {
     pub fn signed(&self, owner: &Owner) -> Vec<(&'static str, String)> {
         let mut headers = self.page();
         headers.push(("Cookie", owner.cookie.clone()));
-        headers.push(("X-Orchard-CSRF", owner.csrf.clone()));
-        headers
+        with(&headers, PAGE_KEY, &owner.page_key)
     }
 }
 
@@ -636,9 +636,13 @@ impl Drop for Running {
     }
 }
 
+/// What the page keeps, beside the cookie. Empty while nobody is signed in.
+pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
+
+/// The two halves of a session.
 pub struct Owner {
     pub cookie: String,
-    pub csrf: String,
+    pub page_key: String,
 }
 
 /// The same headers with one replaced, or left out if the value is empty.

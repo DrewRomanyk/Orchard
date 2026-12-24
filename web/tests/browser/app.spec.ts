@@ -114,5 +114,66 @@ test("nothing is kept for later, so the page is always the Host's own", async ({
   await ready(page);
   await page.reload();
   await expect(page.locator("#main h1")).toBeVisible();
-  expect(await page.evaluate(async () => [await caches.keys(), (await indexedDB.databases()).length, localStorage.length])).toEqual([[], 0, 0]);
+  expect(await page.evaluate(async () => [await caches.keys(), (await indexedDB.databases()).length, Object.keys(localStorage)])).toEqual([[], 0, ["orchard.page-key"]]);
+});
+
+test("a reload and a second tab stay signed in, and signing out ends both and leaves nothing", async ({ page, context, orchard }) => {
+  await orchard.open();
+  await page.reload();
+  await expect(page.locator("#main")).toBeVisible();
+  const second = await context.newPage();
+  await second.goto(`${orchard.url}#/settings`);
+  await second.getByRole("button", { name: "Sign out" }).click();
+  for (const tab of [page, second]) await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Sign in with your one-time code");
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+});
+
+test("without its half of the sign-in the page asks for a code, once, and a new code works", async ({ page, orchard }) => {
+  await orchard.open();
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in with your one-time code");
+  await expect(page.getByText("does not let Orchard store anything")).toHaveCount(0);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeVisible();
+});
+
+test("a link that does not sign in says why, and a new code works", async ({ page, orchard }) => {
+  await page.goto(`${orchard.url}#code=used-before`);
+  await expect(page.getByRole("alert")).toContainText("does not work");
+  await page.route("**/api/session", (route) => route.request().method() === "POST" ? route.abort() : route.fallback());
+  await page.goto(`${orchard.url}#code=lost-on-the-way`);
+  await expect(page.getByRole("alert")).toContainText("Orchard did not answer.");
+  await page.unroute("**/api/session");
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeVisible();
+});
+
+test("a browser that stores nothing says so, and works until the page loads again", async ({ page, orchard }) => {
+  await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get: () => { throw new DOMException("No", "SecurityError"); } }));
+  let loads = 0;
+  page.on("load", () => void loads++);
+  await page.goto(orchard.url);
+  await expect(page.getByText("This browser does not let Orchard store anything.")).toBeVisible();
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeVisible();
+  expect(loads).toBe(1);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in with your one-time code");
+});
+
+test("a page from before the second half reads that it is old, and its code still works", async ({ page, orchard }) => {
+  // As such a page would send it.
+  await page.route("**/api/session", async (route) => {
+    const headers = { ...route.request().headers() };
+    delete headers["x-orchard-page-key"];
+    await route.continue({ headers });
+  });
+  await page.goto(orchard.url);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("This page is older than Orchard. Load it again and sign in there. Your code was not used.");
 });
