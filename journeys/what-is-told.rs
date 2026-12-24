@@ -1498,18 +1498,23 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     let ended = || {
         let task = orchard.until(&task, "Implement", |_| true);
         let sent = &task["pullRequest"];
-        (sent["state"] == "half").then(|| sent["shown"].clone())
+        (sent["state"] == "half").then(|| sent.clone())
     };
-    let shown = loop {
-        if let Some(shown) = ended() {
-            break shown;
+    let half = loop {
+        if let Some(half) = ended() {
+            break half;
         }
         sleep(Duration::from_millis(30));
     };
     taps.tap(
+        "POST /api/tasks/:id/pull-request/leave",
+        &format!("{path}/leave"),
+        &json!({ "shown": half["shown"], "problem": half["problem"] }),
+    );
+    taps.tap(
         "POST /api/tasks/:id/pull-request/finish",
         &format!("{path}/finish"),
-        &json!({ "shown": shown }),
+        &json!({ "shown": half["shown"] }),
     );
 }
 

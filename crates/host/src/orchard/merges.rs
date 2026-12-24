@@ -8,7 +8,7 @@ use orchard_runner::Commit;
 use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Orchard, Reply, SPACE, lock, runner, upstream::name};
+use super::{Orchard, Reply, SPACE, first::StartedBy, lock, runner, upstream::name};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
@@ -33,7 +33,7 @@ impl Orchard {
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
                 // First, so that the branch that is read next has the commit that this names.
-                orchard.ask_pull_requests(&project.id, false).await;
+                orchard.ask_pull_requests(&project.id, None).await;
                 orchard.ask_upstream(&project, false).await;
                 orchard.look_for_merges(&project).await;
             })
@@ -45,10 +45,13 @@ impl Orchard {
     }
 
     /// Looks again at whatever the task waits for in a repository, right before a start asks.
-    pub(super) async fn look_before_start(&self, view: &TaskView) -> Reply<()> {
+    ///
+    /// Only for a tap it asks about pull requests too. What starts by itself tries again after each
+    /// change, and the look once a minute makes one of a merge.
+    pub(super) async fn look_before_start(&self, view: &TaskView, by: StartedBy) -> Reply<()> {
         let waits = view.summary.plan.waits.iter();
         let others = waits.filter(|wait| wait.wait.until >= Point::Merged);
-        let others: BTreeSet<_> = others.map(|wait| &wait.wait.on).collect();
+        let others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
         if others.is_empty() {
             return Ok(());
         }
@@ -59,11 +62,14 @@ impl Orchard {
         let projects = projects.into_iter().filter(|one| of.contains(&one.id));
         let looks = projects.map(|project| {
             let name = project.name.clone();
+            let others = others.clone();
             let look = |orchard: Self| async move {
-                tokio::join!(
-                    orchard.ask_pull_requests_now(&project),
-                    orchard.ask_upstream_now(&project)
-                );
+                let pull_requests = async {
+                    if let StartedBy::Tap = by {
+                        orchard.ask_pull_requests_now(&project, others).await;
+                    }
+                };
+                tokio::join!(pull_requests, orchard.ask_upstream_now(&project));
                 orchard.look_for_merges(&project).await;
             };
             (name, self.spawn(look))

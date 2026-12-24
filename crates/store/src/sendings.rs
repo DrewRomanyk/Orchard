@@ -1,10 +1,11 @@
 //! What the owner sent to the place of a project, one pull request for each tap. See decision 014.
 
+use orchard_core::point::{self, Point, Reading};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    board::tick,
+    board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
     tasks::project_of,
@@ -493,8 +494,13 @@ impl Store {
         tx.commit().await
     }
 
-    /// The opened ones of a project that can still change, or whose merge nobody can find yet.
-    pub async fn open_sendings(&self, space: &str, project: &str) -> Result<Vec<SendingView>> {
+    /// The opened ones of a project that can still change, or whose merge nobody can find yet, each
+    /// with its task. What became of a dropped task or of one that counts as merged changes nothing.
+    pub async fn open_sendings(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Vec<(String, SendingView)>> {
         let mut tx = self.0.begin().await?;
         let tasks: Vec<String> = sqlx::query_scalar(
             "SELECT s.task FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
@@ -507,8 +513,20 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let mut all = Vec::new();
+        if tasks.is_empty() {
+            return Ok(all);
+        }
+        let board = Board::read(&mut tx, space).await?;
+        let words = board.words();
+        let look = board.look(&words);
         for task in tasks {
-            all.extend(sending(&mut tx, space, &task).await?);
+            let over = |known: point::Task<'_>| {
+                known.dropped || known.reads(Point::Merged) == Reading::Reached
+            };
+            if !look.find(&task).is_some_and(over) {
+                let one = sending(&mut tx, space, &task).await?;
+                all.extend(one.map(|one| (task, one)));
+            }
         }
         Ok(all)
     }

@@ -28,9 +28,14 @@ fn scripts(place: &Place) {
 }
 
 fn waits_for(orchard: &Orchard, task: &str, other: &str) {
+    waits_for_all(orchard, task, &[other]);
+}
+
+fn waits_for_all(orchard: &Orchard, task: &str, others: &[&str]) {
     let version = orchard.task(task)["plan"]["version"].clone();
-    let wait = json!({ "on": other, "step": "phase", "phase": "Implement", "until": "merged" });
-    let plan = json!({ "version": version, "waits": [wait] });
+    let wait = |on| json!({ "on": on, "step": "phase", "phase": "Implement", "until": "merged" });
+    let waits: Vec<_> = others.iter().map(wait).collect();
+    let plan = json!({ "version": version, "waits": waits });
     orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
 }
 
@@ -452,11 +457,17 @@ case "$*" in
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
-    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\"}}"
+    number=$(cat number 2>/dev/null || echo 7)
+    one="{\"number\":$number,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;
-*pulls/7*) sed 's/^\[//; s/\]$//' all;;
+*pulls/*)
+    asked="$*"; one="${asked##*pulls/}"
+    [ ! -e "silent-$one" ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
+    [ ! -e "gone-$one" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    [ ! -e "$one" ] || all="$one"
+    sed 's/^\[//; s/\]$//' "${all-all}";;
 *) cat all;;
 esac
 "#;
@@ -858,6 +869,7 @@ fn a_squash_is_seen_by_the_commit_that_github_names_for_it() {
         "{task}"
     );
     assert!(!problem.contains("cannot ask"), "{task}");
+    assert_eq!(task["pullRequest"]["changed"], true);
     assert_eq!(task["stage"], "on_its_way");
 
     names(sent, "\"2026-01-01T00:00:00Z\"");
@@ -867,6 +879,77 @@ fn a_squash_is_seen_by_the_commit_that_github_names_for_it() {
     let proof = text(&words.last().unwrap()["proof"]);
     let wanted = format!("has {squashed}, which GitHub names for the merge of pull request #7");
     assert!(proof.ends_with(&wanted), "{proof}");
+}
+
+#[test]
+fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
+    let place = Place::new();
+    let (_, github) = made_up_github(&place);
+    let orchard = Orchard::start(&place);
+    let (project, alarms) = finished_task(&orchard, &place);
+    let bells = orchard.add_task(&project, "Bells");
+    orchard.accept_all(&bells);
+    for (task, number) in [(&alarms, "7"), (&bells, "8")] {
+        std::fs::write(github.join("number"), number).unwrap();
+        // The list that is looked through for one of the same branch.
+        std::fs::write(github.join("all"), "[]").unwrap();
+        let path = format!("/api/tasks/{task}/pull-request");
+        let sends = orchard.get(&path)["sends"].clone();
+        orchard.tap(
+            &path,
+            &json!({ "sends": sends, "title": "It", "text": "Mine" }),
+        );
+        assert_eq!(ended(&orchard, task, 1)["number"].to_string(), number);
+        std::fs::copy(github.join("all"), github.join(number)).unwrap();
+    }
+    let now = |number: &str, was: &str, is: &str| {
+        let one = std::fs::read_to_string(github.join(number)).unwrap();
+        assert!(one.contains(was), "{one}");
+        std::fs::write(github.join(number), one.replace(was, is)).unwrap();
+    };
+    let chimes = orchard.add_task(&project, "Chimes");
+    let try_start = || {
+        let (path, body) = start(&orchard.task(&chimes), "Implement");
+        orchard.try_tap(&path, &body).unwrap();
+    };
+    let sent = |task: &str| orchard.task(task)["pullRequest"].clone();
+
+    // It does not wait for the first one, which would get no answer.
+    waits_for(&orchard, &chimes, &bells);
+    std::fs::write(github.join("silent-7"), "").unwrap();
+    now("8", "open", "closed");
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "closed");
+
+    // Now it does, and that one is gone. The other one can be asked all the same.
+    waits_for_all(&orchard, &chimes, &[&alarms, &bells]);
+    std::fs::rename(github.join("silent-7"), github.join("gone-7")).unwrap();
+    now("8", "closed", "open");
+    // Nobody asks twice within these.
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "open");
+    let problem = sent(&alarms)["problem"].clone();
+    assert!(
+        text(&problem).contains("There is no tide/timer"),
+        "{problem}"
+    );
+
+    // The owner says that one is merged, and drops the other one. Nobody asks about them again.
+    let shown = orchard.task(&alarms);
+    let say = json!({
+        "resultId": accepted(&shown), "newest": 0, "point": "merged", "reached": true,
+        "note": "By hand.",
+    });
+    orchard.tap(&format!("/api/tasks/{alarms}/points"), &say);
+    let drop = dropping(&orchard.task(&bells));
+    orchard.tap(&format!("/api/tasks/{bells}/drop"), &drop);
+    std::fs::remove_file(github.join("asked")).unwrap();
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert!(sent(&alarms)["problem"].is_null());
+    let asked = std::fs::read_to_string(github.join("asked")).unwrap_or_default();
+    assert!(!asked.contains("pulls/"), "{asked}");
 }
 
 #[test]
@@ -1070,6 +1153,13 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     cannot_look(&orchard);
     assert!(rows(&orchard).is_empty(), "it stays so");
     assert_eq!(problem_of(&orchard), waits["problem"], "it is said once");
+    // They try it once more after all, and it fails again. That waits for them like the first time.
+    let finish = format!("{path}/finish");
+    orchard.tap(&finish, &json!({ "shown": waits["shown"] }));
+    let half = ended(&orchard, &task, 2);
+    assert_eq!(half["letBe"], false);
+    cannot_look(&orchard);
+    row(&orchard, &orchard.task(&task)["pullRequest"]);
     show();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
     git(&there, &["update-ref", "-d", &old]);

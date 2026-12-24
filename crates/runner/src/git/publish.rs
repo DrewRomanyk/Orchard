@@ -161,6 +161,7 @@ struct Part {
 struct Base {
     #[serde(rename = "ref")]
     name: String,
+    repo: Option<Whose>,
 }
 
 impl Listed {
@@ -495,10 +496,38 @@ impl Request {
         Ok(has)
     }
 
-    /// How the one with this number stands now.
-    pub fn stands(&self, number: u64) -> Result<Opened> {
-        let one: Listed = self.read(&format!("pulls/{number}"), &[])?;
-        Ok(one.opened(&self.commit))
+    /// How the one with this number stands now. The inner error is an answer that says nothing about
+    /// this one. The outer one is no answer at all, so another one would get none either.
+    pub fn stands(&self, number: u64) -> Result<std::result::Result<Opened, String>> {
+        let Upstream {
+            host, repository, ..
+        } = &self.place;
+        let path = format!("repos/{repository}/pulls/{number}");
+        let answer = self
+            .sign_in
+            .ask(&self.place, &["--method", "GET", &path], b"")?;
+        if !answer.status.success() {
+            let why = no_answer(&self.place, &answer);
+            // It names every answer of the host by its number. This one is about the sign-in.
+            let said = String::from_utf8_lossy(&answer.stderr);
+            let answered = said.contains("(HTTP ") && !said.contains("(HTTP 401");
+            return if answered { Ok(Err(why)) } else { refused(why) };
+        }
+        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
+            let why = format!("{host} answered about #{number} in an unknown form.");
+            return Ok(Err(why));
+        };
+        // A repository that was renamed answers under its old name too, and so can another one that
+        // has taken that name since.
+        let there = one.base.repo.as_ref().map(|repo| &*repo.full_name);
+        if one.number != number || !there.is_some_and(|it| it.eq_ignore_ascii_case(repository)) {
+            return Ok(Err(format!(
+                "{host} was asked about #{number} at {repository} and answered about #{} at {}.",
+                one.number,
+                there.map_or("another place".into(), |it| plain(it.as_bytes(), 200)),
+            )));
+        }
+        Ok(Ok(one.opened(&self.commit)))
     }
 
     /// A list about the repository.
