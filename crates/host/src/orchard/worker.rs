@@ -4,14 +4,14 @@
 use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
-    Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
-    LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
-    Worker as Holder,
+    self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
+    Choice, Finished, LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving,
+    Standing, Wording, Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, runner,
+    Orchard, Reply, SPACE, brief, fault, lists, runner,
     runs::{Why, left_out},
     show,
 };
@@ -68,6 +68,7 @@ fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
         id: workflow.id,
         name: workflow.name,
         description: workflow.description,
+        design_template: workflow.design_template,
         phases: phases.collect(),
     }
 }
@@ -637,6 +638,30 @@ impl WorkerDesk for Orchard {
                 })
                 .collect(),
         })
+    }
+
+    async fn propose_tasks(
+        &self,
+        worker: &Worker,
+        call: &str,
+        list: ProposeTasks,
+    ) -> Reply<ListProposed> {
+        // The list keeps the call itself, so there is nothing to begin.
+        let (own, packs) = self.all_packs().await?;
+        let workflows = lists::workflows(&list, &own, &packs);
+        let list = lists::list(list, &workflows)?;
+        let lead = holder(worker);
+        let proposed = self.store.propose(&lead, call, &list, &workflows).await?;
+        let proposal = match proposed {
+            store::Proposed::Open(number) => number,
+            store::Proposed::Misfit(why) => {
+                let tasks = self.store.task_lines(SPACE, None).await?;
+                return Err(lists::not_proposed(&why, &list, &workflows, &tasks));
+            }
+            store::Proposed::Fenced | store::Proposed::WrongRole => return Err(over()),
+        };
+        self.changed();
+        Ok(ListProposed { proposal })
     }
 
     async fn save_progress(&self, worker: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {

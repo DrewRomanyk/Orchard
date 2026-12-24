@@ -10,13 +10,14 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [finish_phase](finish_phase.schema.json) | worker | yes |
 | [answer_question](answer_question.schema.json) | Lead | no |
 | [pass_up](pass_up.schema.json) | Lead | no |
+| [propose_tasks](../proposal/README.md) | Lead | no |
 | [reply_to_owner](reply_to_owner.schema.json) | Lead | no |
 | [finish](finish.schema.json) | Lead | yes |
 | [submit_feedback](../submit-feedback/README.md) | both | no |
 
 No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token.
 
-The listed schema is simpler than the contract, because model providers refuse references and conditions at the top level. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
+The listed schema is simpler than the contract, because model providers refuse references and conditions. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
 
 ## The plan
 

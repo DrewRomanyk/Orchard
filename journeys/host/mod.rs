@@ -429,6 +429,19 @@ impl WorkerDesk for Desk {
         })
     }
 
+    async fn propose_tasks(
+        &self,
+        by: &Worker,
+        call: &str,
+        list: ProposeTasks,
+    ) -> Reply<ListProposed> {
+        self.change(by, call, Tool::ProposeTasks, |_| {
+            self.note(format!("propose {}", list.tasks.len()));
+            Ok(ListProposed { proposal: 1 })
+        })
+        .await
+    }
+
     async fn answer_question(
         &self,
         by: &Worker,

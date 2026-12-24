@@ -174,6 +174,7 @@ desk! {
         finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
 
         read_plan(worker: &Worker) -> ProjectPlan;
+        propose_tasks(worker: &Worker, call: &str, list: ProposeTasks) -> ListProposed;
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
@@ -382,6 +383,8 @@ told! {
         id: Id,
         name: String,
         description: String,
+        /// Markdown that a new design starts from.
+        design_template: String,
         phases: Vec<OfferedPhase>,
     }
 
@@ -418,6 +421,9 @@ told! {
     }
     #[derive(Deserialize)]
     struct Settled { request_id: Id, state: HelpState, with: With, }
+    /// The number of the list.
+    #[derive(Deserialize)]
+    struct ListProposed { proposal: i64, }
     /// The number of the message.
     #[derive(Deserialize)]
     struct Replied { message: i64, }
@@ -500,6 +506,35 @@ taken! {
     }
 
     struct ReplyToOwner { answers: i64, text: String, }
+
+    /// See `contracts/proposal`.
+    struct ProposeTasks { why: String, tasks: Vec<ProposedTask>, }
+
+    struct ProposedTask {
+        key: String,
+        title: String,
+        outcome: String,
+        workflow: String,
+        initiative: Option<Id>,
+        flag: Option<String>,
+        waits: Vec<ProposedWait>,
+        design: ProposedDesign,
+        starts: Option<ProposedStarts>,
+    }
+
+    /// It has either `on` or `on_new`.
+    struct ProposedWait {
+        on: Option<Id>,
+        on_new: Option<String>,
+        step: Option<StepKind>,
+        phase: Option<String>,
+        until: Option<Point>,
+        why: String,
+    }
+
+    struct ProposedDesign { text: String, accept: bool, }
+
+    struct ProposedStarts { account: Id, phases: Vec<String>, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {

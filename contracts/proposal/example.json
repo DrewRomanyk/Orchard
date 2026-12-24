@@ -6,7 +6,6 @@
       "title": "Write a month as CSV",
       "outcome": "A month of times can be written to a file that a spreadsheet opens.",
       "workflow": "engineering/build-a-change",
-      "flag": null,
       "waits": [],
       "design": {
         "text": "## Outcome\n\nA month becomes one CSV file.\n\n## Acceptance\n\n- A spreadsheet opens it, with one line for each day.\n",
@@ -19,7 +18,6 @@
       "title": "Export button",
       "outcome": "Somebody can export the month that they look at.",
       "workflow": "engineering/build-a-change",
-      "flag": null,
       "waits": [{ "onNew": "format", "why": "It calls the code that writes the file." }],
       "design": {
         "text": "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n- The file has the month on screen.\n",

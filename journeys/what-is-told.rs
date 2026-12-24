@@ -1903,6 +1903,92 @@ finish
     assert!(ids("accounts").contains(&STAND_IN.into()), "{plan:#}");
 }
 
+/// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
+/// it in words, and no task exists before the owner accepts.
+#[test]
+fn the_lead_proposes_a_list_of_new_tasks() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let alarms = orchard.add_task(&project, "Alarms");
+    let ask = json!({
+        "text": "I want to export a month.", "accountId": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = place
+        .rows("SELECT id FROM phases WHERE task IS NULL")
+        .remove(0);
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+
+    let mut list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    list["tasks"][0]["starts"]["account"] = STAND_IN.into();
+    let circle = json!([{ "onNew": "button", "step": "phase", "phase": "Verify", "why": "w" }]);
+    let flag = json!([{ "on": alarms, "until": "flag_some", "why": "w" }]);
+    for (field, value, why) in [
+        (
+            "workflow",
+            json!("engineering/none"),
+            "which Orchard does not have",
+        ),
+        (
+            "initiative",
+            json!("i-none"),
+            "an initiative that this project does not have",
+        ),
+        (
+            "waits",
+            json!([{ "on": "t-none", "why": "w" }]),
+            "the task t-none, which does not",
+        ),
+        (
+            "waits",
+            json!([{ "onNew": "none", "why": "w" }]),
+            "none, which is no key of this list",
+        ),
+        (
+            "waits",
+            json!([{ "on": alarms, "step": "phase", "phase": "Paint", "why": "w" }]),
+            "has no phase with the name Paint",
+        ),
+        ("waits", flag, "“Alarms” ships behind no flag"),
+        (
+            "waits",
+            circle,
+            "Verify of “Write a month as CSV” waits until “Export button” is merged.",
+        ),
+        (
+            "key",
+            json!("button"),
+            "Two tasks of this list have the key button.",
+        ),
+        (
+            "starts",
+            json!({ "account": "none", "phases": ["Implement"] }),
+            "names an account that Orchard does not have",
+        ),
+    ] {
+        let mut wrong = list.clone();
+        wrong["tasks"][0][field] = value;
+        let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("Nothing was proposed."), "{said}");
+    }
+    let count = |what: &str| place.rows(&format!("SELECT count(*) || '' FROM {what}"));
+    assert_eq!(count("proposals"), ["0"]);
+
+    let waits = json!([{ "on": alarms, "why": "Both change the same screen." }]);
+    list["tasks"][0]["waits"] = waits;
+    let first = call(&place, &lead, "propose_tasks", &list).unwrap();
+    let second = call(&place, &lead, "propose_tasks", &list).unwrap();
+    assert!(first["proposal"].as_i64() < second["proposal"].as_i64());
+    assert_eq!(count("proposals"), ["2"]);
+    assert_eq!(count("tasks"), ["1"], "only the owner's tap makes them");
+}
+
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
 /// page after a restart.
 #[test]

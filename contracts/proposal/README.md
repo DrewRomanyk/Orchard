@@ -1,6 +1,6 @@
 # The Lead's list of new tasks, format 1
 
-The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead's tool and the page are not built, so nobody can send one yet. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
+The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead sends it with `propose_tasks`. The owner's taps and the page are not built, so nobody can accept one yet. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
 
 **Format 1 only adds tasks.** To change, split, move or drop one that exists comes later, each with what it does to a running worker. Until then the Host refuses those fields.
 
@@ -13,7 +13,9 @@ The store keeps a list, accepts it with one tap and declines it, see [the journe
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another. The task's real ID is made at the tap. |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: the design stays a draft and is approved later, by a tap of its own. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
-| `waits`, `flag` | As in [waits](../waits/README.md). |
+| `waits`, `flag` | As in [waits](../waits/README.md), but a task without a flag leaves `flag` out. |
+
+A design in a list has at most 20,000 characters, fewer than one that the owner writes. A longer one belongs in a task of its own. The whole list has to fit into one message of 1 MiB.
 
 The Host refuses the whole list and says which line and why, if
 

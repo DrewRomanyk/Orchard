@@ -260,6 +260,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "take_messages",
             "save_progress",
             "read_plan",
+            "propose_tasks",
             "answer_question",
             "pass_up",
             "reply_to_owner",
@@ -1139,6 +1140,8 @@ async fn every_tool_answers_a_call_that_fits() {
     let evidence = json!({"claim": "c", "method": "m", "observed": "o"});
     let feedback = json!({"expected": "e", "observed": "o", "impact": "i"});
     let answer = json!({"requestId": "q-1", "version": 1, "note": "n", "basis": "b"});
+    let list = include_str!("../contracts/proposal/example.json");
+    let list = serde_json::from_str(list).unwrap();
     let worker = [
         ("get_brief", json!({}), "\"purpose\": \"Make it work\""),
         ("take_messages", json!({}), "\"id\": \"m-1\""),
@@ -1149,6 +1152,7 @@ async fn every_tool_answers_a_call_that_fits() {
     ];
     let lead = [
         ("read_plan", json!({}), "\"accounts\": ["),
+        ("propose_tasks", list, "\"proposal\": 1"),
         ("answer_question", answer, "\"state\": \"answered\""),
         (
             "pass_up",
