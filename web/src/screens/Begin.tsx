@@ -90,7 +90,7 @@ function Newer({ of, phase, wanted, onWant }: { of: Loaded<WouldBring>; phase: P
   if (!value && !refusal) return <p className="text-muted-foreground">Orchard is looking at what others merged since.</p>;
   if (value?.commits === 0) return null;
   if (refusal?.error === "blocked") {
-    return <p className="border-t border-border pt-3">The base branch has commits that this work does not include, and they cannot come in now. <Inert text={refusal.message} /></p>;
+    return <p className="border-t border-border pt-3">The newest base branch cannot come into this work now. <Inert text={refusal.message} /></p>;
   }
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">

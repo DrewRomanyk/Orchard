@@ -2021,7 +2021,7 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     assert_eq!(left(&both.commit, &joined), ["b.txt"]);
     let another = Apart {
         work: work.clone(),
-        newer: fits,
+        newer: fits.clone(),
         conflicts: vec![],
         settled: false,
     };
@@ -2071,6 +2071,13 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let other = project.fetch_base(&desk.owner, "other").unwrap();
     let why = refused(join(&work, &other));
     assert!(why.contains("rewrote its history"), "{why}");
+    // The base branch goes back behind the start. The work has all of that, and began elsewhere.
+    let back = project.join(LONG, (&fits, &into), &desk.base, &[], "");
+    let why = refused(back);
+    assert!(
+        why.contains("does not have the commit that this work began at"),
+        "{why}"
+    );
 }
 
 /// What was merged and taken out again is said, if the next commit would not bring it. What was

@@ -228,6 +228,12 @@ impl Project {
         Ok(conflicts.is_empty() && tree == self.tree(there)?)
     }
 
+    /// Whether `sent` needs another commit with the same files, only to say that `newer` came in.
+    /// It does if both do not fit together, or if they would give other files.
+    pub fn needs_to_say(&self, limit: Duration, sent: &Commit, newer: &Commit) -> Result<bool> {
+        Ok(!self.has_the_work(limit, sent, newer)?)
+    }
+
     /// The files in which one commit with `work`, made on top of `parent`, does not fit together
     /// with `there`, which has `parent`. Git ends after `limit`, and that is an error.
     ///

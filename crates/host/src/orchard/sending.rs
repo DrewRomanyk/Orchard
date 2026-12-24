@@ -400,9 +400,8 @@ impl Orchard {
         })
         .await?;
         let way = (&from, &parent);
-        // The open one can need no other files, only to know what came in.
-        let solves = onto.is_some() && joined.is_some();
-        let conflicts = self.may_go_there(project, upstream, finished, &base, way, solves);
+        let came = joined.as_ref().filter(|_| onto.is_some());
+        let conflicts = self.may_go_there(project, upstream, finished, &base, way, came);
         let conflicts = conflicts.await?;
         let changed = [&programs.run[..], &programs.removed].concat();
         if !changed.is_empty() && said.takes_workflows == Some(false) {
@@ -1142,8 +1141,8 @@ impl Orchard {
 
     /// Whether nothing but this task's work would go along, and whether it is still needed. Then the
     /// files that do not fit together with `base`, or `None` if nobody knows. `from` is what `base`
-    /// has of it, and `parent` what the pull request has. The same files can be needed too, if the
-    /// commit `solves` a conflict by what it names.
+    /// has of it, and `parent` what the pull request has. The same files can be needed there too, if
+    /// what `came` in does not fit together with it.
     async fn may_go_there(
         &self,
         project: &ProjectView,
@@ -1151,7 +1150,7 @@ impl Orchard {
         finished: &Finished<'_>,
         base: &Commit,
         (from, parent): (&Commit, &Commit),
-        solves: bool,
+        came: Option<&Commit>,
     ) -> Reply<Option<Vec<String>>> {
         let copy = self.copy_of(&project.id).await?;
         let sides = Sides {
@@ -1160,18 +1159,20 @@ impl Orchard {
             there: base.clone(),
         };
         let (of, below) = (sides.clone(), parent.clone());
-        let start = finished.parent.clone();
+        let (start, came) = (finished.parent.clone(), came.cloned());
+        let limit = fault::patience().unwrap_or(COMPARING);
         let (more, same, undone, in_history) = runner(move || {
             // What came later than the start is this task's own.
             let more = copy.more_than(&of.there, &start)?;
-            let same = copy.same_files(&below, &of.files)?;
+            let same = copy.same_files(&below, &of.files)?
+                && !came.map_or(Ok(false), |came| copy.needs_to_say(limit, &below, &came))?;
             let undone = copy.same_files(&of.parent, &of.files)?;
             // Also if somebody took the work back since. Only the history tells.
             let in_history = copy.is_ancestor(&of.files, &of.there)?;
             Ok((more, same, undone, in_history))
         })
         .await?;
-        if same && !solves {
+        if same {
             return Err(blocked(match *parent == finished.parent {
                 true => "This task changed no files, so there is nothing to send.",
                 false => {

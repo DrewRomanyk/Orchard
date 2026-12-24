@@ -521,7 +521,7 @@ test("nothing is offered if nothing comes in, and it is said if nobody can tell"
   // Then there is nothing to choose either, and only the reason.
   orchard.mock.wouldBring = { error: "blocked", message: "Somebody rewrote its history." };
   orchard.mock.changed();
-  await expect(panel).toContainText("they cannot come in now. Somebody rewrote its history.");
+  await expect(panel).toContainText("The newest base branch cannot come into this work now. Somebody rewrote its history.");
   await expect(bring).toHaveCount(0);
   orchard.mock.wouldBring = { commits: 0, conflicts: [] };
   orchard.mock.changed();

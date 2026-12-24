@@ -1921,6 +1921,18 @@ fn the_side_of_the_task_can_be_all_that_solves_a_conflict() {
     let (_, task) = finished_task(&orchard, &place);
     let task = Shared::new(&orchard, &place, &there, &github, &task);
     let (_, first) = task.send();
+
+    // Others add a file and take it out again. The pull request has nothing to learn from that.
+    task.somebody_writes("extra.txt", "Theirs\n");
+    let newest = task.somebody_removes("extra.txt");
+    task.goes_on_with(&newest);
+    task.rest();
+    let why = why_not(&orchard, &task.path);
+    assert!(
+        why.contains("the same files as what you sent before"),
+        "{why}"
+    );
+
     let programs = ".github/workflows/theirs.yml";
     task.somebody_does(|mine| {
         std::fs::create_dir_all(mine.join(".github/workflows")).unwrap();
@@ -2008,6 +2020,18 @@ fn the_side_of_the_task_can_be_all_that_solves_a_conflict() {
     });
     let why = why_not(&orchard, &task.would_bring("Implement", anew.trim()));
     assert!(why.contains("rewrote its history"), "{why}");
+
+    // It goes back behind the start. The page hears why, and not that nothing would come in.
+    let back = git(mine, &["rev-list", "--max-parents=0", &theirs]);
+    let to = format!("{}:main", back.trim());
+    git(mine, &["push", "--quiet", "--force", "origin", &to]);
+    place.git(&["reset", "--quiet", "--hard", back.trim()]);
+    until("the page hears of the old one", || {
+        let asks = task.would_bring("Implement", back.trim());
+        let (code, why) = orchard.try_get(&asks).unwrap();
+        let says = "does not have the commit that this work began at";
+        code == 422 && text(&why["message"]).contains(says)
+    });
 }
 
 /// It is merged and not done, because its flag is off. So there is nothing to send any more. Then
