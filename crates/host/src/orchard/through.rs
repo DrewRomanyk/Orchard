@@ -20,7 +20,7 @@ use tokio::{
 use super::{
     Orchard, Reply,
     attached::NOT_AGREED,
-    fault, places,
+    blocking, fault, places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
     runs::{End, LAST_WORDS, LEAD, Remains, WORKER, Why},
 };
@@ -142,6 +142,15 @@ impl Orchard {
         };
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
+        if standing.task.is_some() {
+            let (orchard, folder) = (self.clone(), assignment.folder.clone());
+            let tools = move || {
+                let (path, places) = (&orchard.options.path, &orchard.places);
+                orchard.programs.of(path, places, &folder)
+            };
+            let tools = blocking(tools).await?;
+            self.programs.tell_outside(worker, &product, &tools);
+        }
         let token = secret::random::<32>();
         if patience.told.borrow().is_some() || !self.store.admit(worker, &hash(&token)).await? {
             return Ok(None);
