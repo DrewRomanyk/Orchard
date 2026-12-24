@@ -33,10 +33,10 @@ A project has at most one open proposal, and a newer one replaces it. Each has a
 
 ```json
 { "requestId": "r1", "proposal": 4, "base": "main", "flags": [],
-  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude" }] }
+  "starts": [{ "key": "format", "accountId": "claude", "kind": "claude", "signedIn": "4f1c" }] }
 ```
 
-`base` and `flags` come from the list that the page read, and `kind` from the account. So a tap from an unchanged page is never outdated. `starts` has each line that starts by itself, with its account. A line that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is the owner's choice and no part of the work. Phases, texts and waits change only with a new list from the Lead.
+`base` and `flags` come from the list that the page read, and `kind` and `signedIn` from the account. `signedIn` is a mark of who is signed in and shows nobody. It is left out if the tool does not say. So a tap from an unchanged page is never outdated. `starts` has each line that starts by itself, with its account. A line that is not in it says “Ask me first”. The owner can take another account or “Ask me first” without a new list, because that is the owner's choice and no part of the work. Phases, texts and waits change only with a new list from the Lead.
 
 The page shows the whole list first, and at each line what the tap does:
 
@@ -76,6 +76,7 @@ Nothing is created, and the list stays open unless it is another one now. The pa
 | Reason | Problem | Sentence |
 |---|---|---|
 | A newer list, or somebody decided already, or the base branch, an awaited flag or the tool of an account is another one now | `outdated` | This has changed since the page showed it. Look at it again. |
+| Somebody else is signed in to a chosen account now | `outdated` | Another person is signed in to this account now. Look at it again. |
 | No such list in this project | `not_found` | Orchard has no such list. |
 | The account of a line has no budget | `blocked` | Nothing was created. “…” cannot start by itself. Decide first what Claude may spend. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |
 | Its budget is used up | `blocked` | Nothing was created. “…” cannot start by itself. Claude has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it. Or choose “Ask me first” for it. |

@@ -590,6 +590,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
 }
@@ -788,7 +789,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"],
-            "startsItself": {"accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": false}}}),
+            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false}}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -835,7 +836,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ByItself",
-            json!({"accountId": "a", "phaseIds": ["p"], "before": {"number": 0, "holds": false}}),
+            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false}}),
         ),
         (
             "AwaitedFlag",
@@ -844,7 +845,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("StartsShown", json!({"number": 1, "holds": true})),
         (
             "StartByItself",
-            json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "before": {"number": 1, "holds": true},
+            json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},
             "publication": 1, "newest": 1, "plan": 1}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
@@ -906,11 +907,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "starts": [{"key": "format", "accountId": "a", "kind": "codex"}]}),
+            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}]}),
         ),
         (
             "LineStart",
-            json!({"key": "format", "accountId": "a", "kind": "codex"}),
+            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}),
         ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
@@ -935,7 +936,13 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         key: s("button"),
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
-        workflow: s("Build a change"),
+        workflow: ProposalWorkflow {
+            id: s("engineering/build-a-change"),
+            name: s("Build a change"),
+            pack: s("engineering"),
+            phases: pack().workflows.remove(0).phases,
+            pack_from: full.then_some(PackFrom::Orchard),
+        },
         design: s("## Outcome"),
         approves: full,
         waits: vec![proposal_wait(None, Some(s("format")))],
@@ -965,8 +972,12 @@ pub fn proposal(state: ProposalState) -> Proposal {
             task_id: s("t-2"),
             flag: Some(s("new-export")),
         }],
-        decided_by: decided.then(|| s("Drew")),
-        decided_at: decided.then(|| s(AT)),
+        decision: decided.then(|| ProposalDecision {
+            by: s("Drew"),
+            role: s("owner"),
+            permission: s("own_tap"),
+            at: s(AT),
+        }),
     }
 }
 
@@ -1024,6 +1035,30 @@ pub fn changes() -> Changes {
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
         more: 3,
+    }
+}
+
+pub fn pull_request() -> PullRequest {
+    PullRequest {
+        result_id: s("r1"),
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        public: false,
+        base: s("next"),
+        base_commit: s("c0"),
+        branch: s("orchard/t1-alarms"),
+        parent: s("c0"),
+        author: s("Kim <kim@example.com>"),
+        credit: s("Made with Orchard by Codex"),
+        changes: changes(),
+        programs: vec![s(".github/workflows/test.yml")],
+        not_passed: vec![NotPassed {
+            name: s("Test"),
+            state: CheckState::Fail,
+        }],
+        title: s("Alarms, fixes #12"),
+        text: s("Alarms ring."),
+        title_problem: Some(s("The title says \"fixes #12\".")),
     }
 }
 

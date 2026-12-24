@@ -38,8 +38,9 @@ export const startingNames = (chosen: Chosen | undefined) => ({
 /** What the tap sends, from what was read. */
 export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen): ByItself | undefined {
   const { accountId } = chosen;
-  if (accountId === undefined || !was.accounts?.some((a) => a.id === accountId)) return undefined;
-  return { accountId, phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
+  const account = was.accounts?.find((a) => a.id === accountId);
+  if (!account || accountId === undefined) return undefined;
+  return { accountId, ...(account.signedIn !== undefined && { signedIn: account.signedIn }), phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
 }
 
 const PLUGIN = "Nothing starts by itself on an account of a plugin.";

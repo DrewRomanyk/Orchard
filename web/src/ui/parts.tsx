@@ -154,7 +154,7 @@ export function Title({ children, name, focus = true, className }: { children: R
     if (focus) heading.current?.focus({ preventScroll: true });
   }, [focus]);
   useEffect(() => nameWindow(name), [name]);
-  return <h1 ref={heading} tabIndex={-1} className={className}>{children}</h1>;
+  return <h1 ref={heading} id="title" tabIndex={-1} className={className}>{children}</h1>;
 }
 
 export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; children: (value: T) => ReactNode }) {

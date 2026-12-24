@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Proposal, Run, Task,
+  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Proposal, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -23,6 +23,8 @@ export interface World {
   /** By exact commit or set-aside ref, or by phase for whatever its newest save is. */
   changes: Map<string, FileChange[]>;
   leadNotes: Map<string, FileChange[]>;
+  /** What the owner and a Lead wrote to each other, by project. */
+  leadTalk: Map<string, LeadMessage[]>;
   /** By project, newest first. */
   feedback: Map<string, Feedback[]>;
   /** The first answer to this question finds that its wording has just changed. */
@@ -113,6 +115,7 @@ export function story(now = Date.now()): World {
     },
     {
       id: "acc-claude", name: "Claude Code", kind: "claude", available: true, budget: "not_set", starts: "ask",
+      signedIn: "somebody-1",
       pays: "Your Claude plan. Each run uses its limits.",
       reach: "Its own copy of the repository. No network, and none of your other tools.",
     },
@@ -123,6 +126,7 @@ export function story(now = Date.now()): World {
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", available: true, budget: "no_limit", starts: "balanced",
+      signedIn: "somebody-1",
       pays: "Nobody. It is a small script for trying things out.", reach: "Its own copy of the repository.",
     },
   ];
@@ -216,6 +220,7 @@ export function story(now = Date.now()): World {
   const logs: World["logs"] = new Map();
   const changes: World["changes"] = new Map();
   const leadNotes: World["leadNotes"] = new Map();
+  const leadTalk: World["leadTalk"] = new Map();
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
@@ -643,22 +648,24 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
   // One line starts by itself, one belongs to an initiative and one waits for another line and for a task.
+  const flow = packs[0]!.workflows[0]!;
+  const workflow = { id: flow.id, name: flow.name, pack: packs[0]!.name, packFrom: packs[0]!.from, phases: flow.phases };
   const proposals: Proposal[] = [{
     number: 4, projectId: "prj-orchard", accountId: "acc-codex", at: ago(3), state: "open",
     why: "You asked for a way to take a month of work out of Orchard. The button comes last, because it calls the other two.",
     checks: projects[0]!.checks, base: projects[0]!.base, flags: [],
     tasks: [
       {
-        key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow: "Build and review", approves: true, waits: [],
+        key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow, approves: true, waits: [],
         design: "## Outcome\n\nA month becomes one CSV file.\n\n## Acceptance\n\n1. A spreadsheet opens it, with one line for each day.\n",
         starts: { accountId: "acc-codex", phases: ["Build", "Review"] },
       },
       {
-        key: "kept", title: "Name the kept edits in the export", outcome: "The file says which edits no worker has used.", workflow: "Build and review", approves: true, waits: [], initiativeId: "i-handoff",
+        key: "kept", title: "Name the kept edits in the export", outcome: "The file says which edits no worker has used.", workflow, approves: true, waits: [], initiativeId: "i-handoff",
         design: "## Outcome\n\nEach line names the edits that were set aside.\n\n## Acceptance\n\n1. A day with kept edits names them.\n",
       },
       {
-        key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow: "Build and review", approves: false, flag: "export",
+        key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow, approves: false, flag: "export",
         design: "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n1. The file has the month on screen.\n\nNot known: where the button goes on a phone.\n",
         waits: [
           { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file." },
@@ -668,5 +675,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ],
   }];
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals, texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
 }

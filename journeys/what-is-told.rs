@@ -1716,7 +1716,7 @@ finish
     let shown = approval(&task);
     let starts = json!({
         "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
-        "before": { "number": 0, "holds": false },
+        "before": { "number": 0, "holds": false }, "signedIn": STAND_IN,
         "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
     });
     let path = format!("/api/tasks/{id}/start-by-itself");
@@ -2082,6 +2082,15 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (&format["approves"], &button["approves"]),
         (&json!(true), &json!(false))
     );
+    let workflow = &format["workflow"];
+    assert_eq!(
+        (&workflow["pack"], &workflow["packFrom"]),
+        (&json!("engineering"), &json!("orchard"))
+    );
+    let phases = workflow["phases"].as_array().unwrap().iter();
+    let reads: Vec<_> = phases.map(|phase| &phase["readOnly"]).collect();
+    assert!(reads.contains(&&json!(false)), "{workflow:#}");
+    assert!(reads.contains(&&json!(true)), "{workflow:#}");
     let says = |wait: usize| text(&button["waits"][wait]["says"]);
     assert_eq!(
         says(0),
@@ -2100,8 +2109,11 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         let known = orchard.get("/api/accounts");
         let start = |id: &str| {
             let mut known = known.as_array().unwrap().iter();
-            let kind = &known.find(|one| one["id"] == id).unwrap()["kind"];
-            json!({ "key": list["tasks"][0]["key"], "accountId": id, "kind": kind })
+            let account = known.find(|one| one["id"] == id).unwrap();
+            json!({
+                "key": list["tasks"][0]["key"], "accountId": id, "kind": account["kind"],
+                "signedIn": account["signedIn"],
+            })
         };
         json!({
             "proposal": list["number"], "base": list["base"], "flags": list["flags"],
@@ -2130,6 +2142,11 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let mut other_tool = yes(Some(STAND_IN));
     other_tool["starts"][0]["kind"] = "codex".into();
     is_old(&other_tool);
+    let mut other_person = yes(Some(STAND_IN));
+    other_person["starts"][0]["signedIn"] = "somebody else".into();
+    let (status, said) = orchard.refused(&accept, &other_person);
+    assert_eq!(status, 409);
+    assert!(said.starts_with("Another person is signed in"), "{said}");
     let read = yes(None);
     ships_behind("bells");
     is_old(&read);
@@ -2161,9 +2178,11 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     assert_eq!(count("tasks"), ["1"]);
 
     let done = orchard.tap(&accept, &yes(Some(STAND_IN)))[0].clone();
+    assert_eq!(done["state"], "accepted");
+    let decision = &done["decision"];
     assert_eq!(
-        (&done["state"], &done["decidedBy"]),
-        (&json!("accepted"), &json!("Drew"))
+        (&decision["by"], &decision["role"], &decision["permission"]),
+        (&json!("Drew"), &json!("owner"), &json!("own_tap"))
     );
     assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
     let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
@@ -2174,6 +2193,17 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
     assert_eq!(plan["lastList"]["state"], "accepted");
     assert_eq!(plan["tasks"].as_array().unwrap().len(), 3);
+
+    // Once it is decided, the read has what the owner chose and no longer what the Lead suggested.
+    list["tasks"][0]["starts"]["account"] = "codex".into();
+    for chosen in [Some(STAND_IN), None] {
+        call(&place, &lead, "propose_tasks", &list).unwrap();
+        let open = orchard.get(&path)[0].clone();
+        assert_eq!(open["tasks"][0]["starts"]["accountId"], "codex");
+        let done = orchard.tap(&accept, &yes(chosen))[0].clone();
+        let starts = &done["tasks"][0]["starts"];
+        assert_eq!(starts["accountId"].as_str(), chosen, "{done:#}");
+    }
 }
 
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the

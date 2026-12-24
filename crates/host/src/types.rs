@@ -727,8 +727,18 @@ sent! {
         base: String,
         flags: Vec<AwaitedFlag>,
         ;
-        decided_by: String,
-        decided_at: String,
+        decision: ProposalDecision,
+    }
+
+    /// Who decided about a list, and what allowed them to.
+    struct ProposalDecision {
+        /// The person.
+        by: String,
+        /// Their role, `owner`.
+        role: String,
+        /// `own_tap`.
+        permission: String,
+        at: String,
     }
 
     struct ProposalLine {
@@ -736,8 +746,7 @@ sent! {
         key: String,
         title: String,
         outcome: String,
-        /// The name that a person reads.
-        workflow: String,
+        workflow: ProposalWorkflow,
         /// Markdown.
         design: String,
         /// Accepting the list approves this design too. Otherwise it becomes a draft.
@@ -746,6 +755,8 @@ sent! {
         ;
         initiative_id: Id,
         flag: String,
+        /// While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
+        /// and absent for a line that asks them first.
         starts: ProposalStarts,
         /// The task that it became.
         task_id: Id,
@@ -762,7 +773,20 @@ sent! {
         on_new: String,
     }
 
-    /// What the Lead suggests to start by itself. The owner chooses the account, or that it asks first.
+    /// Two packs can each have a workflow with the same name, so the name alone says too little.
+    struct ProposalWorkflow {
+        id: Id,
+        /// The name that a person reads.
+        name: String,
+        pack: String,
+        /// As they were when the Lead sent the list. The tap is refused if they are others now.
+        phases: Vec<WorkflowPhase>,
+        ;
+        /// Absent if the pack is not there any more.
+        pack_from: PackFrom,
+    }
+
+    /// Phases by name. The owner chooses the account, or that the line asks them first.
     struct ProposalStarts { account_id: Id, phases: Vec<String>, }
 
     struct Account {
@@ -797,6 +821,9 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
+        /// sends it back when something shall start by itself, and never shows it.
+        signed_in: String,
         /// Present if the tool never says who is signed in. The owner has to read it before they
         /// approve that something starts by itself on it.
         runs_as: String,
@@ -1041,6 +1068,43 @@ sent! {
         patch: String,
     }
 
+    /// All that a pull request for a finished task would send, before anything is sent. If
+    /// something speaks against it, the answer is a refusal that says what.
+    struct PullRequest {
+        /// The accepted result that it is about.
+        result_id: Id,
+        host: String,
+        repository: String,
+        /// Everybody can read it.
+        public: bool,
+        /// The branch it is for, and the newest commit there.
+        base: String,
+        base_commit: String,
+        branch: String,
+        /// The one commit starts from this one and has exactly the accepted files.
+        parent: String,
+        /// Name and address, as the owner's own git says. The commit names them as its author and
+        /// as its committer.
+        author: String,
+        /// The last line of the commit. The rest is the title.
+        credit: String,
+        changes: Changes,
+        /// The changed files that GitHub itself can run. Sending may also start programs that the
+        /// task does not change, with the repository's secrets and before anybody merges.
+        programs: Vec<String>,
+        /// Checks that had not passed when it was accepted.
+        not_passed: Vec<NotPassed>,
+        /// What the owner can change before it is sent. In the text Orchard broke words apart that
+        /// would do something on GitHub.
+        title: String,
+        text: String,
+        ;
+        /// Why this title cannot be sent as it is.
+        title_problem: String,
+    }
+
+    struct NotPassed { name: String, state: CheckState, }
+
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
 
@@ -1221,6 +1285,8 @@ received! {
     struct ByItself {
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
     }
@@ -1230,6 +1296,8 @@ received! {
         request_id: RequestId,
         account_id: Id,
         phase_ids: Vec<Id>,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
         publication: i64,
@@ -1524,8 +1592,9 @@ received! {
     struct LineStart {
         key: String,
         account_id: Id,
-        /// `Account.kind` on screen.
+        /// `Account.kind` and `Account.signedIn` on screen.
         kind: AccountKind,
+        signed_in: Option<String>,
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }

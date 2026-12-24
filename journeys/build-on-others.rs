@@ -4,6 +4,7 @@
 mod program;
 
 use std::{
+    path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -210,6 +211,210 @@ fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
 }
 
 /// The owner merges on GitHub and never pulls. A folder stands in for GitHub.
+/// What would be sent is shown before anything is, and whatever speaks against it is said.
+#[test]
+fn a_pull_request_is_shown_before_anything_is_sent() {
+    let place = Place::new();
+    scripts(&place);
+    let finish = |summary: &str, gaps: &str| {
+        let done = json!({ "summary": summary, "gaps": [gaps], "handled": "$ids" });
+        format!("call finish_phase {done}\nfinish\n")
+    };
+    let taken = "call take_messages {}\n";
+    let edits = "append notes.txt x\nappend .github/workflows/test.yml x\n";
+    let done = finish("Fixes #12, thanks @kim [skip ci]", "No sound");
+    place.script("implement", &format!("{taken}{edits}{done}"));
+    let done = finish("It works", "Not tried on a phone");
+    place.script("verify", &format!("{taken}{done}"));
+    std::fs::create_dir_all(place.repo().join(".github/workflows")).unwrap();
+    std::fs::write(place.repo().join(".github/workflows/test.yml"), "a\n").unwrap();
+    place.git(&["add", "-A"]);
+    place.git(&["commit", "--quiet", "-m", "A workflow"]);
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let there = there.to_str().unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there]);
+    // The owner's own settings, and none of whoever runs this test.
+    let home = place.path("home");
+    // Orchard opens tools to a check by where they are in the home folder. Checks run on Node, which
+    // can be in the real one. Nothing else of that one is here.
+    let tools = ".local/share/mise/installs";
+    std::fs::create_dir_all(home.join(tools).parent().unwrap()).unwrap();
+    let real = std::env::home_dir().unwrap().join(tools);
+    std::os::unix::fs::symlink(real, home.join(tools)).unwrap();
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let project = orchard.add_project_with(
+        &place,
+        &json!([
+            { "name": "Never", "command": ["false"] },
+            { "name": "Always", "command": ["true"] },
+        ]),
+    );
+    let alarms = orchard.add_task(&project, "Alarms, fixes #12");
+    let shown = || {
+        orchard
+            .try_get(&format!("/api/tasks/{alarms}/pull-request"))
+            .unwrap()
+    };
+    let refused = |why: &str| {
+        let (code, answer) = shown();
+        assert_eq!(
+            (code, &answer["error"]),
+            (422, &json!("blocked")),
+            "{answer}"
+        );
+        assert!(text(&answer["message"]).contains(why), "{answer}");
+    };
+    refused("no place on GitHub yet");
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({ "upstream": at }),
+    );
+    refused("is not accepted yet");
+    let accept_all = |task: &str| {
+        for name in ["Implement", "Verify", "Review"] {
+            orchard.start_phase(task, name);
+            orchard.until_status(task, name, "result");
+            orchard.until_checked(task, name);
+            orchard.accept(task, name, true);
+        }
+    };
+    accept_all(&alarms);
+    refused("gh is not installed");
+
+    // It answers as the real one does, and writes down what it was asked.
+    let asked = place.path("asked");
+    let gh = |answer: &str| {
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\n{answer}\n",
+            asked.display()
+        );
+        place.program_in_scripts("gh", &script);
+    };
+    let says = |other: Value| {
+        let mut all = json!({
+            "full_name": "Tide/timer", "private": true, "permissions": { "push": true },
+        });
+        let other = other.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(other);
+        gh(&format!("echo '{all}'"));
+    };
+    gh("echo 'To get started, run: gh auth login' >&2; exit 4");
+    refused("Run gh auth login --hostname github.com");
+    gh("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
+    refused("There is no tide/timer at github.com");
+    says(json!({ "permissions": { "push": false } }));
+    refused("but not send work there");
+    says(json!({ "archived": true }));
+    refused("is archived");
+    says(json!({ "full_name": "tide/clock" }));
+    refused("is called tide/clock");
+    says(json!({ "private": false }));
+    refused("Set user.name");
+    let settings = "[user]\nname = Kim\nemail = kim@example.com\n";
+    std::fs::write(home.join(".gitconfig"), settings).unwrap();
+
+    let before = git(Path::new(there), &["for-each-ref"]);
+    let (code, sent) = shown();
+    assert_eq!(code, 200, "{sent}");
+    let main = place.git(&["rev-parse", "main"]);
+    let branch = format!("orchard/{alarms}-alarms-fixes-12");
+    assert_eq!(sent["branch"], *branch);
+    assert_eq!(sent["parent"], *main);
+    assert_eq!(sent["baseCommit"], *main);
+    assert_eq!(sent["author"], "Kim <kim@example.com>");
+    assert_eq!(sent["credit"], "Made with Orchard by Stand-in");
+    assert_eq!(sent["public"], true);
+    assert_eq!(sent["programs"], json!([".github/workflows/test.yml"]));
+    assert_eq!(sent["changes"]["files"][1]["path"], "notes.txt");
+    let failed = json!([{ "name": "Never", "state": "fail" }]);
+    assert_eq!(sent["notPassed"], failed);
+    assert!(text(&sent["titleProblem"]).contains("fixes #12"), "{sent}");
+    let about = text(&sent["text"]);
+    assert!(
+        about.contains("Fixes issue #12, thanks @ kim (skip ci)"),
+        "{about}"
+    );
+    assert!(
+        about.contains("- No sound\n- Not tried on a phone\n"),
+        "{about}"
+    );
+    let asked = std::fs::read_to_string(&asked).unwrap();
+    let only = "api --hostname github.com repos/tide/timer";
+    assert!(asked.lines().all(|line| line == only), "{asked}");
+    assert_eq!(
+        git(Path::new(there), &["for-each-ref"]),
+        before,
+        "nothing is sent"
+    );
+
+    says(json!({}));
+    assert_eq!(shown().1["public"], false);
+
+    // A task that changed nothing, and one that was dropped.
+    let ask = |task: &str| {
+        let (code, answer) = orchard
+            .try_get(&format!("/api/tasks/{task}/pull-request"))
+            .unwrap();
+        assert_eq!(code, 422, "{answer}");
+        text(&answer["message"]).to_owned()
+    };
+    let nothing = orchard.add_task(&project, "Nothing");
+    let done = finish("Nothing to do", "None");
+    place.script("nothing.implement", &format!("{taken}{done}"));
+    accept_all(&nothing);
+    let why = ask(&nothing);
+    assert!(why.contains("changed no files"), "{why}");
+    let drop = dropping(&orchard.task(&nothing));
+    orchard.tap(&format!("/api/tasks/{nothing}/drop"), &drop);
+    let why = ask(&nothing);
+    assert!(why.contains("was dropped"), "{why}");
+
+    // Somebody has a branch of this name, and then ones that leave no room for it.
+    git(Path::new(there), &["branch", &branch, "main"]);
+    let other = text(&shown().1["branch"]).to_owned();
+    assert!(other.starts_with(&branch.replace('/', "-")), "{other}");
+    git(Path::new(there), &["branch", "-D", &branch]);
+    let below = format!("{branch}/old");
+    git(Path::new(there), &["branch", &below, "main"]);
+    assert_eq!(shown().1["branch"], *other);
+    git(Path::new(there), &["branch", "-D", &below]);
+    git(Path::new(there), &["branch", "orchard", "main"]);
+    assert_eq!(shown().1["branch"], *other);
+    git(Path::new(there), &["branch", &other, "main"]);
+    refused("that leave no room for");
+
+    // The next task starts from something that is only here.
+    place.add_to_main("own.txt", "Mine");
+    let bells = orchard.add_task(&project, "Bells");
+    // What is on the page can be a moment old.
+    until("the page knows it", || {
+        phase(&orchard.task(&bells), "Implement")["baseCommit"] != *main
+    });
+    accept_all(&bells);
+    let why = ask(&bells);
+    assert!(why.contains("1 commit that is not in main at"), "{why}");
+    assert!(why.contains("Push your main first"), "{why}");
+
+    // Somebody squashed the first one by hand, so its commit is nowhere there.
+    let accepted = branch_of(&orchard, &place, &alarms);
+    let mine = place.path("mine");
+    place.git(&["clone", "--quiet", there, mine.to_str().unwrap()]);
+    let repo = place.repo();
+    git(
+        &mine,
+        &["fetch", "--quiet", repo.to_str().unwrap(), &accepted],
+    );
+    git(&mine, &["merge", "--quiet", "--squash", "FETCH_HEAD"]);
+    git(&mine, &["commit", "--quiet", "-m", "Alarms"]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    until("it is there", || {
+        let (code, answer) = shown();
+        code == 422 && text(&answer["message"]).contains("has this task's work already")
+    });
+}
+
 #[test]
 fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     let place = Place::new();
@@ -546,7 +751,10 @@ fn what_the_owner_approved_starts_one_after_the_other() {
             .iter()
             .map(|name| &phase(&shown, name)["id"])
             .collect();
-        json!({ "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown) })
+        json!({
+            "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown),
+            "signedIn": STAND_IN,
+        })
     };
     let approve = |task: &str, names: &[&str]| {
         let approval = approval(&orchard.task(task));
@@ -630,7 +838,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.task(&doors);
     let body = json!({
         "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
-        "newest": 1, "plan": 0, "before": before(&shown),
+        "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
     let number = &shown["startsItself"]["number"];
@@ -667,11 +875,12 @@ fn before(task: &Value) -> Value {
 }
 
 /// What a tap sends that lets phases start by themselves on `account`.
-fn by_itself(task: &Value, account: &str, names: &[&str]) -> (String, Value) {
+fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
     let approval = approval(task);
     let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
     let mut body = json!({
         "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+        "signedIn": orchard.signed_in(account),
     });
     for part in ["publication", "newest", "plan"] {
         body[part] = approval[part].clone();
@@ -714,7 +923,7 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     // The tool said a moment ago that it is ready, and that is all that Orchard knows.
     for task in [&alarms, &bells] {
         assert_eq!(ask(&orchard)["available"], true);
-        let (path, body) = by_itself(&orchard.task(task), "codex", &["Verify"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(task), "codex", &["Verify"]);
         let shown = orchard.tap(&path, &body);
         let says = text(&shown["startsItself"]["says"]);
         assert!(
@@ -768,7 +977,12 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
     budget("no_limit", "not_set");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Verify", "Review"]);
+    let (path, body) = by_itself(
+        &orchard,
+        &orchard.task(&task),
+        STAND_IN,
+        &["Verify", "Review"],
+    );
     let says = "Verify starts by itself with Stand-in once Implement is accepted. Then Review does \
                 too, as soon as it can.";
     assert_eq!(orchard.tap(&path, &body)["startsItself"]["says"], says);
@@ -816,7 +1030,25 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     let task = orchard.add_task(&project, "Alarms");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Verify"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Verify"]);
+    assert!(!body["signedIn"].to_string().contains("anna"), "{body}");
+    // Somebody else signs in while the page still shows the first one.
+    let asks = || orchard.tap("/api/accounts/claude/ask", &json!({}));
+    is("ben");
+    asks();
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 409);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    let mut with_the_design = approval(&orchard.task(&task));
+    with_the_design["startsItself"] = json!({
+        "accountId": "claude", "phaseIds": body["phaseIds"], "before": body["before"],
+        "signedIn": body["signedIn"],
+    });
+    let approve = format!("/api/tasks/{task}/approve");
+    let (_, why) = orchard.refused(&approve, &with_the_design);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    is("anna");
+    asks();
     let shown = orchard.tap(&path, &body);
     let once = "Verify starts by itself with Claude Code once Implement is accepted.";
     assert_eq!(shown["startsItself"]["says"], once);
@@ -888,7 +1120,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
     let task = orchard.add_task(&project, "Alarms");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Implement"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Implement"]);
     hold.on();
     orchard.tap(&path, &body);
     hold.until_there();
@@ -951,7 +1183,7 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {
         let task = orchard.add_task(&project, title);
         waits_for(&orchard, &task, &first);
-        let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Implement"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Implement"]);
         orchard.tap(&path, &body);
         task
     });

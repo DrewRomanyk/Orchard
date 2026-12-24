@@ -66,6 +66,11 @@ export type Account = {
    */
   needsRestart?: boolean,
   /**
+   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
+   * sends it back when something shall start by itself, and never shows it.
+   */
+  signedIn?: string,
+  /**
    * Present if the tool never says who is signed in. The owner has to read it before they
    * approve that something starts by itself on it.
    */
@@ -210,6 +215,8 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
 };
@@ -657,8 +664,9 @@ export type LeadStatus = "idle" | "working" | "stopped";
 export type LineStart = {
   key: string,
   accountId: string,
-  /** `Account.kind` on screen. */
+  /** `Account.kind` and `Account.signedIn` on screen. */
   kind: AccountKind,
+  signedIn?: string,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -755,6 +763,11 @@ export type NewsLine = {
   text: string,
   /** The tasks that it names. */
   tasks: Array<string>,
+};
+
+export type NotPassed = {
+  name: string,
+  state: CheckState,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -1026,8 +1039,18 @@ export type Proposal = {
   /** The project's base branch and the flags that lines wait for, both as they are now. */
   base: string,
   flags: Array<AwaitedFlag>,
-  decidedBy?: string,
-  decidedAt?: string,
+  decision?: ProposalDecision,
+};
+
+/** Who decided about a list, and what allowed them to. */
+export type ProposalDecision = {
+  /** The person. */
+  by: string,
+  /** Their role, `owner`. */
+  role: string,
+  /** `own_tap`. */
+  permission: string,
+  at: string,
 };
 
 export type ProposalLine = {
@@ -1035,8 +1058,7 @@ export type ProposalLine = {
   key: string,
   title: string,
   outcome: string,
-  /** The name that a person reads. */
-  workflow: string,
+  workflow: ProposalWorkflow,
   /** Markdown. */
   design: string,
   /** Accepting the list approves this design too. Otherwise it becomes a draft. */
@@ -1044,12 +1066,16 @@ export type ProposalLine = {
   waits: Array<ProposalWait>,
   initiativeId?: string,
   flag?: string,
+  /**
+   * While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
+   * and absent for a line that asks them first.
+   */
   starts?: ProposalStarts,
   /** The task that it became. */
   taskId?: string,
 };
 
-/** What the Lead suggests to start by itself. The owner chooses the account, or that it asks first. */
+/** Phases by name. The owner chooses the account, or that the line asks them first. */
 export type ProposalStarts = {
   accountId: string,
   phases: Array<string>,
@@ -1068,11 +1094,65 @@ export type ProposalWait = {
   onNew?: string,
 };
 
+/** Two packs can each have a workflow with the same name, so the name alone says too little. */
+export type ProposalWorkflow = {
+  id: string,
+  /** The name that a person reads. */
+  name: string,
+  pack: string,
+  /** As they were when the Lead sent the list. The tap is refused if they are others now. */
+  phases: Array<WorkflowPhase>,
+  /** Absent if the pack is not there any more. */
+  packFrom?: PackFrom,
+};
+
 export type Publication = {
   number: number,
   revision: number,
   by: string,
   at: string,
+};
+
+/**
+ * All that a pull request for a finished task would send, before anything is sent. If
+ * something speaks against it, the answer is a refusal that says what.
+ */
+export type PullRequest = {
+  /** The accepted result that it is about. */
+  resultId: string,
+  host: string,
+  repository: string,
+  /** Everybody can read it. */
+  public: boolean,
+  /** The branch it is for, and the newest commit there. */
+  base: string,
+  baseCommit: string,
+  branch: string,
+  /** The one commit starts from this one and has exactly the accepted files. */
+  parent: string,
+  /**
+   * Name and address, as the owner's own git says. The commit names them as its author and
+   * as its committer.
+   */
+  author: string,
+  /** The last line of the commit. The rest is the title. */
+  credit: string,
+  changes: Changes,
+  /**
+   * The changed files that GitHub itself can run. Sending may also start programs that the
+   * task does not change, with the repository's secrets and before anybody merges.
+   */
+  programs: Array<string>,
+  /** Checks that had not passed when it was accepted. */
+  notPassed: Array<NotPassed>,
+  /**
+   * What the owner can change before it is sent. In the text Orchard broke words apart that
+   * would do something on GitHub.
+   */
+  title: string,
+  text: string,
+  /** Why this title cannot be sent as it is. */
+  titleProblem?: string,
 };
 
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */
@@ -1352,6 +1432,8 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   publication: number,

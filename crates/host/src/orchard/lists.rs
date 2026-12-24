@@ -16,8 +16,8 @@ use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
-        AwaitedFlag, Problem, Proposal, ProposalLine, ProposalStarts, ProposalState, ProposalWait,
-        Refusal, StepKind,
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
+        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
     },
 };
 
@@ -143,19 +143,23 @@ pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) 
     Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
 }
 
-pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
+pub fn state(view: &ProposalView) -> ProposalState {
+    match &view.decision {
+        None => ProposalState::Open,
+        Some(decision) if decision.accepted => ProposalState::Accepted,
+        Some(_) => ProposalState::Declined,
+    }
+}
+
+/// `packs` are those of now.
+pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> Proposal {
     let names = Names::of(&view, tasks);
-    let lines = view.list.tasks.iter().map(|line| names.line(line, &view));
-    let tasks = lines.collect();
-    let decision = view.decision;
+    let lines = view.list.tasks.iter();
+    let tasks = lines.map(|line| names.line(line, &view, packs)).collect();
     Proposal {
         number: view.number,
         tasks,
-        state: match &decision {
-            None => ProposalState::Open,
-            Some(decision) if decision.accepted => ProposalState::Accepted,
-            Some(_) => ProposalState::Declined,
-        },
+        state: state(&view),
         project_id: view.project,
         account_id: view.account,
         at: view.at,
@@ -165,8 +169,34 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
         flags: (view.flags.into_iter())
             .map(|(task_id, flag)| AwaitedFlag { task_id, flag })
             .collect(),
-        decided_by: decision.as_ref().map(|decision| decision.who.clone()),
-        decided_at: decision.map(|decision| decision.at),
+        decision: view.decision.map(|decision| ProposalDecision {
+            by: decision.who,
+            role: decision.decided_by,
+            permission: decision.permission,
+            at: decision.at,
+        }),
+    }
+}
+
+fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWorkflow {
+    let kept = view.workflows.get(id);
+    let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
+    let pack = packs.iter().find(has);
+    let phases = kept.map_or(&[][..], |one| &one.phases).iter();
+    let phases = phases.map(|phase| types::WorkflowPhase {
+        name: phase.name.clone(),
+        purpose: phase.purpose.clone(),
+        proof: phase.proof.clone(),
+        read_only: phase.read_only,
+        skills: phase.skills.clone(),
+    });
+    ProposalWorkflow {
+        id: id.into(),
+        name: kept.map_or(id, |one| &one.name).into(),
+        // The ID begins with it.
+        pack: id.split('/').next().unwrap_or(id).into(),
+        phases: phases.collect(),
+        pack_from: pack.map(|pack| pack.from),
     }
 }
 
@@ -210,7 +240,7 @@ impl<'a> Names<'a> {
         phase.map_or("A phase", |phase| &phase.name)
     }
 
-    fn line(&self, line: &Line, view: &ProposalView) -> ProposalLine {
+    fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
         let own = On::New(line.key.clone());
         let waits = line.waits.iter().map(|wait| {
             let step = plans::step_name(wait.step, |place| self.phase(&own, place));
@@ -230,22 +260,28 @@ impl<'a> Names<'a> {
                 on_new,
             }
         });
-        let became = view.decision.as_ref();
+        let became = view.decision.as_ref().filter(|decision| decision.accepted);
+        let starts = line.starts.as_ref().and_then(|starts| {
+            let account = match became {
+                None => &starts.account,
+                Some(decision) => decision.starts.get(&line.key)?,
+            };
+            Some(ProposalStarts {
+                account_id: account.clone(),
+                phases: starts.phases.clone(),
+            })
+        });
         ProposalLine {
             waits: waits.collect(),
             key: line.key.clone(),
             title: line.title.clone(),
             outcome: line.outcome.clone(),
-            workflow: (self.workflows.get(&line.workflow))
-                .map_or_else(|| line.workflow.clone(), |one| one.name.clone()),
+            workflow: workflow(&line.workflow, view, packs),
             design: line.design.clone(),
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
-            starts: line.starts.as_ref().map(|starts| ProposalStarts {
-                account_id: starts.account.clone(),
-                phases: starts.phases.clone(),
-            }),
+            starts,
             task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
         }
     }
