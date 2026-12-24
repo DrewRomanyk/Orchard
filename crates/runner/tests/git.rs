@@ -22,6 +22,17 @@ fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     }
 }
 
+/// Another process writes it. If this one did, a program that another test starts at that moment
+/// would hold the file open too, and Linux starts no file that somebody can still write to.
+fn program(path: &Path, script: &str) {
+    let text = path.with_extension("text");
+    fs::write(&text, script).unwrap();
+    let copied = Command::new("cp").args([&text, path]).status().unwrap();
+    assert!(copied.success());
+    fs::remove_file(text).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 #[test]
 fn a_save_holds_new_changed_and_removed_files() {
     let desk = Desk::with(|owner| fs::write(owner.join("old.txt"), "old").unwrap());
@@ -1741,8 +1752,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let old = root.join("git");
-    fs::write(&old, "#!/bin/sh\necho git version 2.39.5\n").unwrap();
-    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    program(&old, "#!/bin/sh\necho git version 2.39.5\n");
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["old_git_role", "--exact", "--ignored"])
         .env("OLD_GIT_ROLE", root.join("projects/one.git"))
@@ -1905,16 +1915,14 @@ impl There {
              *) echo '[]';;\nesac\n",
             self.desk.root().display()
         );
-        fs::write(self.path("gh"), script).unwrap();
-        fs::set_permissions(self.path("gh"), fs::Permissions::from_mode(0o700)).unwrap();
+        program(&self.path("gh"), &script);
     }
 
     /// What the repository there does with a push.
     fn hook(&self, name: &str, then: &str) {
         let hook = self.git.join("hooks").join(name);
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        fs::write(&hook, format!("#!/bin/sh\n{then}\n")).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+        program(&hook, &format!("#!/bin/sh\n{then}\n"));
     }
 
     fn send(&self) -> Result<Opened, orchard_runner::Half> {
