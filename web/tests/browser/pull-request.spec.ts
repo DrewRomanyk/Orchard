@@ -317,7 +317,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);
@@ -326,7 +326,9 @@ test("the card says what is true of a pull request once the task went on", async
     mock.changed([task.id], [task.projectId]);
     await expect(part).toContainText(what);
   };
-  await says("Merge it on GitHub", () => {});
+  await says("Merge it on GitHub, in whichever way you like.", () => {});
+  await says("choose “Create a merge commit”", () => { one.changed = true; });
+  one.changed = false;
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link")).toHaveCount(0);
   await says("Closed: #7", () => { one.stands = "closed"; });

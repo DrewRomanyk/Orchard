@@ -225,7 +225,9 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
           <p className="text-muted-foreground empty:hidden">
             {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.</>
               : sent.stands === "closed" ? "It was closed without a merge."
-              : may && own && "Merge it on GitHub, in whichever way you like. Orchard sees it by itself."}
+              : may && own && (sent.changed
+                ? "If you merge it on GitHub, choose “Create a merge commit”. Orchard sees no other kind once somebody changed the pull request."
+                : "Merge it on GitHub, in whichever way you like. Orchard sees it by itself.")}
           </p>
         )}
       {!merged && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
@@ -245,7 +247,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
 function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; result: string | undefined }) {
   const half = sent.state === "half";
   if (task.stage === "dropped") {
-    return <p>This task is dropped. {half ? "Orchard sends nothing more of it." : sent.stands === "open" && "The pull request is still there, so close it on GitHub if nobody should merge it."}</p>;
+    return <p>This task is dropped. {half ? "Orchard sends nothing more of it." : sent.stands === "open" && "The pull request was open when Orchard looked last. Close it on GitHub if nobody should merge it."}</p>;
   }
   if (result === undefined) return <p>The work on this task goes on. {half ? "What is accepted next can be sent then." : "The pull request has what was accepted before."}</p>;
   if (result !== sent.resultId) return <p>A later result is accepted since. {half ? "So this one goes no further." : "The pull request has the older one, and Orchard cannot send it a later one yet."}</p>;

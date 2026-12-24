@@ -308,6 +308,9 @@ sent! {
         /// Branches of earlier ones that this one took the place of. They can still be there, and
         /// Orchard removes none.
         left: Vec<LeftBranch>,
+        /// It was opened, and somebody put something else into it since. Then only a merge commit
+        /// shows that the work is in.
+        changed: bool,
         ;
         number: i64,
         /// Where to read it.

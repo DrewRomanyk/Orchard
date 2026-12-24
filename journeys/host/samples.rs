@@ -1040,6 +1040,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         title: s("Alarms"),
         sent_at: s(AT),
         left: vec![left_branch()],
+        changed: false,
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
