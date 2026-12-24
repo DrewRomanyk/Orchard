@@ -1087,6 +1087,15 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
+    // The test calls the tools itself, so it can be faster than the Host, which still notes the
+    // process of the worker. That changes the task too.
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+
     let (seen, kept) = (orchard.task(task), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
@@ -2099,7 +2108,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     let open = one["warning"]["open"].as_array().unwrap();
     assert_eq!(open.len(), 3);
     assert_eq!(open[0]["taskId"], json!(older));
-    let kept = "“Open older data” is cancelled. Its work so far is kept.";
+    let kept = "“Open older data” is dropped. Its work so far is kept.";
     assert_eq!(open[0]["says"], kept);
     assert_eq!(orchard.try_get("/api/initiatives/i99").unwrap().0, 404);
 
@@ -2170,7 +2179,7 @@ fn completing_stops_the_work_and_says_when_it_is_over() {
     let shown = orchard.get(&it);
     assert_eq!(shown["running"].as_array().unwrap().len(), 2);
     let told = &shown["warning"]["open"][0]["says"];
-    assert_eq!(told, "“Alarms” is cancelled. Its work so far is kept.");
+    assert_eq!(told, "“Alarms” is dropped. Its work so far is kept.");
     let ended = orchard.tap(&format!("{it}/complete"), &completing(&shown));
     let states = ["completing", "completed"];
     assert!(states.contains(&text(&ended["state"])), "{ended}");

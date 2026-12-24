@@ -19,7 +19,7 @@
     "warning": {
       "open": [
         {
-          "says": "“Quiet hours” is cancelled. Its work so far is kept.",
+          "says": "“Quiet hours” is dropped. Its work so far is kept.",
           "state": "[3]",
           "taskId": "t-1"
         }
@@ -62,7 +62,7 @@
     "warning": {
       "open": [
         {
-          "says": "“Quiet hours” is cancelled. Its work so far is kept.",
+          "says": "“Quiet hours” is dropped. Its work so far is kept.",
           "state": "[3]",
           "taskId": "t-1"
         }

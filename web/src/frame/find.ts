@@ -71,10 +71,13 @@ export function find(query: string, { projects = [], tasks = [], states }: {
   const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
     .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
     .sort((a, b) => a.at - b.at).map(({ one }) => one);
+  // Only for a project that the words name too, or "settings" alone would find those of every project.
+  const settings = projects.filter(({ name }) => rank(name) === undefined && words.some((word) => fold(name).includes(word)));
   const done = (task: TaskSummary) => (states?.get(task.id) === "done" ? .5 : 0);
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
     ...group("Projects", best(projects, (project) => rank(project.name)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),
+    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map(({ id, name }) => ({ to: href(["projects", id, "settings"]), name: `Settings of ${name}` })), 6),
     ...group("Tasks", best(tasks, (task) => { const at = rank(task.title, names.get(task.projectId)); return at === undefined ? at : at + done(task); }).map(hit)),
     ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href([page]), name }))),
   ];

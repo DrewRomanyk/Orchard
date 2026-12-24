@@ -97,7 +97,7 @@ Each revision of a design remembers, for every task it waits for, which revision
 
 ## Next: a plan change
 
-Not designed yet, and the next contract to write. Drew wants to let the Lead clean up many tasks at once, for example when a plan is refactored. This is how it could work, as a proposal:
+The [first contract](../../contracts/proposal/README.md) only adds tasks. The rest is not designed yet. Drew wants to let the Lead clean up many tasks at once, for example when a plan is refactored. This is how it could work, as a proposal:
 
 - **The Lead proposes one plan change.** It lists the tasks to add, change, split, move or drop, and the waits that change.
 - **One tap accepts exactly that list at that version.** The owner sees all of it first, with the workers that would stop. Then the Lead carries it out.

@@ -20,6 +20,7 @@ pub fn run() -> Run {
         started_at: s(AT),
         publication: 3,
         revision: 1,
+        last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
         detail: None,
@@ -31,6 +32,7 @@ pub fn run() -> Run {
 
 pub fn ended(ending: Ending) -> Run {
     Run {
+        last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
@@ -408,9 +410,7 @@ pub fn initiative() -> Initiative {
         summary: initiative_line(InitiativeState::UnderWay),
         warning: CompletionWarning {
             results: vec![s("r-1")],
-            open: vec![warned(
-                "“Quiet hours” is cancelled. Its work so far is kept.",
-            )],
+            open: vec![warned("“Quiet hours” is dropped. Its work so far is kept.")],
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },

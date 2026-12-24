@@ -126,7 +126,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 - **The contract is for every harness:** Omnigent, T3 Code, and our own runner for people who use no other system.
 - **The [third mock](proposals/ui/README.md) is good enough to start building.** Drew's comments on it go into a fourth.
 - **The Lead leads and delegates,** following the engineering pack: one brief for each builder, heavy test suites one at a time (`lockf -k ~/.cache/orchard/heavy.lock <command>`), each in a worktree with a pull request into `next`, and a different model for the review. The Lead merges into `next`. `main` waits for Drew.
-- **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it cancels them and stops their workers.
+- **The owner completes an initiative** with a tap, after the Lead compared the result with the goal. Not while something is open: a warning names each open task, and confirming it drops them and stops their workers.
 - **Waiting is for a point, not for a whole task.** Building waits until the other task is merged, designing waits for nothing, and the Lead can plan it differently. See [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12).
 - **The first Linux system is Ubuntu 24.04.5 with git 2.54.** So Orchard may refuse git older than 2.43.
 - **An initiative asks by itself whether it is complete only once nothing is open.** It belongs to one project. Its tasks may wait for tasks elsewhere.
@@ -152,7 +152,7 @@ Built so far: pnpm, and the reminder to read the brief again after a summary.
 4. **Accepting a result adds a branch to your repository**, `orchard/<task>-<phase>`, and touches nothing else. You merge it yourself.
 5. **A worker's question ends its run.** Continuing takes a tap, because an answer must never start work.
 6. **No automatic revive of a worker in the MVP**, not even once. You had agreed to one on ChatGPT and Google plans. The store could not yet prove who had started the failed worker, so for tonight every restart is your tap. The rule stays in the design.
-7. **Orchard's own checks inside Orchard leave out 19 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
+7. **Orchard's own checks inside Orchard leave out 20 test files**, because a check runs in a sandbox and those need to start one, open a port, lock files or see other processes. [First tasks](first-tasks/README.md#orchards-own-checks-inside-orchard) names each with its reason. Run `scripts/check.mjs` yourself before you merge anything.
 
 ## Known limits
 

@@ -35,6 +35,8 @@ const LONGEST_LINE: usize = 16 * 1024 * 1024;
 const MOST_SENT_OUT: usize = 2_000;
 /// Later lines are read, so the ending is still found, but not kept.
 const MOST_LINES: usize = 5_000;
+/// How often at most it is said that the tool still writes something.
+const SIGNS: Duration = Duration::from_secs(5);
 pub(crate) const LONGEST_TEXT: usize = 4_000;
 const TICK: Timespec = Timespec {
     tv_sec: 0,
@@ -74,6 +76,8 @@ pub struct GuardCommand {
 #[derive(Debug)]
 pub enum Event {
     Line(LogLine),
+    /// The tool wrote something, also if none of it becomes a line or the log is full.
+    Sign,
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -473,6 +477,7 @@ struct Log {
     kept: usize,
     sent_out: usize,
     overrun: bool,
+    signed: Option<Instant>,
 }
 
 impl Log {
@@ -483,10 +488,15 @@ impl Log {
             kept: 0,
             sent_out: 0,
             overrun: false,
+            signed: None,
         }
     }
 
     fn read(&mut self, stream: Stream, line: &[u8]) {
+        if self.signed.is_none_or(|at| at.elapsed() >= SIGNS) {
+            self.signed = Some(Instant::now());
+            self.send(Event::Sign);
+        }
         for line in self.reader.line(stream, line) {
             if !line.always {
                 self.write(line.kind, &line.text);
@@ -521,5 +531,41 @@ impl Log {
     fn send(&self, event: Event) {
         // The Host may have stopped listening. The agent is watched all the same.
         let _ = self.events.send(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::Exit;
+
+    /// Knows no line of the tool, as with text that is not complete yet.
+    struct Mute;
+
+    impl Reader for Mute {
+        fn line(&mut self, _: Stream, _: &[u8]) -> Vec<LogLine> {
+            vec![]
+        }
+        fn end(&mut self, _: Exit) -> Ending {
+            Ending::Finished
+        }
+    }
+
+    #[test]
+    fn a_tool_gives_signs_without_a_line_and_with_a_full_log_but_not_too_many() {
+        let (send, events) = std::sync::mpsc::channel();
+        let mut log = Log::new(Box::new(Mute), send);
+        log.kept = MOST_LINES + 1;
+        let signs = |log: &mut Log| {
+            log.read(Stream::Out, b"...");
+            events
+                .try_iter()
+                .filter(|e| matches!(e, Event::Sign))
+                .count()
+        };
+        assert_eq!(signs(&mut log), 1);
+        assert_eq!(signs(&mut log), 0, "a moment later");
+        log.signed = Instant::now().checked_sub(SIGNS);
+        assert_eq!(signs(&mut log), 1);
     }
 }
