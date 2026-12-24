@@ -377,6 +377,7 @@ impl Orchard {
                 run: RunFolder::open(&runs, &name)?,
                 generation,
                 readable: read,
+                files: tools.files,
                 task: if lead { LEAD } else { WORKER }.into(),
                 mcp,
                 model: None,

@@ -49,6 +49,7 @@ impl Bench {
             output: attempt.output(),
             sandbox: Sandbox::try_out(&self.desk.root().join("private")).unwrap(),
             readable,
+            files: toolbox.files,
             loopback: false,
             path: toolbox.path,
             env: toolbox.env,
@@ -296,6 +297,23 @@ fn a_check_ends_when_the_host_dies() {
     assert!(attempt.stop(5 * SECOND).unwrap().confirmed);
 }
 
+/// As when a pnpm ends after the Host listed its store.
+#[test]
+fn a_check_runs_when_a_file_of_a_tool_is_gone() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let copied = bench.desk.project.copy(&bench.desk.base, &attempt.copy());
+    copied.unwrap();
+    let gone = bench.desk.root().join("index.db-shm");
+    fs::write(&gone, "").unwrap();
+    let mut room = bench.room(&attempt);
+    room.files.push(gone.clone());
+    fs::remove_file(&gone).unwrap();
+    let launch = leashed(&room, &attempt, "/bin/cat", &["a.txt"]);
+    let output = start(&launch).output().unwrap();
+    assert!(output.status.success(), "{}", said(&output));
+}
+
 #[test]
 fn no_check_finds_the_folders_of_another() {
     let bench = Bench::new();
@@ -513,6 +531,19 @@ fn the_inner_half_does_nothing_unless_it_is_confined() {
     let said = unconfined(closed, Some("\"$0\" \"$@\"; echo code $?"));
     assert!(said.contains("not in a sandbox of its own"), "{said}");
     assert!(said.contains("code 127"), "{said}");
+}
+
+/// Its parent is out of reach, but another process is in the same sandbox and stays.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_inner_half_does_nothing_unless_it_is_alone() {
+    let closed = "(deny file-read* (subpath (param \"CLOSED\")))";
+    let beside = "/bin/sleep 60 > /dev/null 2>&1 & echo $!; exec \"$0\" \"$@\"";
+    let said = unconfined(closed, Some(beside));
+    let sleeper = said.lines().next().unwrap();
+    let ended = Command::new("/bin/kill").arg(sleeper).status().unwrap();
+    assert!(said.contains("something else is in this sandbox"), "{said}");
+    assert!(ended.success(), "It was no longer there");
 }
 
 /// As when a check is stopped, or the Host ends, while the inner half still looks around.
