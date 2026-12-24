@@ -36,7 +36,7 @@ pub use git::{
     Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
     Half, Joined, Kept, Known, LeftOut, Looked, Name, Newer, OneCommit, Onto, Opened, Place,
     Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
-    WouldJoin, Written, author, park, remove,
+    Words, WouldJoin, Written, author, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;

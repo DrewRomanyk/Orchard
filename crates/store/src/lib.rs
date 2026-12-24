@@ -41,7 +41,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
-pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
+pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
@@ -120,7 +120,7 @@ const VERSION: i64 = JOINED;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
-const JOINED: i64 = 18;
+const JOINED: i64 = 19;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
