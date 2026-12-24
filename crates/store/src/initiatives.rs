@@ -587,8 +587,8 @@ async fn states(
             format!("{:?}", facts.status),
             facts.generation,
         );
-        let task = facts.task.expect("only a Lead's phase has no task");
-        states.entry(task).or_default().push(state);
+        let task = facts.is_for.task().expect("it is asked for by its task");
+        states.entry(task.to_owned()).or_default().push(state);
     }
     Ok(states)
 }

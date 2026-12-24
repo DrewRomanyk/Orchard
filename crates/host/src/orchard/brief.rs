@@ -1,6 +1,6 @@
 //! What a worker reads first.
 
-use orchard_core::{AccountKind, delivery::NOTE};
+use orchard_core::{AccountKind, RunFor, delivery::NOTE};
 use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
@@ -361,7 +361,12 @@ impl Orchard {
 
     pub(super) async fn write_brief(&self, worker: &Worker) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
-        let project = self.project_view(&standing.project).await?;
+        let (project, task) = match &standing.is_for {
+            RunFor::Task { project, task } => (project, Some(task)),
+            RunFor::Lead { project } => (project, None),
+            RunFor::Thread => return Err(super::no_threads_yet()),
+        };
+        let project = self.project_view(project).await?;
         let last_save = self.store.save_view(SPACE, &worker.phase).await?;
         let last_save = last_save.map(|save| Save {
             number: save.number,
@@ -369,7 +374,7 @@ impl Orchard {
             note: save.note,
             at: save.at,
         });
-        let Some(task) = &standing.task else {
+        let Some(task) = task else {
             let own = self.own_pack().await?;
             let skill = own.lead_skill().map(|skill| to_read(skill, OWN_PACK));
             let files = self.places.readable(worker);

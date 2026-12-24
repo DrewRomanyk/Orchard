@@ -1,0 +1,612 @@
+//! Connected tools: any tool that the owner lets read what needs them and how every project stands.
+//!
+//! Each has a token in a private file of its own, and the store keeps only what the token hashes
+//! to. The file also says where the Host is. Every start of the Host writes it again, with another
+//! token: while no Host runs, another program can take its port and read what a tool sends there.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use orchard_core::point::Stage;
+use orchard_store as store;
+
+use super::{
+    Orchard, SPACE, blocking, lock, nothing_here,
+    owner::{Did, did, tap},
+    show,
+    worker::{PLAN_FINISHED, PLAN_OPEN},
+};
+use crate::{
+    RunFile, data,
+    desk::*,
+    hash, own_name, secret,
+    types::{
+        AllowReader, Inbox, InboxItem, InboxKind, Problem, Reader, Refusal, Section,
+        TakeBackReader, TaskStage,
+    },
+};
+
+/// The most things that one answer names.
+const MOST: usize = 50;
+/// The longest text of anybody in an answer. The whole of it is on the page.
+const LONGEST: usize = 300;
+const LONGEST_NAME: usize = 100;
+
+impl Orchard {
+    fn reader_file(&self, reader: &str) -> PathBuf {
+        self.places.readers().join(reader)
+    }
+
+    pub(super) async fn show_readers(&self) -> Reply<Vec<Reader>> {
+        let views = self.store.readers(SPACE).await?;
+        let mut can_read = BTreeSet::new();
+        for view in &views {
+            // Not always: at a start the file could not be written, or somebody changed it since.
+            if let Ok(file) = RunFile::read(&self.reader_file(&view.id))
+                && let Some(outside) = self.outside.get()
+                && file == RunFile::new(outside.port, file.token.clone(), &outside.key)
+                && self.store.reader(SPACE, &hash(&file.token)).await?.as_ref() == Some(&view.id)
+            {
+                can_read.insert(view.id.clone());
+            }
+        }
+        let used = lock(&self.readers_used);
+        let readers = views.into_iter().map(|view| Reader {
+            cut_off: !can_read.contains(&view.id),
+            last_used_at: used.get(&view.id).copied().map(show::moment),
+            command: vec![
+                self.options.program.display().to_string(),
+                "mcp".into(),
+                "--reader".into(),
+                self.reader_file(&view.id).display().to_string(),
+            ],
+            id: view.id,
+            name: view.name,
+            allowed_at: view.allowed_at,
+        });
+        Ok(readers.collect())
+    }
+
+    pub(super) async fn let_read(&self, owner: &str, allow: &AllowReader) -> Reply<Vec<Reader>> {
+        let name = allow.name.trim();
+        let long = name.chars().count() > LONGEST_NAME;
+        if name.is_empty() || long || name.chars().any(|c| c.is_control() || unseen(c)) {
+            let why = "The name is one line of at most 100 characters.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let _turn = self.owner_turn.lock().await;
+        let token = secret::random::<32>();
+        let tap = tap(owner, &allow.request_id);
+        match did(self.store.allow_reader(tap, name, &hash(&token)).await?)? {
+            Did::Now(reader) => self.write_reader(&reader, token).await?,
+            // The file may have failed then.
+            Did::Before(reader) if !self.reader_file(&reader).exists() => {
+                if (self.store.renew_reader(SPACE, &reader, &hash(&token))).await? {
+                    self.write_reader(&reader, token).await?;
+                }
+            }
+            Did::Before(_) => {}
+        }
+        self.everything_changed();
+        self.show_readers().await
+    }
+
+    pub(super) async fn take_back(
+        &self,
+        owner: &str,
+        reader: &str,
+        take: &TakeBackReader,
+    ) -> Reply<Vec<Reader>> {
+        let _turn = self.owner_turn.lock().await;
+        let done = (self.store).take_back_reader(tap(owner, &take.request_id), reader);
+        did(done.await?)?;
+        // Its token opens nothing any more. If the file stays, it goes at the next start.
+        let _ = fs::remove_file(self.reader_file(reader));
+        lock(&self.readers_used).remove(reader);
+        self.everything_changed();
+        self.show_readers().await
+    }
+
+    /// At each start, before anybody is answered. A file whose reader ended goes.
+    pub(super) async fn tell_readers(&self) -> Reply<()> {
+        let mut own = BTreeSet::new();
+        for reader in self.store.readers(SPACE).await? {
+            let token = secret::random::<32>();
+            // Without this the token before would still count, so nothing starts then.
+            (self.store.renew_reader(SPACE, &reader.id, &hash(&token))).await?;
+            if let Err(refusal) = self.write_reader(&reader.id, token).await {
+                eprintln!(
+                    "The connected tool {} cannot read until Orchard starts again: {}",
+                    reader.name, refusal.message
+                );
+            }
+            own.insert(self.reader_file(&reader.id));
+        }
+        for entry in fs::read_dir(self.places.readers())? {
+            let path = entry?.path();
+            // It opens nothing, so Orchard starts also if it stays.
+            if !own.contains(&path)
+                && let Err(error) = fs::remove_file(&path)
+            {
+                eprintln!(
+                    "{} is of no connected tool and stays: {error}",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn write_reader(&self, reader: &str, token: String) -> Reply<()> {
+        let Some(outside) = self.outside.get() else {
+            return Err(Refusal::new(Problem::Failed, "Orchard has just started."));
+        };
+        let file = RunFile::new(outside.port, token, &outside.key).to_json();
+        let path = self.reader_file(reader);
+        let written: io::Result<()> = blocking(move || data::write_private(&path, &file)).await?;
+        Ok(written?)
+    }
+
+    /// Where the owner opens it, as a whole address.
+    fn page(&self, place: &str) -> String {
+        let port = self.outside.get().map_or(0, |outside| outside.port);
+        format!("http://{}/#/{place}", own_name(port))
+    }
+}
+
+/// Characters that nobody sees, and that can hide words or turn a line around.
+fn unseen(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// On one line, without what nobody sees, and cut.
+fn words(by: WrittenBy, text: &str) -> Words {
+    let seen: String = text.chars().filter(|c| !unseen(*c)).collect();
+    let mut line = String::new();
+    // A long text is not read to its end.
+    for word in seen.split(|c: char| c.is_whitespace() || c.is_control()) {
+        if line.chars().count() > LONGEST {
+            break;
+        }
+        if !word.is_empty() {
+            line += if line.is_empty() { "" } else { " " };
+            line += word;
+        }
+    }
+    if let Some((cut, _)) = line.char_indices().nth(LONGEST) {
+        // One less, for the sign that something is missing.
+        let last = line[..cut].char_indices().next_back();
+        line.truncate(last.map_or(0, |(at, _)| at));
+        line.push('…');
+    }
+    Words { by, text: line }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// Who wrote the title of each task.
+struct Titles(BTreeSet<String>);
+
+impl Titles {
+    fn of(&self, id: &str, title: &str) -> NamedTask {
+        let by = match self.0.contains(id) {
+            true => WrittenBy::Lead,
+            false => WrittenBy::Owner,
+        };
+        NamedTask {
+            id: id.into(),
+            title: words(by, title),
+        }
+    }
+}
+
+/// What the owner does about it. Beside it stand only a worker's or the Lead's words. Orchard's own
+/// notes can quote git or the system, with folders of the owner's, so they stay on the page.
+fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>)> {
+    Some(match item.kind {
+        InboxKind::Question => {
+            let by = match by_lead {
+                true => WrittenBy::Lead,
+                false => WrittenBy::Worker,
+            };
+            let said = Some(words(by, &item.title));
+            ("Answer a question. The work waits for it.", said)
+        }
+        InboxKind::Result => (
+            "Review a result. The work waits for it.",
+            Some(words(WrittenBy::Worker, &item.detail)),
+        ),
+        InboxKind::Stopped => (
+            "A worker ended without a result. The page says why. Decide how it goes on.",
+            None,
+        ),
+        InboxKind::Continue => ("Let the next worker go on.", None),
+        InboxKind::ApproveDesign => ("Read and approve the design.", None),
+        InboxKind::Start => (
+            "Start this phase. The page says if something is in its way.",
+            None,
+        ),
+        InboxKind::Branch => (
+            "An accepted commit is not in your repository yet. The page says why.",
+            None,
+        ),
+        InboxKind::PullRequest => (
+            "A pull request stopped halfway. The page says how far it came.",
+            None,
+        ),
+        // These need nobody.
+        InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
+            return None;
+        }
+    })
+}
+
+fn holds_up_work(kind: InboxKind) -> bool {
+    matches!(kind, InboxKind::Question | InboxKind::Result)
+}
+
+/// What needs the owner, as on the page: what belongs to one task stays together, and a task with a
+/// question or a result comes first.
+fn in_order(items: Vec<InboxItem>) -> Vec<InboxItem> {
+    let mut tasks: Vec<(String, Vec<InboxItem>)> = Vec::new();
+    let needs = |item: &InboxItem| item.section == Section::NeedsYou;
+    for item in items.into_iter().filter(needs) {
+        match tasks.iter_mut().find(|(task, _)| *task == item.task_id) {
+            Some((_, group)) => group.push(item),
+            None => tasks.push((item.task_id.clone(), vec![item])),
+        }
+    }
+    for (_, group) in &mut tasks {
+        group.sort_by_key(|item| !holds_up_work(item.kind));
+    }
+    tasks.sort_by_key(|(_, group)| !holds_up_work(group[0].kind));
+    tasks.into_iter().flat_map(|(_, group)| group).collect()
+}
+
+impl ReaderDesk for Orchard {
+    async fn may_read(&self, token_hash: &str) -> Reply<bool> {
+        let Some(reader) = self.store.reader(SPACE, token_hash).await? else {
+            return Ok(false);
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0));
+        // Only in memory, so that reading writes nothing.
+        lock(&self.readers_used).insert(reader, now);
+        Ok(true)
+    }
+
+    async fn what_needs_me(&self) -> Reply<NeedsMe> {
+        let (known, inbox) = self.needs().await?;
+        let tasks = &known.tasks;
+        let titles = self.titles().await?;
+        let strange = self.store.reviews_for_strangers(SPACE).await?;
+        let projects = self.store.projects(SPACE).await?;
+        let mut standing: BTreeMap<&str, StandingProject> = BTreeMap::new();
+        for project in &projects {
+            let open = |task: &&store::TaskSummary| {
+                task.project == project.id && task.plan.stage == Stage::Open
+            };
+            let new = StandingProject {
+                id: project.id.clone(),
+                name: words(WrittenBy::Owner, &project.name),
+                needs_you: 0,
+                working: 0,
+                waiting: 0,
+                open_tasks: count(tasks.iter().filter(open).count()),
+                paused: known.paused.contains(&project.id),
+                waits_in_the_pause: (inbox.paused.iter())
+                    .find(|there| there.project_id == project.id)
+                    .map_or(0, |there| there.questions + there.others),
+            };
+            standing.insert(&project.id, new);
+        }
+        let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (&*task.id, task)).collect();
+
+        for item in &inbox.items {
+            let task = tasks.get(&*item.task_id);
+            let Some(project) = task.and_then(|task| standing.get_mut(&*task.project)) else {
+                continue;
+            };
+            match item.section {
+                Section::Working => project.working += 1,
+                Section::Waiting => project.waiting += 1,
+                // What needs the owner is counted below, and what a pause holds already is.
+                Section::NeedsYou | Section::Settled | Section::Paused => {}
+            }
+        }
+        let mut needs_you = Vec::new();
+        for item in in_order(inbox.items) {
+            let Some(task) = tasks.get(&*item.task_id) else {
+                continue;
+            };
+            let project = standing.get_mut(&*task.project);
+            let Some(project) = project else { continue };
+            let mut questions = task.requests.iter();
+            let by_lead = questions
+                .any(|one| Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead);
+            let Some((what, said)) = asked(&item, by_lead) else {
+                continue;
+            };
+            // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
+            let said = said.filter(|_| !strange.contains(&task.id));
+            project.needs_you += 1;
+            let phase = item.phase_id.as_ref();
+            let phase = phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));
+            let mut place = vec![];
+            if let Some(phase) = &item.phase_id {
+                place.push(format!("phase={phase}"));
+            }
+            if let Some(question) = &item.request_id {
+                place.push(format!("question={question}"));
+            }
+            if item.kind == InboxKind::ApproveDesign {
+                place.push("show=design".into());
+            }
+            let place = match place.join("&") {
+                all if all.is_empty() => format!("tasks/{}", task.id),
+                all => format!("tasks/{}?{all}", task.id),
+            };
+            needs_you.push(Need {
+                what: what.into(),
+                project: Some(project.name.clone()),
+                task: Some(titles.of(&task.id, &task.title)),
+                phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),
+                since: Some(item.at.clone()),
+                said,
+                page: self.page(&place),
+            });
+        }
+
+        let of_project = |standing: &mut BTreeMap<&str, StandingProject>,
+                          project: &str,
+                          what: &str,
+                          said: Option<Words>,
+                          place: &str| {
+            let project = standing.get_mut(project)?;
+            project.needs_you += 1;
+            Some(Need {
+                what: what.into(),
+                project: Some(project.name.clone()),
+                task: None,
+                phase: None,
+                since: None,
+                said,
+                page: self.page(place),
+            })
+        };
+        for project in inbox.proposals {
+            let what = "The Lead proposes a list of new tasks. Accept or decline it.";
+            let place = format!("projects/{project}/proposal");
+            needs_you.extend(of_project(&mut standing, &project, what, None, &place));
+        }
+        for project in inbox.leads {
+            let what = "Your message to the Lead waits until you start the Lead.";
+            needs_you.extend(of_project(&mut standing, &project, what, None, "needs-you"));
+        }
+        for one in self.store.initiatives(SPACE).await? {
+            if !inbox.asks.contains(&one.id) {
+                continue;
+            }
+            let what = "Say whether this initiative is complete.";
+            let (said, place) = (
+                words(WrittenBy::Owner, &one.name),
+                format!("initiatives/{}", one.id),
+            );
+            let need = of_project(&mut standing, &one.project, what, Some(said), &place);
+            needs_you.extend(need);
+        }
+        if inbox.plugins > 0 {
+            let what = match inbox.plugins {
+                1 => "A plugin that runs agents waits for you.".into(),
+                n => format!("{n} plugins that run agents wait for you."),
+            };
+            needs_you.insert(
+                0,
+                Need {
+                    what,
+                    project: None,
+                    task: None,
+                    phase: None,
+                    since: None,
+                    said: None,
+                    page: self.page("needs-you"),
+                },
+            );
+        }
+        let left_out = count(needs_you.len().saturating_sub(MOST));
+        needs_you.truncate(MOST);
+        // In the order of the page, which is the one in which they were added. If there are too many,
+        // those without anything for the owner go first.
+        let mut projects: Vec<_> = (projects.iter())
+            .filter_map(|project| standing.remove(&*project.id))
+            .collect();
+        let projects_left_out = count(projects.len().saturating_sub(MOST));
+        if projects_left_out > 0 {
+            projects.sort_by_key(|project| project.needs_you == 0);
+            projects.truncate(MOST);
+        }
+        Ok(NeedsMe {
+            needs_you,
+            left_out,
+            projects,
+            projects_left_out,
+        })
+    }
+
+    async fn plan_to_read(&self, project: &str) -> Reply<PlanToRead> {
+        let known = self.store.projects(SPACE).await?;
+        let known = known.into_iter().find(|one| one.id == project);
+        let known = known.ok_or_else(|| nothing_here("project"))?;
+        let titles = self.titles().await?;
+        // Those of every project, because one can wait for a task elsewhere.
+        let all = self.store.task_lines(SPACE, None).await?;
+        let named: BTreeMap<_, _> = all.iter().map(|one| (&*one.id, &*one.title)).collect();
+        let own = all.iter().filter(|task| task.project == project);
+        let (mut finished, mut open): (Vec<_>, Vec<_>) = (own.map(show::summary))
+            .partition(|task| matches!(task.stage, TaskStage::Done | TaskStage::Dropped));
+        let tasks_left_out = count(open.len().saturating_sub(PLAN_OPEN));
+        let finished_left_out = count(finished.len().saturating_sub(PLAN_FINISHED));
+        open.truncate(PLAN_OPEN);
+        finished.truncate(PLAN_FINISHED);
+        let initiatives = self.store.initiatives(SPACE).await?;
+        let mut initiatives: Vec<_> = (initiatives.into_iter())
+            .filter(|one| one.project == project && one.confirmed.is_none())
+            .collect();
+        let initiatives_left_out = count(initiatives.len().saturating_sub(MOST));
+        initiatives.truncate(MOST);
+        let by_owner = |text: &str| words(WrittenBy::Owner, text);
+        Ok(PlanToRead {
+            project: by_owner(&known.name),
+            paused: known.pause.now.is_some(),
+            tasks: (open.into_iter())
+                .map(|task| TaskToRead {
+                    task: titles.of(&task.id, &task.title),
+                    stage: task.stage,
+                    phases: (task.phases.into_iter())
+                        .map(|phase| PhaseToRead {
+                            name: words(WrittenBy::Workflow, &phase.name),
+                            status: phase.status,
+                        })
+                        .collect(),
+                    waits: (task.waits.into_iter())
+                        .map(|wait| WaitToRead {
+                            on: titles.of(&wait.on, named.get(&*wait.on).unwrap_or(&"")),
+                            until: wait.until,
+                        })
+                        .collect(),
+                    initiative: task.initiative_id,
+                    page: self.page(&format!("tasks/{}", task.id)),
+                })
+                .collect(),
+            tasks_left_out,
+            finished: (finished.into_iter())
+                .map(|task| FinishedToRead {
+                    task: titles.of(&task.id, &task.title),
+                    stage: task.stage,
+                })
+                .collect(),
+            finished_left_out,
+            initiatives: (initiatives.into_iter())
+                .map(|one| InitiativeToRead {
+                    name: by_owner(&one.name),
+                    goal: by_owner(&one.goal),
+                    reached_when: by_owner(&one.reached_when),
+                    id: one.id,
+                })
+                .collect(),
+            initiatives_left_out,
+        })
+    }
+}
+
+impl Orchard {
+    /// Everything that needs the owner, with the tasks that it is about.
+    pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
+        let known = self.store.inbox(SPACE).await?;
+        let items = show::inbox(
+            &known.tasks,
+            &self.around(None).await?,
+            &self.half_sent().await?,
+        );
+        let lists = self.store.open_proposals(SPACE).await?.into_iter();
+        let more = show::More {
+            leads: self.store.leads_to_start(SPACE).await?,
+            proposals: lists.map(|(project, _)| project).collect(),
+            plugins: self.holding_plugins(),
+        };
+        let inbox = show::needs(&known, items, more);
+        Ok((known, inbox))
+    }
+
+    async fn titles(&self) -> Reply<Titles> {
+        let proposed = self.store.proposed_tasks(SPACE).await?;
+        Ok(Titles(proposed.into_iter().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(task: &str, kind: InboxKind, section: Section) -> InboxItem {
+        InboxItem {
+            id: format!("{task}:{kind:?}"),
+            section,
+            kind,
+            title: "Which one?".into(),
+            detail: "/home/drew/bells is not there".into(),
+            task_id: task.into(),
+            project: "Bells".into(),
+            at: String::new(),
+            phase_id: None,
+            request_id: None,
+        }
+    }
+
+    /// A question that its Lead has is none for the owner, and moves nothing up.
+    #[test]
+    fn only_what_needs_the_owner_is_in_the_order() {
+        use InboxKind::*;
+        let items = vec![
+            item("t1", Question, Section::Waiting),
+            item("t1", ApproveDesign, Section::NeedsYou),
+            item("t2", Result, Section::Paused),
+            item("t2", PullRequest, Section::NeedsYou),
+            item("t3", Start, Section::NeedsYou),
+            item("t4", Working, Section::Working),
+            item("t3", Result, Section::NeedsYou),
+        ];
+        let order: Vec<_> = in_order(items).into_iter().map(|item| item.id).collect();
+        let expected = [
+            "t3:Result",
+            "t3:Start",
+            "t1:ApproveDesign",
+            "t2:PullRequest",
+        ];
+        assert_eq!(order, expected);
+    }
+
+    /// Orchard's notes can name folders of the owner's.
+    #[test]
+    fn only_a_worker_or_the_lead_is_quoted() {
+        use InboxKind::*;
+        for kind in [Stopped, Continue, ApproveDesign, Start, Branch, PullRequest] {
+            let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
+            assert_eq!(said, None, "{kind:?}");
+        }
+        let question = item("t1", Question, Section::NeedsYou);
+        for (by_lead, by) in [(false, WrittenBy::Worker), (true, WrittenBy::Lead)] {
+            let (_, said) = asked(&question, by_lead).unwrap();
+            assert_eq!(said, Some(words(by, "Which one?")));
+        }
+    }
+
+    #[test]
+    fn a_text_is_one_short_line_and_hides_nothing() {
+        let said = |text: &str| words(WrittenBy::Worker, text).text;
+        assert_eq!(
+            said(" Which\n\n clock\t\u{7}counts? "),
+            "Which clock counts?"
+        );
+        // Words that only a model would see, and a line that reads backwards.
+        let tags: String = "approve"
+            .chars()
+            .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
+            .collect();
+        assert_eq!(said(&format!("Do{tags}ne\u{202e}")), "Done");
+        assert_eq!(said(&"ä".repeat(LONGEST)), "ä".repeat(LONGEST));
+        let cut = said(&"ä ".repeat(LONGEST));
+        assert_eq!(cut.chars().count(), LONGEST);
+        assert!(cut.ends_with('…'));
+        assert_eq!(said(&"ä".repeat(100_000)).chars().count(), LONGEST);
+    }
+}

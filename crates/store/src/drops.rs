@@ -7,6 +7,7 @@ use crate::{
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
+    lead_accepts::{Which, to_owner},
     leads::hand_up_held,
     runs::cut_off,
     tasks::project_of,
@@ -152,6 +153,9 @@ pub(crate) async fn cancel(
     note: &str,
     initiative: Option<&str>,
 ) -> Result<Vec<Worker>> {
+    // Afterwards the queue has none of them, and the task can come back.
+    let why = "You dropped the task meanwhile.";
+    to_owner(tx, tap.space, Which::OfTask(task), why).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")
         .bind(tap.space)
         .bind(task)

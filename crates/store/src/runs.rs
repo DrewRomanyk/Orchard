@@ -1,4 +1,4 @@
-use orchard_core::lead::Skip;
+use orchard_core::{RunFor, lead::Skip};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
@@ -142,7 +142,7 @@ impl Store {
             .bind(generation)
             .execute(&mut *tx)
             .await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(worker))
@@ -289,15 +289,15 @@ pub(crate) async fn close_run(
     }
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
-    let leads = facts.filter(|f| f.task.is_none() && f.generation == worker.generation);
-    if let Some(facts) = leads {
+    let newest = facts.filter(|facts| facts.generation == worker.generation);
+    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for) {
         // A normal end leaves the questions that came by themselves meanwhile for the next run.
         let which = match ending {
             Ending::Finished => Which::Its,
             _ => Which::All,
         };
         let why = Skip::NotHandled;
-        hand_up(tx, &worker.space, &facts.project, which, why).await?;
+        hand_up(tx, &worker.space, &project, which, why).await?;
     }
     Ok(true)
 }

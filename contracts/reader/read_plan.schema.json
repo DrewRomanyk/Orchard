@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard read_plan input for a connected tool",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project"],
+  "properties": {
+    "project": {
+      "description": "The id of one project, from what_needs_me.",
+      "type": "string", "maxLength": 100, "pattern": "\\S"
+    }
+  }
+}

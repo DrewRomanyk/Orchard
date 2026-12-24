@@ -17,10 +17,11 @@ use crate::{
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped},
     guard::{HOLDS, stop_guarded},
-    in_room::environment,
+    in_room::{Inside, environment},
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
+    way_out::{DOOR, Reach, SOCKET, Tools, WayOut, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -78,6 +79,9 @@ pub struct Needs<'a> {
     pub home: &'a Path,
     /// What this run may read besides: its tools, and the file with its token.
     pub readable: &'a [PathBuf],
+    /// For each server of the plan, where the owner confirmed that it is.
+    pub reach: &'a BTreeMap<String, Reach>,
+    pub tools: Tools,
 }
 
 /// That this computer can build such rooms.
@@ -86,9 +90,9 @@ pub struct AgentRoom(Sandbox);
 
 impl AgentRoom {
     /// Builds one, and refuses with one reason if that does not work. `private` is Orchard's private
-    /// folder.
-    pub fn try_out(private: &Path) -> Result<Self> {
-        Sandbox::for_agents(private).map(Self)
+    /// folder. `helper` is the same as for [`AgentRoom::start`].
+    pub fn try_out(private: &Path, helper: &GuardCommand) -> Result<Self> {
+        Sandbox::for_agents(private, helper).map(Self)
     }
 
     /// Looks at everything again and starts the room. `helper` is how to run
@@ -119,9 +123,7 @@ impl AgentRoom {
             is_not_home(own, &home).map_err(why)?;
         }
 
-        if !plan.servers.is_empty() {
-            return refused("Orchard cannot let a room reach a server yet");
-        }
+        let servers = servers(needs)?;
 
         let program = helper.program.canonicalize()?;
         let readable = plan.readable.iter().map(|path| Path::new(&**path));
@@ -134,12 +136,17 @@ impl AgentRoom {
             .chain(writable.map(|path| (path, "--bind")))
             .collect();
         let shown: Vec<_> = shown.into_iter().map(|(path, how)| (how, path)).collect();
-        let (bwrap, mut args, made_of) = self.0.around_agent(&shown, needs.folder)?;
-        let made_of = serde_json::to_string(&made_of);
-        let made_of = made_of.or_else(|_| refused("Every path must be plain text"))?;
+        let door = run.folder("door")?;
+        let (bwrap, mut args, made_of) = self.0.around_agent(&shown, &door, needs.folder)?;
+        let inside = serde_json::to_string(&Inside {
+            made_of,
+            door: Path::new(DOOR).join(SOCKET),
+            ports: local(&servers, Some(&needs.tools)),
+        });
+        let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
         args.extend(helper.args.iter().cloned());
-        args.extend([made_of, plan.program.to_string()]);
+        args.extend([inside, plan.program.to_string()]);
         args.extend(plan.args.iter().map(|word| word.to_string()));
         let launch = Launch {
             program: bwrap,
@@ -149,6 +156,8 @@ impl AgentRoom {
             stdin: None,
         };
 
+        // Before the note, because this can be refused only for now.
+        let files = WayOut::files(&servers, Some(&needs.tools))?;
         let mut guard = guard.clone();
         guard.args.push(HOLDS.into());
         let waiting = Waiting::start(&guard, &run.guard_record())?;
@@ -156,8 +165,46 @@ impl AgentRoom {
         if !Note::create(run, Some(waiting.recorded().clone()))? {
             return refused("This run had a room already, or was ended before it got one");
         }
-        waiting.go(&launch, Box::<Said>::default())
+        // Only now, so that no second start gets as far as this.
+        let way_out = WayOut::open(&door, servers, Some(needs.tools.clone()), files)?;
+        let said = Said {
+            last: String::new(),
+            way_out,
+        };
+        waiting.go(&launch, Box::new(said))
     }
+}
+
+/// Every server of the plan with where it may lead.
+fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
+    let one = |server: &str| {
+        let Some(&reach) = needs.reach.get(server) else {
+            return refused(format!("The owner did not confirm where {server} is"));
+        };
+        let port: Option<u16> = server
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse().ok());
+        let Some(port) = port.filter(|_| reach == Reach::ThisComputer) else {
+            return Ok((server.to_owned(), reach));
+        };
+        if port == needs.tools.port {
+            return refused(format!(
+                "{server} is Orchard itself. A room reaches only its tools"
+            ));
+        }
+        if port < 1024 {
+            return refused(format!(
+                "{server} has a number below 1024, which no program in a room can have"
+            ));
+        }
+        Ok((server.to_owned(), reach))
+    };
+    needs
+        .plan
+        .servers
+        .iter()
+        .map(|server| one(server))
+        .collect()
 }
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,
@@ -182,20 +229,26 @@ pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stop
     })
 }
 
-/// What the program printed, which is for whoever looks for a fault.
-#[derive(Default)]
-struct Said(String);
+/// What the program printed, which is for whoever looks for a fault, and what went out.
+struct Said {
+    last: String,
+    way_out: WayOut,
+}
 
 impl Reader for Said {
     fn line(&mut self, _: Stream, line: &[u8]) -> Vec<LogLine> {
-        self.0 = String::from_utf8_lossy(line).into_owned();
-        vec![LogLine::new(LineKind::Problem, &*self.0)]
+        self.last = String::from_utf8_lossy(line).into_owned();
+        vec![LogLine::new(LineKind::Problem, &*self.last)]
+    }
+
+    fn besides(&mut self, over: bool) -> Vec<LogLine> {
+        self.way_out.news(over)
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
         match exit.code {
             Some(0) => Ending::Finished,
-            _ => Ending::unexplained(exit, &self.0),
+            _ => Ending::unexplained(exit, &self.last),
         }
     }
 }

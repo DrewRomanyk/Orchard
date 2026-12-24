@@ -205,6 +205,15 @@ impl Store {
         let mut tx = self.0.acquire().await?;
         newest(&mut tx, space, project, host, scope, name).await
     }
+
+    /// The tasks that review somebody else's copy. What their workers say can be that person's words.
+    pub async fn reviews_for_strangers(&self, space: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar("SELECT task FROM reviews WHERE space=? AND whose=?")
+            .bind(space)
+            .bind(OTHERS_COPY)
+            .fetch_all(&self.0)
+            .await
+    }
 }
 
 /// Whether this question comes from a review of somebody else's copy. No Lead may read it, whatever
@@ -223,6 +232,19 @@ pub(crate) async fn asks_for_stranger(
     .bind(OTHERS_COPY)
     .fetch_one(tx)
     .await
+}
+
+/// Whether this task reviews a pull request, whoever opened that. Only the owner accepts its result.
+pub(crate) async fn is_of_pull_request(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM reviews WHERE space=? AND task=?)")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 async fn newest(

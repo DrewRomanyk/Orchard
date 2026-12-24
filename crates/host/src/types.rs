@@ -134,6 +134,9 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
     enum ReviewWord { Clear, Findings, }
+    /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
+    enum SuggestedWho { LeadWhenSure, Lead, }
+    enum AcceptNeed { ChecksPassed, IndependentReview, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -951,7 +954,18 @@ sent! {
         remove: String,
     }
 
-    struct Decided { kind: ResultVerdict, by: String, at: String, ; note: String, }
+    struct Decided {
+        kind: ResultVerdict,
+        by: String,
+        at: String,
+        ;
+        note: String,
+        /// Every required check as it was at that moment, by name. One can run again later. Absent
+        /// for a decision from before Orchard kept this.
+        checks: Vec<CheckThen>,
+    }
+
+    struct CheckThen { name: String, state: CheckState, attempt: i64, }
 
     struct Message {
         id: Id,
@@ -1077,6 +1091,22 @@ sent! {
         questions: i64,
         /// Everything else.
         others: i64,
+    }
+
+    /// A connected tool: any tool that the owner lets read what needs them and how every project
+    /// stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+    struct Reader {
+        id: Id,
+        name: String,
+        allowed_at: String,
+        /// What its tool starts: a program and its arguments, for no shell.
+        command: Vec<String>,
+        /// Its file has no credential that counts, because Orchard could not write it at its last
+        /// start or somebody changed it. It reads nothing until the owner connects it again.
+        cut_off: bool,
+        ;
+        /// Absent if it did not read since Orchard started. Nobody writes that down.
+        last_used_at: String,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1407,6 +1437,18 @@ sent! {
         proof: String,
         read_only: bool,
         skills: Vec<String>,
+        ;
+        /// Present if it is the independent review, which ends with a word.
+        review: bool,
+        /// Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
+        /// acts on it: the owner accepts every result.
+        accept: SuggestedAccept,
+    }
+
+    struct SuggestedAccept {
+        by: SuggestedWho,
+        /// What has to hold for exactly the commit of the result.
+        needs: Vec<AcceptNeed>,
     }
 
     /// What a worker or the Lead reported about its tools, its skills or Orchard itself.
@@ -2270,6 +2312,14 @@ received! {
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }
+
+    struct AllowReader {
+        request_id: RequestId,
+        /// The owner's own words for it. One line of at most 100 characters.
+        name: String,
+    }
+
+    struct TakeBackReader { request_id: RequestId, }
 
     struct AgreeToPlugin {
         request_id: RequestId,

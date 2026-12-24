@@ -52,9 +52,9 @@ impl Sandbox {
     }
 
     /// See [`crate::AgentRoom::try_out`].
-    pub(crate) fn for_agents(private: &Path) -> Result<Self> {
+    pub(crate) fn for_agents(private: &Path, helper: &GuardCommand) -> Result<Self> {
         let tried = Self::try_out(private).and_then(|sandbox| {
-            system::try_agent(&sandbox)?;
+            system::try_agent(&sandbox, helper)?;
             Ok(sandbox)
         });
         tried.or_else(|error| {
@@ -65,13 +65,15 @@ impl Sandbox {
     }
 
     /// Bubblewrap with everything up to the program in the room. Each of `shown` is there at its
-    /// own path, from the outside in, and the last part says what it was.
+    /// own path, from the outside in, and the last part says what it was. `door` is where the socket
+    /// of its way out is.
     pub(crate) fn around_agent(
         &self,
         shown: &[(&'static str, &Path)],
+        door: &Path,
         folder: &Path,
     ) -> Result<(PathBuf, Vec<String>, Ids)> {
-        let (program, args, ids) = system::agent_command(shown, self, folder)?;
+        let (program, args, ids) = system::agent_command(shown, door, self, folder)?;
         let args: Result<_> = args.iter().map(|path| text(path)).collect();
         Ok((program, args?, ids))
     }

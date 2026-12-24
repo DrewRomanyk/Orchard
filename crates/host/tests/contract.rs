@@ -269,6 +269,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         blocked: None,
         ..plugin()
     };
+    let unused = Reader {
+        last_used_at: None,
+        cut_off: true,
+        ..reader()
+    };
+    add("Reader", vec![json(&reader()), json(&unused)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
     let unknown = PluginAccount {
@@ -392,6 +398,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "Answered",
+    "CheckThen",
     "Preparing",
     "TheirFile",
     "VersionOf",
@@ -415,6 +422,7 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "SuggestedAccept",
     "WorkflowPhase",
     "SignIn",
     "Stop",
@@ -514,6 +522,8 @@ fn the_host_reads_what_the_client_sends() {
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "AllowReader" => reads::<AllowReader>(name, &body, required),
+            "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),

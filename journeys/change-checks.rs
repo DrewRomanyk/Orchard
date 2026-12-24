@@ -187,6 +187,13 @@ impl Desk {
         Ok(())
     }
 
+    /// What the decision about the result of this phase rested on.
+    async fn rested_on(&self, task: &str, position: usize) -> Result<Option<RestedOn>> {
+        let task = self.one.task("home", task).await?.unwrap();
+        let result = task.summary.phases[position].result.clone().unwrap();
+        Ok(result.decision.unwrap().rested_on)
+    }
+
     fn on<'a>(&'a self, commit: &'a str, name: &'a str) -> CheckOn<'a> {
         CheckOn {
             space: "home",
@@ -946,5 +953,39 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
         let result = task.summary.phases[1].result.as_ref().unwrap();
         assert_eq!(result.review, right);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_decision_keeps_what_it_rested_on() -> Result<()> {
+    let desk = Desk::open(&[check("test", "test")]).await?;
+    let task = desk.approved("Louder").await?;
+    let built = desk.propose(&task, 0, "base", "c1").await?;
+    desk.accept(&task, 0, &built, "c1").await?;
+    let waited = RestedOn {
+        setting: None,
+        checks: vec![("test".into(), Waiting, 0)],
+        reviews: vec![],
+    };
+    assert_eq!(desk.rested_on(&task, 0).await?, Some(waited.clone()));
+
+    desk.run_all().await?;
+    let review = desk.propose(&task, 1, "c1", "c1").await?;
+    desk.accept(&task, 1, &review, "c1").await?;
+    let passed = RestedOn {
+        setting: None,
+        checks: desk.shown(&task, 1).await?,
+        reviews: vec![(review, Word::Clear)],
+    };
+    assert_eq!(passed.checks[0].1, Pass);
+    // The check has passed since, and the first decision is still about one that waited.
+    assert_eq!(desk.rested_on(&task, 0).await?, Some(waited));
+    assert_eq!(desk.rested_on(&task, 1).await?, Some(passed));
+
+    // As it was before Orchard kept this.
+    sqlx::query("DELETE FROM result_decisions")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(desk.rested_on(&task, 1).await?, None);
     Ok(())
 }

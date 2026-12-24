@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS feedback_insert AFTER INSERT ON feedback BEGIN
-    INSERT INTO changes (space, project) SELECT space, project FROM phases
+    INSERT INTO changes (space, project) SELECT space, coalesce(project, '') FROM phases
         WHERE space = new.space AND id = new.phase;
 END;
 
@@ -260,8 +260,8 @@ FROM runs r LEFT JOIN plugin_runs p USING (space, phase, generation);
 
 CREATE TRIGGER IF NOT EXISTS kept_insert AFTER INSERT ON kept BEGIN
     INSERT INTO changes (space, project, task)
-        SELECT space, iif(task IS NULL, project, ''), coalesce(task, '') FROM phases
-        WHERE space = new.space AND id = new.phase;
+        SELECT space, project, task FROM phase_owners
+        WHERE space = new.space AND phase = new.phase;
 END;
 
 CREATE TRIGGER IF NOT EXISTS given_insert AFTER INSERT ON given BEGIN
@@ -275,3 +275,20 @@ CREATE TRIGGER IF NOT EXISTS given_update AFTER UPDATE ON given BEGIN
         JOIN results r ON r.space = p.space AND r.phase = p.id
         WHERE r.space = new.space AND r.id = new.result;
 END;
+
+-- A connected tool: any tool that the owner lets read, and nothing else. It belongs to no run.
+-- `token` is the SHA-256 of what the tool shows, which is new with each start of the Host. `sees` has
+-- one word today. Another one, such as for chosen projects, opens nothing for a Host that does not
+-- know it. A row stays after it ended, and then it never counts again.
+CREATE TABLE IF NOT EXISTS readers (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL CHECK (name <> ''),
+    token TEXT NOT NULL UNIQUE CHECK (length(token) = 64),
+    sees TEXT NOT NULL CHECK (sees <> ''),
+    allowed_by TEXT NOT NULL,
+    allowed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    ended_by TEXT,
+    ended_at TEXT CHECK ((ended_by IS NULL) = (ended_at IS NULL)),
+    PRIMARY KEY (space, id)
+) STRICT;
