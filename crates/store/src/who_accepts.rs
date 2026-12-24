@@ -1,0 +1,270 @@
+//! Who accepts each phase of a workflow in a project, as the owner set it. Nothing acts on it yet.
+
+use std::collections::BTreeSet;
+
+use orchard_core::accept::{Misfit, Need, Phase, Who, may_be_set};
+use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    commands::{Refusal, Tap, Tapped, Touches},
+    values::{from_json, json},
+};
+
+/// What the owner chose for one phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accepts {
+    pub phase: String,
+    pub who: Who,
+    pub needs: Vec<Need>,
+}
+
+/// A phase as the workflow has it, with the choice for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetPhase {
+    pub read_only: bool,
+    pub is_review: bool,
+    pub accepts: Accepts,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SetWhoAccepts<'a> {
+    /// Its ID, such as `engineering/build-a-change`.
+    pub workflow: &'a str,
+    /// The whole of it as JSON, as a task keeps it. The setting is only for tasks with exactly this
+    /// one, so nobody gets a softer review by editing a file.
+    pub snapshot: &'a str,
+    /// All of them, in order.
+    pub phases: &'a [SetPhase],
+}
+
+/// One that counts now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhoAcceptsView {
+    /// Every setting of a project has a new one. So a right that was given again is another right.
+    pub number: i64,
+    pub workflow: String,
+    pub snapshot: String,
+    pub phases: Vec<Accepts>,
+    pub by: String,
+    pub at: String,
+}
+
+/// The setting that a phase of a task falls under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InForce {
+    pub number: i64,
+    pub accepts: Accepts,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetNow {
+    /// Its number.
+    Set(i64),
+    Misfit(Misfit),
+}
+
+type Stored = (String, String, Vec<String>);
+
+fn stored(accepts: &Accepts) -> Stored {
+    let needs = accepts.needs.iter().map(|need| need.name().into());
+    (
+        accepts.phase.clone(),
+        accepts.who.name().into(),
+        needs.collect(),
+    )
+}
+
+/// A word that this Orchard does not know is an error, and never the owner's yes to something.
+fn read(phases: &str) -> Result<Vec<Accepts>> {
+    let unknown = |word: &str| Error::Decode(format!("nobody accepts by {word}").into());
+    let phases: Vec<Stored> = from_json(phases)?;
+    let phases = phases.into_iter().map(|(phase, who, needs)| {
+        let need = |name: &String| Need::named(name).ok_or_else(|| unknown(name));
+        Ok(Accepts {
+            phase,
+            who: Who::named(&who).ok_or_else(|| unknown(&who))?,
+            needs: needs.iter().map(need).collect::<Result<_>>()?,
+        })
+    });
+    phases.collect()
+}
+
+impl WhoAcceptsView {
+    fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            number: row.try_get("number")?,
+            workflow: row.try_get("workflow")?,
+            snapshot: row.try_get("snapshot")?,
+            phases: read(row.try_get("phases")?)?,
+            by: row.try_get("set_by")?,
+            at: row.try_get("set_at")?,
+        })
+    }
+}
+
+impl Store {
+    /// The owner sets who accepts each phase of a workflow. `was` is the number of the setting that
+    /// counted for it on the screen. It ends with this, also for tasks with an older text of the
+    /// workflow.
+    pub async fn set_who_accepts(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: SetWhoAccepts<'_>,
+        was: Option<i64>,
+    ) -> Result<Tapped<SetNow>> {
+        let phases: Vec<_> = new.phases.iter().map(|one| stored(&one.accepts)).collect();
+        let phases = json(&phases);
+        let what = json(&(
+            "who accepts",
+            project,
+            (new.workflow, new.snapshot, &phases),
+            was,
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let (known, last): (bool, i64) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM projects WHERE space=?1 AND id=?2),
+            (SELECT coalesce(max(number),0) FROM who_accepts WHERE space=?1 AND project=?2)",
+        )
+        .bind(tap.space)
+        .bind(project)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !known || new.phases.is_empty() {
+            return Ok(Refusal::Missing.into());
+        }
+        let rules: Vec<_> = (new.phases.iter())
+            .map(|one| Phase {
+                read_only: one.read_only,
+                is_review: one.is_review,
+                who: one.accepts.who,
+                needs: &one.accepts.needs,
+            })
+            .collect();
+        if let Err(misfit) = may_be_set(&rules) {
+            return Ok(Tapped::Done(SetNow::Misfit(misfit)));
+        }
+        let counts: Option<i64> = sqlx::query_scalar(
+            "SELECT number FROM who_accepts WHERE space=? AND project=? AND workflow=?
+            AND ended_at IS NULL",
+        )
+        .bind(tap.space)
+        .bind(project)
+        .bind(new.workflow)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if counts != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        if let Some(number) = counts {
+            end(&mut tx, tap, project, number).await?;
+        }
+        let number = last + 1;
+        sqlx::query(
+            "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,set_by)
+            VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(tap.space)
+        .bind(project)
+        .bind(number)
+        .bind(new.workflow)
+        .bind(new.snapshot)
+        .bind(&phases)
+        .bind(tap.owner)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(SetNow::Set(number)))
+    }
+
+    /// The owner takes back these settings, by the numbers on the screen. The owner accepts
+    /// everything from then on. What was accepted before stays.
+    pub async fn take_back_who_accepts(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        numbers: &[i64],
+    ) -> Result<Tapped<()>> {
+        let numbers: BTreeSet<_> = numbers.iter().copied().collect();
+        let what = json(&("take back who accepts", project, &numbers));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        if numbers.is_empty() {
+            return Ok(Refusal::Missing.into());
+        }
+        for number in numbers {
+            if !end(&mut tx, tap, project, number).await? {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// What counts in this project now, one for each workflow at most.
+    pub async fn who_accepts(&self, space: &str, project: &str) -> Result<Vec<WhoAcceptsView>> {
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query(
+            "SELECT * FROM who_accepts WHERE space=? AND project=? AND ended_at IS NULL
+            ORDER BY workflow",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        rows.iter().map(WhoAcceptsView::from).collect()
+    }
+
+    /// The setting for this phase, if its task keeps exactly the workflow that the owner saw.
+    /// Without one the owner accepts.
+    pub async fn accepts(&self, space: &str, phase: &str) -> Result<Option<InForce>> {
+        in_force(&mut *self.0.begin().await?, space, phase).await
+    }
+}
+
+/// False if it did not count any more.
+async fn end(tx: &mut SqliteConnection, tap: Tap<'_>, project: &str, number: i64) -> Result<bool> {
+    let ended = sqlx::query(
+        "UPDATE who_accepts SET ended_by=?, ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
+    )
+    .bind(tap.owner)
+    .bind(tap.space)
+    .bind(project)
+    .bind(number)
+    .execute(tx)
+    .await?;
+    Ok(ended.rows_affected() == 1)
+}
+
+pub(crate) async fn in_force(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Option<InForce>> {
+    let found: Option<(i64, String, i64)> = sqlx::query_as(
+        "SELECT w.number, w.phases, p.position FROM phases p
+        JOIN tasks t ON t.space=p.space AND t.id=p.task
+        JOIN who_accepts w ON w.space=t.space AND w.project=t.project AND w.snapshot=t.snapshot
+            AND w.ended_at IS NULL
+        WHERE p.space=? AND p.id=? ORDER BY w.number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_optional(tx)
+    .await?;
+    let Some((number, phases, position)) = found else {
+        return Ok(None);
+    };
+    let at = usize::try_from(position - 1).map_err(|error| Error::Decode(error.into()))?;
+    let accepts = read(&phases)?.into_iter().nth(at);
+    Ok(accepts.map(|accepts| InForce { number, accepts }))
+}

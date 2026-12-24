@@ -19,6 +19,7 @@ use crate::{
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
+    who_accepts::in_force,
     workers::{Progress, Saving, Worker, ended_with, is_active, save_in},
 };
 
@@ -249,6 +250,29 @@ impl Store {
         .bind(tap.owner)
         .bind(note)
         .bind(accepted && !passed)
+        .bind(space)
+        .bind(decide.result)
+        .execute(&mut *tx)
+        .await?;
+        let rested_on = checks
+            .iter()
+            .map(|(name, state, run)| (name, state.name(), run));
+        sqlx::query(
+            "INSERT INTO result_decisions(space,result,role,permission,setting,checks,reviews)
+            SELECT r.space, r.id, 'owner', 'own_tap', ?, ?,
+                (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
+                    FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
+                    WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
+                    AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
+            FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.id=?",
+        )
+        .bind(
+            in_force(&mut tx, space, &found.phase)
+                .await?
+                .map(|one| one.number),
+        )
+        .bind(json(&rested_on.collect::<Vec<_>>()))
         .bind(space)
         .bind(decide.result)
         .execute(&mut *tx)

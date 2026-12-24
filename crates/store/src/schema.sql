@@ -455,6 +455,48 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE UNIQUE INDEX IF NOT EXISTS one_accepted ON results (space, phase)
 WHERE decision = 'accepted' AND superseded = 0;
 
+-- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
+-- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
+-- list of name, who and what has to hold, in order. A number is never used again, and a setting never
+-- changes: another one takes its place, or the owner takes it back.
+CREATE TABLE IF NOT EXISTS who_accepts (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    workflow TEXT NOT NULL,
+    snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
+    phases TEXT NOT NULL CHECK (json_valid(phases)),
+    set_by TEXT NOT NULL,
+    set_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    ended_by TEXT,
+    ended_at TEXT,
+    PRIMARY KEY (space, project, number),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((ended_by IS NULL) = (ended_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_who_accepts ON who_accepts (space, project, workflow)
+WHERE ended_at IS NULL;
+
+-- What the decision about a result rested on, beside what the result itself has. Nothing changes it
+-- later, and one from before this has none. `setting` is the number that counted for its phase then,
+-- also if the owner decided. `checks` is a JSON list of name, state and attempt. `reviews` is one of
+-- result and word, for each review of the same commit and approval. Today only the owner decides. The
+-- other two are for the next steps of decision 012.
+CREATE TABLE IF NOT EXISTS result_decisions (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
+    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
+    setting INTEGER,
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    reviews TEXT NOT NULL CHECK (json_valid(reviews)),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((role = 'owner') = (permission = 'own_tap')),
+    CHECK (role = 'owner' OR setting IS NOT NULL)
+) STRICT;
+
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
 -- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
 -- else has it, so an old screen matches nothing. `lead_by_owner` means that the owner asked the
@@ -752,6 +794,14 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS how_to_try_delete AFTER DELETE ON how_to_try BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS who_accepts_insert AFTER INSERT ON who_accepts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS who_accepts_update AFTER UPDATE ON who_accepts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
 END;
 
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN

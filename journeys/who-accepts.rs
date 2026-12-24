@@ -1,0 +1,152 @@
+//! The owner sets who accepts each phase of a workflow in a project, and takes it back. Nothing acts
+//! on it yet: whatever is set, the owner decides about every result.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+
+use desk::{Desk, done, tap};
+use orchard_core::accept::{Misfit, Need, Who};
+use orchard_store::{
+    Accepts, InForce, Refusal, SetNow, SetPhase, SetWhoAccepts, Tapped, WhoAcceptsView,
+};
+use sqlx::Result;
+
+const WORKFLOW: &str = "engineering/build-a-change";
+/// What each task of [`Desk`] keeps.
+const SAME: &str = "{}";
+const EDITED: &str = r#"{"edited":true}"#;
+
+/// The three phases, of which the last is the review. The Lead accepts it on `needs`.
+fn choices(needs: &[Need]) -> Vec<SetPhase> {
+    let choice = |phase: &str, who, needs: &[Need]| SetPhase {
+        read_only: phase != "Implement",
+        is_review: phase == "Review",
+        accepts: Accepts {
+            phase: phase.into(),
+            who,
+            needs: needs.to_vec(),
+        },
+    };
+    vec![
+        choice("Implement", Who::Owner, &[]),
+        choice("Verify", Who::Owner, &[]),
+        choice("Review", Who::LeadWhenSure, needs),
+    ]
+}
+
+fn setting<'a>(snapshot: &'a str, phases: &'a [SetPhase]) -> SetWhoAccepts<'a> {
+    SetWhoAccepts {
+        workflow: WORKFLOW,
+        snapshot,
+        phases,
+    }
+}
+
+/// The number of the setting that counts for each phase of the task, and who accepts there.
+async fn counts(desk: &Desk, task: &str) -> Result<Vec<Option<(i64, Who)>>> {
+    let mut all = vec![];
+    for (phase, ..) in desk.phases(task).await? {
+        let found = desk.store.accepts("home", &phase).await?;
+        all.push(found.map(|InForce { number, accepts }| (number, accepts.who)));
+    }
+    Ok(all)
+}
+
+#[tokio::test]
+async fn a_setting_counts_as_it_was_on_screen_until_it_is_taken_back() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let project = desk.project.clone();
+    let task = desk.task("Louder").await?;
+    assert_eq!(counts(&desk, &task).await?, [None; 3], "nobody set it");
+
+    let all = choices(&Need::ALL);
+    let (first, set) = (tap(), setting(SAME, &all));
+    let now = desk.store.set_who_accepts(first, &project, set, None);
+    assert_eq!(done(now.await?), SetNow::Set(1));
+    let again = desk.store.set_who_accepts(first, &project, set, None);
+    assert!(matches!(again.await?, Tapped::Repeat(_)));
+    let owner = Some((1, Who::Owner));
+    let lead = Some((1, Who::LeadWhenSure));
+    desk.restart().await?;
+    assert_eq!(counts(&desk, &task).await?, [owner, owner, lead]);
+
+    // A screen from before the first one, one for no project, and one that fits no workflow.
+    let late = desk.store.set_who_accepts(tap(), &project, set, None);
+    assert_eq!(late.await?, Tapped::Refused(Refusal::Outdated));
+    let nowhere = desk.store.set_who_accepts(tap(), "other", set, None);
+    assert_eq!(nowhere.await?, Tapped::Refused(Refusal::Missing));
+    let no_review = [SetPhase {
+        is_review: false,
+        ..all[2].clone()
+    }];
+    let misfit = setting(SAME, &no_review);
+    let misfit = desk.store.set_who_accepts(tap(), &project, misfit, Some(1));
+    let expected = SetNow::Misfit(Misfit::NoReviewBefore(0));
+    assert_eq!(done(misfit.await?), expected);
+    assert_eq!(counts(&desk, &task).await?, [owner, owner, lead]);
+
+    // The file changed since the task began, so the new setting is not for this task.
+    let fewer = choices(&[Need::ChecksPassed]);
+    let edited = setting(EDITED, &fewer);
+    let edited = desk.store.set_who_accepts(tap(), &project, edited, Some(1));
+    assert_eq!(done(edited.await?), SetNow::Set(2));
+    assert_eq!(counts(&desk, &task).await?, [None; 3]);
+    let [view] = &desk.store.who_accepts("home", &project).await?[..] else {
+        panic!("not one")
+    };
+    let expected = WhoAcceptsView {
+        number: 2,
+        workflow: WORKFLOW.into(),
+        snapshot: EDITED.into(),
+        phases: fewer.into_iter().map(|one| one.accepts).collect(),
+        by: "drew".into(),
+        at: view.at.clone(),
+    };
+    assert_eq!(*view, expected);
+
+    let back = |numbers| desk.store.take_back_who_accepts(tap(), &project, numbers);
+    assert_eq!(back(&[2, 1]).await?, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(desk.store.who_accepts("home", &project).await?.len(), 1);
+    done(back(&[2]).await?);
+    assert_eq!(back(&[2]).await?, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(desk.store.who_accepts("home", &project).await?, []);
+
+    // The same right given again is another one.
+    let new = desk.store.set_who_accepts(tap(), &project, set, None);
+    assert_eq!(done(new.await?), SetNow::Set(3));
+    let lead = Some((3, Who::LeadWhenSure));
+    assert_eq!(counts(&desk, &task).await?[2], lead);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_still_decides_and_the_record_says_what_counted() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Louder").await?;
+    desk.accept(&task, 0).await?;
+    let all = choices(&[]);
+    let set = setting(SAME, &all);
+    let set = desk.store.set_who_accepts(tap(), &desk.project, set, None);
+    assert_eq!(done(set.await?), SetNow::Set(1));
+
+    desk.accept(&task, 1).await?;
+    let handed = done(desk.start(&task, 2).await?);
+    desk.store
+        .lease(&handed.worker, desk::order().policy)
+        .await?;
+    let result = desk.propose(&handed).await?;
+    let last = async || -> Result<_> { Ok(desk.phases(&task).await?.pop().unwrap()) };
+    assert_eq!(last().await?.1, orchard_core::phase::Status::Result);
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    assert_eq!(last().await?.3, Some(result));
+
+    let back = (desk.store).take_back_who_accepts(tap(), &desk.project, &[1]);
+    done(back.await?);
+    let kept: Vec<(String, String, Option<i64>)> =
+        sqlx::query_as("SELECT role, permission, setting FROM result_decisions ORDER BY rowid")
+            .fetch_all(&desk.raw)
+            .await?;
+    let own = |setting| ("owner".to_owned(), "own_tap".to_owned(), setting);
+    assert_eq!(kept, [own(None), own(Some(1)), own(Some(1))]);
+    Ok(())
+}
