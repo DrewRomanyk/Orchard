@@ -632,7 +632,8 @@ sent! {
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
         /// What the owner or the Lead said since the last accepted result and a worker marked as
-        /// handled, oldest first. The brief has it, so the next worker can still read it.
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
         taken_up: Vec<Message>,
         ;
         blocked_by: String,

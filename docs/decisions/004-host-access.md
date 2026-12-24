@@ -54,7 +54,7 @@ A bridge that starts again has lost its IDs and does not try to keep them. Repea
 
 These rules belong to what is behind the Host. So far only the journeys' stand-in follows them.
 
-**Handled is what the worker says.** A message that a worker names in `handled` is not handed out again, so nobody does it twice. That is no proof that it was done, and the worker may ask or stop right after. So the owner's notes, and the answers for the current approval, stay in the brief as `takenUp` until the owner accepts a result of that worker or a later one. The page shows them before Continue.
+**Handled is what the worker says.** A message that a worker names in `handled` is not handed out again, so nobody does it twice. That is no proof that it was done, and the worker may ask or stop right after. So the owner's notes, and the answers for the current approval, stay in the brief as `takenUp` until the owner accepts a result of that worker or a later one. A note from before the current approval, or before earlier work was reopened, says so. If the owner reopens the accepted result, the notes from before it do not come back: they were fulfilled once, and the reopening says what is wrong now. The page shows them before Continue.
 
 **Calls of a run happen in order.** Cancelling a call drops only its answer. The next call waits until the Host has settled it. The bridge and the Host both keep this order, because a bridge can be gone while its last call still runs. A call that is cancelled before its turn does not happen. A change also runs to its end when the client goes away.
 

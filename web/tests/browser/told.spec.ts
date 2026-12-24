@@ -247,6 +247,12 @@ test("what an earlier worker marked as handled stands before Continue, whole, un
   const taken = page.locator("section", { has: page.getByRole("heading", { name: "The next worker can also read this" }) }).last();
   await expect(taken.getByRole("listitem").filter({ hasText: "Only once." }).last()).toBeVisible();
   await expect(taken).not.toContainText("Which counts?");
+  // Of many, the newest three stand open, and the older ones are one tap away.
+  phase.takenUp = [1, 2, 3, 4, 5].map((n) => ({ id: `m-${n}`, kind: "note", text: `Point ${n}`, at: new Date().toISOString() }));
+  orchard.mock.changed(["t-drafts"]);
+  await expect(taken.getByText(/^Point/)).toHaveText(["Point 3", "Point 4", "Point 5"]);
+  await taken.getByText("2 earlier ones").click();
+  await expect(taken.getByText(/^Point/)).toHaveText(["Point 1", "Point 2", "Point 3", "Point 4", "Point 5"]);
   phase.takenUp = [];
   orchard.mock.changed(["t-drafts"]);
   await expect(taken).toHaveCount(0);
