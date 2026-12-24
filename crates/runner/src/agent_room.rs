@@ -14,7 +14,7 @@ use crate::{
     contract::{NoAnswer, RoomPlan},
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped},
-    guard::stop_guarded,
+    guard::{HOLDS, stop_guarded},
     in_room::environment,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
@@ -104,7 +104,9 @@ impl AgentRoom {
             stdin: None,
         };
 
-        let waiting = Waiting::start(guard, &run.guard_record())?;
+        let mut guard = guard.clone();
+        guard.args.push(HOLDS.into());
+        let waiting = Waiting::start(&guard, &run.guard_record())?;
         let recorded = serde_json::to_vec(waiting.recorded());
         let recorded = recorded.or_else(|_| failed("The guard has no number"))?;
         run.write(RECORD, &recorded)?;

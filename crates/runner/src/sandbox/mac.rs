@@ -52,14 +52,8 @@ pub(super) fn agent_command(
     try_agent(sandbox).map(|()| unreachable!("it was refused"))
 }
 
-/// The disk and the number on it.
-pub(crate) type Id = (u64, u64);
-pub(crate) type Ids = Vec<(PathBuf, Id)>;
-
-pub(crate) fn id(facts: &fs::Metadata) -> Id {
-    use std::os::unix::fs::MetadataExt;
-    (facts.dev(), facts.ino())
-}
+/// Each path with the disk and the number on it.
+pub(crate) type Ids = Vec<(PathBuf, (u64, u64))>;
 
 impl CheckRoom {
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {

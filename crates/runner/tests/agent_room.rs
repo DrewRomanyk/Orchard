@@ -8,6 +8,7 @@ use std::{
     collections::BTreeSet,
     env, fs,
     net::TcpListener,
+    os::fd::AsRawFd,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc::Receiver,
@@ -175,7 +176,7 @@ fn a_room_holds_what_was_confirmed_and_nothing_else_of_the_owner() {
     let owner = env::home_dir().unwrap();
     let program = format!(
         r#"
-import json, os, pty, socket
+import json, os, pty, resource, socket
 def tried(act):
     try: return act() or True
     except OSError: return False
@@ -193,6 +194,7 @@ print(json.dumps({{
     "not there": [there(path) for path in ("private/orchard.db", "other", "private/runs/p1-1/room.json")],
     "owner's": [name for name in {names} if os.path.exists({owner:?} + "/" + name)],
     "processes": len([name for name in os.listdir("/proc") if name.isdigit()]),
+    "copy of its memory": resource.getrlimit(resource.RLIMIT_CORE)[1] > 1,
     "terminals": sorted(os.listdir("/dev/pts")), "temporary": [name for name in os.listdir("/tmp") if "/tmp/" + name not in root],
     "network": [tried(lambda: socket.create_connection(to, 3)) for to in
         (("127.0.0.1", {port}), ("1.1.1.1", 443))],
@@ -228,6 +230,7 @@ print(json.dumps({{
     assert!(seen.is_subset(&way_there), "{seen:?}");
     // Bubblewrap, the first program and this one.
     assert_eq!(said["processes"], 3);
+    assert_eq!(said["copy of its memory"], json!(false));
     assert_eq!(said["terminals"], json!(["0", "ptmx"]));
     assert_eq!(said["temporary"], json!(["new"]));
     assert_eq!(said["network"], json!([false, false]));
@@ -405,6 +408,49 @@ fn a_guard_that_is_killed_takes_the_room_with_it() {
     ended(&events);
     until("all of it is gone", || !runs(&nap));
     assert!(stage.nothing_is_left());
+}
+
+/// Bubblewrap asks the kernel to end it with its parent, and that can come too late.
+#[test]
+fn a_guard_that_is_killed_while_the_room_starts_leaves_no_agent() {
+    if !is_alone("a_guard_that_is_killed_while_the_room_starts_leaves_no_agent") {
+        return;
+    }
+    for moment in 0..30 {
+        let (stage, nap) = (Stage::new(), nap(&format!("early-{moment}")));
+        let (run, events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+        thread::sleep(Duration::from_micros(moment * 500));
+        let guard = run.recorded().group.to_string();
+        let killed = Command::new("/bin/kill").args(["-9", &guard]).status();
+        assert!(killed.unwrap().success());
+        ended(&events);
+        // Long enough for a room that goes on to get as far as its agent.
+        thread::sleep(Duration::from_millis(150));
+        until("the agent is gone", || !runs(&nap));
+    }
+}
+
+#[test]
+fn a_room_ends_when_nobody_holds_it() {
+    let (end, held) = std::io::pipe().unwrap();
+    let end = rustix::io::fcntl_dupfd_cloexec(&end, 10).unwrap();
+    rustix::io::fcntl_setfd(&end, rustix::io::FdFlags::empty()).unwrap();
+    let start = || {
+        Command::new(helper().program)
+            .args(["[]", "/usr/bin/sleep", "60"])
+            .env("ORCHARD_LEASH_END", end.as_raw_fd().to_string())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut room = start();
+    thread::sleep(Duration::from_millis(200));
+    assert!(room.try_wait().unwrap().is_none(), "it is still held");
+    drop(held);
+    let began = Instant::now();
+    assert_eq!(room.wait().unwrap().code(), Some(127));
+    assert_eq!(start().wait().unwrap().code(), Some(127), "it was too late");
+    assert!(began.elapsed() < 5 * SECOND);
 }
 
 #[test]

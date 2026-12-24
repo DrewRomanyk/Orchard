@@ -178,8 +178,9 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
 - **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes its number into `room.json` in the run's private folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used.
 - **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
+- **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes. Bubblewrap's other half can stay behind if it had started nothing yet. It never will, but `end_room` cannot tell and says that something may be left.
 - **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without the note there never was a room. With a note or a guard's record that cannot be read it fails, and then nobody may take the place.
-- **It is weaker than the room of a check,** because an agent makes namespaces of its own. There is no filter for system calls, `/proc` can be written to as far as the system lets an ordinary user, and programs that crash can be collected outside.
+- **It is weaker than the room of a check,** because an agent makes namespaces of its own. There is no filter for system calls, and `/proc` can be written to as far as the system lets an ordinary user.
 
 `tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end.
 

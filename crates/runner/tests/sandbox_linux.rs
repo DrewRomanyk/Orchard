@@ -572,6 +572,38 @@ fn the_script_for_a_real_computer_knows_an_interface_that_leads_nowhere() {
 }
 
 /// As when its window is closed. The signal reaches everything it started that still listens.
+/// Bubblewrap that is ended while it starts leaves its other half behind, which waits forever and
+/// holds the output open.
+#[test]
+fn the_script_for_a_real_computer_ends_when_bubblewrap_does_not() {
+    let place = tempfile::tempdir().unwrap();
+    let bwrap = place.path().join("bwrap");
+    let nap = format!("47.{}", std::process::id());
+    let text = format!(
+        "#!/bin/sh\n[ \"$1\" != --version ] || exit 0\nsetsid -f sleep {nap}\nexec sleep {nap}\n"
+    );
+    fs::write(&bwrap, text).unwrap();
+    fs::set_permissions(&bwrap, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = the_script()
+        .replace("/usr/bin/bwrap", bwrap.to_str().unwrap())
+        .replace("LONGEST = 120", "LONGEST = 1");
+    let began = Instant::now();
+    let output = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("took longer than 1 seconds"), "{said}");
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(15));
+    let naps = fs::read_dir("/proc").unwrap().flatten().filter(|one| {
+        let line = fs::read(one.path().join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).contains(&nap)
+    });
+    assert_eq!(naps.count(), 0);
+}
+
 #[test]
 fn the_script_for_a_real_computer_leaves_nothing_when_it_is_stopped() {
     let script = the_script();

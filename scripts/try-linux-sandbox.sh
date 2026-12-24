@@ -225,7 +225,7 @@ select.select([sys.stdin], [], [], float(sys.argv[2]))
 FIRST
 
 cat > "$place/outside.py" <<'OUTSIDE'
-import ctypes, getpass, glob, os, re, resource, signal, socket, struct, subprocess, sys, time
+import atexit, ctypes, getpass, glob, os, re, resource, signal, socket, struct, subprocess, sys, time
 
 place, *programs = sys.argv[1:]
 programs, shown = programs[: len(programs) // 2], programs[len(programs) // 2 :]
@@ -269,6 +269,10 @@ sys.stdout, sys.stderr = Hiding(sys.stdout), Hiding(sys.stderr)
 def stop(*_):
     global asked
     asked = True
+    # The signal can come twice, from the terminal and from the shell around this. The second one would
+    # stop the work of ending everything.
+    for one in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGALRM]:
+        signal.signal(one, signal.SIG_IGN)
     if not starting:
         sys.exit(2)
 
@@ -286,8 +290,38 @@ def run(command, **how):
     return children[-1]
 
 
+def end_all():
+    """Also what lost its parent. If bubblewrap is ended while it starts, its other half waits forever."""
+    end = time.time() + 10
+    while time.time() < end:
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            return
+        try:
+            own = open("/proc/thread-self/children").read().split()
+        except OSError:  # Not every kernel has it.
+            own = [one.pid for one in children if one.poll() is None]
+        for one in own:
+            os.kill(int(one), signal.SIGKILL)
+        time.sleep(0.01)
+    print("Something that this script started could not be ended.", file=sys.stderr)
+
+
+def too_long(*_):
+    print(f"Stopped, because it took longer than {LONGEST} seconds. This says nothing about checks here.", file=sys.stderr)
+    stop()
+
+
+LONGEST = 120
 for one in [signal.SIGTERM, signal.SIGHUP, signal.SIGINT]:
     signal.signal(one, stop)
+signal.signal(signal.SIGALRM, too_long)
+signal.alarm(LONGEST)
+# This process takes in what loses its parent, and ends it whenever this script ends.
+ctypes.CDLL(None).prctl(36, 1)
+atexit.register(end_all)
 arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sockets, setrlimit, prlimit = {
     "x86_64": (0xC000003E, 250, 248, 249, 321, 298, 323, 56, 272, (41, 53), 160, 302),
     "aarch64": (0xC00000B7, 219, 217, 218, 280, 241, 282, 220, 97, (198, 199), 164, 261),
@@ -480,14 +514,7 @@ try:
         print("kept   " if good else "BROKEN ", what)
         broken = broken or not good
 finally:
-    for one in children:
-        one.kill()
-        one.wait()
-        if one.stdin:
-            one.stdin.close()
-        # It ends when nothing is left in the room that could still write.
-        if one.stdout and not one.stdout.closed:
-            one.stdout.read()
+    end_all()
 tried = run(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
 problem = tried.communicate()[1].strip()
 if tried.returncode == 0 and own_list:

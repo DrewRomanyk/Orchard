@@ -23,10 +23,10 @@ mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{SERVERS, SETTINGS, SYSTEM};
+pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
-pub(crate) use system::{Id, Ids, id};
+pub(crate) use system::Ids;
 
 /// What keeps checks apart on this computer. There is only one that was tried, and a
 /// [`CheckRoom`] is built exactly like it. So its notice is always about the same sandbox.

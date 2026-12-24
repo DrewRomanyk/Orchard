@@ -30,7 +30,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     group::{Recorded, Seen, State, Stopped, Table, stop_recorded},
-    guard::{GRACE, start},
+    guard::{GRACE, command, spawned},
+    leash::hold,
     run::Launch,
 };
 
@@ -79,6 +80,7 @@ pub(crate) fn run(
     launch: &Launch,
     stdin: io::BufReader<Stdin>,
     path: &Path,
+    holds: bool,
 ) -> io::Result<ExitCode> {
     // Before the agent exists, so there is no moment in which something could get away.
     set_child_subreaper(Some(getpid()))?;
@@ -87,7 +89,12 @@ pub(crate) fn run(
         agent: None,
     };
     record.write(path)?;
-    let code = start(launch).map(|agent| {
+    let started = command(launch).and_then(|mut command| {
+        // Bubblewrap ends with this guard only if it had got far enough to ask for that.
+        let held = holds.then(|| hold(&mut command)).transpose()?;
+        Ok((spawned(&mut command, launch)?, held))
+    });
+    let code = started.map(|(agent, _held)| {
         let ended = |code| {
             record.agent = Some(code);
             // Without it the Host only learns later that the agent has ended.
