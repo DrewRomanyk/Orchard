@@ -171,12 +171,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Inbox",
         vec![json(&Inbox {
             items,
-            initiatives: 1,
+            asks: vec!["i-1".into()],
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            paused: vec![waits_there()],
         })],
     );
+    add("Pausing", vec![json(&pausing())]);
+    add("Paused", vec![json(&paused())]);
+    add("WaitsThere", vec![json(&waits_there())]);
+    add("RunsNow", pausing().running.iter().map(json).collect());
+    add("StartsThen", pausing().starts.iter().map(json).collect());
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),
@@ -474,6 +480,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "PauseProject" => reads::<PauseProject>(name, &body, required),
+            "GoOn" => reads::<GoOn>(name, &body, required),
+            "SeenStart" => reads::<SeenStart>(name, &body, required),
+            "InPause" => reads::<InPause>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

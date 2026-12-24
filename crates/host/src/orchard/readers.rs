@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use orchard_core::{initiative::Standing, point::Stage};
+use orchard_core::point::Stage;
 use orchard_store as store;
 
 use super::{
@@ -25,8 +25,8 @@ use crate::{
     desk::*,
     hash, own_name, secret,
     types::{
-        AllowReader, InboxItem, InboxKind, Problem, Reader, Refusal, Section, TakeBackReader,
-        TaskStage,
+        AllowReader, Inbox, InboxItem, InboxKind, Problem, Reader, Refusal, Section,
+        TakeBackReader, TaskStage,
     },
 };
 
@@ -266,8 +266,8 @@ impl ReaderDesk for Orchard {
     }
 
     async fn what_needs_me(&self) -> Reply<NeedsMe> {
-        let (tasks, _) = self.store.inbox(SPACE).await?;
-        let items = show::inbox(&tasks, &self.around(None).await?, &self.half_sent().await?);
+        let (known, inbox) = self.needs().await?;
+        let tasks = &known.tasks;
         let titles = self.titles().await?;
         let projects = self.store.projects(SPACE).await?;
         let mut standing: BTreeMap<&str, StandingProject> = BTreeMap::new();
@@ -282,13 +282,17 @@ impl ReaderDesk for Orchard {
                 working: 0,
                 waiting: 0,
                 open_tasks: count(tasks.iter().filter(open).count()),
+                paused: known.paused.contains(&project.id),
+                waits_in_the_pause: (inbox.paused.iter())
+                    .find(|there| there.project_id == project.id)
+                    .map_or(0, |there| there.questions + there.others),
             };
             standing.insert(&project.id, new);
         }
         let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (&*task.id, task)).collect();
 
         let mut needs_you = Vec::new();
-        for item in in_order(items) {
+        for item in in_order(inbox.items) {
             let Some(task) = tasks.get(&*item.task_id) else {
                 continue;
             };
@@ -297,7 +301,8 @@ impl ReaderDesk for Orchard {
             match item.section {
                 Section::Working => project.working += 1,
                 Section::Waiting => project.waiting += 1,
-                Section::Settled => {}
+                // Those of a pause are counted already.
+                Section::Settled | Section::Paused => {}
                 Section::NeedsYou => {
                     let Some((what, said)) = asked(&item, task) else {
                         continue;
@@ -350,17 +355,17 @@ impl ReaderDesk for Orchard {
                 page: self.page(place),
             })
         };
-        for (project, _) in self.store.open_proposals(SPACE).await? {
+        for project in inbox.proposals {
             let what = "The Lead proposes a list of new tasks. Accept or decline it.";
             let place = format!("projects/{project}/proposal");
             needs_you.extend(of_project(&mut standing, &project, what, None, &place));
         }
-        for project in self.store.leads_to_start(SPACE).await? {
+        for project in inbox.leads {
             let what = "Your message to the Lead waits until you start the Lead.";
             needs_you.extend(of_project(&mut standing, &project, what, None, "needs-you"));
         }
         for one in self.store.initiatives(SPACE).await? {
-            if one.standing != Standing::Asks {
+            if !inbox.asks.contains(&one.id) {
                 continue;
             }
             let what = "Say whether this initiative is complete.";
@@ -371,7 +376,7 @@ impl ReaderDesk for Orchard {
             let need = of_project(&mut standing, &one.project, what, Some(said), &place);
             needs_you.extend(need);
         }
-        if self.holding_plugins() > 0 {
+        if inbox.plugins > 0 {
             let what = "A plugin that runs agents waits for you.";
             needs_you.insert(
                 0,
@@ -423,6 +428,7 @@ impl ReaderDesk for Orchard {
         let by_owner = |text: &str| words(WrittenBy::Owner, text);
         Ok(PlanToRead {
             project: by_owner(&known.name),
+            paused: known.pause.now.is_some(),
             tasks: (open.into_iter())
                 .map(|task| TaskToRead {
                     task: titles.of(&task.id, &task.title),
@@ -465,6 +471,24 @@ impl ReaderDesk for Orchard {
 }
 
 impl Orchard {
+    /// Everything that needs the owner, with the tasks that it is about.
+    pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
+        let known = self.store.inbox(SPACE).await?;
+        let items = show::inbox(
+            &known.tasks,
+            &self.around(None).await?,
+            &self.half_sent().await?,
+        );
+        let lists = self.store.open_proposals(SPACE).await?.into_iter();
+        let more = show::More {
+            leads: self.store.leads_to_start(SPACE).await?,
+            proposals: lists.map(|(project, _)| project).collect(),
+            plugins: self.holding_plugins(),
+        };
+        let inbox = show::needs(&known, items, more);
+        Ok((known, inbox))
+    }
+
     async fn titles(&self) -> Reply<Titles> {
         let proposed = self.store.proposed_tasks(SPACE).await?;
         Ok(Titles(proposed.into_iter().collect()))

@@ -10,8 +10,10 @@ import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
+import { isHeld } from "./facts.ts";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { PauseArea } from "./Pause.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
 export function ProjectsPage() {
@@ -30,7 +32,7 @@ export function ProjectsPage() {
               <li key={p.id} className="item">
                 <a className="cover" href={href(["projects", p.id])}><Inert text={p.name} /></a>
                 <p className="quiet"><Inert text={p.repo} /></p>
-                <p className="quiet">{count(p.openTasks, "open task")}</p>
+                <p className="quiet">{count(p.openTasks, "open task")}{p.paused && <>. Paused since <When at={p.paused.at} /></>}</p>
               </li>
             ))}
           </ul>
@@ -59,13 +61,14 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
+            <PauseArea key={id} project={project} tasks={tasks.value} />
             {project.unseenChecks && <Unseen project={id} names={project.unseenChecks} />}
             {placed && !none && <Initiatives project={id} />}
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
               <Wait of={placed ? tasks : {}} what="tasks">
                 {(list) => list.length
-                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} />)}</ul>
+                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} held={isHeld(t, project)} />)}</ul>
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
               </Wait>
             </section>
@@ -117,6 +120,7 @@ const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${r
 function Initiatives({ project }: { project: string }) {
   const all = useRead(paths.read.initiatives);
   const mine = all.value?.filter((one) => one.projectId === project);
+  const asks = useRead(paths.read.inbox).value?.asks ?? [];
   return (
     <section aria-labelledby="initiatives">
       <h2 id="initiatives">Initiatives</h2>
@@ -125,7 +129,7 @@ function Initiatives({ project }: { project: string }) {
           {mine.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord(one)}</p>
+              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign(one.state, asks.includes(one.id))} />{initiativeWord(one)}</p>
               <p className="quiet">{count(one.tasks.length, "task")}</p>
             </li>
           ))}
@@ -136,13 +140,14 @@ function Initiatives({ project }: { project: string }) {
   );
 }
 
-function TaskRow({ task }: { task: TaskSummary }) {
+/** While a pause holds the task back, none of its phases asks the owner, so none is amber. */
+function TaskRow({ task, held }: { task: TaskSummary; held: boolean }) {
   return (
     <li className="item">
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
       <ol className="trail">
         {task.phases.map((p) => (
-          <li key={p.id} className={`is-${phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
+          <li key={p.id} className={`is-${held && phaseTone[p.status] === "act" ? "wait" : phaseTone[p.status]}`}><span><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}</span></li>
         ))}
       </ol>
       <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>

@@ -10,7 +10,7 @@ Orchard writes nothing into the settings of a tool. The owner adds that line the
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `what_needs_me` | nothing | What waits for the owner in every project, in the order of the page, each with the address where they decide. Then how many things work and wait in each project. |
+| `what_needs_me` | nothing | What waits for the owner in every project, in the order of the page, each with the address where they decide. Then how many things work and wait in each project, and whether it is paused. A paused project asks for nothing. |
 | `read_plan` | [one project](read_plan.schema.json) | Its open tasks with their phases and what they wait for, the newest finished ones and its initiatives. |
 
 **It changes nothing.** These are the only two tools, and the credential opens nothing else. It cannot approve, answer, start, write to a Lead or move a task. A [journey](../../journeys/connected-tool.rs) tries every route and every other tool with it and compares the whole data before and after.

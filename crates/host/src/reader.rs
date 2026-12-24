@@ -51,7 +51,8 @@ impl ReaderTool {
                  project stands. Call it when the owner asks what needs them, what is next or how \
                  things are. `needsYou` begins with what holds up work, and `page` is where the \
                  owner reads all of it and decides: give them that address. A long text is cut. \
-                 `leftOut` says how many more there are. It shows this moment, so call it again \
+                 `leftOut` says how many more there are. A `paused` project asks for nothing, and \
+                 `waitsInThePause` counts what waits there until the owner goes on. It shows this moment, so call it again \
                  instead of remembering it."
             }
             Self::ReadPlan => {

@@ -4,7 +4,7 @@ import { NEEDS_YOU } from "./route.ts";
 
 /** What a notification of ours remembers. It outlives the page that showed it. */
 interface Told {
-  /** Missing on a test, and on the one that says that the session ended. */
+  /** Missing on a test, and on those that say why nothing else comes. */
   things?: string[];
   to: string;
 }
@@ -14,6 +14,8 @@ export type Board = Pick<ServiceWorkerRegistration, "getNotifications" | "showNo
 
 /** The tag of the one that says that the session ended. */
 const ENDED = "ended";
+/** The tag of the one that says that Orchard cannot be reached. */
+const AWAY = "away";
 
 /**
  * Shows a notification for what is new among the things that need the owner, and takes it away once its
@@ -25,6 +27,7 @@ export class Teller {
   /** Whether the owner looks at Orchard. Then the page itself shows what is new. */
   #seen: () => Promise<boolean>;
   #known: Set<string> | undefined;
+  #away = false;
   #last: Promise<void> = Promise.resolve();
 
   constructor(board: Board, seen: () => Promise<boolean>) {
@@ -46,6 +49,22 @@ export class Teller {
     return (this.#last = this.#last.then(() => this.#tell(now, fresh, notify)).catch(() => undefined));
   }
 
+  /**
+   * Whether Orchard has not answered for minutes. One notification then says so once, because silence would look as
+   * if nothing waits. Say `false` only when Orchard answers again: that takes it away.
+   */
+  reach(away: boolean, notify: Notify | undefined, tells: boolean): Promise<void> {
+    const fresh = away && !this.#away;
+    this.#away = away;
+    if (!tells) return this.#last;
+    return (this.#last = this.#last.then(async () => {
+      if (!away || !notify) for (const old of await this.#board.getNotifications()) if (old.tag === AWAY) old.close();
+      if (!fresh || !notify || await this.#seen()) return;
+      const data: Told = { to: NEEDS_YOU };
+      await this.#board.showNotification("Orchard", { body: "Orchard is not answering, so you hear nothing new from it", tag: AWAY, icon: "/icon.svg", data });
+    }).catch(() => undefined));
+  }
+
   async #tell(now: Map<string, Need>, fresh: string[], notify: Notify | undefined): Promise<void> {
     const show = (tag: string, things: string[], silent: boolean, old?: Notification) => {
       const left = things.filter((thing) => now.has(thing));
@@ -58,7 +77,7 @@ export class Teller {
     for (const old of await this.#board.getNotifications()) {
       const { things } = old.data as Told;
       if (things) await show(old.tag, things, true, old);
-      else if (notify && old.tag === ENDED) old.close(); // Signed in again.
+      else if (notify ? old.tag === ENDED : old.tag === AWAY) old.close(); // Signed in again, or nothing is wanted.
     }
     if (notify && fresh.length > 0 && !await this.#seen()) await show(JSON.stringify(fresh), fresh, false);
   }
@@ -69,7 +88,7 @@ export class Teller {
  * by itself, one notification says so, because silence would look as if nothing waits.
  */
 export async function tellEnd(board: Board, seen: () => Promise<boolean>, byItself: boolean): Promise<void> {
-  for (const old of await board.getNotifications()) if ((old.data as Told).things) old.close();
+  for (const old of await board.getNotifications()) if ((old.data as Told).things || old.tag === AWAY) old.close();
   if (!byItself || await seen()) return;
   const data: Told = { to: NEEDS_YOU };
   // Every window says it. The tag makes one of them.

@@ -137,6 +137,7 @@ impl Desk {
             account: "codex",
             publication,
             plan: 0,
+            pause: PauseShown::default(),
             policy: OPEN,
             reach: Reach::HostOnly,
             asks: &orchard_store::Asks::NOTHING,

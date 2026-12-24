@@ -28,7 +28,7 @@ export function LeadWaits({ id, project }: { id: string; project: Project | unde
       {lead && <p className="text-sm">Start the Lead with <Inert text={accountName(accounts, lead.accountId)} /> to get an answer.</p>}
       {last && <p className="line-clamp-3 text-sm text-muted-foreground">{waits.length > 1 ? `The last of ${waits.length} that wait: ` : "You wrote: "}<Quote text={last.text} /></p>}
       <Above>
-        {lead ? <Wait of={talk} what="your message">{(all) => <ToLead project={id} lead={lead} talk={all} focus="title" change={change} />}</Wait> : null}
+        {lead ? <Wait of={talk} what="your message">{(all) => <ToLead project={id} paused={project?.paused} lead={lead} talk={all} focus="title" change={change} />}</Wait> : null}
       </Above>
     </Line>
   );

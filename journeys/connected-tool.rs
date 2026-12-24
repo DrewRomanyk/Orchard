@@ -529,4 +529,19 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
     let all = needs["projects"][0]["needsYou"].as_i64().unwrap();
     assert!(all >= 52, "{all}");
     assert_eq!(needs["leftOut"], all - 50);
+
+    let path = format!("/api/projects/{project}/pause");
+    orchard.tap(&path, &json!({ "newest": 0 }));
+    let needs = client.needs();
+    assert_eq!(
+        needs["needsYou"],
+        json!([]),
+        "a paused project asks for nothing"
+    );
+    let bells = &needs["projects"][0];
+    assert_eq!(
+        (&bells["paused"], &bells["needsYou"]),
+        (&json!(true), &json!(0))
+    );
+    assert_eq!(bells["waitsInThePause"], all);
 }

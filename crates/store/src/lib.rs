@@ -10,6 +10,7 @@ mod host;
 mod initiatives;
 mod leads;
 mod left_out;
+mod pauses;
 mod plugins;
 mod projects;
 mod proposals;
@@ -42,6 +43,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
 pub use plugins::{KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -124,8 +126,8 @@ const VERSION: i64 = READERS;
 /// free number, because data with a higher one would skip this step.
 const JOINED: i64 = 20;
 
-/// The version that brought connected tools, which only read.
-const READERS: i64 = 21;
+/// The version that brought connected tools, which only read. 21 brought the pause of a project.
+const READERS: i64 = 22;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
