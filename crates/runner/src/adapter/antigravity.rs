@@ -1,4 +1,4 @@
-use std::{env, fs, iter::once, path::Path, path::PathBuf, time::Duration};
+use std::{env, fs, path::Path, path::PathBuf, time::Duration};
 
 use serde_json::{Map, Value, json};
 
@@ -11,7 +11,7 @@ use crate::{
     error::{Result, refused},
     private::TOOL_LOG,
     run::Launch,
-    text::one_line,
+    text::{one_line, plain},
 };
 
 /// Google's Antigravity CLI. Checked with agy 1.6.1.
@@ -548,11 +548,7 @@ fn tool(step: &Value) -> Vec<LogLine> {
         return reached_out(&what, input);
     }
     if !error.is_empty() {
-        let what = match READS.contains(&name) {
-            true => looked(name, input),
-            false => name.into(),
-        };
-        return vec![LogLine::new(LineKind::Problem, format!("{what}: {error}"))];
+        return vec![LogLine::new(LineKind::Problem, format!("{name}: {error}"))];
     }
     vec![match (own, name) {
         (Some(tool), _) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
@@ -560,7 +556,7 @@ fn tool(step: &Value) -> Vec<LogLine> {
             let output = at(step, "/tool_info/output");
             ran(at(input, "/CommandLine"), code(output), output)
         }
-        _ if READS.contains(&name) => LogLine::new(LineKind::Read, looked(name, input)),
+        _ if READS.contains(&name) => looked(name, input),
         _ if LOCAL.contains(&name) => LogLine::new(LineKind::Ran, name),
         _ => {
             let path = match at(input, "/Path") {
@@ -572,13 +568,26 @@ fn tool(step: &Value) -> Vec<LogLine> {
     }]
 }
 
-/// The tool with every short text it was given, because each has other names for a path or a
-/// search, and a later version may have more.
-fn looked(name: &str, input: &Value) -> String {
-    let given = input.as_object().into_iter().flatten();
-    let given = given.filter_map(|(_, value)| value.as_str());
-    let given = given.filter(|text| !text.is_empty() && text.chars().count() <= 300);
-    once(name).chain(given).collect::<Vec<_>>().join(" ")
+/// The tool with everything it was given. A later version may have other words for a search.
+fn looked(name: &str, input: &Value) -> LogLine {
+    let (mut what, mut path) = (vec![name.to_owned()], None);
+    for (key, value) in input.as_object().into_iter().flatten() {
+        let Some(given) = value.as_str().filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        let given = plain(given.as_bytes(), 300);
+        let is_path = ["Path", "File", "Dir"]
+            .iter()
+            .any(|word| key.contains(word));
+        match is_path && path.is_none() {
+            true => path = Some(given),
+            false => what.push(given),
+        }
+    }
+    LogLine {
+        path,
+        ..LogLine::new(LineKind::Ran, what.join(" "))
+    }
 }
 
 /// The code is only given in words, on a line of its own.
@@ -624,15 +633,26 @@ mod tests {
                 "parameters": input, "error": { "message": error },
             } }))
         };
-        let read = step(
-            "read_file",
-            json!({ "Path": "/work/a.txt", "StartLine": 3 }),
-            "",
-        );
+        let shown = |name: &str, input| step(name, input, "")[0].shown(Path::new("/work"));
+        let read = json!({ "Path": "/work/a/b.txt", "StartLine": 3 });
+        assert_eq!(shown("read_file", read), "read_file a/b.txt");
+        assert_eq!(shown("list_dir", json!({ "Path": "/work" })), "list_dir .");
+        let elsewhere = json!({ "Path": "/workshop/a.txt" });
+        assert_eq!(shown("read_file", elsewhere), "read_file /workshop/a.txt");
+        // What was searched for or run stays as it was.
+        let search = json!({ "Query": "/work/src", "SearchPath": "/work/web" });
+        assert_eq!(shown("grep_search", search), "grep_search /work/src web");
+        let command = json!({ "CommandLine": "ls /work/a" });
+        assert_eq!(shown("run_command", command), "ls /work/a");
         assert_eq!(
-            read,
-            [LogLine::new(LineKind::Read, "read_file /work/a.txt")]
+            shown("write_file", json!({ "Path": "/work/a.txt" })),
+            "a.txt"
         );
+        let long = shown(
+            "read_file",
+            json!({ "Path": format!("/{}", "x".repeat(400)) }),
+        );
+        assert!(long.ends_with("xx…") && long.len() < 400, "{long}");
         let refused = format!("tool call denied by pre-tool hook: {REFUSED}");
         assert_eq!(step(NOTES, json!({ "steps": "one" }), &refused), []);
         // If it ran, the hook did not do its work. And whatever could reach out stays in the log.
