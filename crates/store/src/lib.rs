@@ -42,7 +42,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
-pub use pauses::{PauseView, Paused, Running};
+pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{NewProject, Settings};
 pub use proposals::{

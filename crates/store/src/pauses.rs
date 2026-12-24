@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{Pace, lead::Skip};
+use serde::Serialize;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
@@ -35,10 +36,20 @@ pub struct Paused {
 }
 
 impl PauseView {
-    /// The pause that counts now, or 0. See [`crate::Order::pause`].
+    /// The pause that counts now, or 0.
     pub fn open(&self) -> i64 {
         self.now.as_ref().map_or(0, |_| self.number)
     }
+}
+
+/// What was on screen about the pause when the owner tapped, for a tap that lets something go on or
+/// starts it. While the project is paused both have to be those of now, and otherwise only the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PauseShown {
+    /// The pause that counted, or 0. See [`PauseView::open`].
+    pub number: i64,
+    /// That of the task, see [`crate::PlanView::pace`]. A project's Lead has none.
+    pub pace: i64,
 }
 
 /// What becomes of the workers that run, with the tap that pauses.
@@ -111,7 +122,7 @@ impl Store {
             }
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         }
-        hand_up_held(&mut tx, space, project, false).await?;
+        hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(stopped))
@@ -168,8 +179,13 @@ impl Store {
 
     /// One task goes on while the rest of its project stays paused. For it everything is as if
     /// nobody had paused, until the owner holds it again or pauses the next time.
-    pub async fn choose_task(&self, tap: Tap<'_>, task: &str, pause: i64) -> Result<Tapped<()>> {
-        let what = json(&("choose", task, pause));
+    pub async fn choose_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: PauseShown,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("choose", task, shown));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -177,7 +193,7 @@ impl Store {
         let Some(project) = project_of(&mut tx, tap.space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if pause == 0 || !goes_on(&mut tx, tap.space, &project, task, pause).await? {
+        if shown.number == 0 || !goes_on(&mut tx, tap.space, &project, task, shown).await? {
             return Ok(Refusal::Outdated.into());
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
@@ -187,9 +203,14 @@ impl Store {
 
     /// The pause counts for this task again. Whatever runs in it goes on, and the owner stops it
     /// there.
-    pub async fn hold_task(&self, tap: Tap<'_>, task: &str, pause: i64) -> Result<Tapped<()>> {
+    pub async fn hold_task(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: PauseShown,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
-        let what = json(&("hold", task, pause));
+        let what = json(&("hold", task, shown));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -197,19 +218,13 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let held = sqlx::query(
-            "DELETE FROM going_on WHERE space=? AND task=? AND pause=?
-            AND pause IN (SELECT number FROM pauses WHERE ended_at IS NULL)",
-        )
-        .bind(space)
-        .bind(task)
-        .bind(pause)
-        .execute(&mut *tx)
-        .await?;
-        if held.rows_affected() == 0 {
+        let open = read(&mut tx, space, &project).await?.open();
+        let (pace, held) = stands(&mut tx, space, task).await?;
+        if open == 0 || held || shown != (PauseShown { number: open, pace }) {
             return Ok(Refusal::Outdated.into());
         }
-        hand_up_held(&mut tx, space, &project, false).await?;
+        say(&mut tx, space, task, open, false).await?;
+        hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -258,34 +273,77 @@ pub(crate) async fn read(
     if ended {
         return Ok(PauseView { number, now: None });
     }
-    let goes_on = sqlx::query_scalar("SELECT task FROM going_on WHERE pause=? ORDER BY task")
-        .bind(number)
-        .fetch_all(tx)
-        .await?;
+    let goes_on = sqlx::query_scalar(
+        "SELECT task FROM pause_words w WHERE pause=? AND goes_on=1 AND NOT EXISTS (
+            SELECT 1 FROM pause_words n WHERE n.space=w.space AND n.task=w.task
+            AND n.pause=w.pause AND n.number>w.number) ORDER BY task",
+    )
+    .bind(number)
+    .fetch_all(tx)
+    .await?;
     let now = Some(Paused { at, by, goes_on });
     Ok(PauseView { number, now })
 }
 
-/// The owner wants this task to go on, and knew the pause `shown`, or 0 for none. False if it is
-/// another one by now, because then they did not know what stays paused.
+/// Whether the pause that counts for this project now is the one with this number, or 0 for none.
+pub(crate) async fn is_same(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    shown: i64,
+) -> Result<bool> {
+    Ok(read(tx, space, project).await?.open() == shown)
+}
+
+/// The number of a task, see [`crate::PlanView::pace`], and whether a pause holds it.
+async fn stands(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<(i64, bool)> {
+    sqlx::query_as(
+        "SELECT pace, EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=t.space AND h.task=t.task)
+        FROM task_paces t WHERE t.space=? AND t.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
+async fn say(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    pause: i64,
+    goes_on: bool,
+) -> Result<()> {
+    sqlx::query("INSERT INTO pause_words(pause,space,task,goes_on) VALUES (?,?,?,?)")
+        .bind(pause)
+        .bind(space)
+        .bind(task)
+        .bind(goes_on)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// The owner wants this task to go on. False if they did not know what stays paused, or what they
+/// said about this task since: that it is held again, or that something of it starts by itself.
+/// Ask this before the tap changes anything.
 pub(crate) async fn goes_on(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     task: &str,
-    shown: i64,
+    shown: PauseShown,
 ) -> Result<bool> {
     let open = read(tx, space, project).await?.open();
-    if open != shown {
+    if open == 0 || open != shown.number {
+        return Ok(open == shown.number);
+    }
+    let (pace, held) = stands(tx, space, task).await?;
+    if pace != shown.pace {
         return Ok(false);
     }
-    if open != 0 {
-        sqlx::query("INSERT INTO going_on(pause,space,task) VALUES (?,?,?) ON CONFLICT DO NOTHING")
-            .bind(open)
-            .bind(space)
-            .bind(task)
-            .execute(tx)
-            .await?;
+    if held {
+        say(tx, space, task, open, true).await?;
     }
     Ok(true)
 }

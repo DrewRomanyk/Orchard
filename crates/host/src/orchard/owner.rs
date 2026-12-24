@@ -12,8 +12,8 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
-    Order, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself,
-    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
+    Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown,
+    StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -354,7 +354,7 @@ impl Orchard {
             account: &account.id,
             publication,
             plan,
-            pause: 0,
+            pause: PauseShown::default(),
             policy: self.policy(account),
             reach: self.reach(account),
         }

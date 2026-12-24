@@ -1182,21 +1182,35 @@ CREATE TABLE IF NOT EXISTS pauses (
 
 CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
 
--- The tasks that go on during one pause.
-CREATE TABLE IF NOT EXISTS going_on (
+-- What the owner said about one task during a pause: it goes on, or it is held again. The newest word
+-- of that pause counts.
+CREATE TABLE IF NOT EXISTS pause_words (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
     pause INTEGER NOT NULL,
     space TEXT NOT NULL,
     task TEXT NOT NULL,
-    PRIMARY KEY (pause, task),
+    goes_on INTEGER NOT NULL CHECK (goes_on IN (0, 1)),
     FOREIGN KEY (pause) REFERENCES pauses (number),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS pause_words_by_task ON pause_words (space, task, pause, number);
 
 -- The tasks for which a pause counts now.
 CREATE VIEW IF NOT EXISTS held_tasks AS
 SELECT t.space, t.project, t.id AS task FROM tasks t
 JOIN pauses p ON p.space = t.space AND p.project = t.project AND p.ended_at IS NULL
-WHERE NOT EXISTS (SELECT 1 FROM going_on g WHERE g.pause = p.number AND g.task = t.id);
+WHERE coalesce((SELECT w.goes_on FROM pause_words w WHERE w.space = t.space AND w.task = t.id
+    AND w.pause = p.number ORDER BY w.number DESC LIMIT 1), 0) = 0;
+
+-- A number for each task that goes up whenever the owner lets it go on or holds it, and whenever what
+-- they approved to start by itself is saved or ends. Letting a task go on also lets go of that.
+CREATE VIEW IF NOT EXISTS task_paces AS
+SELECT t.space, t.id AS task,
+    (SELECT count(*) FROM pause_words w WHERE w.space = t.space AND w.task = t.id)
+    + (SELECT count(*) + count(b.ended) FROM beforehand b
+        WHERE b.space = t.space AND b.task = t.id) AS pace
+FROM tasks t;
 
 CREATE TRIGGER IF NOT EXISTS pauses_insert AFTER INSERT ON pauses BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
@@ -1206,14 +1220,9 @@ CREATE TRIGGER IF NOT EXISTS pauses_update AFTER UPDATE ON pauses BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
 END;
 
-CREATE TRIGGER IF NOT EXISTS going_on_insert AFTER INSERT ON going_on BEGIN
+CREATE TRIGGER IF NOT EXISTS pause_words_insert AFTER INSERT ON pause_words BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
     INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
-END;
-
-CREATE TRIGGER IF NOT EXISTS going_on_delete AFTER DELETE ON going_on BEGIN
-    INSERT INTO changes (space, task) VALUES (old.space, old.task);
-    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = old.pause;
 END;
 
 -- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The

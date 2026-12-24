@@ -21,9 +21,9 @@ use orchard_store::{
     Act, Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
     Choice, Decide, Ending, Finished, Handed, LeadShown, LeadStarted, LeadStatus, LeadView,
     LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject, NewTask, Offered,
-    Order, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach,
-    Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside, Shown, Store, Tap,
-    Tapped, TaskView, Undoes, Verdict, Wording, Worker,
+    Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck,
+    Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, Saving, SetAside,
+    Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -86,7 +86,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         account,
         publication,
         plan: 0,
-        pause: 0,
+        pause: PauseShown::default(),
         policy: OPEN,
         reach: Reach::HostOnly,
     }

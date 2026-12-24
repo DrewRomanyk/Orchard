@@ -7,6 +7,7 @@ use crate::{
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
+    leads::hand_up_held,
     runs::cut_off,
     tasks::project_of,
     values::json,
@@ -131,6 +132,10 @@ impl Store {
         .await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
+        // A question that was with the Lead before comes back, and a pause can have begun since.
+        if let Some(project) = &project {
+            hand_up_held(&mut tx, space, project).await?;
+        }
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

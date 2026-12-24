@@ -8,13 +8,14 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order, PauseView,
-    Refusal, Running, Saving, StartsByItself, StartsShown, Store, Tap, Tapped, ToStart, Who,
-    Worker,
+    Answered, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order, PauseShown,
+    PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store, TalkShown, Tap,
+    Tapped, ToStart, Who, Worker,
 };
 use sqlx::Result;
 
 const PAUSED: Refusal = Refusal::Handoff(Blocked::Paused);
+const OLD: Tapped<()> = Tapped::Refused(Refusal::Outdated);
 
 /// What the page has for the tap on "Go on".
 fn list(starts: &[ToStart]) -> Vec<(String, i64)> {
@@ -33,6 +34,13 @@ trait Pauses {
     async fn starts(&self, task: &str, position: usize) -> Result<Option<Refusal>>;
     async fn turn_lead_on(&self) -> Result<()>;
     async fn start_lead(&self) -> Result<LeadStarted>;
+    /// It handled nothing and ends normally.
+    async fn finish_lead(&self, lead: &Worker) -> Result<()>;
+    /// The owner gives a question to the Lead that works with this generation, or starts one with 0.
+    async fn give(&self, question: &str, works: i64, pause: i64) -> Result<Tapped<Option<Handed>>>;
+    /// The task goes on, or is held again, as its page shows it now.
+    async fn choose(&self, task: &str) -> Result<Tapped<()>>;
+    async fn hold(&self, task: &str) -> Result<Tapped<()>>;
     async fn with(&self, question: &str) -> Result<(bool, Option<String>)>;
 }
 
@@ -80,6 +88,46 @@ impl Pauses for Desk {
         start.await
     }
 
+    async fn finish_lead(&self, lead: &Worker) -> Result<()> {
+        let saving = Saving {
+            after: 0,
+            files: "notes",
+            note: "",
+            handled: &[],
+        };
+        self.store.finish_lead(lead, saving).await?;
+        self.store.confirm_stopped(lead).await?;
+        Ok(())
+    }
+
+    async fn give(&self, question: &str, works: i64, pause: i64) -> Result<Tapped<Option<Handed>>> {
+        let version = self.store.request("home", question).await?.unwrap().version;
+        let shown = LeadShown {
+            generation: works,
+            working: works > 0,
+            ..LeadShown::default()
+        };
+        let order = Order {
+            pause: PauseShown {
+                number: pause,
+                pace: 0,
+            },
+            ..order()
+        };
+        let give = (self.store).ask_lead(tap(), question, version, shown, "base", order);
+        give.await
+    }
+
+    async fn choose(&self, task: &str) -> Result<Tapped<()>> {
+        let shown = self.sees(task).await?;
+        self.store.choose_task(tap(), task, shown).await
+    }
+
+    async fn hold(&self, task: &str) -> Result<Tapped<()>> {
+        let shown = self.sees(task).await?;
+        self.store.hold_task(tap(), task, shown).await
+    }
+
     async fn with(&self, question: &str) -> Result<(bool, Option<String>)> {
         let asked = self.store.request("home", question).await?.unwrap();
         Ok((asked.with_lead, asked.owner_because))
@@ -89,6 +137,11 @@ impl Pauses for Desk {
 /// With the owner, because the project is paused.
 fn held_back() -> (bool, Option<String>) {
     (false, Some(Skip::Paused.words().into()))
+}
+
+/// With the owner, because the Lead that they gave it to ended without it.
+fn left() -> (bool, Option<String>) {
+    (false, Some(Skip::NotHandled.words().into()))
 }
 
 const LEAD: (bool, Option<String>) = (true, None);
@@ -134,12 +187,21 @@ async fn a_paused_project_starts_nothing_over_a_restart_until_it_goes_on() -> Re
     let store = &desk.store;
     let go_on = store.go_on(tap(), &desk.project, paused.number, &old);
     assert_eq!(go_on.await?, Tapped::Refused(Refusal::Outdated));
+    let (now, other) = (list(&desk.held().await?), paused.number + 1);
+    let go_on = store.go_on(tap(), &desk.project, other, &now);
+    assert_eq!(go_on.await?, OLD, "another pause");
     assert_eq!(desk.stands().await?, paused);
     done(desk.go_on().await?);
     let ended = PauseView {
         number: paused.number,
         now: None,
     };
+    assert_eq!(desk.stands().await?, ended);
+    // A page from before that pause knows nothing of what the owner did since.
+    let late = desk
+        .store
+        .pause(tap(), &desk.project, 0, Running::MayFinish);
+    assert_eq!(late.await?, Tapped::Refused(Refusal::Outdated));
     assert_eq!(desk.stands().await?, ended);
     let mut started = Vec::new();
     for _ in 0..2 {
@@ -241,7 +303,14 @@ async fn workers_finish_or_stop_as_the_owner_chose_with_the_tap() -> Result<()> 
     // One that ended by itself since is no reason to ask again.
     let ended = ("p999".to_owned(), 1);
     let all = [shown(&other.worker), shown(&second.worker), ended];
+    let own = std::mem::replace(&mut desk.project, new_project(&desk.store).await?);
+    let elsewhere = desk.ready("Elsewhere").await?;
+    let untouched = done(desk.start(&elsewhere, 0).await?).worker;
+    desk.project = own;
     let mut stopped = done(desk.pause(Running::Stop(&all)).await?);
+    let still = desk.store.holder("home", &untouched.phase).await?;
+    assert_eq!(still, Some(untouched));
+    assert_eq!(desk.phases(&elsewhere).await?[0].1, Status::Working);
     stopped.sort_by(|a, b| a.phase.cmp(&b.phase));
     let mut both = vec![second.worker.clone(), other.worker.clone()];
     both.sort_by(|a, b| a.phase.cmp(&b.phase));
@@ -267,12 +336,10 @@ async fn a_chosen_task_goes_on_until_it_is_held_again() -> Result<()> {
     for task in [&a, &b] {
         done(desk.by_itself(task, &[0, 1, 2]).await?);
     }
-    const OLD: Tapped<()> = Tapped::Refused(Refusal::Outdated);
-    assert_eq!(desk.store.choose_task(tap(), &a, 0).await?, OLD, "no pause");
+    assert_eq!(desk.choose(&a).await?, OLD, "no pause");
     done(desk.pause(Running::MayFinish).await?);
     let pause = desk.stands().await?.open();
-    assert_eq!(desk.store.choose_task(tap(), &a, pause + 1).await?, OLD);
-    done(desk.store.choose_task(tap(), &a, pause).await?);
+    done(desk.choose(&a).await?);
     assert_eq!(
         desk.stands().await?.now.unwrap().goes_on,
         std::slice::from_ref(&a)
@@ -286,21 +353,109 @@ async fn a_chosen_task_goes_on_until_it_is_held_again() -> Result<()> {
     let (phase, second) = desk.start_approved().await?.remove(0);
     assert_eq!(phase, "Verify", "no other tap for the next phase");
 
-    done(store.hold_task(tap(), &a, pause).await?);
-    assert_eq!(store.hold_task(tap(), &a, pause).await?, OLD, "it is held");
+    done(desk.hold(&a).await?);
+    assert_eq!(desk.hold(&a).await?, OLD, "it is held");
     desk.finish(&second).await?;
     assert!(desk.start_approved().await?.is_empty());
     assert_eq!(desk.held().await?.len(), 2);
 
     // The next pause holds everything again, and a page from before it chooses nothing.
-    done(store.choose_task(tap(), &a, pause).await?);
+    done(desk.choose(&a).await?);
+    let before = desk.sees(&a).await?;
     done(desk.go_on().await?);
     done(desk.pause(Running::MayFinish).await?);
     assert_eq!(desk.stands().await?.now.unwrap().goes_on, [""; 0]);
-    assert_eq!(store.choose_task(tap(), &a, pause).await?, OLD);
+    assert_eq!(store.choose_task(tap(), &a, before).await?, OLD);
     assert_eq!(store.go_on(tap(), &desk.project, pause, &[]).await?, OLD);
     let twice = store.pause(tap(), &desk.project, pause, Running::MayFinish);
     assert_eq!(twice.await?, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
+/// Two pages show the same task. What the owner said on one of them is news for the other.
+#[tokio::test]
+async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let run = done(desk.start(&b, 0).await?).worker;
+    store.fence(&run).await?;
+    store.confirm_stopped(&run).await?;
+    done(desk.pause(Running::MayFinish).await?);
+    let phase = desk.phases(&a).await?.remove(0).0;
+    let start = async |tap: Tap<'static>, pause| -> Result<Tapped<Handed>> {
+        let order = Order { pause, ..order() };
+        store.start(tap, &phase, "base", &[], &[], order).await
+    };
+    let resume = async |pause| -> Result<Tapped<Handed>> {
+        let shown = Shown {
+            generation: 1,
+            base: "base",
+            save: 0,
+            set_aside: None,
+            reviewed: false,
+            earlier: &[],
+            waiting: &[],
+        };
+        let order = Order { pause, ..order() };
+        store.resume(tap(), &run.phase, shown, order).await
+    };
+    const LATE: Tapped<Handed> = Tapped::Refused(Refusal::Outdated);
+
+    // Chosen and held again elsewhere.
+    let (seen_a, seen_b) = (desk.sees(&a).await?, desk.sees(&b).await?);
+    done(store.choose_task(named("choose"), &a, seen_a).await?);
+    done(desk.choose(&b).await?);
+    let chosen = desk.sees(&a).await?;
+    done(desk.hold(&a).await?);
+    done(desk.hold(&b).await?);
+    assert_eq!(store.choose_task(tap(), &a, seen_a).await?, OLD);
+    let again = store.choose_task(named("choose"), &a, seen_a).await?;
+    assert_eq!(again, Tapped::Repeat(a.clone()), "known, and does nothing");
+    assert_eq!(start(tap(), seen_a).await?, LATE);
+    assert_eq!(resume(seen_b).await?, LATE);
+    assert_eq!(desk.stands().await?.now.unwrap().goes_on, [""; 0]);
+    // The other way round.
+    done(desk.choose(&a).await?);
+    assert_eq!(store.hold_task(tap(), &a, chosen).await?, OLD);
+    assert_eq!(desk.stands().await?.now.unwrap().goes_on, [a.clone()]);
+    done(desk.hold(&a).await?);
+
+    // To let it go on is also to let go of what starts by itself.
+    let seen = desk.sees(&a).await?;
+    let number = done(desk.by_itself(&a, &[0, 1]).await?);
+    assert_eq!(store.choose_task(tap(), &a, seen).await?, OLD);
+    assert_eq!(start(tap(), seen).await?, LATE);
+    let seen = desk.sees(&a).await?;
+    done(store.ask_first(tap(), &a, number).await?);
+    assert_eq!(store.choose_task(tap(), &a, seen).await?, OLD);
+
+    // What happened to another task is no news for this one, and its own start ends an approval for
+    // another account without being refused for that.
+    let (claude, kind) = ("claude", AccountKind::StandIn);
+    store.save_account("home", claude, "Other", kind).await?;
+    let budget = store.set_budget(tap(), claude, Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    done(desk.by_itself(&a, &[0, 1]).await?);
+    let seen = desk.sees(&a).await?;
+    done(desk.choose(&b).await?);
+    let other = Order {
+        account: claude,
+        pause: seen,
+        policy: RoutePolicy {
+            route: kind.route(),
+            ..order().policy
+        },
+        ..order()
+    };
+    let started = store.start(tap(), &phase, "base", &[], &[], other).await?;
+    done(started);
+    assert!(desk.plan(&a).await?.starts.unwrap().ended.is_some());
+
+    // Without a pause nobody has to know any of that.
+    done(desk.go_on().await?);
+    let no_pause = PauseShown::default();
+    done(resume(no_pause).await?);
     Ok(())
 }
 
@@ -316,14 +471,16 @@ async fn a_start_of_the_owner_lets_its_task_go_on() -> Result<()> {
         store.start(tap, &phase, "base", &[], &[], order).await
     };
     done(desk.pause(Running::MayFinish).await?);
-    let pause = desk.stands().await?.open();
+    let pause = desk.sees(&a).await?;
     // As from a page that was open before the pause, or before there were any.
-    let old = start(tap(), 0).await?;
+    let old = start(tap(), PauseShown::default()).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
     assert_eq!(desk.phases(&a).await?[0].1, Status::Ready);
     let handed = done(start(named("start"), pause).await?);
     let again = start(named("start"), pause).await?;
     assert_eq!(again, Tapped::Repeat(phase.clone()));
+    let unlike = start(named("start"), PauseShown::default()).await?;
+    assert_eq!(unlike, Tapped::Refused(Refusal::Conflict));
     assert_eq!(
         desk.stands().await?.now.unwrap().goes_on,
         std::slice::from_ref(&a)
@@ -336,7 +493,7 @@ async fn a_start_of_the_owner_lets_its_task_go_on() -> Result<()> {
     let run = done(desk.start(&b, 0).await?).worker;
     store.fence(&run).await?;
     store.confirm_stopped(&run).await?;
-    done(store.hold_task(tap(), &b, pause).await?);
+    done(desk.hold(&b).await?);
     done(desk.start(&b, 0).await?);
     let mut both = [a, b];
     both.sort();
@@ -363,13 +520,12 @@ async fn a_question_of_a_paused_task_wakes_no_lead() -> Result<()> {
     desk.restart().await?;
     assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
 
-    let pause = desk.stands().await?.open();
     for (task, _) in &workers[2..] {
-        done(desk.store.choose_task(tap(), task, pause).await?);
+        done(desk.choose(task).await?);
     }
     let held = desk.asks(&workers[3].1).await?;
     assert_eq!(desk.with(&held).await?, LEAD);
-    done(desk.store.hold_task(tap(), &workers[3].0, pause).await?);
+    done(desk.hold(&workers[3].0).await?);
     assert_eq!(desk.with(&held).await?, held_back());
     let chosen = desk.asks(&workers[2].1).await?;
     assert_eq!(desk.with(&chosen).await?, LEAD);
@@ -401,14 +557,8 @@ async fn a_lead_that_works_answers_what_it_took_before_the_pause() -> Result<()>
     assert_eq!(desk.with(&untaken).await?, held_back());
 
     // The owner gives it one with a tap, which the pause leaves alone.
-    let version = store.request("home", &untaken).await?.unwrap().version;
-    let shown = LeadShown {
-        generation: lead.generation,
-        working: true,
-        ..LeadShown::default()
-    };
-    let ask = store.ask_lead(tap(), &untaken, version, shown, "base", order());
-    assert_eq!(done(ask.await?), None, "it works already");
+    let given = desk.give(&untaken, lead.generation, 0).await?;
+    assert_eq!(done(given), None, "it works already");
     store.lease(&lead, policy).await?;
     assert_eq!(desk.with(&untaken).await?, LEAD);
     assert_eq!(desk.with(&resting).await?, held_back());
@@ -434,7 +584,7 @@ async fn a_lead_that_works_answers_what_it_took_before_the_pause() -> Result<()>
     Ok(())
 }
 
-/// A question that the owner gave to a Lead is no right to start one later.
+/// A question that the owner gave to a Lead is no right to start one later. A chosen task's is one.
 #[tokio::test]
 async fn no_lead_starts_for_what_an_earlier_one_left() -> Result<()> {
     let desk = Desk::open().await?;
@@ -449,27 +599,109 @@ async fn no_lead_starts_for_what_an_earlier_one_left() -> Result<()> {
     let asks = done(desk.start(&desk.ready("Second").await?, 0).await?);
     done(desk.pause(Running::MayFinish).await?);
     let second = desk.asks(&asks.worker).await?;
-    let version = store.request("home", &second).await?.unwrap().version;
-    let shown = LeadShown {
+    done(desk.give(&second, 1, 0).await?);
+    done(store.take(tap(), &first, 1).await?);
+    let chosen = desk.ready("Chosen").await?;
+    let asks = done(desk.start(&chosen, 0).await?);
+    let third = desk.asks(&asks.worker).await?;
+    assert_eq!(desk.with(&second).await?, LEAD);
+    desk.finish_lead(&lead).await?;
+    assert_eq!(desk.with(&second).await?, left());
+    // It starts for the one of the chosen task and gets no other.
+    let LeadStarted::New(next) = desk.start_lead().await? else {
+        panic!("no Lead")
+    };
+    store.lease(&next.worker, order().policy).await?;
+    assert_eq!(desk.with(&third).await?, LEAD);
+    assert_eq!(desk.with(&second).await?, left());
+    Ok(())
+}
+
+/// The end of a pause is no right to start one either, and the owner reads no list of Leads.
+#[tokio::test]
+async fn going_on_wakes_no_lead_for_a_question_that_it_was_only_given() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    desk.turn_lead_on().await?;
+    let first = desk.ask(&desk.ready("First").await?).await?;
+    let LeadStarted::New(lead) = desk.start_lead().await? else {
+        panic!("no Lead")
+    };
+    let lead = lead.worker;
+    store.lease(&lead, order().policy).await?;
+    let itself = desk.ready("By itself").await?;
+    done(desk.by_itself(&itself, &[0]).await?);
+    let (_, handed) = desk.start_approved().await?.remove(0);
+    done(desk.pause(Running::MayFinish).await?);
+    let asked = desk.asks(&handed.worker).await?;
+    let theirs = Some(Skip::NotTheirRun.words().to_owned());
+    assert_eq!(desk.with(&asked).await?, (false, theirs));
+    done(desk.give(&asked, 1, 0).await?);
+    done(store.take(tap(), &first, 1).await?);
+    // The task is dropped and comes back after that Lead, so its end did not give it to the owner.
+    let dropped = desk.ready("Dropped").await?;
+    done(desk.choose(&dropped).await?);
+    let resting = desk.ask(&dropped).await?;
+    done(desk.give(&resting, 1, 0).await?);
+    desk.drop(&dropped).await?;
+    desk.finish_lead(&lead).await?;
+    assert_eq!(desk.with(&asked).await?, left());
+    done(desk.go_on().await?);
+    assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
+    desk.take_up(&dropped).await?;
+    let skipped = LeadStarted::Skipped(Skip::NotHandled);
+    assert_eq!(desk.start_lead().await?, skipped);
+    assert_eq!(desk.with(&resting).await?, left());
+    Ok(())
+}
+
+/// Nobody would start for it, and it has 15 minutes.
+#[tokio::test]
+async fn a_task_taken_up_during_a_pause_leaves_no_question_with_the_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.turn_lead_on().await?;
+    let task = desk.ready("Dropped").await?;
+    let question = desk.ask(&task).await?;
+    assert_eq!(desk.with(&question).await?, LEAD);
+    desk.drop(&task).await?;
+    done(desk.pause(Running::MayFinish).await?);
+    desk.take_up(&task).await?;
+    assert_eq!(desk.with(&question).await?, held_back());
+    Ok(())
+}
+
+/// The owner may start the Lead in a paused project, if they knew of the pause.
+#[tokio::test]
+async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    desk.turn_lead_on().await?;
+    let question = desk.ask(&desk.ready("Asks").await?).await?;
+    done(desk.pause(Running::MayFinish).await?);
+    let pause = desk.stands().await?.open();
+    let old = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(desk.give(&question, 0, 0).await?, old);
+    let write = async |says, shown, number| -> Result<Tapped<Option<Handed>>> {
+        let order = Order {
+            pause: PauseShown { number, pace: 0 },
+            ..order()
+        };
+        let write = store.write_to_lead(tap(), &desk.project, Some(says), shown, "base", order);
+        write.await
+    };
+    let shown = TalkShown::default();
+    assert_eq!(write("Look", shown, 0).await?, old);
+    let lead = done(write("Look", shown, pause).await?).expect("a Lead");
+    // One at work gets it, and nothing starts. So that needs no word about the pause.
+    let shown = TalkShown {
         generation: 1,
         working: true,
-        ..LeadShown::default()
+        newest: store.talk_before("home", &desk.project, None, 1).await?[0].seq,
+        ..shown
     };
-    let ask = store.ask_lead(tap(), &second, version, shown, "base", order());
-    done(ask.await?);
-    done(store.take(tap(), &first, 1).await?);
-    let saving = Saving {
-        after: 0,
-        files: "notes",
-        note: "",
-        handled: &[],
-    };
-    store.finish_lead(&lead, saving).await?;
-    store.confirm_stopped(&lead).await?;
-    assert_eq!(desk.with(&second).await?, LEAD);
-    let skipped = LeadStarted::Skipped(Skip::Paused);
-    assert_eq!(desk.start_lead().await?, skipped);
-    assert_eq!(desk.with(&second).await?, held_back());
+    assert_eq!(done(write("And this", shown, 0).await?), None);
+    assert_eq!(done(desk.give(&question, 1, 0).await?), None);
+    assert_eq!(lead.worker.generation, 1);
     Ok(())
 }
 
@@ -507,11 +739,10 @@ async fn a_comment_of_a_chosen_person_waits() -> Result<()> {
     let batch = store.lease(&worker, policy).await?.unwrap();
     assert!(batch.ids.is_empty());
     // The owner sends it with a tap, or lets the task go on.
-    let pause = desk.stands().await?.open();
-    done(store.choose_task(tap(), &task, pause).await?);
+    done(desk.choose(&task).await?);
     let ready = ready().await?;
     assert_eq!(ready.len(), 1);
-    done(store.hold_task(tap(), &task, pause).await?);
+    done(desk.hold(&task).await?);
     let sent = store.send_shown("home", &worker.phase, &ready, policy);
     assert_eq!(sent.await?, 1);
     Ok(())
@@ -562,8 +793,8 @@ async fn data_of_number_17_can_be_paused() -> Result<()> {
     let mut desk = Desk::open().await?;
     let task = desk.ready("Old").await?;
     done(desk.by_itself(&task, &[0]).await?);
-    let before = "DROP VIEW held_tasks; DROP TABLE going_on; DROP TABLE pauses;
-        PRAGMA user_version = 17;";
+    let before = "DROP VIEW task_paces; DROP VIEW held_tasks; DROP TABLE pause_words;
+        DROP TABLE pauses; PRAGMA user_version = 17;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     desk.restart().await?;
     let version = sqlx::query_scalar("PRAGMA user_version");
