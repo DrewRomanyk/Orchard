@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, Changed, ChangeInitiative, ChangeProject, Changes, Check, CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, GoOn, HelpRequest,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, Changed, ChangeInitiative, ChangeProject, Changes, Check, CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, Downloads, DropTask, FinishPullRequest, GoOn, HelpRequest,
   Inbox, InboxItem, Initiative, InitiativeSummary, InPause, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note, OfferedModel, OpenInitiative, PauseProject, Pausing, Phase, PhaseResult, Plugin, Preview, Project, Proposal,
   PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start, StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial,
   TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WaitsThere, WouldBring, WriteToLead,
@@ -58,6 +58,8 @@ export class Mock {
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
+  /** The accounts whose product leaves some models out, with its name. */
+  readonly cutBy = new Map<string, string>();
   /** The models of an account, by its ID. */
   readonly offers = new Map<string, OfferedModel[]>([
     ["acc-codex", [
@@ -105,6 +107,13 @@ export class Mock {
   /** How each check ends the next time it runs. */
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   readonly #trials = new Map<string, Trial[]>();
+  downloads: Downloads = {
+    preparing: [
+      { file: "Cargo.lock", tool: "Cargo", command: "(cd /Users/you/code/orchard && mkdir -p '/Users/you/Library/Application Support/Orchard/prepared/prj-orchard' && cargo fetch --locked)", check: ["sh", "-c", "cargo test --locked"] },
+      { file: "web/bun.lock", tool: "Bun", command: "(cd /Users/you/code/orchard/web && mkdir -p '/Users/you/Library/Application Support/Orchard/prepared/prj-orchard' && BUN_INSTALL_CACHE_DIR='/Users/you/Library/Application Support/Orchard/prepared/prj-orchard'/bun bun install --frozen-lockfile)", check: ["sh", "-c", "cd web && bun install --frozen-lockfile && bun test"] },
+    ],
+    more: 0,
+  };
   readonly #openedAgain = new Map<string, string>();
   /** The number of the newest word about a point. */
   #words = 1;
@@ -503,8 +512,8 @@ export class Mock {
   /** What each account's tool offers. One without a list does not say. */
   #models({ id, name }: Account): Models {
     this.askedForModels += 1;
-    const models = this.offers.get(id);
-    return models ? { models } : { models: [], why: `${name} does not say which models it has.` };
+    const models = this.offers.get(id), cutBy = this.cutBy.get(id);
+    return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
 
   /** Answers one request under /api. */
@@ -593,6 +602,7 @@ export class Mock {
       if (part === "pause") return this.#pausing(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
+      if (part === "downloads") return this.downloads;
       if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);

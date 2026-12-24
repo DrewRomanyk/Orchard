@@ -4,6 +4,8 @@ use std::{collections::BTreeSet, ops::Deref, path::Path};
 
 use serde::{Deserialize, Serialize};
 
+use crate::adapter::is_a_model;
+
 /// A text that can only be made if it fits.
 macro_rules! word {
     ($(#[$about:meta])* $name:ident, $fits:expr) => {
@@ -94,6 +96,12 @@ word!(
             && text.len() > 1
             && parts.all(|part| !matches!(part, "" | "." | ".."))
     }
+);
+
+word!(
+    /// What a run asks for. It becomes an argument of a program.
+    ModelName,
+    is_a_model
 );
 
 word!(

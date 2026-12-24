@@ -16,13 +16,14 @@ pub enum Request {
     Decide(Decide),
     Answer(Reply),
     Room(RoomFor),
+    Models(ModelsOf),
 }
 
 impl Request {
     /// The run that it is about, and the folder for the runner's notes about it.
     pub fn run(&self) -> Option<(&RunId, &FullPath)> {
         Some(match self {
-            Self::Describe | Self::Room(_) => return None,
+            Self::Describe | Self::Room(_) | Self::Models(_) => return None,
             Self::Prepare(ask) => (&ask.run, &ask.files),
             Self::Go(ask) | Self::Stop(ask) => (&ask.run, &ask.files),
             Self::Look(ask) => (&ask.run, &ask.files),
@@ -155,5 +156,11 @@ pub struct Reply {
 /// About no run, so that the owner can see the room before the first one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomFor {
+    pub account: Id,
+}
+
+/// About no run either. Asked when the owner opens the choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelsOf {
     pub account: Id,
 }

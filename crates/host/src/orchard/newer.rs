@@ -206,7 +206,12 @@ impl Orchard {
         let project = self.project_view(&view.summary.project).await?;
         let limit = fault::patience().unwrap_or(COMPARING);
         let ask = async {
-            let head = self.read_heads(&project).await;
+            let mut head = self.read_heads(&project).await;
+            if head.commit.is_err() {
+                // Somebody can have rewritten it since the last look, which is once a minute.
+                self.ask_upstream_now(&project).await;
+                head = self.read_heads(&project).await;
+            }
             let sides = Sides::of(&view, position, &project, head, (of, save))?;
             let sent = self.sent_so_far(&view.summary.id).await?;
             let copy = self.copy_of(&project.id).await?;

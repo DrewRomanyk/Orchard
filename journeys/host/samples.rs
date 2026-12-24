@@ -622,6 +622,18 @@ pub fn with_loopback() -> CheckCommand {
     }
 }
 
+pub fn downloads() -> Downloads {
+    Downloads {
+        preparing: vec![Preparing {
+            file: s("web/bun.lock"),
+            tool: s("Bun"),
+            command: s("(cd /code/orchard/web && bun install)"),
+            check: ["sh", "-c", "cd web && bun test"].map(s).into(),
+        }],
+        more: 1,
+    }
+}
+
 pub fn trial(state: CheckState) -> Trial {
     let ended = state != CheckState::Running;
     Trial {
@@ -740,6 +752,7 @@ pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
         why: None,
+        cut_by: None,
     }
 }
 

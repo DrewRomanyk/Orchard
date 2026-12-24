@@ -86,6 +86,8 @@ desk! {
         plugins() -> Plugins;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
+        /// How the owner prepares what its checks download, for the lock files on its base branch.
+        downloads(project: &str) -> Downloads;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
 

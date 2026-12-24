@@ -4,11 +4,12 @@ import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTr
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, CommandWords, Field, Missing, Output, Summary, Title, ToCopy, WaitPage } from "../ui/parts.tsx";
+import { Act, CommandWords, Field, Missing, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
+import { Downloads } from "./Downloads.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
 import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
@@ -76,17 +77,7 @@ function Form({ project }: { project: Project }) {
           For shell signs such as && and |, write <code>sh -c '…'</code>.
         </p>
         <p className="text-muted-foreground">You can try a command first. That saves nothing and counts for no task.</p>
-        <details>
-          <Summary>If a check wants to download something</Summary>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 pb-1 pl-5.5">
-            <p>
-              Checks have no network. Put its downloads into {project.prepared === undefined
-                ? <>the folder <code>prepared/<Inert text={project.id} /></code> of Orchard’s data folder</> : "this folder"} once,
-              and again when the project’s lock file changes. How to do that for each tool is in <code>docs/prepare-downloads.md</code>.
-            </p>
-            {project.prepared !== undefined && <ToCopy text={project.prepared} what="the path" />}
-          </div>
-        </details>
+        <Downloads project={project} />
         {elsewhere && (
           <div className="grid justify-items-start gap-1.5">
             <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
