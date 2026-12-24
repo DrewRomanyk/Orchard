@@ -230,7 +230,7 @@ pub fn stop_recorded(recorded: &Recorded, known: &[Seen], grace: Duration) -> io
     let mut tree = Tree::with(recorded, known);
     let stopped = tree.stop(grace, &mut || {}).unwrap_or_else(|_| Stopped {
         confirmed: false,
-        ..Stopped::left(tree.outside())
+        ..Stopped::left(tree.known())
     });
     Ok(stopped.with_last_look(recorded, Table::read()))
 }
@@ -620,6 +620,12 @@ impl Tree {
             .collect()
     }
 
+    /// Those that certainly belong to the worker, as of the last look.
+    fn known(&self) -> Vec<Seen> {
+        let ours = self.ours.iter().flatten().filter(|_| self.recognized);
+        ours.cloned().chain(self.outside()).collect()
+    }
+
     /// Asks everything to stop, then forces it after `grace`. `meanwhile` runs at every look.
     pub fn stop(&mut self, grace: Duration, meanwhile: &mut dyn FnMut()) -> io::Result<Stopped> {
         self.look()?;
@@ -768,9 +774,12 @@ mod number_tests {
         // Somebody else has the number by now, or one that we know still holds it.
         for (other, group) in [("later", None), ("c", Some(5))] {
             let mut tree = tree();
+            assert_eq!(ids(&tree.known()), [0; 0], "nobody has looked yet");
             tree.look_in(&start);
+            assert_eq!(ids(&tree.known()), [5, 6, 7]);
             let after = table(&[(6, 1, 6, "b"), (7, 1, 5, other)]);
             let mut found = ids(&tree.look_in(&after));
+            assert_eq!(ids(&tree.known()), found);
             found.sort_unstable();
             assert_eq!(found, if group.is_some() { vec![6, 7] } else { vec![6] });
             assert_eq!((tree.group, ids(&tree.outside())), (group, vec![6]));
