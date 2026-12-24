@@ -80,10 +80,11 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 **Part 1 of [issue 8](https://github.com/DrewRomanyk/Orchard/issues/8).** The owner can write to the Lead at any time. That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The page shows that account, and the tap carries it.
 
-- **If the Lead is at work,** nothing starts. The message waits until the Lead looks again. If that run ends normally and never got it, it starts the next run without another tap, because the owner already asked for it, on that account. The tool is asked right before, so another sign-in than then starts nothing.
-- **Each message does that once.** After a usage limit, a failure or a stop, or with another account since, the message stays and the owner taps again. They need not write it again.
+- **The right to start belongs to the tap, never to the message.** If the Lead is at work, nothing starts and the message waits until it looks again. It cannot finish before it answered, so that run normally does. If the run fails, is stopped or meets a usage limit, the message stays and starts nothing, whatever happens later: another worker's question, a restart, another sign-in, or a Lead that was removed and set again. The owner taps once more and need not write it again. This holds for every account.
+- **A Lead that starts for a worker's question,** by the project's own setting, reads and answers a waiting message too.
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
-- **The Lead writes only when the owner wrote.** It cannot finish while a message that it has is without an answer. Its words approve, answer and start nothing. Neither do the owner's: a message is no approval of a design and no answer to a question.
+- **The Lead writes only when the owner wrote.** "With the Lead" means that this run read the message, and an answer settles only what it read. After 10 messages in one run it may finish without an answer, and the message waits. Its words approve, answer and start nothing. Neither do the owner's: a message is no approval of a design and no answer to a question.
+- **A usage limit that comes after the tap** is not looked for again right before the agent starts. The provider tells the agent then, and the owner may start one at a limit anyway.
 - **Not built yet:** a list of tasks that the Lead proposes and the owner approves with one tap.
 
 ### What the providers say

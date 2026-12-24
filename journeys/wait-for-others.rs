@@ -479,8 +479,8 @@ async fn news_is_told_to_the_lead_once_and_never_starts_it() -> Result<()> {
     Ok(())
 }
 
-/// The owner's message starts the Lead, also on a Claude plan. One that waited for a run at work starts
-/// the next run, once. What both wrote outlives every run.
+/// The owner's tap starts the Lead, also on a Claude plan. A message that is left over starts nothing,
+/// and what both wrote outlives every run.
 #[tokio::test]
 async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<()> {
     let desk = Desk::open().await?;
@@ -538,7 +538,9 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     let has = Some(TalkState::WithLead);
     let waits = Some(TalkState::Waits);
     let answered = Some(TalkState::Answered);
-    assert_eq!(talk().await?, [is("What is left?", has)]);
+    assert_eq!(talk().await?, [is("What is left?", waits)], "not read yet");
+    let unread = store.reply_to_owner(&first, "c0", "Hello.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked);
     let saving = |after| Saving {
         after,
         files: "notes",
@@ -546,13 +548,17 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         handled: &[],
     };
     let silent = store.finish_lead(&first, saving(0)).await?;
+    assert_eq!(silent, Progress::OwnerWaits, "it did not even look");
+    store.talk_for_lead(&first, 9).await?.unwrap();
+    assert_eq!(talk().await?, [is("What is left?", has)]);
+    let silent = store.finish_lead(&first, saving(0)).await?;
     assert_eq!(silent, Progress::OwnerWaits);
     let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
     assert_eq!(said, LeadSaid::Kept(2));
     let said = store.reply_to_owner(&first, "c1", "Two tasks.").await?;
     assert_eq!(said, LeadSaid::Kept(2), "the same call again");
 
-    // It is at work and does not look again, so this waits and starts the next run.
+    // It is at work, so nothing starts. What it writes before it looks again does not answer this.
     let shown = |generation, working, newest| TalkShown {
         generation,
         working,
@@ -568,55 +574,40 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         talk().await?,
         [&before[..], &[is("Which?", waits)]].concat()
     );
-    let start = || store.start_lead("home", project, "base", order.policy, order.reach);
-    assert_eq!(start().await?, LeadStarted::Busy);
-    let saved = store.finish_lead(&first, saving(0)).await?;
-    assert_eq!(saved, Progress::Saved(1));
-    assert_eq!(start().await?, LeadStarted::Busy, "not gone yet");
-    store.confirm_stopped(&first).await?;
-
-    // Not while the account is at its limit. That is another run's end here.
-    desk.ask(&desk.ready("Asks").await?).await?;
-    let limit = "UPDATE runs SET account='claude', limited_until=0, ending='failed',
-        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE phase IN (SELECT id FROM phases WHERE task IS NOT NULL)";
-    sqlx::query(limit).execute(&desk.raw).await?;
-    assert_eq!(start().await?, LeadStarted::Busy, "at its limit");
-    sqlx::query("UPDATE runs SET limited_until=NULL")
-        .execute(&desk.raw)
-        .await?;
-    let LeadStarted::New(second) = start().await? else {
-        panic!("the message waits")
-    };
-    let read = store.talk_for_lead(&second.worker, 1).await?.unwrap();
-    assert_eq!(
-        (read.0.len(), read.1),
-        (1, 2),
-        "the older ones are left out"
-    );
-    assert_eq!(talk().await?[2], is("Which?", has));
-
-    // It dies, and nothing starts one again but the owner.
-    let lost = store.end_run(&second.worker, Ending::Lost, "", None);
-    lost.await?;
-    store.confirm_stopped(&second.worker).await?;
-    assert_eq!(start().await?, LeadStarted::NothingWaits);
+    let more = store.reply_to_owner(&first, "c2", "Both small.").await?;
+    assert_eq!(more, LeadSaid::Kept(4));
     assert_eq!(talk().await?[2], is("Which?", waits));
-    let unread = write(tap(), None, shown(2, false, 3)).await?;
+    let silent = store.finish_lead(&first, saving(0)).await?;
+    assert_eq!(silent, Progress::OwnerWaits);
+
+    // It dies, and only a tap starts one again.
+    let lost = store.end_run(&first, Ending::Lost, "", None);
+    lost.await?;
+    store.confirm_stopped(&first).await?;
+    let start = store.start_lead("home", project, "base", order.policy, order.reach);
+    assert_eq!(start.await?, LeadStarted::NothingWaits);
+    let unseen = write(tap(), None, shown(1, false, 4)).await?;
     assert_eq!(
-        unread,
+        unseen,
         Tapped::Refused(Refusal::Handoff(Blocked::NotReviewed))
     );
     let looked = TalkShown {
         reviewed: true,
-        ..shown(2, false, 3)
+        ..shown(1, false, 4)
     };
-    let third = done(write(tap(), None, looked).await?).unwrap().worker;
+    let second = done(write(tap(), None, looked).await?).unwrap().worker;
+    let read = store.talk_for_lead(&second, 1).await?.unwrap();
+    assert_eq!(
+        (read.0.len(), read.1),
+        (2, 2),
+        "the last one and the one without an answer"
+    );
+    assert_eq!(talk().await?[2], is("Which?", has));
 
     // A question that was with it for too long goes to the owner, who still gets their answer.
     let question = desk.ask(&desk.ready("Asks too").await?).await?;
     let on_screen = LeadShown {
-        generation: 3,
+        generation: 2,
         working: true,
         ..LeadShown::default()
     };
@@ -625,16 +616,82 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
             .ask_lead(tap(), &question, 1, on_screen, "base", order)
             .await?,
     );
-    store.lease(&third, order.policy).await?;
+    store.lease(&second, order.policy).await?;
     sqlx::query("UPDATE requests SET lead_deadline=unixepoch()-1")
         .execute(&desk.raw)
         .await?;
-    let said = store.reply_to_owner(&third, "c1", "Both alarms.").await?;
-    assert_eq!(said, LeadSaid::Kept(4));
+    let said = store.reply_to_owner(&second, "c1", "Both alarms.").await?;
+    assert_eq!(said, LeadSaid::Kept(5));
     let question = store.request("home", &question).await?.unwrap();
     assert!(!question.with_lead);
-    let all = [is("Which?", answered), is("Both alarms.", None)];
+    let all = [
+        is("Which?", answered),
+        is("Both small.", None),
+        is("Both alarms.", None),
+    ];
     assert_eq!(talk().await?, [&before[..], &all].concat());
+    Ok(())
+}
+
+/// A Lead can fail to answer for ever. After its last word it may stop, and the message stays.
+#[tokio::test]
+async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let write = async |says, shown| {
+        store
+            .write_to_lead(tap(), &desk.project, Some(says), shown, "base", order())
+            .await
+    };
+    let lead = done(write("What is left?", TalkShown::default()).await?);
+    let lead = lead.unwrap().worker;
+    store.talk_for_lead(&lead, 9).await?;
+    for n in 0..10 {
+        let said = store.reply_to_owner(&lead, &format!("c{n}"), "More.").await;
+        assert_eq!(said?, LeadSaid::Kept(n + 2));
+    }
+    let shown = TalkShown {
+        generation: 1,
+        working: true,
+        newest: 11,
+        reviewed: false,
+    };
+    assert_eq!(done(write("And now?", shown).await?), None);
+    store.talk_for_lead(&lead, 9).await?;
+    let said = store.reply_to_owner(&lead, "c10", "More.").await?;
+    assert_eq!(said, LeadSaid::TooMany);
+    let saving = Saving {
+        after: 0,
+        files: "notes",
+        note: "",
+        handled: &[],
+    };
+    let ended = store.finish_lead(&lead, saving).await?;
+    assert_eq!(ended, Progress::Saved(1));
+    let talk = store.talk_before("home", &desk.project, None, 1).await?;
+    assert_eq!(talk[0].state, Some(TalkState::Waits));
+    Ok(())
+}
+
+/// Number 8 had no conversation with the Lead.
+#[tokio::test]
+async fn data_of_number_8_gets_the_conversation_with_the_lead() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let lead = (desk.store).set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let before = "DROP TABLE lead_messages; PRAGMA user_version = 8;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let version = sqlx::query_scalar("PRAGMA user_version");
+    let version: i64 = version.fetch_one(&desk.raw).await?;
+    assert!(version > 8, "an Orchard of number 8 would open this");
+    let shown = TalkShown::default();
+    let wrote =
+        (desk.store).write_to_lead(tap(), &desk.project, Some("Hello"), shown, "base", order());
+    assert!(done(wrote.await?).is_some());
     Ok(())
 }
 

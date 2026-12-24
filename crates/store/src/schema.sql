@@ -875,17 +875,16 @@ CREATE TABLE IF NOT EXISTS lead_news (
     FOREIGN KEY (seq) REFERENCES news (seq)
 ) STRICT;
 
--- What the owner and the Leads of a project wrote to each other. It outlives every run. `account` is
--- the one that the owner's tap named, or the one that the Lead ran on. The run is the one that got
--- the owner's message last, or the one that wrote the Lead's. A message of the owner is answered once
--- a run that had it wrote back, and `answer` is the first message it wrote then.
+-- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
+-- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
+-- owner is answered once a run that read it wrote back, and `answer` is the first message it wrote
+-- then.
 CREATE TABLE IF NOT EXISTS lead_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     project TEXT NOT NULL,
     speaker TEXT NOT NULL CHECK (speaker IN ('owner', 'lead')),
     written_by TEXT NOT NULL,
-    account TEXT NOT NULL,
     says TEXT NOT NULL CHECK (trim(says) <> ''),
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     phase TEXT NOT NULL,

@@ -199,8 +199,8 @@ impl Tool {
                 description: "Save your notes and stop. THIS ENDS YOUR RUN. Call it when every \
                     question you took is answered or passed up: one you left goes to the owner \
                     without your help. Orchard refuses it while the owner waits for an answer from \
-                    you. Do not wait for replies, because Orchard starts a Lead again when a \
-                    question arrives or the owner writes. After it succeeds, end your turn.",
+                    you. Do not wait for replies, because a Lead starts again when it is needed. \
+                    After it succeeds, end your turn.",
                 schema: contract!("worker-tools/finish.schema.json"),
             },
         }

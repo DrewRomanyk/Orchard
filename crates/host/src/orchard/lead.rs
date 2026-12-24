@@ -1,4 +1,5 @@
-//! The project's Lead. It can start without a tap of its own, and only through the store's rule. Nothing here starts one again after a usage limit, a failure or a stop.
+//! The project's Lead: the only worker that starts without a tap, and only through the store's
+//! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy};
 use orchard_store::{AccountView, LeadStarted, Worker};
@@ -35,7 +36,7 @@ impl Orchard {
     }
 
     /// Starts the Lead if questions wait and it may start by itself. Otherwise the store gives
-    /// them to the owner. It also starts it for what the owner wrote while it was at work.
+    /// them to the owner.
     pub(super) async fn wake_lead(&self, project: &str) {
         if self.is_closing() {
             return;
@@ -51,23 +52,14 @@ impl Orchard {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
-            let written = (self.store).is_lead_written_to(SPACE, project, &asked.account);
-            let written = written.await?;
-            let ready = if written {
-                // The owner chose this account a while ago, and nobody looks now.
-                self.ask_right_now(&asked.account).await.is_ok()
-            } else {
-                // If it may not start by itself, the store says no in any case.
-                !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok()
-            };
+            // If it may not start by itself, the store says no in any case.
+            let ready = !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok();
             let turn = self.owner_turn.lock().await;
             let Some(lead) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
-            let now = (self.store).is_lead_written_to(SPACE, project, &lead.account);
-            let now = (&lead.account, lead.starts_itself, now.await?);
-            // The owner can choose another account or write while the tool thinks.
-            if now == (&asked.account, asked.starts_itself, written) {
+            // The owner can choose another account while the tool thinks.
+            if (&lead.account, lead.starts_itself) == (&asked.account, asked.starts_itself) {
                 break (lead, ready, turn);
             }
         };
@@ -97,7 +89,7 @@ impl Orchard {
         }
     }
 
-    /// A Lead that ended may have questions or a message of the owner that arrived meanwhile.
+    /// A Lead that ended may have questions that arrived meanwhile.
     pub(super) async fn after_run(&self, worker: &Worker) {
         let Ok(standing) = self.standing(worker).await else {
             return;

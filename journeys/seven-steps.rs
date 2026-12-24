@@ -501,40 +501,81 @@ finish
     assert!(orchard.stop().success());
 }
 
-/// The owner wrote while the Lead was at work, so its next run starts for that without another tap.
-/// They may have signed in another way since.
+/// A message that no run answered is only a word. Whatever happens around it, the Lead starts on
+/// somebody's Claude plan only when the owner taps.
 #[test]
-fn a_message_that_waited_starts_the_lead_only_on_the_sign_in_of_then() {
+fn a_message_that_is_left_over_never_starts_the_lead() {
     let place = Place::lasting();
-    let says = made_up_codex(&place);
-    place.script(
-        "implement",
-        r#"
+    let says = made_up(&place, "claude");
+    let is = |who: &str| {
+        says(&format!(
+            "echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \
+             \"email\": \"{who}@example.invalid\", \"orgId\": \"7\"}}'"
+        ));
+    };
+    let asks = r#"
 call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
 finish
-"#,
-    );
-    let orchard = Orchard::start(&place);
-    let project = orchard.add_project(&place);
-    let lead = json!({ "accountId": "codex", "startsItself": false });
-    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
-    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
-    assert_eq!(shown["available"], true, "{shown}");
-    let task = orchard.add_task(&project, "Quiet hours");
-    // What a Lead that has ended meanwhile leaves behind.
-    place.sql(
-        "INSERT INTO lead_messages(space,project,speaker,written_by,account,says,phase)
-        SELECT p.space, p.project, 'owner', 'owner', 'codex', 'Where are we?', p.id
-        FROM phases p WHERE p.task IS NULL",
-    );
-    let wakes = || {
-        orchard.start_phase(&task, "Implement");
-        orchard.until_status(&task, "Implement", "asks");
-        sleep(Duration::from_secs(1));
-        orchard.get("/api/projects")[0]["lead"]["run"].clone()
+"#;
+    let finishes = r#"
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+"#;
+    let signed_in = |orchard: &Orchard, who: &str| {
+        is(who);
+        let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
+        assert_eq!(shown["available"], true, "{shown}");
     };
-    says("echo Logged in using an API key");
-    assert_eq!(wakes(), Value::Null);
+    let orchard = Orchard::start(&place);
+    signed_in(&orchard, "anna");
+    let project = orchard.add_project(&place);
+    let set_lead = format!("/api/projects/{project}/lead");
+    let on = json!({ "accountId": "claude", "startsItself": false });
+    orchard.tap(&set_lead, &on);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let mut write = json!({
+        "text": "Where are we?", "accountId": "claude", "generation": 0, "working": false,
+        "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&path, &write);
+    let run = |orchard: &Orchard| orchard.get("/api/projects")[0]["lead"]["run"].clone();
+    let began = Instant::now();
+    while !run(&orchard)["endedAt"].is_string() {
+        assert!(began.elapsed().as_secs() < 60, "{:#}", run(&orchard));
+        sleep(Duration::from_millis(100));
+    }
+    assert!(orchard.stop().success());
+    // The made-up tool fails. This is the case in which a start would be the least surprising.
+    place.sql(
+        "UPDATE runs SET ending='finished'
+        WHERE phase IN (SELECT id FROM phases WHERE task IS NULL)",
+    );
+
+    let orchard = Orchard::start(&place);
+    let workers_come_and_go = |what: &str| {
+        for (script, status) in [(asks, "asks"), (finishes, "result")] {
+            place.script("implement", script);
+            let task = orchard.add_task(&project, "Quiet hours");
+            orchard.start_phase(&task, "Implement");
+            orchard.until_status(&task, "Implement", status);
+        }
+        sleep(Duration::from_secs(1));
+        assert_eq!(run(&orchard)["generation"], 1, "{what}");
+        assert_eq!(orchard.get(&path)[0]["state"], "waits", "{what}");
+    };
+    workers_come_and_go("another Host");
+    signed_in(&orchard, "ben");
+    workers_come_and_go("somebody else");
+    orchard.tap(&set_lead, &json!({ "startsItself": false, "was": on }));
+    orchard.tap(&set_lead, &on);
+    workers_come_and_go("a Lead that was set again");
+
+    write.as_object_mut().unwrap().remove("text");
+    write["generation"] = 1.into();
+    write["newest"] = 1.into();
+    write["reviewed"] = true.into();
+    orchard.tap(&path, &write);
+    assert_eq!(run(&orchard)["generation"], 2);
 }
 
 /// Antigravity asks its servers for tools before its model says anything. If it did not, the model

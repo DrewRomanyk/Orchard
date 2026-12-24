@@ -21,7 +21,7 @@ const MOST: i64 = 10;
 pub struct TalkShown {
     /// Its newest run's, or 0.
     pub generation: i64,
-    /// That run was going on. The message then waits for it, and nothing starts now.
+    /// That run was going on. The message then waits for it, and nothing starts.
     pub working: bool,
     /// They say they looked at what that run did with its own logins.
     pub reviewed: bool,
@@ -33,7 +33,7 @@ pub struct TalkShown {
 pub enum TalkState {
     /// For the Lead's next look, or for its next run.
     Waits,
-    /// The run that goes on has it.
+    /// The run that goes on has read it.
     WithLead,
     Answered,
 }
@@ -54,7 +54,7 @@ pub struct TalkView {
 pub enum Said {
     /// Its number.
     Kept(i64),
-    /// The owner wrote nothing that this run has, so there is nothing to answer.
+    /// The owner wrote nothing that this run has read, so there is nothing to answer.
     NotAsked,
     TooMany,
     Fenced,
@@ -85,10 +85,11 @@ fn view((seq, by, says, at, state): Row) -> TalkView {
 
 impl Store {
     /// The owner writes to the project's Lead, and starts it with the same tap if it is not at
-    /// work. `None` means that it is: the message waits until it looks again, and starts its next
-    /// run if this one never got it. See [`Store::start_lead`].
+    /// work. `None` means that it is: the message waits until it looks again, which it has to do
+    /// before it can finish.
     ///
-    /// Without `says` the tap only starts the Lead for the messages that have no answer yet.
+    /// The right to start belongs to this tap and is used up with it. A message that is left over
+    /// starts nothing. It needs another tap, which may come without `says`.
     pub async fn write_to_lead(
         &self,
         tap: Tap<'_>,
@@ -154,13 +155,12 @@ impl Store {
         }
         if let Some(says) = says {
             sqlx::query(
-                "INSERT INTO lead_messages(space,project,speaker,written_by,account,says,phase)
-                VALUES (?,?,'owner',?,?,?,?)",
+                "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
+                VALUES (?,?,'owner',?,?,?)",
             )
             .bind(space)
             .bind(project)
             .bind(tap.owner)
-            .bind(&lead.account)
             .bind(says)
             .bind(&lead.phase)
             .execute(&mut *tx)
@@ -184,7 +184,7 @@ impl Store {
         Ok(Tapped::Done(handed))
     }
 
-    /// The Lead answers the owner. That settles every message of the owner that this run has. It
+    /// The Lead answers the owner. That settles every message of the owner that this run read. It
     /// is a word and nothing more: it approves, answers and starts nothing. The same call again
     /// writes nothing new.
     pub async fn reply_to_owner(&self, lead: &Worker, call: &str, says: &str) -> Result<Said> {
@@ -227,8 +227,8 @@ impl Store {
         }
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO lead_messages
-                (space,project,speaker,written_by,account,says,phase,generation,call)
-            SELECT r.space, p.project, 'lead', r.account, r.account, ?, r.phase, r.generation, ?
+                (space,project,speaker,written_by,says,phase,generation,call)
+            SELECT r.space, p.project, 'lead', r.account, ?, r.phase, r.generation, ?
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.phase=? AND r.generation=? RETURNING seq",
         )
@@ -289,16 +289,6 @@ impl Store {
         Ok(Some((rows.into_iter().map(view).collect(), left_out)))
     }
 
-    /// Whether a message of the owner waits for the Lead's next run on this account.
-    pub async fn is_lead_written_to(
-        &self,
-        space: &str,
-        project: &str,
-        account: &str,
-    ) -> Result<bool> {
-        is_written_to(&self.0, space, project, account).await
-    }
-
     /// The last `limit` messages of a project before one of them, or of all, oldest first.
     pub async fn talk_before(
         &self,
@@ -341,25 +331,8 @@ impl Store {
     }
 }
 
-pub(crate) async fn is_written_to<'a>(
-    data: impl sqlx::SqliteExecutor<'a>,
-    space: &str,
-    project: &str,
-    account: &str,
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=? AND project=?
-        AND speaker='owner' AND generation IS NULL AND account=?)",
-    )
-    .bind(space)
-    .bind(project)
-    .bind(account)
-    .fetch_one(data)
-    .await
-}
-
-/// From now on this run has every message of the owner that nobody answered.
-pub(crate) async fn gets_talk(tx: &mut SqliteConnection, lead: &Worker) -> Result<()> {
+/// From now on this run has read every message of the owner that nobody answered.
+async fn gets_talk(tx: &mut SqliteConnection, lead: &Worker) -> Result<()> {
     sqlx::query(
         "UPDATE lead_messages SET generation=?1 WHERE space=?2 AND phase=?3 AND speaker='owner'
         AND answer IS NULL AND generation IS NOT ?1",
@@ -372,15 +345,17 @@ pub(crate) async fn gets_talk(tx: &mut SqliteConnection, lead: &Worker) -> Resul
     Ok(())
 }
 
-/// This run has a message of the owner and wrote nothing back.
+/// A message of the owner has no answer, whether this run read it or not, and it may still write.
 pub(crate) async fn owes_answer(tx: &mut SqliteConnection, lead: &Worker) -> Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=? AND phase=? AND generation=?
-        AND speaker='owner' AND answer IS NULL)",
+        "SELECT coalesce(max(speaker='owner' AND answer IS NULL),0)
+            AND coalesce(sum(speaker='lead' AND generation=?),0) < ?
+        FROM lead_messages WHERE space=? AND phase=?",
     )
+    .bind(lead.generation)
+    .bind(MOST)
     .bind(&lead.space)
     .bind(&lead.phase)
-    .bind(lead.generation)
     .fetch_one(tx)
     .await
 }

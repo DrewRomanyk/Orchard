@@ -1839,7 +1839,7 @@ hang
         assert!(status == 400 && said.contains(why), "{said}");
     }
     let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
-    assert_eq!(wrote[0]["state"], "with_lead");
+    assert_eq!(wrote[0]["state"], "waits", "no program has read it yet");
     let began = Instant::now();
     let lead = loop {
         let lead = orchard.get("/api/projects")[0]["lead"].clone();
@@ -1869,6 +1869,7 @@ hang
         .map(|one| text(&one["text"]))
         .collect();
     assert_eq!(texts, ["What is left?", "Two tasks are left.", "Which?"]);
+    assert_eq!(orchard.get(&path)[2]["state"], "with_lead");
     let silent = call(&place, &lead, "finish", &json!({ "note": "n" })).unwrap_err();
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }
