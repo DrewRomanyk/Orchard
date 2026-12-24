@@ -326,6 +326,18 @@ export type ChosenBefore = {
   asks: Asks,
 };
 
+/** What Orchard puts around an agent that works through a plugin, and all that is in there. */
+export type ClosedRoom = {
+  /** What runs in it, with its arguments. */
+  command: string,
+  /** What the agent can read beside that. It can change none of it. */
+  readable: Array<RoomPath>,
+  /** Nothing else can be reached but Orchard's tools. */
+  servers: Array<RoomServer>,
+  /** Show each before the owner confirms, and not as a small note. */
+  warnings: Array<string>,
+};
+
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -1208,6 +1220,11 @@ export type PluginAccount = {
   confirmedAt?: string,
   /** What is different from what the owner confirmed. They can confirm it again. */
   changed?: string,
+  /**
+   * If its agent needs one and Orchard could look at it. The owner confirms all of it, and
+   * `shown` stands for it too.
+   */
+  room?: ClosedRoom,
 };
 
 export type Plugins = {
@@ -1568,6 +1585,23 @@ export type Risk = {
   number: number,
   /** Since when the owner accepts it for this account. They can take it back. */
   acceptedAt?: string,
+};
+
+/** Absolute and real. */
+export type RoomPath = {
+  path: string,
+  /** Which sign-in of the owner's is in there, and what that means. Show it beside the path. */
+  signIn?: string,
+};
+
+export type RoomServer = {
+  /** With its port. */
+  name: string,
+  /**
+   * Whether it is on the internet, in the owner's network or on this computer. If that
+   * changes, the owner is asked again.
+   */
+  place: string,
 };
 
 export type Run = {

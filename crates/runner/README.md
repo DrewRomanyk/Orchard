@@ -173,9 +173,10 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## A closed room for an agent
 
-`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.
+`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host tries on it whether this computer can build one and what the owner may confirm, and starts none yet.
 
 - **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
+- **`AgentRoom::allows`, `AgentRoom::allows_server` and `Reach::of`** say what a room may hold and where a server is now, for the owner to confirm. A start looks again. A name with addresses of several kinds counts as the farthest one.
 - **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
 - **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
 - **It has a network with nothing but itself, and one way out.** `orchard room` opens the ports of the room, hands them once to the Host through a socket, and only then starts the program. By then the socket is gone. If anything about that goes wrong, or something else was there first, nothing starts. The ports belong to the network of the room, so a second room with its own network does not have them.

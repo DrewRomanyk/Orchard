@@ -27,6 +27,7 @@ use super::{
     blocking, lock, nothing_here,
     places::Places,
     plugins::{self, said},
+    rooms::{self, Room},
 };
 use crate::{
     hash, secret,
@@ -135,7 +136,33 @@ struct Needs {
 struct Told {
     asked: Option<Instant>,
     /// Its last answer, or why there is none.
-    answer: Option<Result<Description, String>>,
+    answer: Option<Result<Answer, String>>,
+}
+
+/// What it says about itself, and the closed rooms of its accounts as they are now.
+#[derive(Clone, PartialEq)]
+struct Answer {
+    told: Description,
+    /// By the plugin's own ID of the account, for each that needs one.
+    rooms: HashMap<String, rooms::Found>,
+}
+
+impl Answer {
+    fn room(&self, account: &contract::Account) -> Option<&Room> {
+        self.rooms.get(&*account.id)?.as_ref().ok()
+    }
+
+    /// What about an account cannot change by a sign-in.
+    fn unfit(&self, account: &contract::Account) -> Option<String> {
+        if rooms::needs_one(account) {
+            match self.rooms.get(&*account.id) {
+                Some(Ok(_)) => {}
+                Some(Err(why)) => return Some(why.clone()),
+                None => return Some("Nobody knows what belongs in its closed room.".into()),
+            }
+        }
+        unfit(account)
+    }
 }
 
 pub(super) struct Loaded {
@@ -350,6 +377,11 @@ impl Attached {
         all.into_iter().flatten().collect()
     }
 
+    /// Its real path.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// How to start it for one call.
     pub fn start(&self) -> Result<Bridge, String> {
         let Found {
@@ -384,7 +416,7 @@ impl Attached {
     }
 
     /// Returns whether that is news.
-    fn hears(&self, answer: Result<Description, String>) -> bool {
+    fn hears(&self, answer: Result<Answer, String>) -> bool {
         let mut told = lock(&self.told);
         told.asked = Some(Instant::now());
         let news = told.answer.as_ref() != Some(&answer);
@@ -392,7 +424,7 @@ impl Attached {
         news
     }
 
-    fn description(&self) -> Result<Description, String> {
+    fn answer(&self) -> Result<Answer, String> {
         if let (_, Some(wrong)) = self.found() {
             return Err(wrong);
         }
@@ -490,14 +522,23 @@ impl Orchard {
     }
 
     /// `None` if Orchard closes.
-    async fn describe(&self, id: &str) -> Option<Result<Description, String>> {
+    async fn describe(&self, id: &str) -> Option<Result<Answer, String>> {
         let plugin = self.plugins.get(id)?;
         let describe = move |limit: &Limit| plugin.describe(limit);
-        let answer = self.call(DESCRIBE, describe).await.ok()?;
-        Some(answer.map_err(|fault| {
-            let why = plugins::fault_in_words(&fault);
-            format!("The plugin {id} did not say what it offers. {why}")
-        }))
+        let told = match self.call(DESCRIBE, describe).await.ok()? {
+            Ok(told) => told,
+            Err(fault) => {
+                let why = plugins::fault_in_words(&fault);
+                let why = format!("The plugin {id} did not say what it offers. {why}");
+                return Some(Err(why));
+            }
+        };
+        let mut rooms = HashMap::new();
+        for account in told.accounts.iter().filter(|one| rooms::needs_one(one)) {
+            let found = self.find_room(id, account).await?;
+            rooms.insert(account.id.to_string(), found);
+        }
+        Some(Ok(Answer { told, rooms }))
     }
 
     /// The owner asked this plugin about itself, so its lists are asked for anew as well.
@@ -609,10 +650,10 @@ impl Orchard {
     }
 
     pub(super) fn show_plugin(&self, one: &Attached) -> types::Plugin {
-        let description = one.description();
-        let accounts = description.iter().flat_map(|told| {
-            let accounts = told.accounts.iter();
-            accounts.map(|account| self.show_offered(one, told, account))
+        let answer = one.answer();
+        let accounts = answer.iter().flat_map(|answer| {
+            let accounts = answer.told.accounts.iter();
+            accounts.map(|account| self.show_offered(one, answer, account))
         });
         let (found, blocked) = one.found();
         types::Plugin {
@@ -631,7 +672,7 @@ impl Orchard {
             agreed_at: one.agreed_at(),
             accounts: accounts.collect(),
             sign_in: one.sign_in(),
-            why: description.err(),
+            why: answer.err(),
             blocked,
         }
     }
@@ -639,28 +680,36 @@ impl Orchard {
     fn show_offered(
         &self,
         one: &Attached,
-        told: &Description,
+        answer: &Answer,
         account: &contract::Account,
     ) -> types::PluginAccount {
         let confirmed = self.confirmed();
         let confirmed = confirmed
             .iter()
             .find(|known| known.plugin == one.id && known.theirs == *account.id);
-        let facts = Facts::of(told, account);
+        let facts = Facts::of(answer, account);
+        let changed = confirmed.and_then(|known| facts.changed(&known.shown));
+        let stands = confirmed.is_some() && changed.is_none();
         types::PluginAccount {
             theirs: account.id.to_string(),
             name: account_name(&one.id, account),
-            product: said(&told.name),
+            product: said(&answer.told.name),
             pays: pays(account.pays),
-            reach: reach(account.reach),
+            reach: match rooms::needs_one(account) {
+                true => rooms::REACH.into(),
+                false => reach(account.reach),
+            },
             about: said(&account.about),
             notes: notes(account),
             shown: hash(&facts.text()),
             tool: account.version.as_ref().map(|version| said(version)),
-            why: unfit(account).or_else(|| not_ready(&one.id, account)),
+            why: (answer.unfit(account))
+                .or_else(|| not_ready(&one.id, account))
+                .or_else(|| not_yet(account).filter(|_| stands)),
             account: confirmed.map(|known| known.account.clone()),
             confirmed_at: confirmed.map(|known| known.confirmed_at.clone()),
-            changed: confirmed.and_then(|known| facts.changed(&known.shown)),
+            changed,
+            room: answer.room(account).map(Room::show),
         }
     }
 
@@ -704,11 +753,11 @@ impl Orchard {
     ) -> Reply<ToConfirm> {
         let one = self.plugin_called(plugin)?;
         let changed = || super::owner::outdated("This account changed meanwhile.");
-        let told = one.description().map_err(|_| changed())?;
-        let mut accounts = told.accounts.iter();
+        let answer = one.answer().map_err(|_| changed())?;
+        let mut accounts = answer.told.accounts.iter();
         let account = accounts.find(|account| *account.id == *confirm.theirs);
         let account = account.ok_or_else(changed)?;
-        let shown = self.show_offered(one, &told, account);
+        let shown = self.show_offered(one, &answer, account);
         if shown.shown != confirm.shown {
             return Err(changed());
         }
@@ -724,7 +773,7 @@ impl Orchard {
             pays: word(&account.pays),
             reach: word(&account.reach),
             sent: shown.shown,
-            shown: Facts::of(&told, account).text(),
+            shown: Facts::of(&answer, account).text(),
         })
     }
 
@@ -780,8 +829,8 @@ impl Orchard {
                 "The plugin {id} is not attached. Start Orchard with `--runner` and its folder."
             )
         })?;
-        let told = one.description()?;
-        let mut accounts = told.accounts.iter();
+        let answer = one.answer()?;
+        let mut accounts = answer.told.accounts.iter();
         let account = accounts.find(|account| *account.id == *known.theirs);
         let account = account.ok_or_else(|| {
             format!(
@@ -789,16 +838,17 @@ impl Orchard {
                  or somebody else pays, confirm that account on its own."
             )
         })?;
-        let changed = Facts::of(&told, account).changed(&known.shown);
+        let changed = Facts::of(&answer, account).changed(&known.shown);
         let changed = changed.map(|changed| {
             format!("{changed} Nothing starts with it before you confirm it again.")
         });
         let why = changed
-            .or_else(|| unfit(account))
-            .or_else(|| not_ready(id, account));
+            .or_else(|| answer.unfit(account))
+            .or_else(|| not_ready(id, account))
+            .or_else(|| not_yet(account));
         match why {
             Some(why) => Err(why),
-            None => Ok((said(&told.name), account.clone())),
+            None => Ok((said(&answer.told.name), account.clone())),
         }
     }
 
@@ -826,7 +876,7 @@ impl Orchard {
     /// What nobody can prove about the end of a run on this account.
     fn risk(&self, known: &PluginAccount) -> Option<types::Risk> {
         let told = self.plugin_called(&known.plugin).ok();
-        let told = told.and_then(|one| one.description().ok());
+        let told = told.and_then(|one| Some(one.answer().ok()?.told));
         let account = told.as_ref().and_then(|told| {
             let mut accounts = told.accounts.iter();
             accounts.find(|account| *account.id == *known.theirs)
@@ -855,7 +905,10 @@ impl Orchard {
         let mut shown = self.tools.show(account);
         let reached = [Reached::OrchardOnly, Reached::OwnLogins, Reached::Unknown];
         let reached = reached.into_iter().find(|one| word(one) == known.reach);
-        shown.reach = reach(reached.unwrap_or(Reached::Unknown));
+        shown.reach = match Facts::read(&known.shown).is_some_and(|facts| facts.needs_room()) {
+            true => rooms::REACH.into(),
+            false => reach(reached.unwrap_or(Reached::Unknown)),
+        };
         shown.pays = PAYS
             .into_iter()
             .find(|one| word(one) == known.pays)
@@ -943,9 +996,6 @@ fn offered(model: &ListedModel) -> OfferedModel {
     }
 }
 
-/// The call of an account whose agent works in a room that Orchard holds.
-const ROOM: &str = "room";
-
 /// All that a plugin says about an account and that the owner relies on. The versions of its
 /// product and tool are left out, because they change with each update and mean nothing here.
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -958,10 +1008,14 @@ struct Facts {
     can: serde_json::Value,
     /// What it takes beside the calls that every plugin takes.
     calls: BTreeSet<String>,
+    /// If it needs one and somebody could look at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    room: Option<rooms::Facts>,
 }
 
 impl Facts {
-    fn of(told: &Description, account: &contract::Account) -> Self {
+    fn of(answer: &Answer, account: &contract::Account) -> Self {
+        let told = &answer.told;
         Self {
             name: account.name.to_string(),
             product: told.name.to_string(),
@@ -970,7 +1024,18 @@ impl Facts {
             about: account.about.to_string(),
             can: serde_json::to_value(account.can).unwrap_or_default(),
             calls: account.calls.iter().map(|call| (**call).into()).collect(),
+            room: answer.room(account).map(|room| room.facts.clone()),
         }
+    }
+
+    /// As the store kept it.
+    fn read(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+
+    /// A room is what the owner agreed to have around the agent, so also a new one counts.
+    fn needs_room(&self) -> bool {
+        self.calls.contains(rooms::ROOM)
     }
 
     /// As the store keeps it.
@@ -980,12 +1045,9 @@ impl Facts {
 
     /// What is different from what the owner confirmed.
     fn changed(&self, confirmed: &str) -> Option<String> {
-        let before = serde_json::from_str::<Self>(confirmed).ok();
-        let what = before.map(|before| {
+        let what = Self::read(confirmed).map(|before| {
             // One more call takes nothing from what they confirmed.
             let fewer = !before.calls.is_subset(&self.calls);
-            // A room is what they agreed to have around the agent, so also a new one counts.
-            let needs_room = |facts: &Self| facts.calls.contains(ROOM);
             let all = [
                 ("its name", before.name != self.name),
                 ("its product", before.product != self.product),
@@ -995,11 +1057,18 @@ impl Facts {
                 ("what it can do", before.can != self.can || fewer),
                 (
                     "whether it needs a room",
-                    needs_room(&before) != needs_room(self),
+                    before.needs_room() != self.needs_room(),
                 ),
             ];
+            // If nobody knows its room now, that is no change, and nothing starts either.
+            let room = match (&self.room, &before.room) {
+                (Some(room), Some(before)) => room.changed(before),
+                (Some(_), None) if before.needs_room() => vec!["what is in its room".into()],
+                _ => vec![],
+            };
             let all = all.into_iter().filter(|(_, is_other)| *is_other);
-            all.map(|(what, _)| what).collect::<Vec<_>>().join(", ")
+            let all = all.map(|(what, _)| what.to_owned()).chain(room);
+            all.collect::<Vec<_>>().join(", ")
         });
         let what = what.unwrap_or_else(|| "something".into());
         (!what.is_empty())
@@ -1046,9 +1115,6 @@ fn reach(reach: Reached) -> String {
 
 /// What about it cannot change by a sign-in.
 fn unfit(account: &contract::Account) -> Option<String> {
-    if account.calls.iter().any(|call| **call == *ROOM) {
-        return Some("Its agent needs a closed room, and Orchard cannot give one yet.".into());
-    }
     let why = match (account.pays, account.can.own_tools) {
         (Pays::ApiKey, _) => "Orchard starts nothing yet that an API key pays for.",
         (Pays::Unknown, _) => "Orchard starts nothing if nobody knows who pays.",
@@ -1056,6 +1122,11 @@ fn unfit(account: &contract::Account) -> Option<String> {
         _ => "It cannot give its agent the tools that hand work to Orchard.",
     };
     Some(why.into())
+}
+
+/// The owner can confirm it all the same.
+fn not_yet(account: &contract::Account) -> Option<String> {
+    rooms::needs_one(account).then(|| rooms::NOT_YET.into())
 }
 
 fn not_ready(plugin: &str, account: &contract::Account) -> Option<String> {
@@ -1075,6 +1146,11 @@ fn not_ready(plugin: &str, account: &contract::Account) -> Option<String> {
 /// What the owner should know before they confirm it, in Orchard's words.
 fn notes(account: &contract::Account) -> Vec<String> {
     let mut notes = vec![];
+    if rooms::needs_one(account) {
+        notes.push(
+            "Orchard cannot start an agent in a closed room yet. You can confirm it already.",
+        );
+    }
     if account.can.goes_on != Ability::No {
         notes.push(
             "Its product may let the agent go on by itself after an interruption, for example \
@@ -1131,11 +1207,12 @@ mod tests {
             about: "It is an example.".into(),
             can: serde_json::Value::Null,
             calls: calls.iter().map(|call| (*call).into()).collect(),
+            room: None,
         };
         let (plain, more, room) = (
             with(&["hint"]),
             with(&["hint", "new"]),
-            with(&["hint", ROOM]),
+            with(&["hint", rooms::ROOM]),
         );
         assert_eq!(more.changed(&plain.text()), None);
         let entered = room.changed(&plain.text()).unwrap();

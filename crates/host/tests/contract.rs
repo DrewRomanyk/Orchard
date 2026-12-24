@@ -262,10 +262,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         account: None,
         confirmed_at: None,
         changed: None,
+        room: None,
         ..plugin().accounts.remove(0)
     };
     let known = json(&plugin().accounts[0]);
     add("PluginAccount", vec![known, json(&unknown)]);
+    let mut bare = closed_room();
+    bare.readable[0].sign_in = None;
+    let rooms = [closed_room(), bare];
+    add("ClosedRoom", vec![json(&rooms[0])]);
+    let paths = rooms.iter().map(|room| json(&room.readable[0]));
+    add("RoomPath", paths.collect());
+    add("RoomServer", vec![json(&rooms[0].servers[0])]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",

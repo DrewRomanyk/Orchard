@@ -763,8 +763,8 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     assert_eq!(offered["name"], "Co\\u{202e}dex through fake");
     assert_eq!(offered["about"], "Fine. Sure.");
 
-    // Its agent would need a room, and this Orchard has none. So nobody can confirm that, and
-    // nothing starts with the yes from before.
+    // Its agent would need a room by now, and nobody says what belongs in it. So nobody can confirm
+    // that, and nothing starts with the yes from before.
     let room = r#"{"calls": ["hint", "decide", "answer", "models", "room"]}"#;
     fs::write(&says, room).unwrap();
     let changed = plugin_when(&host, "changed", |plugin| {
@@ -772,7 +772,11 @@ fn an_account_that_says_something_else_is_confirmed_again() {
         changed.is_some_and(|changed| changed.contains("whether it needs a room"))
     });
     let offered = &changed["accounts"][0];
-    assert!(text(&offered["why"]).contains("cannot give one yet"));
+    let why = match cfg!(target_os = "linux") {
+        true => "did not say what belongs in the closed room",
+        false => "that needs Linux with bubblewrap",
+    };
+    assert!(text(&offered["why"]).contains(why), "{offered:#}");
     assert!(text(&account_of(&host, &id)["why"]).contains("confirm it again"));
     host.stop();
 
@@ -784,6 +788,235 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     });
     let changed = text(&changed["accounts"][0]["changed"]).to_owned();
     assert!(changed.contains("who pays"), "{changed}");
+    host.stop();
+}
+
+/// A plugin whose agent needs a room, which is in `room.json`. Once it is asked, there is `asked`. The owner's home folder is one of its own.
+fn attach_one_with_a_room(place: &Place) -> (Orchard, PathBuf) {
+    attach_the_fake(place);
+    let home = place.path("owner").to_path_buf();
+    for folder in ["agent", "history", ".codex"] {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    fs::write(home.join("agent/host"), "").unwrap();
+    fs::write(home.join(".codex/auth.json"), "s3cret").unwrap();
+    let script = format!(
+        "import json, sys\nfrom product import Product\nfrom runner import Runner, serve\n\
+         class Roomy(Runner):\n    def describe(self, ask):\n        \
+         told = super().describe(ask)\n        \
+         told['accounts'][0]['calls'].append('room')\n        \
+         return told\n    def reply(self, ask):\n        \
+         if ask['call'] != 'room':\n            return super().reply(ask)\n        \
+         open({:?}, 'a').close()\n        \
+         return json.load(open({:?}))\n\
+         serve(Roomy(Product({:?}, mortal=True)))\n",
+        place.path("asked"),
+        place.path("room.json"),
+        place.path("product"),
+    );
+    fs::write(place.path("runners/fake/fake.py"), script).unwrap();
+    ask_for(place, &a_room(&home));
+    let host = Orchard::start_as(place, Some(("HOME", home.to_str().unwrap())));
+    let plugin = agree_to_the_fake(&host);
+    fs::write(Path::new(text(&plugin["data"])).join("sign-in"), "").unwrap();
+    (host, home)
+}
+
+fn ask_for(place: &Place, room: &Value) {
+    let new = place.path("room.new");
+    fs::write(&new, room.to_string()).unwrap();
+    fs::rename(new, place.path("room.json")).unwrap();
+}
+
+/// These servers are addresses, so nobody has to be asked for them.
+fn a_room(home: &Path) -> Value {
+    json!({
+        "is": "room", "program": home.join("agent/host"), "args": ["--as", "one two"],
+        "readable": [home.join("history"), home.join(".codex/auth.json")],
+        "servers": ["192.0.2.7:443", "10.255.0.1:8443", "localhost:4000"],
+    })
+}
+
+/// Of the one account that the owner confirmed.
+#[cfg(target_os = "linux")]
+fn account_id(host: &Orchard) -> String {
+    let plugins = host.get("/api/plugins");
+    text(&plugins["attached"][0]["accounts"][0]["account"]).to_owned()
+}
+
+fn confirm_shown(offered: &Value) -> Value {
+    json!({"theirs": offered["theirs"], "shown": offered["shown"]})
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_owner_agrees_to_all_that_is_in_the_room_of_an_agent() {
+    let place = Place::new();
+    let (host, home) = attach_one_with_a_room(&place);
+    let accounts = "/api/plugins/fake/accounts";
+    let ready = |plugin: &Value| plugin["accounts"][0]["why"].is_null();
+    let offered = plugin_when(&host, "ready", ready)["accounts"][0].clone();
+    let room = &offered["room"];
+    let program = home.join("agent/host");
+    let command = format!("{} --as 'one two'", program.display());
+    assert_eq!(room["command"], command);
+    let sign_in = "Your sign-in to Codex is in here. The agent can read all of it, also the part \
+                   that renews it.";
+    let readable = json!([
+        {"path": home.join(".codex/auth.json"), "signIn": sign_in},
+        {"path": home.join("history")},
+    ]);
+    assert_eq!(room["readable"], readable);
+    let servers = json!([
+        {"name": "10.255.0.1:8443", "place": "This server is in your own network."},
+        {"name": "192.0.2.7:443", "place": "This server is on the internet."},
+        {"name": "localhost:4000", "place": "This server is on this computer."},
+    ]);
+    assert_eq!(room["servers"], servers);
+    let warnings = room["warnings"].to_string();
+    for part in [
+        "Whoever runs 10.255.0.1:8443 or 192.0.2.7:443 or localhost:4000 can steer the program",
+        "your sign-in to Codex",
+        "access to its task",
+        "only if you trust them",
+    ] {
+        assert!(warnings.contains(part), "{part}: {warnings}");
+    }
+    assert!(text(&offered["reach"]).contains("in a closed room"));
+    assert!(
+        offered["notes"]
+            .to_string()
+            .contains("cannot start an agent in a closed room yet")
+    );
+
+    // Another room than the one on screen is not confirmed, whatever is different.
+    let mut other = a_room(&home);
+    other["servers"] = json!(["192.0.2.8:443"]);
+    ask_for(&place, &other);
+    plugin_when(&host, "another room", |plugin| {
+        plugin["accounts"][0]["room"]["servers"][0]["name"] == "192.0.2.8:443"
+    });
+    assert_eq!(host.refused(accounts, &confirm_shown(&offered)).0, 409);
+    ask_for(&place, &a_room(&home));
+    let offered = plugin_when(&host, "the room from before", |plugin| {
+        plugin["accounts"][0]["shown"] == offered["shown"]
+    });
+    let confirm = |offered: &Value| {
+        let told = host.tap(accounts, &confirm_shown(offered));
+        let one = told["accounts"][0].clone();
+        assert!(
+            one["confirmedAt"].is_string() && one["changed"].is_null(),
+            "{one:#}"
+        );
+        // That is all there is so far.
+        assert!(text(&one["why"]).contains("cannot start an agent in a closed room yet"));
+        let account = account_of(&host, text(&one["account"]));
+        assert_eq!(account["available"], false);
+        assert_eq!(account["why"], one["why"]);
+        assert_eq!(account["reach"], one["reach"]);
+    };
+    confirm(&offered["accounts"][0]);
+    let known = account_id(&host);
+    // The owner asks the account, so nobody waits for the next look.
+    let now = |room: &Value| {
+        ask_for(&place, room);
+        host.tap(&format!("/api/accounts/{known}/ask"), &json!({}));
+        host.get("/api/plugins")["attached"][0]["accounts"][0].clone()
+    };
+
+    // The order of places and servers means nothing.
+    let mut same = a_room(&home);
+    for all in ["readable", "servers"] {
+        same[all].as_array_mut().unwrap().reverse();
+    }
+    let same = now(&same);
+    assert_eq!(same["shown"], offered["accounts"][0]["shown"]);
+    assert!(same["changed"].is_null(), "{same:#}");
+
+    // Anything else is another room, and nothing starts before the owner agreed to it.
+    let cases = [
+        ("args", json!(["one two", "--as"]), "what runs in its room"),
+        (
+            "program",
+            json!(home.join(".codex/auth.json")),
+            "what runs in its room",
+        ),
+        (
+            "readable",
+            json!([home.join("history")]),
+            "what its room can read",
+        ),
+        (
+            "servers",
+            json!(["192.0.2.7:444"]),
+            "which servers its room reaches",
+        ),
+        ("servers", json!([]), "which servers its room reaches"),
+    ];
+    for (part, value, what) in cases {
+        let mut other = a_room(&home);
+        other[part] = value;
+        let changed = now(&other);
+        assert!(text(&changed["changed"]).contains(what), "{changed:#}");
+        confirm(&changed);
+        let back = now(&a_room(&home));
+        assert!(text(&back["changed"]).contains(what), "{back:#}");
+        confirm(&back);
+    }
+
+    // What no room may have cannot be confirmed, and the yes to the room from before stands.
+    let link = place.path("link").to_path_buf();
+    std::os::unix::fs::symlink(home.join("history"), &link).unwrap();
+    let own = format!("127.1:{}", host.port());
+    let cases = [
+        ("readable", json!([home]), "It is the home folder"),
+        ("readable", json!([place.data()]), "a folder of Orchard"),
+        ("readable", json!([link]), "through a link"),
+        ("readable", json!([home.join("nothing")]), "not there"),
+        ("servers", json!([own]), "is Orchard itself"),
+        ("servers", json!(["localhost:80"]), "below 1024"),
+        (
+            "servers",
+            json!(["169.254.169.254:80"]),
+            "that no room may reach",
+        ),
+        ("is", json!("refused"), "It says: Not today."),
+    ];
+    for (part, value, why) in cases {
+        let mut other = a_room(&home);
+        other[part] = value;
+        if part == "is" {
+            other = json!({"is": "refused", "why": "Not today."});
+        }
+        let refused = now(&other);
+        assert!(text(&refused["why"]).contains(why), "{refused:#}");
+        assert!(
+            refused["room"].is_null() && refused["changed"].is_null(),
+            "{refused:#}"
+        );
+        let (status, _) = host.refused(accounts, &confirm_shown(&refused));
+        assert_eq!(status, 422, "{why}");
+    }
+    host.stop();
+}
+
+/// No half room, and one sentence about it.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn where_there_is_no_room_nobody_can_confirm_one() {
+    let place = Place::new();
+    let (host, _) = attach_one_with_a_room(&place);
+    let described = |plugin: &Value| !plugin["accounts"][0].is_null();
+    let offered = plugin_when(&host, "described", described)["accounts"][0].clone();
+    let why = "Orchard cannot give an agent a closed room: that needs Linux with bubblewrap.";
+    assert_eq!(offered["why"], why);
+    assert!(offered["room"].is_null());
+    let accounts = "/api/plugins/fake/accounts";
+    assert_eq!(host.refused(accounts, &confirm_shown(&offered)).0, 422);
+    assert!(
+        !place.path("asked").exists(),
+        "nobody needs to know which one"
+    );
     host.stop();
 }
 

@@ -151,7 +151,7 @@ The price: a run that outlasts the sign-in fails, and a plugin has to see to it 
 
 **One way out, in the Host.** The room gives its ports to the Host, and a proxy in the Host's process answers there. It ends with the Host, and no second process has to be guarded. The price is that the Host reads up to 8 KB of a question that an agent wrote. A socket in the room was tried first. A second sandbox with its own network still reached it, while it does not reach a port. The kind of address belongs to what the owner confirms, because a shared server can stand in a private network, and a name can be made to lead there. An address alone does not tell its kind, so the Host also asks the system which networks this computer is in. The proxy does not check the name inside TLS: that needs a parser for foreign data, and encrypted greetings get around it.
 
-**What stays open:** whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
+**What stays open:** whoever runs a confirmed server can steer the program in the room. The owner reads that before they confirm, with the name of the server. A contract cannot say which path holds a sign-in, because a plugin could leave that out. So the Host names those of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in in them can be read too.
 
 ## 4. What each runner has today
 

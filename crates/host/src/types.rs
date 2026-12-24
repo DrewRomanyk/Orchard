@@ -1282,6 +1282,37 @@ sent! {
         confirmed_at: String,
         /// What is different from what the owner confirmed. They can confirm it again.
         changed: String,
+        /// If its agent needs one and Orchard could look at it. The owner confirms all of it, and
+        /// `shown` stands for it too.
+        room: ClosedRoom,
+    }
+
+    /// What Orchard puts around an agent that works through a plugin, and all that is in there.
+    struct ClosedRoom {
+        /// What runs in it, with its arguments.
+        command: String,
+        /// What the agent can read beside that. It can change none of it.
+        readable: Vec<RoomPath>,
+        /// Nothing else can be reached but Orchard's tools.
+        servers: Vec<RoomServer>,
+        /// Show each before the owner confirms, and not as a small note.
+        warnings: Vec<String>,
+    }
+
+    /// Absolute and real.
+    struct RoomPath {
+        path: String,
+        ;
+        /// Which sign-in of the owner's is in there, and what that means. Show it beside the path.
+        sign_in: String,
+    }
+
+    struct RoomServer {
+        /// With its port.
+        name: String,
+        /// Whether it is on the internet, in the owner's network or on this computer. If that
+        /// changes, the owner is asked again.
+        place: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }

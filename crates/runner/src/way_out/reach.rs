@@ -3,7 +3,7 @@
 
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
 };
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,16 @@ pub enum Reach {
     /// The owner's own network, also one at work or behind a tunnel.
     OwnNetwork,
     ThisComputer,
+}
+
+impl Reach {
+    /// Where `server`, a name with a port, leads now. For the owner, before they agree to it. With
+    /// addresses of several kinds it is the farthest one, and then only those are ever used.
+    /// `None` if a room can reach none of them.
+    pub fn of(server: &str) -> io::Result<Option<Self>> {
+        let all: Vec<_> = server.to_socket_addrs()?.collect();
+        Ok(Here::now()?.farthest(&all))
+    }
 }
 
 /// Which addresses this computer has, and which are on a cable with it. A device at home usually has
@@ -37,6 +47,12 @@ impl Here {
     pub fn only(&self, confirmed: Reach, all: Vec<SocketAddr>) -> Vec<SocketAddr> {
         let fits = |one: &SocketAddr| self.kind(one.ip()) == Some(confirmed);
         all.into_iter().filter(fits).collect()
+    }
+
+    fn farthest(&self, all: &[SocketAddr]) -> Option<Reach> {
+        let kinds: Vec<_> = all.iter().map(|one| self.kind(one.ip())).collect();
+        let far = [Reach::Outside, Reach::OwnNetwork, Reach::ThisComputer];
+        far.into_iter().find(|one| kinds.contains(&Some(*one)))
     }
 
     /// `None` for what no room ever reaches: the addresses of a single cable, where clouds answer
@@ -177,12 +193,20 @@ mod tests {
         assert_eq!(shown(Reach::Outside), all[..1]);
         assert_eq!(shown(Reach::OwnNetwork), [all[1], all[4]]);
         assert_eq!(shown(Reach::ThisComputer), all[2..3]);
+        let farthest = |some: &[usize]| {
+            let some: Vec<_> = some.iter().map(|n| all[*n].parse().unwrap()).collect();
+            here().farthest(&some)
+        };
+        assert_eq!(farthest(&[2, 4, 0]), Some(Reach::Outside));
+        assert_eq!(farthest(&[2, 3, 1]), Some(Reach::OwnNetwork));
+        assert_eq!(farthest(&[2, 3]), Some(Reach::ThisComputer));
+        assert_eq!(farthest(&[3]), None);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_name_leads_only_to_the_kind_that_was_confirmed() {
-        use std::net::{ToSocketAddrs, UdpSocket};
+        use std::net::UdpSocket;
         let here = Here::now().unwrap();
         // Many spellings of this computer pass as the name of a server.
         for name in ["localhost", "127.0.0.1", "127.1", "2130706433", "0"] {

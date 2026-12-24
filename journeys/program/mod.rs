@@ -439,6 +439,10 @@ pub fn new_id() -> String {
 }
 
 impl Orchard {
+    pub fn port(&self) -> u16 {
+        self.name.rsplit(':').next().unwrap().parse().unwrap()
+    }
+
     pub fn start(place: &Place) -> Self {
         Self::start_and_die_at(place, None)
     }
@@ -574,8 +578,7 @@ impl Orchard {
 
     /// Everything that an open page is told from now on, as long as somebody listens.
     pub fn events(&self) -> mpsc::Receiver<String> {
-        let port = self.name.rsplit(':').next().unwrap();
-        let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port())).unwrap();
         let (name, cookie, key) = (&self.name, &self.cookie, &self.page_key);
         let request = format!(
             "GET /api/events HTTP/1.1\r\nHost: {name}\r\nSec-Fetch-Site: same-origin\r\n\
@@ -594,8 +597,7 @@ impl Orchard {
     /// `None` if the Host died before it answered.
     fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, String, Value)> {
         let body = body.map(Value::to_string).unwrap_or_default();
-        let port: u16 = self.name.rsplit(':').next().unwrap().parse().unwrap();
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
         let name = &self.name;
         let request = format!(
