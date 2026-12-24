@@ -34,7 +34,7 @@ impl Adapter for StandIn {
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let mut args = self.args.clone();
         args.push("--script".into());
         args.push(text(&self.script));

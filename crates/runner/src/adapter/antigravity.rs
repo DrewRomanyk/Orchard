@@ -200,7 +200,7 @@ impl Adapter for Antigravity {
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
             return refused(if why.passing {

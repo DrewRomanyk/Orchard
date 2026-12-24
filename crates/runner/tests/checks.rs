@@ -49,6 +49,7 @@ impl Bench {
             output: attempt.output(),
             sandbox: Sandbox::try_out(&self.desk.root().join("private")).unwrap(),
             readable,
+            files: toolbox.files,
             loopback: false,
             path: toolbox.path,
             env: toolbox.env,
@@ -294,6 +295,23 @@ fn a_check_ends_when_the_host_dies() {
     host.wait().unwrap();
     wait_for("the check ends", || !alive(&away));
     assert!(attempt.stop(5 * SECOND).unwrap().confirmed);
+}
+
+/// As when a pnpm ends after the Host listed its store.
+#[test]
+fn a_check_runs_when_a_file_of_a_tool_is_gone() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let copied = bench.desk.project.copy(&bench.desk.base, &attempt.copy());
+    copied.unwrap();
+    let gone = bench.desk.root().join("index.db-shm");
+    fs::write(&gone, "").unwrap();
+    let mut room = bench.room(&attempt);
+    room.files.push(gone.clone());
+    fs::remove_file(&gone).unwrap();
+    let launch = leashed(&room, &attempt, "/bin/cat", &["a.txt"]);
+    let output = start(&launch).output().unwrap();
+    assert!(output.status.success(), "{}", said(&output));
 }
 
 #[test]

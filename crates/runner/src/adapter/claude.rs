@@ -145,7 +145,7 @@ impl Adapter for Claude {
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
