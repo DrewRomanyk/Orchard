@@ -1,0 +1,74 @@
+[
+  {
+    "approves": false,
+    "design": "## Outcome",
+    "key": "button",
+    "outcome": "Somebody can export a month.",
+    "title": "Export button",
+    "waits": [
+      {
+        "onNew": "format",
+        "reached": false,
+        "says": "Implement waits until “Write a month as CSV” is merged.",
+        "why": "It calls that code."
+      }
+    ],
+    "workflow": {
+      "id": "engineering/build-a-change",
+      "name": "Build a change",
+      "pack": "engineering",
+      "phases": [
+        {
+          "name": "Build",
+          "proof": "The cases",
+          "purpose": "Make it work",
+          "readOnly": false,
+          "skills": [
+            "review"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "approves": true,
+    "design": "## Outcome",
+    "flag": "new-export",
+    "initiativeId": "i-1",
+    "key": "button",
+    "outcome": "Somebody can export a month.",
+    "starts": {
+      "accountId": "claude",
+      "phases": [
+        "Implement"
+      ]
+    },
+    "taskId": "t-1",
+    "title": "Export button",
+    "waits": [
+      {
+        "onNew": "format",
+        "reached": false,
+        "says": "Implement waits until “Write a month as CSV” is merged.",
+        "why": "It calls that code."
+      }
+    ],
+    "workflow": {
+      "id": "engineering/build-a-change",
+      "name": "Build a change",
+      "pack": "engineering",
+      "packFrom": "orchard",
+      "phases": [
+        {
+          "name": "Build",
+          "proof": "The cases",
+          "purpose": "Make it work",
+          "readOnly": false,
+          "skills": [
+            "review"
+          ]
+        }
+      ]
+    }
+  }
+]

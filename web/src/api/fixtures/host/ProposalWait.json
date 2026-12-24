@@ -1,0 +1,14 @@
+[
+  {
+    "on": "t-1",
+    "reached": false,
+    "says": "Implement waits until “Write a month as CSV” is merged.",
+    "why": "It calls that code."
+  },
+  {
+    "onNew": "format",
+    "reached": false,
+    "says": "Implement waits until “Write a month as CSV” is merged.",
+    "why": "It calls that code."
+  }
+]

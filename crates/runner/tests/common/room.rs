@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use orchard_runner::{CheckRoom, Launch, Result, Sandbox, Toolbox};
+use orchard_runner::{CheckRoom, Launch, Network, Result, Sandbox, Toolbox};
 
 use super::Desk;
 
@@ -32,7 +32,7 @@ impl Room {
             sandbox: Sandbox::try_out(&make("private")).unwrap(),
             readable: toolbox.readable,
             files: toolbox.files,
-            loopback: false,
+            network: Network::Closed,
             path: toolbox.path,
             env: toolbox.env,
         };

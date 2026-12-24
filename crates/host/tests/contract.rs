@@ -154,8 +154,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             initiatives: 1,
             plugins: 1,
             leads: vec!["project-1".into()],
+            proposals: vec!["project-1".into()],
         })],
     );
+    add(
+        "Proposal",
+        all(ProposalState::ALL, |state| json(&proposal(state))),
+    );
+    let lines = [proposal_line(false), proposal_line(true)];
+    add("ProposalLine", lines.iter().map(json).collect());
+    let waits = [
+        proposal_wait(Some(s("t-1")), None),
+        proposal_wait(None, Some(s("format"))),
+    ];
+    add("ProposalWait", waits.iter().map(json).collect());
+    add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
+    add("ProposalWorkflow", workflows.into());
+    let decision = proposal(ProposalState::Accepted).decision;
+    add("ProposalDecision", vec![json(&decision)]);
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });
@@ -421,6 +438,9 @@ fn the_host_reads_what_the_client_sends() {
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
+            "LineStart" => reads::<LineStart>(name, &body, required),
+            "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
@@ -439,6 +459,7 @@ fn the_host_reads_what_the_client_sends() {
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
+            "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),

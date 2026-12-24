@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{CheckRoom, Sandbox, text};
+use super::{CheckRoom, Network, Sandbox, text};
 use crate::error::{Result, refused};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -87,8 +87,10 @@ impl CheckRoom {
             ));
         }
         profile.push_str(OWN_FOLDERS);
-        if self.loopback {
-            profile.push_str(LOOPBACK);
+        match self.network {
+            Network::Closed => {}
+            Network::Loopback => profile.push_str(&local("ip", "*")),
+            Network::Port(port) => profile.push_str(&local("tcp", &port.to_string())),
         }
         profile.push_str(PRIVATE);
         profile
@@ -100,6 +102,9 @@ const PROFILE: &str = r#"(version 1)
 (allow process-exec process-fork)
 ; The leash tries every process there is. Each refusal would fill the owner's system log.
 (deny signal (with no-log))
+; Which programs run and where they are connected. The default does not refuse all of it: without
+; this line lsof sees both. A rule for others alone leaves out those of the same process group.
+(deny process-info*)
 (allow process-info* signal (target same-sandbox))
 (allow sysctl-read)
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
@@ -137,6 +142,11 @@ const OWN_FOLDERS: &str = r#"(allow file-read* file-write*
 const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")))
 "#;
 
-const LOOPBACK: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
-(allow network-outbound (remote ip "localhost:*"))
-"#;
+/// `localhost` also covers listening on all addresses. There is no word for this computer only.
+fn local(kind: &str, port: &str) -> String {
+    format!(
+        "(allow network-bind network-inbound (local {kind} \"localhost:{port}\"))
+(allow network-outbound (remote {kind} \"localhost:{port}\"))
+"
+    )
+}

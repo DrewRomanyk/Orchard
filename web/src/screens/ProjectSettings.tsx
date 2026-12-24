@@ -65,7 +65,7 @@ function Form({ project }: { project: Project }) {
       <Field label="Name">
         {(ids) => <input {...ids} value={now.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />}
       </Field>
-      <Field label="Branch new work starts from">
+      <Field label="Branch new work starts from" hint="Work that you let start by itself still does. What has not begun by then starts from the new branch.">
         {(ids) => <input {...ids} value={now.base} spellCheck={false} autoComplete="off" onChange={(e) => edit({ base: e.target.value })} />}
       </Field>
       <section aria-labelledby="checks" className={PART}>
