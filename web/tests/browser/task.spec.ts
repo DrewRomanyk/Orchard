@@ -490,8 +490,13 @@ test("a worker's silence is told by itself, without an alarm, and not while nobo
   const { mock } = orchard;
   const { run, worker, silent } = await silentFor(page, orchard, 5 * 60 + 65 - 20);
   await expect(worker.getByText(/No sign/)).toHaveCount(0);
-  // No event comes for it.
+  // No event comes for it. Time passes for the Host too, or a late answer would turn it back.
+  mock.ahead = 25_000;
   await page.clock.fastForward(25_000);
+  await expect(silent).toBeVisible();
+  const late = page.waitForResponse(/tasks\/t-pays$/);
+  mock.changed(["t-pays"]);
+  await late;
   await expect(silent).toBeVisible();
   await audit(page);
 

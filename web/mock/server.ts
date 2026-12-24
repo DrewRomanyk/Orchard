@@ -37,6 +37,8 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
+  /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
+  ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
   silent = false;
   /** What a later build changes in the page. */
@@ -219,7 +221,7 @@ export class Mock {
     if (!this.up) return void req.socket.destroy();
     const url = new URL(req.url ?? "/", "http://orchard");
     const reply = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
-      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", date: this.#date(), ...headers });
       res.end(body === undefined ? "" : JSON.stringify(body));
     };
     try {
@@ -263,7 +265,7 @@ export class Mock {
   #open(req: IncomingMessage, res: ServerResponse): void {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
     res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[]}\n\n` : ": hello\n\n");
     this.#streams.add(res);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
@@ -379,6 +381,8 @@ export class Mock {
     }
     return this.#full(task);
   }
+
+  #date = () => new Date(Date.now() + this.ahead).toUTCString();
 
   /** The last accepted result, once every phase has one. */
   #delivered = (task: Task) => (task.phaseDetails.every((p) => p.status === "done") ? task.phaseDetails.at(-1)?.result?.id : undefined);
