@@ -29,7 +29,8 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
   await page.getByLabel("Command of check 2").fill("dotnet test 'My App'");
   await page.getByRole("checkbox").nth(1).check();
-  await expect(page.getByText("It can then reach every program that listens on this computer")).toBeVisible();
+  await expect(page.getByText("On a Mac, the check can then reach every program that listens on this computer")).toBeVisible();
+  await expect(page.getByText("On Linux this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
   await expect(page.getByText("The new checks count for")).toBeVisible();
   await audit(page);
 
@@ -73,7 +74,6 @@ test("a command is tried as it is typed, and its end is never shown under anothe
   await page.getByLabel("Branch new work starts from").fill("next");
   await expect(first).toContainText("Tried on");
   await page.getByRole("checkbox").first().check();
-  await expect(page.getByText("On Linux this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
   await expect(first).not.toContainText("Tried on");
   await page.getByLabel("Branch new work starts from").fill("main");
   await first.getByRole("button", { name: "Try Tests" }).click();
