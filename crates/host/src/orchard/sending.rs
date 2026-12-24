@@ -94,7 +94,7 @@ impl<'a> Finished<'a> {
         let Some(((_, first, _), (_, own, last))) = ends else {
             return Err(blocked("This task has no phases."));
         };
-        if plan.stage == Stage::Done || show::is_merged(&plan.words, &last.id) {
+        if plan.stage == Stage::Done || plan.merged.contains(&last.id) {
             return Err(blocked("This task is merged already."));
         }
         let Some(parent) = &first.base else {
@@ -810,16 +810,27 @@ impl Orchard {
             finished.files.clone(),
             base.clone(),
         );
-        let (more, same, there_already) = runner(move || {
+        let (more, same, there_already, in_history) = runner(move || {
             let more = copy.more_than(&there, &from)?;
             let there_already = copy.has_the_work(&there, &to)?;
-            Ok((more, copy.same_files(&from, &to)?, there_already))
+            // Also if somebody took the work back since. Only the history tells.
+            let in_history = there_already && copy.is_ancestor(&to, &there)?;
+            let same = copy.same_files(&from, &to)?;
+            Ok((more, same, there_already, in_history))
         })
         .await?;
         if same {
             return Err(blocked(
                 "This task changed no files, so there is nothing to send.",
             ));
+        }
+        if in_history {
+            return Err(blocked(format!(
+                "The history of {} at {} contains the commit of this task already, even if \
+                 somebody took the work back there since. So Orchard does not send it again. To \
+                 bring it back, accept a new result of this task, or make a new task.",
+                upstream.branch, upstream.repository
+            )));
         }
         if there_already {
             return Err(blocked(format!(

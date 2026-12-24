@@ -175,6 +175,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
         flag_by_owner: plan.flag_by_owner,
         waits: waits.collect(),
         words: words.collect(),
+        merged: plan.merged.clone(),
         flag: plan.flag.clone(),
         says: plan.says.clone(),
         done_at: plan.done.map(moment),
@@ -1182,16 +1183,8 @@ fn may_go_on(task: &store::TaskSummary) -> bool {
     let done = task.phases.iter().rev();
     let last = done.skip_while(|phase| phase.status == Status::LeftOut);
     let last = last.map(|phase| phase.result.as_ref()).next().flatten();
-    let merged = last.is_some_and(|last| is_merged(&task.plan.words, &last.id));
+    let merged = last.is_some_and(|last| task.plan.merged.contains(&last.id));
     task.plan.stage == Stage::OnItsWay && !merged
-}
-
-/// The newest word counts, because a merge can be taken back.
-pub fn is_merged(words: &[store::WordView], result: &str) -> bool {
-    let mut about = words.iter().rev().filter(|word| word.result == result);
-    about
-        .find(|word| word.point == Reached::Merged)
-        .is_some_and(|word| word.reached)
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {
@@ -1351,31 +1344,6 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_newest_word_says_whether_a_result_is_merged() {
-        let word = |result: &str, point, reached| store::WordView {
-            by: store::Speaker::Repository,
-            point,
-            reached,
-            result: result.into(),
-            flag: None,
-            at: 0,
-            read_at: 0,
-            fresh: true,
-            on_for: None,
-            proof: String::new(),
-        };
-        let (yes, no) = (
-            word("r", Reached::Merged, true),
-            word("r", Reached::Merged, false),
-        );
-        assert!(!is_merged(&[], "r"));
-        assert!(is_merged(&[no.clone(), yes.clone()], "r"));
-        assert!(!is_merged(&[yes.clone(), no], "r"));
-        assert!(is_merged(&[yes, word("r", Reached::FlagSome, false)], "r"));
-        assert!(!is_merged(&[word("other", Reached::Merged, true)], "r"));
-    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {

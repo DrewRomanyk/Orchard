@@ -2303,3 +2303,30 @@ async fn what_was_merged_without_its_last_phases_stays_without_them() -> Result<
     assert_eq!(older(&desk).await?, 1);
     Ok(())
 }
+
+/// The page and the guard for sending ask this, so they say the same as whatever waits for it.
+#[tokio::test]
+async fn a_no_of_the_owner_holds_whatever_the_base_branch_says_after_it() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Squashed").await?;
+    let result = desk.accept_all(&task).await?;
+    let merged = async |desk: &Desk| -> Result<_> { Ok(desk.plan(&task).await?.merged) };
+    assert_eq!(merged(&desk).await?, Vec::<String>::new());
+    desk.merged(&task, true).await?;
+    assert_eq!(merged(&desk).await?, [&*result]);
+    // Also before anybody has read the repository again.
+    desk.restart().await?;
+    assert_eq!(merged(&desk).await?, [&*result]);
+
+    done(desk.say(&task, Point::Merged, false).await?.unwrap());
+    assert_eq!(merged(&desk).await?, Vec::<String>::new());
+    desk.merged(&task, false).await?;
+    desk.merged(&task, true).await?;
+    assert_eq!(merged(&desk).await?, Vec::<String>::new(), "a newer yes");
+    done(desk.say(&task, Point::Merged, true).await?.unwrap());
+    assert_eq!(merged(&desk).await?, [&*result]);
+
+    desk.take_back(&task).await?;
+    assert_eq!(merged(&desk).await?, [&*result], "an earlier result");
+    Ok(())
+}

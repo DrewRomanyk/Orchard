@@ -1,6 +1,7 @@
 [
   {
     "flagByOwner": false,
+    "merged": [],
     "version": 0,
     "waits": [],
     "words": []
@@ -14,6 +15,9 @@
     },
     "flag": "quiet-hours",
     "flagByOwner": true,
+    "merged": [
+      "r1"
+    ],
     "says": "Build waits until “Alarms” is merged.",
     "version": 2,
     "waits": [
