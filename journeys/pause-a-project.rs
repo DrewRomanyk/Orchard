@@ -660,6 +660,81 @@ async fn going_on_wakes_no_lead_for_a_question_that_it_was_only_given() -> Resul
     Ok(())
 }
 
+/// The owner also gave the held one to the Lead at work, so it stayed there until that one ended.
+#[tokio::test]
+async fn a_lead_starts_for_the_chosen_task_without_the_question_of_a_held_one() -> Result<()> {
+    for held_asks_first in [true, false] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        desk.turn_lead_on().await?;
+        let first = desk.ask(&desk.ready("First").await?).await?;
+        let LeadStarted::New(lead) = desk.start_lead().await? else {
+            panic!("no Lead")
+        };
+        let lead = lead.worker;
+        store.lease(&lead, order().policy).await?;
+        done(desk.pause(Running::MayFinish).await?);
+        let (held, chosen) = (desk.ready("Held").await?, desk.ready("Chosen").await?);
+        let a = done(desk.start(&held, 0).await?).worker;
+        let b = done(desk.start(&chosen, 0).await?).worker;
+        let early = match held_asks_first {
+            true => None,
+            false => Some(desk.asks(&b).await?),
+        };
+        let question = desk.asks(&a).await?;
+        done(desk.give(&question, 1, 0).await?);
+        done(desk.hold(&held).await?);
+        assert_eq!(desk.with(&question).await?, LEAD);
+        let other = match early {
+            Some(early) => early,
+            None => desk.asks(&b).await?,
+        };
+        done(store.take(tap(), &first, 1).await?);
+        desk.finish_lead(&lead).await?;
+
+        let LeadStarted::New(next) = desk.start_lead().await? else {
+            panic!("no Lead, held first: {held_asks_first}")
+        };
+        assert_eq!(desk.with(&question).await?, held_back());
+        assert_eq!(desk.with(&other).await?, LEAD);
+        let batch = store.lease(&next.worker, order().policy).await?.unwrap();
+        assert_eq!(batch.ids.len(), 1, "held first: {held_asks_first}");
+    }
+    Ok(())
+}
+
+/// No other Lead gets what one took, so its end counts for a dropped task too.
+#[tokio::test]
+async fn a_task_dropped_under_the_lead_leaves_its_question_to_the_owner() -> Result<()> {
+    for paused in [true, false] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        desk.turn_lead_on().await?;
+        let (task, rests) = (desk.ready("Dropped").await?, desk.ready("Rests").await?);
+        let taken = desk.ask(&task).await?;
+        let LeadStarted::New(lead) = desk.start_lead().await? else {
+            panic!("no Lead")
+        };
+        let lead = lead.worker;
+        store.lease(&lead, order().policy).await?;
+        let untaken = desk.ask(&rests).await?;
+        desk.drop(&task).await?;
+        desk.drop(&rests).await?;
+        desk.finish_lead(&lead).await?;
+        if paused {
+            done(desk.pause(Running::MayFinish).await?);
+        }
+        desk.take_up(&task).await?;
+        assert_eq!(desk.with(&taken).await?, left(), "paused: {paused}");
+        assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
+        // What no Lead took still waits for the next one.
+        desk.take_up(&rests).await?;
+        let with = if paused { held_back() } else { LEAD };
+        assert_eq!(desk.with(&untaken).await?, with, "paused: {paused}");
+    }
+    Ok(())
+}
+
 /// Nobody would start for it, and it has 15 minutes.
 #[tokio::test]
 async fn a_task_taken_up_during_a_pause_leaves_no_question_with_the_lead() -> Result<()> {
