@@ -353,6 +353,7 @@ impl WorkerDesk for Desk {
             base_commit: None,
             newer_base: None,
             earlier: vec![],
+            taken_up: vec![],
             commands: None,
             project_files: None,
             skills: vec![],
