@@ -74,7 +74,7 @@ Between two looks, a tab can meet a stranger. That is another program of this co
 
 **One look can fail for a moment.** A program anywhere on the computer with a line break in its name makes the list unreadable, and `nettop` can take too long. So a failed look takes the link away at once, and the try ends only if a second one fails too.
 
-So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that.
+So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that. **Known limit:** two Orchards on one computer can pick the same number at the same moment, and then one try or both end like that.
 
 ## The smallest first version
 

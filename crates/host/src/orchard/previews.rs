@@ -268,7 +268,10 @@ impl Orchard {
         let mut course = Course::default();
         loop {
             self.pause(if course.is_open { LOOK } else { SOON }, &wanted.stop);
-            // This one can take seconds.
+            // The look can take many seconds, and the program goes on meanwhile.
+            if self.is_called_off(&wanted.stop) {
+                return BY_OWNER.into();
+            }
             let mut look = match program.ended() {
                 Ok(Some(status)) => Look::Over(ended_by_itself(status)),
                 Ok(None) => judge(attempt.who_listens(port)),
@@ -300,18 +303,22 @@ impl Orchard {
         }
     }
 
-    /// Ends early if the owner or Orchard wants it to end.
+    /// The owner stopped it, or Orchard closes. Then nobody reads why it ended.
+    fn is_called_off(&self, stop: &AtomicBool) -> bool {
+        stop.load(Ordering::SeqCst) || self.is_closing()
+    }
+
+    /// Ends early if it is called off.
     fn pause(&self, time: Duration, stop: &AtomicBool) {
         let until = Instant::now() + time;
-        while Instant::now() < until && !stop.load(Ordering::SeqCst) && !self.is_closing() {
+        while Instant::now() < until && !self.is_called_off(stop) {
             thread::sleep(TICK);
         }
     }
 
     /// Why it must not go on, whatever its program does.
     async fn not_wanted(&self, wanted: &Wanted) -> Option<Look> {
-        // Nobody reads the words when Orchard closes.
-        if wanted.stop.load(Ordering::SeqCst) || self.is_closing() {
+        if self.is_called_off(&wanted.stop) {
             return Some(Look::Over(BY_OWNER.into()));
         }
         let waits = (self.store).waits_for_owner(SPACE, &wanted.result, wanted.commit.as_str());
