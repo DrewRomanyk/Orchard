@@ -58,7 +58,43 @@ On the same day Astra tried the open questions on a Mac with the same release, a
 
 **So Omnigent stays a trial.** With the way we used it, a stop could say "nothing is left" while a command still runs, and one agent could use the tools of another.
 
-**An idea that is not tried:** Orchard starts a small Omnigent of its own for each run, with a home folder of its own, inside the same guard and sandbox as the built-in runner. Then only that run can reach its tools, and ending the guard ends everything on Linux. It does not help where a shared Omnigent has to be used.
+**The idea that followed:** Orchard starts a small Omnigent of its own for each run, inside the same guard and sandbox as the built-in runner. It was tried on Linux, see [below](#what-a-small-omnigent-for-each-run-showed).
+
+## What a small Omnigent for each run showed
+
+On 2026-12-24 Claude Opus 5.6 tried this with Omnigent 0.27.0, `codex-native` and Codex 0.180.0, on Ubuntu 24.04 under WSL 2. Orchard's guard was the real one. Orchard's Host, its tool and the shared server were stand-ins. "The room" is bubblewrap with a home folder, processes and a network of its own.
+
+There are two forms. In the **private** one the whole Omnigent, server and host, runs in the room. In the **shared** one only Omnigent's host does, and it signs in to a server elsewhere.
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Install and start without root, in one folder, with an empty environment | Yes | 35 s to install, about 640 MB. Host online after about 3 s, Codex 2 s later, a small first turn done after about 15 s. **0.8 to 0.9 GB of memory for each run** with a session. |
+| Run in bubblewrap | Yes, and Codex's own sandbox works inside it | It needs `tmux` and a `/dev` with terminals, but no terminal of the owner. Only `chatgpt.com` was used. The network must be its own: the private server has no login, and Codex listens on an open local port. |
+| (a) A final stop | **Yes, through the guard** | In the middle of a command: nothing left after 0.08 s and 0.14 s. A process that had detached itself ended too, also when the Host or the guard was killed. After a killed guard, the built-in way left two processes. **Omnigent's own stop is still not final:** a late message started a new turn. |
+| (b) Tools for one agent only | **Yes between runs and people. No between two sessions of the same person on the same host.** | Two runs side by side did not see each other. On the shared server a colleague got "not your host". A second session of the same person started Orchard's tool too, with its token. |
+| The token stays hidden | Yes | A launcher adds it. It was not in arguments, logs, folders or databases, and the agent's commands could not read it. |
+| (c) Events missed during an outage | **Yes, by reading the stored history** | The server was killed during a command and came back. The command's result was there, and an open permission could still be answered. |
+| Status, text, questions, permissions, usage | Readable from outside | **The status is wrong after a crash or a stop:** still "running" 100 s later, with nothing running. An answer that came too late also got "accepted". |
+| Register at a shared server with sign-in | Yes, tried with Omnigent's own accounts | Online after 2.2 s. Without a sign-in it was refused. A server-wide policy of the admin blocked Orchard's tool, and lifting it let the tool through. After the guard's stop, late messages of the owner and of a colleague were refused. |
+
+**The private form loses the reason for Omnigent.** No sign-in, no rules from an admin and no page where people see all sessions: all of that lives in the shared server. What is left is the built-in Codex runner with more memory and more parts. **The shared form keeps that reason,** at this price:
+
+- The history lies on the shared server, with commands and their output. Its owner decides who sees it. An admin could open the session by its number.
+- The room holds the person's sign-in to that server, with everything the person may do there.
+- After the stop, the person can move the conversation to another machine and go on there, without Orchard's tools (read, not tried). Deleting the session prevents that and deletes the history.
+- Each run leaves one offline host in the person's list. We found no route that removes it.
+
+**What the plugin has to set:**
+
+- `approvals_reviewer = "user"`. Without it Codex let a second model, `codex-auto-review`, decide a permission, and Omnigent's usage did not show that model.
+- An agent of Orchard's own, not the built-in `codex-native-ui`, which brings a terminal without a sandbox. Titles in the background are off, because they may cost a turn.
+- No Windows below WSL in the room. Without a room, starting Codex this way also started a `powershell.exe`.
+
+**Not shown:** Orchard's real tools, a company's server with its single sign-on, model gateway or managed machines, Claude, a Mac, a reboot, a full disk, and many runs at once. Some of Omnigent's own tools and Codex's tool for starting agents were still offered. The detached process outside Codex's sandbox was started by us, not by the agent: what the agent detaches inside that sandbox is in the room too.
+
+**Recommendation, not yet decided:** Do not build the private form. Build the shared form, as a trial and for Linux only, once there is a shared server to use it with. Until then the built-in runner does the same with less.
+
+**The smallest first plugin:** one run, one host in the room, one session, `codex-native`. `go` starts the guard and creates the session, because creating it already starts Codex. `look` reads the stored history every few seconds, without the event stream, and trusts the guard over Omnigent's status. `stop` ends the guard and never relies on Omnigent. Orchard accepts its tool from one session for each run, which closes the gap in (b) and has to be shown first.
 
 ## What the T3 Code trial showed
 
@@ -104,4 +140,4 @@ What a runner cannot tell is shown as unknown: usage, the model that answered, e
 
 ## Before Omnigent is used for real work
 
-A final stop and tools for one agent only, both shown to hold. Then a Linux run, Orchard's real tools with a token that ends with the run, and signing in to a shared server. The plugin uses `codex-native`, never the SDK way, and names the exact Omnigent version it was tested with. Until then the built-in runner stays the default.
+A final stop and tools for one agent only, both shown to hold. The [Linux trial](#what-a-small-omnigent-for-each-run-showed) showed the stop, and the tools except for a second session of the same person. Still open: that gap, Orchard's real tools with a token that ends with the run, and signing in to a real shared server. The plugin uses `codex-native`, never the SDK way, and names the exact Omnigent version it was tested with. Until then the built-in runner stays the default.

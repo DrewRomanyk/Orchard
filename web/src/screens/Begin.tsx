@@ -124,7 +124,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
 
   return (
     <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
-      <h4 className="text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
+      <h4 id={`begin-${phase.id}`} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : "You need not tap."}</p>}

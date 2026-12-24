@@ -3,7 +3,12 @@
 
 mod program;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -201,5 +206,159 @@ fn one_answer_has_the_tasks_of_every_project() {
             json!(own),
             host.get(&format!("/api/projects/{project}/tasks"))
         );
+    }
+}
+
+/// What the owner sees of their own repository.
+fn state(repo: &Path) -> [String; 4] {
+    [
+        git(repo, &["for-each-ref"]),
+        git(repo, &["status", "--porcelain", "--branch"]),
+        fs::read_to_string(repo.join(".git/config")).unwrap(),
+        git(repo, &["rev-parse", "HEAD"]),
+    ]
+}
+
+/// As the owner would paste it. What it printed, with what went wrong.
+fn paste(command: &str) -> String {
+    let mut shell = Command::new("sh");
+    let ran = shell.args(["-c", command]).env("PATH", path());
+    let ran = ran.stdin(Stdio::null()).output().unwrap();
+    let said = [ran.stdout, ran.stderr].concat();
+    String::from_utf8(said).unwrap()
+}
+
+#[test]
+fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
+    let place = Place::new();
+    // The folder has signs of a shell in its name, and the project keeps its hooks in its files.
+    let folder = place.path("it's $HOME; bells");
+    let at = folder.to_str().unwrap();
+    git(
+        &place.path(""),
+        &["init", "--quiet", "--initial-branch=main", at],
+    );
+    fs::create_dir(folder.join(".hooks")).unwrap();
+    let hook = folder.join(".hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\ntouch the-owners-ran\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(folder.join("README.md"), "Bells\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "--quiet", "--message=Bells"]);
+    git(&folder, &["config", "core.hooksPath", ".hooks"]);
+    fs::write(folder.join("README.md"), "Bells, unfinished\n").unwrap();
+
+    place.script(
+        "implement",
+        "call take_messages {}\n\
+         append .hooks/post-checkout touch the-agent-ran\nappend quiet.txt Hush.\n\
+         call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let own = json!(folder.join(".git"));
+    let bells = host.tap("/api/projects", &project(&folder, &own));
+    let bells = text(&bells["id"]).to_owned();
+    let waits = |task: &str| {
+        host.until_status(task, BUILD, "result");
+        phase(&host.until_checked(task, BUILD), BUILD)["result"].clone()
+    };
+    let task = &host.add_task(&bells, "Quiet hours");
+    host.start_phase(task, BUILD);
+    let result = waits(task);
+    let first = result["testIt"].clone();
+    let (taking, new) = (text(&first["take"]), Path::new(text(&first["folder"])));
+    let before = state(&folder);
+
+    // Without the switch, git runs the owner's own hook on the agent's files.
+    let open = taking.replace(" -c core.hooksPath=/dev/null", "");
+    assert_ne!(open, taking);
+    paste(&open);
+    let ran = |name: &str| new.join(name).exists();
+    assert!(ran("the-owners-ran") && !ran("the-agent-ran"));
+    git(
+        &folder,
+        &["worktree", "remove", "--force", new.to_str().unwrap()],
+    );
+
+    let said = paste(taking);
+    assert!(!said.contains("No folder was made"), "{said}");
+    assert!(!ran("the-owners-ran") && !ran("the-agent-ran"));
+    assert_eq!(
+        fs::read_to_string(new.join("quiet.txt")).unwrap(),
+        "Hush.\n"
+    );
+    assert_eq!(git(new, &["rev-parse", "HEAD"]).trim(), result["commit"]);
+    assert_eq!(state(&folder), before);
+    let still = phase(&host.task(task), BUILD).clone();
+    assert_eq!(
+        (&still["status"], &still["result"]),
+        (&json!("result"), &result)
+    );
+
+    // Why the page warns of git too: inside the folder, the hook is the agent's.
+    git(new, &["checkout", "--quiet", "--detach"]);
+    assert!(ran("the-agent-ran"));
+    fs::remove_file(new.join("the-agent-ran")).unwrap();
+    fs::remove_file(new.join("the-owners-ran")).unwrap();
+
+    // Twice changes nothing and says so.
+    let said = paste(taking);
+    assert!(
+        said.contains("already exists") && said.contains("No folder was made"),
+        "{said}"
+    );
+    assert_eq!(paste(text(&first["remove"])), "");
+    assert!(!new.exists());
+
+    // A newer result comes while the owner still has the old command. It gives what they saw.
+    let (at, mut back) = decide(&host.task(task), BUILD, "send_back");
+    back["note"] = "Quieter".into();
+    host.tap(&at, &back);
+    let sent = host.until_status(task, BUILD, "continue");
+    assert_eq!(phase(&sent, BUILD)["result"]["testIt"], Value::Null);
+    host.resume(task, BUILD);
+    let newer = waits(task);
+    assert_ne!(newer["testIt"]["take"], first["take"]);
+    paste(taking);
+    assert_eq!(git(new, &["rev-parse", "HEAD"]).trim(), result["commit"]);
+
+    // Accepting goes on as always beside that folder, which stays.
+    let done = host.accept(task, BUILD, false);
+    let done = phase(&done, BUILD);
+    assert_eq!(done["delivery"]["state"], "delivered");
+    assert_eq!(done["result"]["testIt"], Value::Null);
+    assert!(new.exists());
+
+    // Orchard's copy does not have a commit any more, and then the whole copy is gone.
+    let task = &host.add_task(&bells, "Louder days");
+    host.start_phase(task, BUILD);
+    let old = waits(task)["testIt"].clone();
+    host.stop();
+    let copy = place
+        .data()
+        .join("private/projects")
+        .join(format!("{bells}.git"));
+    let heads = git(
+        &copy,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    );
+    for head in heads.lines() {
+        git(&copy, &["update-ref", "-d", head]);
+    }
+    git(
+        &copy,
+        &["-c", "gc.reflogExpire=now", "gc", "--quiet", "--prune=now"],
+    );
+    let before = state(&folder);
+    for gone in ["not our ref", "does not appear to be a git repository"] {
+        let said = paste(text(&old["take"]));
+        assert!(said.contains(gone), "{said}");
+        assert!(
+            said.contains("Orchard does not have it any more. Look at the task"),
+            "{said}"
+        );
+        assert!(!Path::new(text(&old["folder"])).exists());
+        assert_eq!(state(&folder), before);
+        let _ = fs::remove_dir_all(&copy);
     }
 }

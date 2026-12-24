@@ -359,6 +359,7 @@ const PARTS: &[&str] = &[
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
+    "TestIt",
     "SetAside",
     "SettingsShown",
     "Skill",

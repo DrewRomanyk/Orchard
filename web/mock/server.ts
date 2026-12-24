@@ -3,14 +3,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
-import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -643,7 +643,7 @@ export class Mock {
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
-      title: task.title, text: `${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
+      title: task.title, text: `${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };
   }
@@ -1197,17 +1197,19 @@ export class Mock {
     this.changed([task.id], [task.projectId]);
   }
 
-  /** In the words of the Host. What it waits for in other tasks stands beside it. */
+  /** In the words of the Host. */
   #says(task: Task): Pick<Task, "startsItself"> {
     const starts = task.startsItself;
     if (!starts?.holds) return {};
     const [first, ...later] = task.phaseDetails.filter((p) => starts.phaseIds.includes(p.id));
-    const before = task.phaseDetails[task.phaseDetails.indexOf(first!) - 1];
-    const once = before && before.status !== "done" ? ` once ${before.name} is accepted` : "";
-    const then = later.length === 1 ? ` Then ${later[0]!.name} does too, as soon as it can.` : later.length ? ` Then ${later.map((p) => p.name).join(" and ")} do too, each as soon as it can.` : "";
+    const place = task.phaseDetails.indexOf(first!);
+    const before = task.phaseDetails[place - 1];
+    const after = before && before.status !== "done" ? before.name : undefined;
+    const list = this.#listed(task);
+    const holds = holding(list, place + 1, (on, until) => task.plan.waits[list.findIndex((w) => w.on === on && w.until === until)]!.reads);
     const { name, budget, runsAs } = this.#account(starts.accountId);
     const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
-    return { startsItself: { ...starts, says: `${first!.name} starts by itself with ${name}${once}.${then}${runsAs ? ` ${runsAs}` : ""}${but}` } };
+    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}` } };
   }
 
   #unblock(task: Task): void {
@@ -1577,8 +1579,19 @@ export class Mock {
 
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
-    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
+    const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
+  }
+
+  #toTest(task: Task, phase: Phase, result: PhaseResult): PhaseResult {
+    if (result.decision || phase.readOnly || result.commit === phase.baseCommit) return result;
+    const { id, repo } = this.project(task.projectId);
+    const [git, folder] = [`git -C ${repo}`, `${repo}-try-${result.commit.slice(0, 7)}`];
+    const copy = `/Users/drew/.orchard/private/projects/${id}.git`;
+    return { ...result, testIt: {
+      folder, remove: `${git} worktree remove ${folder}`,
+      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} -c core.hooksPath=/dev/null worktree add --detach ${folder} ${result.commit}`,
+    } };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {
