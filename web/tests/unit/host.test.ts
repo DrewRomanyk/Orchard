@@ -33,7 +33,7 @@ class Wire {
     const method = init.method ?? "GET";
     const call: Call = {
       method, path: input, headers, body: init.body ? JSON.parse(init.body as string) : undefined,
-      answer: (status, body) => resolve(Response.json(body ?? {}, { status, headers: this.date && { date: this.date.toUTCString() } })),
+      answer: (status, body) => resolve(Response.json(body ?? {}, { status, headers: { ...(this.date && { date: this.date.toUTCString() }) } })),
       drop: () => reject(new TypeError("network")),
     };
     init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));

@@ -1,4 +1,5 @@
-import { audit, expect, opened, test } from "./orchard.ts";
+import type { Page } from "@playwright/test";
+import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -396,10 +397,11 @@ test("a wrong clock on the device does not change how long a worker was silent",
 
 test("a device that slept says nothing about a worker before it hears of the Host again", async ({ page, orchard }) => {
   const { worker } = await silentFor(page, orchard, 5 * 60 + 65 - 10);
-  await worker.evaluate((card) => {
-    const said: string[] = Object.assign(window, { said: [] }).said;
-    new MutationObserver(() => said.push(card.textContent)).observe(card, { subtree: true, childList: true, characterData: true });
-  });
-  await page.clock.fastForward(3 * 3600_000);
-  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said.filter((text) => /No sign/.test(text)))).toEqual([]);
+  // During a sleep the clock goes on, and the timers do not. The page still believes that it is connected.
+  await page.clock.setSystemTime(Date.now() + 3 * 3600_000);
+  await page.clock.runFor(12_000);
+  // The page draws a moment after its timer.
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0, { timeout: 1 });
 });
