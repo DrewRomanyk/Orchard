@@ -42,6 +42,8 @@ pub struct PlanView {
     pub starts: Option<StartsView>,
     /// The newest such approval, also if all of it has started.
     pub starts_shown: StartsShown,
+    /// Its project is paused, and the owner did not choose this task to go on.
+    pub held: bool,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -271,6 +273,7 @@ pub(crate) struct Known {
     pub waits: Vec<(Listed<String>, String)>,
     pub heard: Vec<Heard>,
     beforehand: Option<Beforehand>,
+    held: bool,
 }
 
 impl Known {
@@ -378,7 +381,8 @@ impl Board {
         let rows = sqlx::query(
             "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
                 WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped, d.by,
-            d.note
+            d.note, EXISTS (SELECT 1 FROM held_tasks h
+                WHERE h.space=t.space AND h.task=t.id) AS held
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
@@ -415,6 +419,7 @@ impl Board {
                 waits: Vec::new(),
                 heard: Vec::new(),
                 beforehand: None,
+                held: row.try_get("held")?,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -662,6 +667,9 @@ impl<'a> Look<'a> {
                 if one.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&one.name));
                 }
+                if known.held {
+                    says += " But the project is paused. Nothing starts before it goes on.";
+                }
                 match one.may_spend {
                     true => says,
                     false => format!(
@@ -721,6 +729,7 @@ impl<'a> Look<'a> {
             starts: self.starts(known),
             starts_shown: (known.beforehand.as_ref())
                 .map_or_else(StartsShown::default, Beforehand::shown),
+            held: known.held,
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self

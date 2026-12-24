@@ -4,6 +4,7 @@
 mod program;
 
 use std::{
+    collections::BTreeSet,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread::sleep,
@@ -2692,6 +2693,121 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
     assert_eq!(shown["startsItself"]["holds"], true);
     orchard.until_status(&doors, "Implement", "result");
+}
+
+/// While a project is paused, nothing in it starts by itself and nothing in it asks, also for the
+/// next Host. What was approved beforehand waits, and the tap on "Go on" names it.
+#[test]
+fn a_paused_project_starts_nothing_over_a_restart() {
+    let place = Place::new();
+    scripts(&place);
+    place.script(
+        "implement",
+        "call request_help {\"kind\": \"clarification\", \"goal\": \"g\", \"situation\": \"s\", \
+         \"ask\": \"Which one?\", \"blocking\": true, \"safeDefault\": \"Wait.\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let titles = ["Alarms", "Bells", "Chimes", "Doors"];
+    let [alarms, bells, chimes, doors] = titles.map(|title| orchard.add_task(&project, title));
+    orchard.start_phase(&doors, "Implement");
+    orchard.until_status(&doors, "Implement", "asks");
+    scripts(&place);
+    orchard.accept_all(&alarms);
+    waits_for(&orchard, &bells, &alarms);
+    let (path, body) = by_itself(&orchard, &orchard.task(&bells), STAND_IN, &["Implement"]);
+    orchard.tap(&path, &body);
+
+    let pause = format!("/api/projects/{project}/pause");
+    let pair = |id: &str, section: &str| (id.to_owned(), section.to_owned());
+    let sections = |orchard: &Orchard| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let items = items.filter(|item| item["kind"] == "start" || item["kind"] == "question");
+        items
+            .map(|item| pair(text(&item["taskId"]), text(&item["section"])))
+            .collect::<BTreeSet<_>>()
+    };
+    let both = |section| [&chimes, &doors].map(|id| pair(id, section)).into();
+    assert_eq!(sections(&orchard), both("needs_you"));
+    let shown = orchard.get(&pause);
+    assert_eq!(shown, json!({ "newest": 0, "running": [], "starts": [] }));
+    let paused = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"].clone();
+    assert_eq!(paused["by"], orchard.get("/api/session")["owner"]);
+    assert!(paused["at"].is_string());
+    assert_eq!(sections(&orchard), both("paused"));
+    let there = json!([{ "projectId": project, "questions": 1, "others": 1 }]);
+    assert_eq!(orchard.get("/api/inbox")["paused"], there);
+    let says = orchard.task(&bells)["startsItself"]["says"].clone();
+    assert!(text(&says).contains("the project is paused"), "{says}");
+
+    // The merge that it waits for comes, and another Host sees it.
+    let branch = branch_of(&orchard, &place, &alarms);
+    orchard.stop();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let orchard = Orchard::start(&place);
+    until("Bells is ready", || {
+        orchard.get(&pause)["starts"][0].is_object()
+    });
+    let shown = orchard.get(&pause);
+    let ready = &shown["starts"][0];
+    assert_eq!(
+        (&ready["title"], &ready["name"]),
+        (&json!("Bells"), &json!("Implement"))
+    );
+    // It looks for what may start at every change. One of these would do it.
+    for note in ["One", "Two"] {
+        orchard.add_task(&project, note);
+        sleep(Duration::from_millis(300));
+    }
+    let run = |task: &str| phase(&orchard.task(task), "Implement")["run"].clone();
+    assert_eq!(run(&bells), Value::Null);
+    assert_eq!(orchard.task(&bells)["startsItself"]["stuck"], Value::Null);
+    let still = orchard.get("/api/projects")[0]["paused"].clone();
+    assert_eq!(still, paused);
+
+    // The owner's own tap starts one task, once they read that the others stay paused.
+    let number = &paused["number"];
+    let (path, mut body) = start(&orchard.task(&chimes), "Implement");
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 409);
+    assert!(why.starts_with("The project is paused now."), "{why}");
+    body["pause"] = number.clone();
+    orchard.tap(&path, &body);
+    orchard.until_status(&chimes, "Implement", "result");
+    let goes_on = || orchard.get("/api/projects")[0]["paused"]["goesOn"].clone();
+    assert_eq!(goes_on(), json!([chimes]));
+    let result = || {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        items.find(|item| item["kind"] == "result").unwrap()["section"].clone()
+    };
+    assert_eq!(result(), "needs_you");
+    let hold = format!("/api/tasks/{chimes}/hold");
+    orchard.tap(&hold, &json!({ "pause": number }));
+    assert_eq!((goes_on(), result()), (json!([]), json!("paused")));
+    assert_eq!(run(&bells), Value::Null);
+
+    // Only the list that was on screen ends the pause.
+    let on = format!("/api/projects/{project}/go-on");
+    let (status, why) = orchard.refused(&on, &json!({ "pause": number, "starts": [] }));
+    assert_eq!(status, 409);
+    assert!(
+        why.starts_with("What would start now has changed."),
+        "{why}"
+    );
+    let starts = json!([{ "phaseId": ready["phaseId"], "approval": ready["approval"] }]);
+    let shown = orchard.tap(&on, &json!({ "pause": number, "starts": starts }));
+    assert_eq!(shown["paused"], Value::Null);
+    orchard.until_status(&bells, "Implement", "result");
+    assert_eq!(orchard.get("/api/inbox")["paused"], json!([]));
+    let (status, why) = orchard.refused(&on, &json!({ "pause": number, "starts": [] }));
+    assert_eq!(status, 409);
+    assert!(
+        why.starts_with("The project is not paused any more."),
+        "{why}"
+    );
 }
 
 /// What the page knew about starting by itself, as a tap sends it.

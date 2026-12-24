@@ -85,10 +85,12 @@ impl Desk {
         let one = self.store.initiative("home", initiative).await?.unwrap();
         // The list says the same, without the warning.
         let all = self.store.initiatives("home").await?;
-        // The inbox counts those that ask, from the tasks it has read anyway.
+        // The inbox names those that ask, from the tasks it has read anyway.
         let asks = all.iter().filter(|one| one.standing == Standing::Asks);
+        let asks: BTreeSet<_> = asks.map(|one| &*one.id).collect();
         let inbox = self.store.inbox("home").await?;
-        assert_eq!(usize::try_from(inbox.1), Ok(asks.count()));
+        let named: BTreeSet<_> = inbox.asking.iter().map(|(id, _)| &**id).collect();
+        assert_eq!(named, asks);
         let listed = all.into_iter().find(|listed| listed.id == initiative);
         let warning = one.warning.clone();
         assert_eq!(

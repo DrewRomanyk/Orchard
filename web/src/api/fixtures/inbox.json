@@ -136,7 +136,9 @@
     }
   ],
   "initiatives": 0,
+  "asks": [],
   "plugins": 0,
   "leads": [],
-  "proposals": []
+  "proposals": [],
+  "paused": []
 }

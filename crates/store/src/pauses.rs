@@ -49,6 +49,17 @@ pub enum Running<'a> {
     Stop(&'a [(String, i64)]),
 }
 
+/// See [`Store::running_in`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InProject {
+    pub phase: String,
+    pub generation: i64,
+    /// `None` for the project's Lead.
+    pub task: Option<String>,
+    /// That of the phase.
+    pub name: String,
+}
+
 /// What something starts for, so that the pause of its project counts.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum For<'a> {
@@ -115,6 +126,28 @@ impl Store {
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(stopped))
+    }
+
+    /// Every worker that runs in this project now, its Lead last. The page shows them before the tap
+    /// that pauses, and [`Running::Stop`] takes them.
+    pub async fn running_in(&self, space: &str, project: &str) -> Result<Vec<InProject>> {
+        let found: Vec<(String, i64, Option<String>, String)> = sqlx::query_as(
+            "SELECT w.phase, w.generation, p.task, p.name FROM workers w
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND p.project=? AND w.state='active' ORDER BY p.task IS NULL, w.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await?;
+        let found = found.into_iter();
+        let found = found.map(|(phase, generation, task, name)| InProject {
+            phase,
+            generation,
+            task,
+            name,
+        });
+        Ok(found.collect())
     }
 
     /// What starts as soon as the project goes on, because the owner approved it beforehand and it
@@ -237,6 +270,16 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
         true => Pace::Paused,
         false => Pace::Runs,
     })
+}
+
+/// The projects that are paused now, the oldest pause first.
+pub(crate) async fn paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT project FROM pauses WHERE space=? AND ended_at IS NULL ORDER BY number",
+    )
+    .bind(space)
+    .fetch_all(tx)
+    .await
 }
 
 pub(crate) async fn read(

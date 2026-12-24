@@ -1383,6 +1383,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
@@ -1863,7 +1864,21 @@ finish
     let renew = json!({ "checks": checks, "was": had });
     taps.tap("POST /api/tasks/:id/checks", &path, &renew);
 
-    let (path, body) = start(&orchard.task(&id), BUILD);
+    // From here on the project is paused, and only this task goes on.
+    let path = format!("{project}/pause");
+    let body = json!({ "newest": 0, "stops": [] });
+    let paused = &taps.tap("POST /api/projects/:id/pause", &path, &body)["paused"];
+    let pause = json!({ "pause": paused["number"] });
+    for (tap, goes_on) in [("go-on", json!([id])), ("hold", json!([]))] {
+        let (route, path) = ["/api/tasks/:id", &format!("/api/tasks/{id}")]
+            .map(|task| format!("{task}/{tap}"))
+            .into();
+        taps.tap(&format!("POST {route}"), &path, &pause);
+        assert_eq!(orchard.get("/api/projects")[0]["paused"]["goesOn"], goes_on);
+    }
+
+    let (path, mut body) = start(&orchard.task(&id), BUILD);
+    body["pause"] = pause["pause"].clone();
     taps.tap("POST /api/phases/:id/start", &path, &body);
     let task = orchard.until_status(&id, BUILD, "asks");
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
@@ -1892,7 +1907,8 @@ finish
     let (path, body) = note(&task, BUILD, "Quieter, please.");
     taps.tap("POST /api/phases/:id/notes", &path, &body);
     let task = orchard.until_status(&id, BUILD, "continue");
-    let (path, body) = resume(&task, BUILD);
+    let (path, mut body) = resume(&task, BUILD);
+    body["pause"] = pause["pause"].clone();
     orchard.tap(&path, &body);
     orchard.until(&id, BUILD, |phase| {
         orchard.log_text(phase).contains("late.txt")
@@ -1913,7 +1929,16 @@ finish
     let waits = phase(&task, BUILD)["waiting"].as_array().unwrap().iter();
     let words = waits.filter(|message| message["kind"] != "check");
     body["waiting"] = words.map(|message| message["id"].clone()).collect();
+    body["pause"] = pause["pause"].clone();
     taps.tap("POST /api/phases/:id/continue", &path, &body);
+    let mut on = pause;
+    on["starts"] = json!([]);
+    let on = taps.tap(
+        "POST /api/projects/:id/go-on",
+        &format!("{project}/go-on"),
+        &on,
+    );
+    assert_eq!(on["paused"], Value::Null);
     orchard.until_status(&id, BUILD, "result");
 
     let task = orchard.until_checked(&id, BUILD);

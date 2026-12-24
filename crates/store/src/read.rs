@@ -222,6 +222,16 @@ pub struct TaskSummary {
     pub initiative: Option<String>,
 }
 
+/// See [`Store::inbox`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxView {
+    pub tasks: Vec<TaskSummary>,
+    /// The initiatives that ask whether they are complete, each with its project.
+    pub asking: Vec<(String, String)>,
+    /// The projects that are paused now.
+    pub paused: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhaseSummary {
     pub id: String,
@@ -602,13 +612,17 @@ impl Store {
         Ok(tasks)
     }
 
-    /// The same with how many initiatives ask the owner whether they are complete, from one moment.
-    /// The tasks say all that this needs, so it reads only the initiatives beside them.
-    pub async fn inbox(&self, space: &str) -> Result<(Vec<TaskSummary>, i64)> {
+    /// What can wait for the owner, all of it from one moment.
+    pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
         let tasks = summaries(&mut tx, space, None).await?;
         let asking = asking(&mut tx, space, &tasks).await?;
-        Ok((tasks, asking))
+        let paused = pauses::paused(&mut tx, space).await?;
+        Ok(InboxView {
+            tasks,
+            asking,
+            paused,
+        })
     }
 
     pub async fn task(&self, space: &str, task: &str) -> Result<Option<TaskView>> {

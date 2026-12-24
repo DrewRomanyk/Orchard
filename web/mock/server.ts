@@ -286,6 +286,10 @@ export class Mock {
     task.updatedAt = iso();
   }
 
+  #asking(): string[] {
+    return this.initiatives.filter(({ state }) => state === "asks").map(({ id }) => id);
+  }
+
   inbox(): InboxItem[] {
     const items: InboxItem[] = [];
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
@@ -414,7 +418,7 @@ export class Mock {
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     // Only the newest list of a project can wait.
     const waits = (list: Proposal) => list.state === "open" && this.proposals(list.projectId)[0] === list;
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.#asking().length, asks: this.#asking(), paused: [], plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;

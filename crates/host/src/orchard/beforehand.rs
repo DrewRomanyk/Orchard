@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_core::Budget;
+use orchard_core::{Budget, handoff::Blocked};
 use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
 
 use super::{
@@ -72,11 +72,7 @@ impl Orchard {
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
         let account = self.account(&one.account).await?;
-        if one.limited {
-            let why = format!("{} has reached its limit for now.", account.name);
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
-        may_spend(&account)?;
+        may_use(one, &account)?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
         let _turn = self.owner_turn.lock().await;
@@ -94,7 +90,12 @@ impl Orchard {
         let who = self.tools.who(&ready.account.id);
         let handed =
             (self.store).start_approved(SPACE, &one.phase, &ready.base, order, who.as_deref());
-        let handed = handed.await?.map_err(refused)?;
+        let handed = match handed.await? {
+            Ok(handed) => handed,
+            // The owner paused the project since this was found. It waits, and nothing is wrong.
+            Err(store::Refusal::Handoff(Blocked::Paused)) => return Ok(()),
+            Err(why) => return Err(refused(why)),
+        };
         self.launch(handed.worker, ready.account.id, who);
         Ok(())
     }
@@ -148,6 +149,15 @@ impl Orchard {
             },
         })
     }
+}
+
+/// What keeps an account from starting this, as far as the store knows.
+pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
+    if one.limited {
+        let why = format!("{} has reached its limit for now.", account.name);
+        return Err(Refusal::new(Problem::Blocked, why));
+    }
+    may_spend(account)
 }
 
 pub(super) fn may_spend(account: &AccountView) -> Reply<()> {

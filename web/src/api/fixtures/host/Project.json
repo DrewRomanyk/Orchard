@@ -71,6 +71,14 @@
       }
     ],
     "openTasks": 1,
+    "paused": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "goesOn": [
+        "t-1"
+      ],
+      "number": 2
+    },
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {
@@ -146,6 +154,14 @@
       }
     ],
     "openTasks": 1,
+    "paused": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "goesOn": [
+        "t-1"
+      ],
+      "number": 2
+    },
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {
@@ -212,6 +228,14 @@
       }
     ],
     "openTasks": 1,
+    "paused": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "goesOn": [
+        "t-1"
+      ],
+      "number": 2
+    },
     "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {

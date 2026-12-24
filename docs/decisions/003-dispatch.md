@@ -116,7 +116,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 ### A paused project
 
-**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). `core` and the store have the rule. The Host's routes and the page come next, so nobody can pause yet.**
+**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). `core`, the store and the Host have it. The page comes next, so nobody can tap it yet.**
 
 The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored.
 
@@ -128,7 +128,7 @@ The owner can pause a project. Then only their own taps start anything in it. A 
 
 Three choices, with their reason:
 
-1. **What asked before the pause is quiet too.** It is not gone: one line counts it and leads to the project. A pause that still asks is none.
+1. **What asked before the pause is quiet too.** It is not gone: one line counts it and leads to the project, with the questions of workers apart. A pause that still asks is none. One function in the Host says what may ask, so Needs you, its number and the notifications agree. A pull request that stopped halfway still asks, because half of it is outside of this computer already.
 2. **A chosen task goes on until it is held again** or until the next pause, with its questions and its approved phases. The owner's start or Continue chooses it. If each phase needed its own tap, choosing a task would be no more than a start.
 3. **Checks go on,** and so do reading GitHub and handing out accepted work. They belong to work that was started before and use no plan. Each check can still be stopped.
 
