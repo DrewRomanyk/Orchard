@@ -44,8 +44,8 @@ export function TryIt({ result, phase, view, waits }: { result: PhaseResult; pha
 
 function Tap({ how, newest, result, phase, again }: { how: HowToTry; newest: { id: string | undefined } | undefined; result: PhaseResult; phase: Phase; again: boolean }) {
   const change = useChange(`phase ${phase.id}`);
-  const shown = useShown(newest && { resultId: result.id, commit: result.commit, howToTry: how, newest: newest.id }, {
-    resultId: "the result", commit: "its commit", howToTry: "the command that serves the page",
+  const shown = useShown(newest && { result: { resultId: result.id, commit: result.commit }, howToTry: how, newest: newest.id }, {
+    result: (was, now) => `the result, from commit ${short(was.commit)} to ${short(now.commit)}`, howToTry: "the command that serves the page",
     // It says nothing about this result, and the Host starts no second one.
     newest: () => undefined,
   });
@@ -56,8 +56,8 @@ function Tap({ how, newest, result, phase, again }: { how: HowToTry; newest: { i
         {" "}<b>This runs code that an agent wrote, on this computer.</b> It proves nothing and is no check.
       </p>
       <p className="text-sm text-muted-foreground">Runs <code><Inert text={joinCommand(how.command)} /></code></p>
-      <Act change={change} shown={shown} onAct={({ newest, ...was }) =>
-        void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...was, ...(newest !== undefined && { newest }) }, {
+      <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
+        void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
           say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
         })}>{again ? "Try it again" : "Try it"}</Act>
     </>
