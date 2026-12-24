@@ -2019,6 +2019,11 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         ("waits", flag, "“Alarms” ships behind no flag"),
         (
             "waits",
+            json!([{ "on": alarms, "step": "designing", "why": "w" }]),
+            "waits for “Alarms”. It has to stay a draft.",
+        ),
+        (
+            "waits",
             circle,
             "Verify of “Write a month as CSV” waits until “Export button” is merged.",
         ),
