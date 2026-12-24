@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Complete, Id, Initiative, InitiativeState, OpenInitiative, SeenTask, TaskSummary, WarnedTask } from "../api/types.ts";
+import type { Complete, Id, InboxItem, Initiative, InitiativeState, OpenInitiative, SeenTask, TaskSummary, WarnedTask } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -20,29 +20,33 @@ export const initiativeSign: Record<InitiativeState, State | "complete"> = {
 };
 
 export function InitiativePage({ id }: { id: string }) {
-  const [initiative, projects, tasks] = [useRead(paths.read.initiative(id)), useRead(paths.read.projects), useRead(paths.read.allTasks)];
-  // Its tasks have names only in the list of all tasks, and nobody should decide about a number.
+  const initiative = useRead(paths.read.initiative(id));
+  const { all: work, states } = useWork();
+  // Its tasks have names only in the list of all tasks, and nobody should decide about a number. What each is at rests on the inbox too.
   return (
-    <WaitPage of={useMemo(() => together({ initiative, projects, tasks }), [initiative, projects, tasks])} name="initiative">
-      {({ initiative, projects, tasks }) => (
+    <WaitPage of={useMemo(() => together({ initiative, work }), [initiative, work])} name="initiative">
+      {({ initiative, work: { projects, tasks, inbox } }) => (
         <Page initiative={initiative} project={projects.find((p) => p.id === initiative.projectId)?.name}
-          tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} />
+          tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} />
       )}
     </WaitPage>
   );
 }
 
-function Page({ initiative, project, tasks, all }: { initiative: Initiative; project: string | undefined; tasks: TaskSummary[]; all: TaskSummary[] }) {
+function Page({ initiative, project, tasks, all, states, inbox }: {
+  initiative: Initiative; project: string | undefined; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[];
+}) {
   const { state, name, goal, reachedWhen, wantedBy, running, warning } = initiative;
-  const { states, inbox } = useWork();
-  const about = useMemo(() => Map.groupBy(inbox?.items ?? [], (item) => item.taskId), [inbox]);
+  const about = useMemo(() => Map.groupBy(inbox, (item) => item.taskId), [inbox]);
   const over = state === "completing" || state === "completed";
+  // Opened again, it can hold workers of its own. Those of dropped tasks still have to stop.
+  const stopping = state === "completing" ? running : running.filter(({ phaseId }) => tasks.some((t) => t.stage === "dropped" && t.phases.some((p) => p.id === phaseId)));
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
         <p className="text-sm"><a className="text-primary" href={href(["projects", initiative.projectId])}>{project === undefined ? "Project" : <Inert text={project} />}</a></p>
         <p className={`flex gap-1.5 leading-5 font-semibold ${state === "asks" ? "text-needs" : ""}`}>
-          <span className="flex h-5 items-center"><Glyph state={initiativeSign[state]} /></span>{initiativeWord[state]}
+          <span className="flex h-5 items-center"><Glyph state={initiativeSign[state]} /></span>{initiativeWord(initiative)}
         </p>
         <Title name={name} className="font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
       </div>
@@ -60,10 +64,10 @@ function Page({ initiative, project, tasks, all }: { initiative: Initiative; pro
           <CompleteIt initiative={initiative} all={all} />
         </section>
       ) : null}
-      {running.length > 0 && state === "completing" && (
+      {stopping.length > 0 && (
         <div role="status">
-          <p>{running.length === 1 ? "This worker is" : "These workers are"} still being stopped:</p>
-          <ul className="pl-4.5">{running.map(({ phaseId }) => {
+          <p>{stopping.length === 1 ? "This worker is" : "These workers are"} still being stopped:</p>
+          <ul className="pl-4.5">{stopping.map(({ phaseId }) => {
             const task = all.find((one) => one.phases.some((p) => p.id === phaseId));
             return <li key={phaseId}>{task ? <><Inert text={task.phases.find((p) => p.id === phaseId)!.name} /> of <a className="text-primary" href={href(["tasks", task.id], { phase: phaseId })}><Inert text={task.title} /></a></> : "Its task is not here any more"}</li>;
           })}</ul>
@@ -72,16 +76,14 @@ function Page({ initiative, project, tasks, all }: { initiative: Initiative; pro
       <section aria-labelledby="its-tasks" className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <h2 id="its-tasks" className="text-lg font-semibold">Tasks</h2>
         {tasks.length === 0 && <p>None yet.</p>}
-        {states && (
-          <ul className="list-none divide-y divide-border">
-            {tasks.map((task) => <WorkRow key={task.id} task={task} project={undefined} state={states.get(task.id) ?? "waiting"} about={about.get(task.id) ?? []} />)}
-          </ul>
-        )}
+        <ul className="list-none divide-y divide-border">
+          {tasks.map((task) => <WorkRow key={task.id} task={task} project={undefined} state={states.get(task.id)!} about={about.get(task.id) ?? []} />)}
+        </ul>
       </section>
       {(state === "under_way" || state === "empty") && (
         <More title="Complete it now">{() => (
           <>
-            <p>{warning.open.length ? "Work in it is still open. Completing it now drops that." : "Nothing in it is done yet."} You can open it again, and take up each task again.</p>
+            <p>{warning.open.length ? "Not all of it is done. Completing it now drops the rest." : `${tasks.length ? "Everything in it was dropped" : "It has no tasks yet"}.`} You can open it again, and take up each task again.</p>
             <CompleteIt initiative={initiative} all={all} />
           </>
         )}</More>
@@ -110,9 +112,14 @@ function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSumm
   });
   const [confirmed, confirm] = useConfirmed(shown);
   const open = warning.open.length;
+  const accepted = all.filter((task) => task.stage === "on_its_way" && warning.open.some((t) => t.taskId === task.id)).length;
+  const still = [
+    ...(open > accepted ? [`${open - accepted === 1 ? "one task is" : `${open - accepted} tasks are`} still open`] : []),
+    ...(accepted ? [`${accepted === 1 ? "one task is" : `${accepted} tasks are`} accepted and still on the way`] : []),
+  ].join(", and ");
   return (
     <>
-      {open > 0 && <div className="note"><p><b>{open === 1 ? "One task is" : `${open} tasks are`} still open:</b></p><Says tasks={warning.open} /></div>}
+      {open > 0 && <div className="note"><p><b>{still[0]?.toUpperCase()}{still.slice(1)}:</b></p><Says tasks={warning.open} /></div>}
       {working.length > 0 && <div className="note"><p><b>This stops the work at:</b></p><ul className="pl-4.5">{working.map((t) => <li key={t.id}><Inert text={t.title} /></li>)}</ul></div>}
       {warning.waitedForBy.length > 0 && <div className="note"><p><b>Elsewhere, these would wait in vain:</b></p><ul className="pl-4.5">{warning.waitedForBy.map((one) => <li key={one}><Inert text={title(one)} /></li>)}</ul></div>}
       {warning.unchecked.length > 0 && <div className="note"><p><b>Orchard cannot check this now:</b></p><Says tasks={warning.unchecked} /></div>}
@@ -134,7 +141,7 @@ function Over({ initiative: { id, version, state, confirmedAt, confirmedBy } }: 
   return (
     <section className={cardVariants()} aria-labelledby="over">
       <h2 id="over" tabIndex={-1} className="text-lg font-semibold">{state === "completing" ? "This initiative is being completed" : "This initiative is complete"}</h2>
-      {confirmedBy !== undefined && confirmedAt !== undefined && <p>Completed by <Inert text={confirmedBy} />, <When at={confirmedAt} />. Its tasks stay as they are until you open it again.</p>}
+      {confirmedBy !== undefined && confirmedAt !== undefined && <p>Completed by <Inert text={confirmedBy} />, <When at={confirmedAt} />. To take up or reopen one of its tasks opens it again too.</p>}
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Initiative, OpenInitiative>(paths.initiative(id) + "/reopen", was, {
           say: "Open again. Nothing has started.", shows: paths.read.initiative(id), focus: "main",

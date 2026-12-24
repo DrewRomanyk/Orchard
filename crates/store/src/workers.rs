@@ -126,6 +126,8 @@ pub enum Progress {
     /// The owner wrote or an answer came, and this worker never got it. It has to read that
     /// before it can propose a result. Nothing changed.
     Unread,
+    /// The owner wrote to this Lead and has no answer yet. Nothing changed.
+    OwnerWaits,
     /// A Lead tried what only a phase's worker does, or the other way round.
     WrongRole,
     Fenced,
@@ -278,15 +280,17 @@ impl Store {
 
     /// The runner confirmed that a fenced worker is no longer running.
     pub async fn confirm_stopped(&self, worker: &Worker) -> Result<bool> {
-        let stopped = sqlx::query(
-            "UPDATE workers SET stopped=1
+        let stopped = self
+            .change(
+                sqlx::query(
+                    "UPDATE workers SET stopped=1
             WHERE space=? AND phase=? AND generation=? AND state='fenced'",
-        )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.0)
-        .await?;
+                )
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(stopped.rows_affected() == 1)
     }
 

@@ -473,7 +473,7 @@ test("an accepted task can be dropped and taken up, which opens its completed in
   await main.getByRole("button", { name: "Take it up again" }).click();
   await expect(main.getByRole("heading", { name: "This task is dropped" })).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/take-up", body: { resultId, opens: { id: "i-done", version: 3 } } });
-  expect([task.stage, mock.initiatives.at(-1)!.state]).toEqual(["on_its_way", "open_again"]);
+  expect([task.stage, mock.initiatives.at(-1)!.state]).toEqual(["on_its_way", "under_way"]);
 });
 
 /** Opens a task whose worker gave its last sign so many seconds ago, on a device whose clock stands still at `now`. */

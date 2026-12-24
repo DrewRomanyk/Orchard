@@ -11,13 +11,17 @@ import { go, href } from "../ui/route.ts";
 import { count, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
 
-const STATES = { all: "All", needs: "Needs you", working: stateWord.working, waiting: stateWord.waiting, done: stateWord.done };
+const STATES = { all: "All", needs: "Needs you", working: "Under way", waiting: stateWord.waiting, done: stateWord.done };
 type Which = keyof typeof STATES;
 const GROUPS = { project: "By project", state: "By state" };
 type Group = keyof typeof GROUPS;
 
-/** Nothing is left to do for a dropped task either, so it stands with those that are done. Its own word says what became of it. */
-const fits = (which: Which, state: State) => which === "all" || which === (state === "dropped" ? "done" : isQuiet(state) ? state : "needs");
+/**
+ * Nothing is left to do for a dropped task either, so it stands with those that are done. What is accepted but not
+ * merged is still under way. The own word of each says what it is at.
+ */
+const placed = (state: State): Exclude<Which, "all"> => (state === "dropped" ? "done" : state === "on_its_way" ? "working" : isQuiet(state) ? state : "needs");
+const fits = (which: Which, state: State) => which === "all" || which === placed(state);
 
 /** Every task, by project or by what it is at. What is chosen stands in the address, so that Back from a task finds it again. */
 export function WorkPage({ params }: { params: URLSearchParams }) {

@@ -58,6 +58,107 @@ fn a_save_holds_new_changed_and_removed_files() {
     assert_eq!(shown, expected);
 }
 
+/// Claude Code's sandbox puts an empty file that nobody may write in the place of each name that a
+/// command must not make. Only the look of it tells that, because the names are not Orchard's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_save_never_takes_what_a_sandbox_puts_in_the_place_of_a_file() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".profile"), "PATH=x\n").unwrap();
+        fs::write(owner.join("empty"), "").unwrap();
+    });
+    let put = |name: &str, text: &str, mode| {
+        desk.write(name, text);
+        let path = desk.folder.join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for name in [".mcp.json", ".claude", ".bashrc"] {
+        put(name, "", 0o444);
+    }
+    assert_eq!(desk.save(), desk.base);
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    assert!(written.left_out.other.is_empty(), "{:?}", written.left_out);
+    // Such a folder is no reason to keep it.
+    desk.project.discard(&desk.folder, &desk.base).unwrap();
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+
+    // The worker may have removed this one, or emptied it.
+    fs::remove_file(desk.folder.join(".profile")).unwrap();
+    put(".profile", "", 0o444);
+    // Perhaps a name of a later version, perhaps a file of the worker's own.
+    put("of-a-later-version", "", 0o444);
+    // It was there and is no such name, so the worker emptied it.
+    put("a.txt", "", 0o444);
+    // What only looks a little like it is a file like any other.
+    put("empty", "", 0o444);
+    put(".editorconfig", "", 0o644);
+    put("locked", "text", 0o444);
+    put("sub/__init__.py", "", 0o444);
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    let mut named = written.left_out.other;
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        named,
+        [
+            (".profile".into(), Reason::HoldsAPlace),
+            ("of-a-later-version".into(), Reason::HoldsAPlace)
+        ]
+    );
+    let expected = [
+        "100644 .editorconfig",
+        "100644 .gitignore",
+        "100644 .profile",
+        "100644 a.txt",
+        "100644 empty",
+        "100644 locked",
+        "100644 sub/__init__.py",
+    ];
+    assert_eq!(desk.files(&written.commit), expected);
+    assert_eq!(desk.text(&written.commit, ".profile"), "PATH=x\n");
+    assert_eq!(desk.text(&written.commit, "a.txt"), "");
+}
+
+/// On Linux a worker can make `.CLAUDE`. On the owner's Mac it would be `.claude`, which steers
+/// their own Claude Code.
+#[test]
+fn a_save_takes_no_settings_of_claude_code_in_another_spelling() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".Mcp.json"), "the owner's").unwrap();
+    });
+    // What the project held before is no news.
+    assert_eq!(desk.save(), desk.base);
+    desk.write(".Mcp.json", "the worker's");
+    desk.write(".CLAUDE/settings.json", "{}");
+    desk.write("docs/.CLAUDE/settings.json", "{}");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "Save")
+        .unwrap();
+    let mut named = written.left_out.other;
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        named,
+        [
+            (".CLAUDE/settings.json".into(), Reason::Steers),
+            (".Mcp.json".into(), Reason::Steers)
+        ]
+    );
+    let expected = [
+        "100644 .Mcp.json",
+        "100644 .gitignore",
+        "100644 a.txt",
+        "100644 docs/.CLAUDE/settings.json",
+    ];
+    assert_eq!(desk.files(&written.commit), expected);
+    assert_eq!(desk.text(&written.commit, ".Mcp.json"), "the owner's");
+}
+
 #[test]
 fn an_unchanged_folder_gives_the_last_save_again() {
     let desk = Desk::new();

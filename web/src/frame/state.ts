@@ -2,7 +2,7 @@ import type { InboxItem, TaskSummary } from "../api/types.ts";
 import { list, phaseWord, stateWord } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. The first seven need them. */
-export type State = Exclude<InboxItem["kind"], "lead_answered"> | "dropped";
+export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
 const NEEDS: State[] = ["question", "result", "stopped", "branch", "approve_design", "continue", "start"];
@@ -11,7 +11,7 @@ const NEEDS: State[] = ["question", "result", "stopped", "branch", "approve_desi
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
 
 /** The states that need nothing from the owner, in the order they are listed. The sidebar has no dropped tasks. */
-export const QUIET = ["working", "waiting", "done"] as const satisfies State[];
+export const QUIET = ["working", "on_its_way", "waiting", "done"] as const satisfies State[];
 export type Quiet = (typeof QUIET)[number] | "dropped";
 
 export const isQuiet = (state: State): state is Quiet => state === "dropped" || (QUIET as readonly State[]).includes(state);
@@ -29,7 +29,7 @@ export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, 
     return [id, stage === "dropped" ? "dropped"
       : rank !== undefined ? NEEDS[rank]!
       : phases.some((phase) => phase.status === "working") ? "working"
-      : phases.every((phase) => phase.status === "done") ? "done" : "waiting"];
+      : stage === "on_its_way" || stage === "done" ? stage : "waiting"];
   }));
 }
 
