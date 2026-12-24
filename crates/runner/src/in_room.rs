@@ -1,13 +1,28 @@
 //! The first program of a room for an agent, run by the `orchard` program through [`main`] and put
-//! there by [`crate::AgentRoom::start`]. It looks whether the room is made of what was checked, and
-//! starts the plugin's program. When that one ends, this ends too, and the system ends everything
-//! else in the room with it. It also ends when the guard outside is gone.
+//! there by [`crate::AgentRoom::start`]. It looks whether the room is made of what was checked, gives
+//! the ports of the room to the Host, and starts the plugin's program. When that one ends, this ends
+//! too, and the system ends everything else in the room with it. It also ends when the guard outside
+//! is gone.
 
-use std::{env, io, process::ExitCode};
+use std::{env, io, path::PathBuf, process::ExitCode};
+
+use serde::{Deserialize, Serialize};
+
+use crate::sandbox::Ids;
+
+/// The first argument of [`main`]. The program and its arguments follow.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Inside {
+    pub made_of: Ids,
+    /// The socket where the Host waits for the ports of the room.
+    pub door: PathBuf,
+    /// Those with a number that is known before.
+    pub ports: Vec<u16>,
+}
 
 pub fn main(args: &[String]) -> ExitCode {
     let done = match args {
-        [made_of, program, args @ ..] => inside::run(made_of, program, args),
+        [inside, program, args @ ..] => inside::run(inside, program, args),
         _ => Err(io::Error::other("Orchard starts this itself")),
     };
     done.map_or_else(
@@ -31,15 +46,17 @@ mod inside {
 
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
+    use super::Inside;
     use crate::{
         group::spawning,
         leash::{LEASH_END, Leash},
-        sandbox::{Ids, id},
+        sandbox::id,
+        way_out::hand_over::give,
     };
 
-    pub(super) fn run(made_of: &str, program: &str, args: &[String]) -> io::Result<u8> {
-        let made_of: Ids = serde_json::from_str(made_of)?;
-        for (path, before) in &made_of {
+    pub(super) fn run(inside: &str, program: &str, args: &[String]) -> io::Result<u8> {
+        let inside: Inside = serde_json::from_str(inside)?;
+        for (path, before) in &inside.made_of {
             let now = fs::symlink_metadata(path).ok();
             if now.map(|facts| id(&facts)).as_ref() != Some(before) {
                 let what = format!("{} was exchanged while the room was built", path.display());
@@ -60,8 +77,18 @@ mod inside {
         for signal in [SIGTERM, SIGINT, SIGHUP] {
             signal_hook::flag::register(signal, Arc::default())?;
         }
+        let proxy = give(&inside.ports, &inside.door)
+            .map_err(|error| io::Error::other(format!("nobody took over its ports: {error}")))?;
+        let proxy = format!("http://127.0.0.1:{proxy}");
         let mut command = Command::new(program);
         command.env_remove(LEASH_END);
+        for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+            command.env(name, &proxy).env(name.to_lowercase(), &proxy);
+        }
+        // What is on this computer has its own number here.
+        for name in ["NO_PROXY", "no_proxy"] {
+            command.env(name, "127.0.0.1,localhost");
+        }
         close_fds::set_fds_cloexec(3, &[]);
         let status = spawning(command.args(args).stdin(Stdio::null()))
             .map_err(|error| {

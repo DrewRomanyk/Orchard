@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    Disposition, RoutePolicy, Trigger,
+    Disposition, RoutePolicy, RunFor, Trigger,
     delivery::{DECISION, INTERPRETATION, Line, digest},
     handoff::{Asker, Blocked, Fenced, may_replace},
     phase::Status,
@@ -236,7 +236,7 @@ impl Store {
         let knew = knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         let by = Trigger::OwnerRequest;
         let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
-        let (handed, project) = match first {
+        let (handed, is_for) = match first {
             Ok(first) => first,
             Err(refusal) => return Ok(refusal.into()),
         };
@@ -246,7 +246,7 @@ impl Store {
         if !seen {
             return Ok(Refusal::Outdated.into());
         }
-        tap.record(&mut tx, &what, phase, Some(&project)).await?;
+        tap.record(&mut tx, &what, phase, is_for.project()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(handed))
     }
@@ -318,7 +318,7 @@ impl Store {
         if shown.reviewed {
             review(&mut tx, &old, tap.owner).await?;
         }
-        let (project, builds_on) = (facts.project.clone(), facts.base.is_some());
+        let (is_for, builds_on) = (facts.is_for.clone(), facts.base.is_some());
         let handed = match hand_over(&mut tx, &old, Asker::Owner, &order, facts).await? {
             Next::Handed(handed) => handed,
             Next::Blocked(why) => return Ok(Refusal::Handoff(why).into()),
@@ -336,7 +336,7 @@ impl Store {
             }
             _ => return Ok(Refusal::Outdated.into()),
         };
-        tap.record(&mut tx, &what, phase, Some(&project)).await?;
+        tap.record(&mut tx, &what, phase, is_for.project()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(handed))
     }
@@ -721,7 +721,7 @@ async fn knew_the_pause(
     shown: PauseShown,
 ) -> Result<bool> {
     let facts = PhaseFacts::read(tx, space, phase).await?;
-    let Some((project, Some(task))) = facts.map(|facts| (facts.project, facts.task)) else {
+    let Some(RunFor::Task { project, task }) = facts.map(|facts| facts.is_for) else {
         return Ok(false);
     };
     goes_on(tx, space, &project, &task, shown).await
@@ -761,7 +761,7 @@ async fn still_stand(
     Ok(true)
 }
 
-/// Make a phase's first worker, and name its project. The caller commits, or gives it up.
+/// Make a phase's first worker, and say what it is for. The caller commits, or gives it up.
 pub(crate) async fn first_worker(
     tx: &mut SqliteConnection,
     space: &str,
@@ -769,7 +769,7 @@ pub(crate) async fn first_worker(
     base: &str,
     order: &Order<'_>,
     trigger: Trigger,
-) -> Result<std::result::Result<(Handed, String), Refusal>> {
+) -> Result<std::result::Result<(Handed, RunFor), Refusal>> {
     let facts = match startable(tx, space, phase, order).await? {
         Ok(facts) => facts,
         Err(refusal) => return Ok(Err(refusal)),
@@ -795,7 +795,7 @@ pub(crate) async fn first_worker(
     };
     let automatic = trigger != Trigger::OwnerRequest;
     insert_worker(tx, &handed, order, automatic).await?;
-    Ok(Ok((handed, facts.project)))
+    Ok(Ok((handed, facts.is_for)))
 }
 
 /// The phase an order is for, if it is still what was on screen and work may go on there.
@@ -807,7 +807,7 @@ async fn startable(
 ) -> Result<std::result::Result<PhaseFacts, Refusal>> {
     let facts = PhaseFacts::read(tx, space, phase).await?;
     // A Lead has its own way to start.
-    let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+    let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
         return Ok(Err(Refusal::Missing));
     };
     // An owner's tap was asked this before. The Host's replacement was not.
@@ -816,14 +816,14 @@ async fn startable(
     }
     let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
         .bind(space)
-        .bind(&facts.task)
+        .bind(facts.is_for.task())
         .fetch_one(&mut *tx)
         .await?;
     let other_runs: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM unsettled WHERE space=? AND task=? AND phase<>?)",
     )
     .bind(space)
-    .bind(&facts.task)
+    .bind(facts.is_for.task())
     .bind(phase)
     .fetch_one(tx)
     .await?;
