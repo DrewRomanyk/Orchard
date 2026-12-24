@@ -237,6 +237,53 @@ fn a_check_nobody_could_look_after_has_no_result() {
     assert_eq!(phase(&accepted, BUILD)["status"], "done");
 }
 
+/// What the answer to a save and the skill promise a worker: it finishes while its check runs, a
+/// failure after that is for the owner, and nobody starts because of it.
+#[test]
+fn a_worker_finishes_without_waiting_for_a_check_that_fails_later() {
+    let place = Place::new();
+    let steps =
+        "call take_messages {}\nappend quiet.txt x\ncall save_progress {\"note\": \"Quiet\"}\n";
+    place.script("implement", &format!("{steps}{FINISH}"));
+    let (host, hold) = Orchard::start_and_hold_at(&place, "check started");
+    let checks = json!([{ "name": "Slow", "command": ["false"] }]);
+    let project = host.add_project_with(&place, &checks);
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    let proposed = host.until_status(&task, BUILD, "result");
+    let implement = phase(&proposed, BUILD);
+    assert!(hold.is_there(), "the check still runs");
+    assert_ne!(implement["checks"][0]["state"], "fail");
+    let said = host.log_text(implement);
+    assert!(said.contains("finish_phase needs none"), "{said}");
+    hold.go_on();
+
+    host.until_checked(&task, BUILD);
+    // Whoever started because of it would be there by then.
+    sleep(Duration::from_secs(2));
+    let after = host.task(&task);
+    let after = phase(&after, BUILD);
+    assert_eq!(after["checks"][0]["state"], "fail");
+    assert_eq!(after["status"], "result");
+    assert_eq!(after["result"], implement["result"]);
+    assert_eq!(after["run"]["generation"], 1, "no other worker: {after:#}");
+    let (path, mut back) = decide(&host.task(&task), BUILD, "send_back");
+    back["note"] = json!("The check fails.");
+    host.tap(&path, &back);
+}
+
+/// A task without checks gets as far, and nothing waits for one.
+#[test]
+fn a_worker_finishes_a_task_that_has_no_checks() {
+    let story = Checked::new(&json!([]));
+    let done = story.host().until_status(&story.task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["checks"], json!([]));
+    let accepted = story.host().accept(&story.task, BUILD, false);
+    assert_eq!(phase(&accepted, BUILD)["status"], "done");
+}
+
 /// One that hangs does not hold up the others for longer than the owner wants.
 #[test]
 fn the_owner_stops_one_check_and_the_others_go_on() {

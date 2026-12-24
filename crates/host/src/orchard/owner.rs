@@ -304,8 +304,9 @@ impl Orchard {
     /// What a start needs to know anew. Each can take as long as an owner waits, so they go on side
     /// by side, and before any lock.
     async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<()> {
+        let attempt = self.attempt(view, StartedBy::Tap);
         let (looked, asked) = tokio::join!(
-            self.look_before_start(view, StartedBy::Tap),
+            self.look_before_start(view, &attempt),
             self.ask_before_start(account)
         );
         looked.and(asked)

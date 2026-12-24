@@ -10,13 +10,13 @@ use tokio::time::timeout;
 
 use super::{
     Orchard, Reply, brief,
-    merges::{PATIENCE, StartsWithout, no_answer},
+    merges::{StartsWithout, patience},
     owner::refused,
     projects::Head,
 };
 use crate::types::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum StartedBy {
     /// They look at the page, which says when the tool answered last. So a good answer from a
     /// moment ago will do.
@@ -95,20 +95,24 @@ impl Orchard {
         position: usize,
         by: StartedBy,
     ) -> Reply<Option<Head>> {
-        self.look_before_start(view, by).await?;
+        let attempt = self.attempt(view, by);
+        self.look_before_start(view, &attempt).await?;
         if view.phases[position].base.is_some() {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
         self.ask_upstream_now(&project).await;
-        let (orchard, name) = (self.clone(), project.name.clone());
-        // It goes on without us if it takes long, and the next try may find it done.
-        let read = tokio::spawn(async move { orchard.read_heads(&project).await });
-        let read = timeout(PATIENCE, read)
-            .await
-            .map_err(|_| no_answer(&name))?;
+        let (orchard, of) = (self.clone(), project.clone());
+        // It goes on without us if it takes long, and can count for the next try.
+        let read = tokio::spawn(async move { orchard.read_heads(&of).await });
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
-        read.map_err(failed).map(Some)
+        match timeout(patience(), read).await {
+            Ok(read) => read.map_err(failed).map(Some),
+            Err(_) => match self.head_for(&project, &attempt) {
+                Some(head) => Ok(Some(head)),
+                None => Err(self.no_answer(&attempt, &project.name)),
+            },
+        }
     }
 
     /// Everything again under the owner's turn, without waiting for anybody. `head` is from
