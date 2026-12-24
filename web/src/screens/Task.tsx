@@ -12,6 +12,7 @@ import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
+import { Belongs } from "./Belongs.tsx";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
@@ -161,6 +162,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
+            {!dropped && <Belongs task={task} />}
             {["open", "on_its_way"].includes(task.stage) && <More title="What dropping means">{() => <Drop task={task} />}</More>}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
