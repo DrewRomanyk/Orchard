@@ -1760,8 +1760,31 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     known.find(|one| one["name"] == "Work").unwrap().clone()
 }
 
-/// The owner agrees to a plugin and then to an account that it offers.
+/// The owner agrees to a plugin and then to an account that it offers, takes both back and says yes
+/// again.
 fn tap_a_plugin(taps: &mut Taps, place: &Place) {
+    let account = say_yes(taps, place);
+    let orchard = taps.orchard;
+    let path = format!("/api/accounts/{account}/risk");
+    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
+    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
+    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
+    assert!(without["risk"].is_null(), "the fake proves its end");
+
+    let back = json!({ "at": without["confirmedAt"], "stops": [] });
+    let path = format!("/api/accounts/{account}/take-back");
+    let new = taps.tap("POST /api/accounts/:id/take-back", &path, &back);
+    assert!(new["confirmedAt"].is_null() && new["available"] == false);
+    let plugin = orchard.get("/api/plugins")["attached"][0].clone();
+    let back = json!({ "at": plugin["yesAt"], "stops": [] });
+    let path = "/api/plugins/fake/take-back";
+    let new = taps.tap("POST /api/plugins/:id/take-back", path, &back);
+    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
+    assert_eq!(say_yes(taps, place), account);
+}
+
+/// Returns the account.
+fn say_yes(taps: &mut Taps, place: &Place) -> String {
     let orchard = taps.orchard;
     let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
     let agree = json!({ "needs": plugin["needs"] });
@@ -1777,21 +1800,7 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
     let path = "/api/plugins/fake/accounts";
     let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
-    let account = text(&confirmed["accounts"][0]["account"]);
-    let path = format!("/api/accounts/{account}/risk");
-    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
-    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
-    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
-    assert!(without["risk"].is_null(), "the fake proves its end");
-    let back = json!({ "at": without["confirmedAt"], "stops": [] });
-    let path = format!("/api/accounts/{account}/take-back");
-    let new = taps.tap("POST /api/accounts/:id/take-back", &path, &back);
-    assert!(new["confirmedAt"].is_null() && new["available"] == false);
-    let plugin = orchard.get("/api/plugins")["attached"][0].clone();
-    let back = json!({ "at": plugin["yesAt"], "stops": [] });
-    let path = "/api/plugins/fake/take-back";
-    let new = taps.tap("POST /api/plugins/:id/take-back", path, &back);
-    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
+    text(&confirmed["accounts"][0]["account"]).into()
 }
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.

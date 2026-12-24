@@ -3285,6 +3285,29 @@ async fn taking_back_a_plugin_takes_back_its_accounts_and_keeps_each_yes_on_reco
     Ok(())
 }
 
+/// Until now no yes could be taken back, so each one holds.
+#[tokio::test]
+async fn a_yes_from_before_it_could_be_taken_back_holds() -> Result<()> {
+    let team = Team::open().await?;
+    let (_, at) = team.says_yes().await?;
+    let before = "DROP TABLE taken_back; ALTER TABLE plugin_accounts DROP COLUMN holds;
+        PRAGMA user_version = 26;";
+    sqlx::raw_sql(before).execute(&team.raw).await?;
+    let store = Store::open(&team._dir.path().join("orchard.db")).await?;
+    let now = store.plugin_accounts("home").await?.remove(0);
+    assert_eq!(
+        (now.holds, now.taken_back, &now.confirmed_at),
+        (true, 0, &at)
+    );
+    done(team.start_there(&team.phases[0]).await?);
+    let worker = store.running_on("home", Yes::Plugin("t3")).await?.remove(0);
+    let stops = [(worker.phase, worker.generation)];
+    let back = store.take_back(tap(), Yes::Account("plugin-t3"), &at, &stops);
+    assert_eq!(done(back.await?).len(), 1);
+    assert!(!store.plugin_accounts("home").await?[0].holds);
+    Ok(())
+}
+
 /// Whichever comes first, nothing runs without a yes and nothing ends that the owner did not see.
 #[tokio::test]
 async fn a_start_and_a_taking_back_at_once_never_both_happen() -> Result<()> {
@@ -3572,7 +3595,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP VIEW unsettled; DROP VIEW risks; DROP TABLE covered_runs; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP VIEW unsettled; DROP VIEW risks; DROP TABLE covered_runs; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE taken_back; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;
