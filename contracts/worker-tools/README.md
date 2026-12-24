@@ -10,6 +10,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [finish_phase](finish_phase.schema.json) | worker | yes |
 | [answer_question](answer_question.schema.json) | Lead | no |
 | [pass_up](pass_up.schema.json) | Lead | no |
+| [reply_to_owner](reply_to_owner.schema.json) | Lead | no |
 | [finish](finish.schema.json) | Lead | yes |
 | [submit_feedback](../submit-feedback/README.md) | both | no |
 

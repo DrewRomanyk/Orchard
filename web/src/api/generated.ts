@@ -504,6 +504,11 @@ export type Inbox = {
   initiatives: number,
   /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
   plugins: number,
+  /**
+   * The projects in which a message to the Lead waits for a tap of the owner, because
+   * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+   */
+  leads: Array<string>,
 };
 
 export type InboxItem = {
@@ -594,6 +599,24 @@ export type Lead = {
   run?: Run,
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string,
+};
+
+/**
+ * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+ * decides nothing.
+ */
+export type LeadMessage = {
+  n: number,
+  from: With,
+  /** The owner's name, or the ID of the account that the Lead ran on. */
+  by: string,
+  at: string,
+  text: string,
+  /**
+   * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+   * `waits` needs a tap.
+   */
+  state?: TalkState,
 };
 
 export type LeadShown = {
@@ -1296,6 +1319,12 @@ export type TakeUpTask = {
   opens?: SeenInitiative,
 };
 
+/**
+ * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+ * `with_lead` means that the run that goes on has read it.
+ */
+export type TalkState = "waits" | "with_lead" | "answered";
+
 export type Task = {
   outcome: string,
   design: Design,
@@ -1483,4 +1512,20 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+};
+
+/** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
+export type WriteToLead = {
+  requestId: string,
+  /** Left out, the tap only starts the Lead for the messages that have no answer. */
+  text?: string,
+  /** The Lead's account, which this may start. */
+  accountId: string,
+  /** The Lead's newest generation on screen, or 0, and whether it was at work. */
+  generation: number,
+  working: boolean,
+  /** The last message on screen, or 0. */
+  newest: number,
+  /** The owner looked at what the Lead's last run did. */
+  reviewed: boolean,
 };

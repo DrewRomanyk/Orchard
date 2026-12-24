@@ -61,7 +61,10 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
-        (200, r#"{"items":[],"initiatives":0,"plugins":0}"#)
+        (
+            200,
+            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[]}"#
+        )
     );
     let log = "/api/phases/p/log?after=7";
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
@@ -491,7 +494,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 58] = [
+const DOES: [(&str, &str); 60] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -509,6 +512,10 @@ const DOES: [(&str, &str); 58] = [
         "lead_log x LogPart { after: None, before: None }",
     ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
+    (
+        "GET /api/projects/:id/lead/messages",
+        "lead_talk x LogPart { after: None, before: None }",
+    ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
@@ -533,6 +540,10 @@ const DOES: [(&str, &str); 58] = [
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
+    (
+        "POST /api/projects/:id/lead/messages",
+        "Drew write_to_lead x 1",
+    ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/phases/:id/start", "Drew start x 1"),
@@ -607,7 +618,7 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": [], "initiatives": 0, "plugins": 0}),
+        "Inbox" => json!({"items": [], "initiatives": 0, "plugins": 0, "leads": []}),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
@@ -615,6 +626,7 @@ fn sample_of(answer: &str) -> Value {
         "InitiativeSummary" => json!(samples::an_initiative()),
         "Initiative" => json!(samples::initiative()),
         "NewsLine" => json!(samples::news()),
+        "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),

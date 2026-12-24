@@ -175,6 +175,9 @@
         "title": "Wake a snoozed task?"
       }
     ],
+    "leads": [
+      "project-1"
+    ],
     "plugins": 1
   }
 ]

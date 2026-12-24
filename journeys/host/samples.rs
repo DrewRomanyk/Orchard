@@ -417,6 +417,22 @@ pub fn initiative() -> Initiative {
     }
 }
 
+/// One of the owner in this state, or one of the Lead.
+pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
+    LeadMessage {
+        n: 2,
+        from: if state.is_some() {
+            With::Owner
+        } else {
+            With::Lead
+        },
+        by: s(if state.is_some() { "Drew" } else { "codex" }),
+        at: s(AT),
+        text: s("What is left?"),
+        state,
+    }
+}
+
 pub fn news() -> NewsLine {
     NewsLine {
         n: 4,
@@ -857,6 +873,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SeenCheck",
             json!({"name": "test", "state": "fail", "attempt": 2}),
+        ),
+        (
+            "WriteToLead",
+            json!({"requestId": "1", "text": "What is left?", "accountId": "codex",
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
         ),
         (
             "AskLead",
