@@ -932,7 +932,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 75] = [
+const STILL: [(&str, &str); 77] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("looked", "what GitHub says of a tap from before"),
@@ -957,6 +957,8 @@ const STILL: [(&str, &str); 75] = [
     ("set_upstream", "about a project"),
     ("set_how_to_try", "about a project"),
     ("set_lead", "about a project"),
+    ("choose_lead", "about a project"),
+    ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
     ("save_account", "about an account"),
@@ -1303,6 +1305,26 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .interpret(&lead, choice, "The design", order.policy)
         .await?;
     assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    Ok(())
+}
+
+/// The others go to the owner, because the Lead cannot start by itself.
+#[tokio::test]
+async fn a_question_of_a_dropped_task_stays_with_a_lead_that_cannot_start() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let other = desk.ask(&desk.ready("Elsewhere").await?).await?;
+    let dropped = desk.ready("Dropped").await?;
+    let question = desk.ask(&dropped).await?;
+    desk.drop(&dropped).await?;
+    let before = store.request("home", &question).await?.unwrap();
+    assert!(before.with_lead);
+    store.lead_is_not_offered("home", &desk.project).await?;
+    assert_eq!(store.request("home", &question).await?, Some(before));
+    assert!(!store.request("home", &other).await?.unwrap().with_lead);
     Ok(())
 }
 
