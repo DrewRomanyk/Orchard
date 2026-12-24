@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -8,8 +8,8 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useSeenEnd, useStatus } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, short, silence } from "../ui/words.ts";
+import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
+import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
@@ -195,18 +195,21 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
 }
 
 /**
- * That a tool wrote nothing for minutes. No event says so, because nothing happens, so this counts by itself. Without
- * an answer of Orchard nobody knows, and then it says nothing.
+ * That a tool wrote nothing for minutes. No event says so, because nothing happens, so this looks at the clock by
+ * itself. While nobody knows whether Orchard is still there, it says nothing and looks again soon.
  */
 function Silence({ of, lastSign }: { of: string; lastSign: string }) {
+  const host = useHost();
   const { online } = useStatus();
-  const [now, setNow] = useState(Date.now);
+  const [, look] = useReducer((times: number) => times + 1, 0);
+  const now = host.time();
+  const sure = now === undefined ? undefined : sureSilence(lastSign, now);
   useEffect(() => {
-    const toNextMinute = 60_000 - (Math.max(0, Date.now() - Date.parse(lastSign)) % 60_000);
-    const timer = setTimeout(() => setNow(Date.now()), toNextMinute + 50);
+    if (!online) return undefined;
+    const timer = setTimeout(look, sure === undefined ? 2000 : sure < 0 ? -sure : 60_050 - (sure % 60_000));
     return () => clearTimeout(timer);
-  }, [lastSign, now]);
-  const minutes = online && silence(lastSign, now);
+  });
+  const minutes = sure !== undefined && silence(sure);
   return minutes && (
     <p className="text-muted-foreground">
       No sign of <Inert text={of} /> for {minutes}. That can be normal, because a long command gives none.

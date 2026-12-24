@@ -352,16 +352,23 @@ test("the revision one was reading is still there after a look at the overview",
   await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
 });
 
-test("a worker's silence is told by itself, without an alarm, and not while nobody knows", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const run = mock.task("t-pays").phaseDetails.find((p) => p.name === "Review")!.run!;
-  // Six minutes ago is five for sure. A few seconds are missing, and no event will come for it.
-  run.lastSign = new Date(Date.now() - 6 * 60_000 + 3000).toISOString();
+/** Opens a task whose worker gave its last sign so many seconds ago, on a device whose clock stands still at `now`. */
+async function silentFor(page: Page, orchard: Orchard, seconds: number, now = Date.now()) {
+  const run = orchard.mock.task("t-pays").phaseDetails.find((p) => p.name === "Review")!.run!;
+  run.lastSign = new Date(Date.now() - seconds * 1000).toISOString();
+  await page.clock.install({ time: now });
   await orchard.open("tasks/t-pays");
   const worker = page.getByRole("region", { name: "Worker of Review" });
   await expect(worker).toBeVisible();
-  const silent = worker.getByText("No sign of Claude Code for 5 minutes. That can be normal, because a long command gives none.");
-  await expect(silent).toHaveCount(0);
+  return { run, worker, silent: worker.getByText("No sign of Claude Code for 5 minutes. That can be normal, because a long command gives none.") };
+}
+
+test("a worker's silence is told by itself, without an alarm, and not while nobody knows", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { run, worker, silent } = await silentFor(page, orchard, 5 * 60 + 65 - 20);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
+  // No event comes for it.
+  await page.clock.fastForward(25_000);
   await expect(silent).toBeVisible();
   await audit(page);
 
@@ -369,15 +376,30 @@ test("a worker's silence is told by itself, without an alarm, and not while nobo
   await expect(page.getByText("Orchard is not answering.")).toBeVisible();
   await expect(silent).toHaveCount(0);
   mock.up = true;
-  await expect(silent).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0, { timeout: 8000 });
 
   run.lastSign = new Date().toISOString();
   mock.changed(["t-pays"]);
-  await expect(silent).toHaveCount(0);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
 
   // The Host forgets it when it starts again. Then nobody knows, so the page says nothing.
   delete run.lastSign;
   mock.changed(["t-pays"]);
   await expect(worker.getByText(/No sign/)).toHaveCount(0);
   await expect(worker.getByRole("button", { name: "Stop this worker" })).toBeVisible();
+});
+
+test("a wrong clock on the device does not change how long a worker was silent", async ({ page, orchard }) => {
+  const { silent } = await silentFor(page, orchard, 6 * 60 + 10, Date.now() + 2 * 3600_000);
+  await expect(silent).toBeVisible();
+});
+
+test("a device that slept says nothing about a worker before it hears of the Host again", async ({ page, orchard }) => {
+  const { worker } = await silentFor(page, orchard, 5 * 60 + 65 - 10);
+  await worker.evaluate((card) => {
+    const said: string[] = Object.assign(window, { said: [] }).said;
+    new MutationObserver(() => said.push(card.textContent)).observe(card, { subtree: true, childList: true, characterData: true });
+  });
+  await page.clock.fastForward(3 * 3600_000);
+  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said.filter((text) => /No sign/.test(text)))).toEqual([]);
 });

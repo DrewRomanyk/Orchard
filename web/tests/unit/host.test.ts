@@ -22,6 +22,8 @@ class Wire {
   signedOut = false;
   csrf = "token";
   up = true;
+  /** What the Host's clock says, if it says so. */
+  date: Date | undefined;
   streams: { send: (text: string) => void; drop: () => void; close: () => void; cursor: string | undefined }[] = [];
   /** Paths that wait for the test instead of answering at once. */
   held = new Set<string>();
@@ -31,7 +33,7 @@ class Wire {
     const method = init.method ?? "GET";
     const call: Call = {
       method, path: input, headers, body: init.body ? JSON.parse(init.body as string) : undefined,
-      answer: (status, body) => resolve(Response.json(body ?? {}, { status })),
+      answer: (status, body) => resolve(Response.json(body ?? {}, { status, headers: this.date && { date: this.date.toUTCString() } })),
       drop: () => reject(new TypeError("network")),
     };
     init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
@@ -473,4 +475,29 @@ test("a link opened while signed in is used up, and the session goes on", async 
   await settle();
   assert.deepEqual(wire.posts().map((c) => [c.path, c.body]), [["/api/session", { code: "code" }]]);
   assert.equal(host.status().phase.kind, "signed_in");
+});
+
+test("the time is the Host's, and nobody knows it while the Host may be gone", async () => {
+  const at = Date.parse("2026-12-23T12:00:00Z");
+  // This device is two hours ahead.
+  let here = at + 2 * 3600_000;
+  const { wire, host } = await open({ now: () => new Date(here) });
+  assert.equal(host.time(), undefined, "this Host has not said its time");
+  host.watch(THING);
+  await settle();
+  wire.date = new Date(at);
+  host.again(THING);
+  await settle();
+  wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+  await settle();
+  assert.equal(host.time(), at);
+  here += 30_000;
+  assert.equal(host.time(), at + 30_000);
+  // The device slept. The page has not noticed yet that nothing came meanwhile.
+  here += 3 * 3600_000;
+  assert.equal(host.status().online, true);
+  assert.equal(host.time(), undefined);
+  wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+  await settle();
+  assert.equal(host.time(), at + 30_000 + 3 * 3600_000);
 });
