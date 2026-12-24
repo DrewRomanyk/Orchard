@@ -632,7 +632,7 @@ test("the word of a review stands with who said it, and not as a check", async (
   const [review] = orchard.mock.phase("t-index-review");
   await orchard.open("tasks/t-index?phase=t-index-review");
   const result = page.getByRole("article", { name: "Result of Review" });
-  await expect(result).toContainText("The review says: clear. It found nothing that has to be repaired before going on.");
+  await expect(result).toContainText("The review says: clear. It says that nothing has to be repaired before going on.");
   await expect(result).toContainText("Claude Code said this. Nobody said which model. It is no check of Orchard.");
   await expect(result.getByRole("listitem").filter({ hasText: "clear" })).toHaveCount(0);
 
@@ -645,4 +645,10 @@ test("the word of a review stands with who said it, and not as a check", async (
   await expect(result).toContainText("Claude Code said this. Model: opus-made-up. It is no check of Orchard.");
   await expect(result).toContainText("What the review found or could not check");
   await audit(page);
+
+  // Who pays for a plugin's account says nothing about the tool that ran.
+  const account = orchard.mock.world.accounts.find((one) => one.id === review.history[0]!.accountId)!;
+  Object.assign(account, { name: "Evening helper", plugin: "plugin-x" });
+  await page.reload();
+  await expect(result).toContainText("Evening helper said this.");
 });

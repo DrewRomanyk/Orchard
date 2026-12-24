@@ -151,7 +151,7 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
-/** What works on an account, whatever the owner called it. */
+/** What works on an account, whatever the owner called it. Not for one of a plugin: there `kind` says who pays, and nobody knows the tool. */
 export const toolWord: Record<Account["kind"], string> = {
   codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", stand_in: "The stand-in",
 };

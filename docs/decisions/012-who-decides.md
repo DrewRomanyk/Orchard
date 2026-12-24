@@ -76,7 +76,9 @@ A phase that its workflow marks with `review` has to end with one word:
 
 - **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page shows it with the tool and the model that said it, and never as a check that passed.
 - **Orchard refuses a result without it,** and one whose gaps do not fit. The run goes on and can hand it in again. A phase without the mark cannot have the word.
-- **It counts for tasks made since then.** An older task keeps its review as it was, also with a workflow that had the mark.
+- **It counts for tasks made since then.** An older task keeps its review as it was, also with a workflow that had the mark. The same goes for a list that a Lead proposed before then: its tasks have a review without a word.
+- **What Orchard checks itself is no gap of the review.** A gap is what the review should have looked at and could not. That a command of the project cannot run inside a run stands in the summary. Otherwise `clear` would hardly ever come in a project like this one. So `clear` never says that such a command passed, and if it is no check of the project, nobody ran it. How often it comes is to be counted before `independent_review` is offered as a condition.
+- **Findings can be sent.** The gaps of an accepted review stand under "What is missing" in the [text proposed for a pull request](014-publishing.md). That is wanted.
 - **It gives nobody a right.** The owner still decides about the result of the review.
 
 ### What makes a review independent
@@ -174,7 +176,6 @@ Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choi
 ## Open, for Drew
 
 **May "the checks" be a choice at all?** It is a right that nobody had before, so nothing of it is built before the other three.
-
 
 **May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. If a decision is treated the same way, a Lead on Claude decides only while it runs, and everything else reaches the owner after all. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#approving-a-task-may-start-it-later) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds, and the owner can tap "Ask the Lead".
 
