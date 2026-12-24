@@ -12,7 +12,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { all, canStart, Starting, starting, startingNames, startingFacts, whyNotStarting } from "./ByItself.tsx";
+import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
