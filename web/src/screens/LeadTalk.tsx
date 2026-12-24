@@ -63,6 +63,7 @@ function Messages({ project, talk, accounts, working }: { project: string; talk:
   const [history, setHistory] = useState(talk);
   const [status, setStatus] = useState<"idle" | "loading" | "beginning">("idle");
   const [failed, setFailed] = useState(false);
+  const older = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const beginning = useRef<HTMLParagraphElement>(null);
   const anchor = useRef<{ row: Element; top: number; focus: boolean } | null>(null);
@@ -90,25 +91,30 @@ function Messages({ project, talk, accounts, working }: { project: string; talk:
   async function load(button: HTMLButtonElement) {
     const first = history[0];
     if (!first || status === "loading") return;
+    // What stands above the messages changes its height with each step, and they stay where they are.
+    const hold = (focus: boolean) => {
+      const row = older.current?.firstElementChild ?? log.current;
+      if (row) anchor.current = { row, top: row.getBoundingClientRect().top, focus };
+    };
+    hold(false);
+    setFailed(false);
     setStatus("loading");
     const started = generation.current;
     const page = await host.before(paths.read.leadTalk(project), first.n);
     // A disjoint refresh invalidates the cursor of an outstanding request.
     if (started !== generation.current) return;
-    const row = log.current?.firstElementChild;
-    if (!row) return;
+    hold(page !== undefined && document.activeElement === button);
     if (!page) {
       setFailed(true);
       setStatus("idle");
       return;
     }
-    setFailed(false);
-    anchor.current = { row, top: row.getBoundingClientRect().top, focus: document.activeElement === button };
     setHistory(previous => prepend(previous, page));
     setStatus(atBeginning(page) ? "beginning" : "idle");
   }
 
-  const render = (one: LeadMessage) => one.from === "lead" ? (
+  // Only the live messages are refreshed. Of the others, no more is known than an answer, which stays.
+  const render = (one: LeadMessage, current: boolean) => one.from === "lead" ? (
         <Said key={one.n} by={`The Lead, with ${accountName(accounts, one.by)}`}>
           <p><Inert text={one.text} /></p>
           <p className="text-sm text-muted-foreground"><When at={one.at} /></p>
@@ -116,9 +122,10 @@ function Messages({ project, talk, accounts, working }: { project: string; talk:
       ) : (
         <div key={one.n} role="group" aria-label="You" className="grid max-w-[85%] gap-1.5 justify-self-end rounded-lg border border-border bg-hover px-3.5 py-2.5">
           <p><Inert text={one.text} /></p>
-          <p className="text-sm text-muted-foreground"><When at={one.at} />{stateOf(one, working)}</p>
+          <p className="text-sm text-muted-foreground"><When at={one.at} />{(current || one.state === "answered") && stateOf(one, working)}</p>
         </div>);
 
+  const past = history.slice(0, -talk.length);
   return <>
     {status === "beginning" ? (
       <p ref={beginning} tabIndex={-1}>This is the beginning of the conversation.</p>
@@ -129,10 +136,14 @@ function Messages({ project, talk, accounts, working }: { project: string; talk:
         {failed && <p role="alert">Could not load older messages.</p>}
       </div>
     )}
-    <div ref={log} className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {history.slice(0, -talk.length).map(render)}
-      <div key="live" role="log" aria-label="What you and the Lead wrote" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-        {talk.map(render)}
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      {past.length > 0 && (
+        <div ref={older} role="group" aria-label="Older messages" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          {past.map((one) => render(one, false))}
+        </div>
+      )}
+      <div ref={log} role="log" aria-label="What you and the Lead wrote" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+        {talk.map((one) => render(one, true))}
       </div>
     </div>
   </>;
