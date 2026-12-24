@@ -784,7 +784,8 @@ export class Mock {
   }
 
   #samePerson(accountId: string, shown: string | undefined): void {
-    if (this.#account(accountId).signedIn !== shown) throw outdated("Another person is signed in to this account now. Look at it again.");
+    if (this.#account(accountId).signedIn === shown) return;
+    throw outdated(shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
   }
 
   #declineList(projectId: string, { proposal }: DeclineProposal): void {

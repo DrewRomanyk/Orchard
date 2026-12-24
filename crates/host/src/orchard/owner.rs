@@ -762,6 +762,7 @@ impl OwnerDesk for Orchard {
         } else {
             let account = self.usable(&write.account_id).await?;
             self.same_person(&account.id, &write.signed_in)?;
+            fault::point("person compared");
             account
         };
         let base = self.empty_notes(project).await?;
@@ -772,11 +773,10 @@ impl OwnerDesk for Orchard {
             newest: write.newest,
         };
         let (text, order) = (write.text.as_deref(), self.order(&account, 0, 0));
-        let who = self.tools.who(&account.id);
         let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
-            self.launch(handed.worker, account.id, who);
+            self.launch(handed.worker, account.id, write.signed_in);
         }
         self.changed();
         self.talk_of(project, LogPart::default()).await
@@ -1032,12 +1032,11 @@ impl OwnerDesk for Orchard {
             (ready.view.summary.id, ready.account)
         };
         let order = self.order(&account, start.publication, start.plan);
-        let who = self.tools.who(&account.id);
         let waiting = messages(&start.waiting)?;
         let (base, earlier) = (&start.base_commit, &start.earlier);
         let done = (self.store).start(tap, phase, base, earlier, &waiting, order);
         if let Did::Now(handed) = did(done.await?)? {
-            self.launch(handed.worker, account.id, who);
+            self.launch(handed.worker, account.id, start.signed_in);
         }
         self.full_task(&task).await
     }
@@ -1069,9 +1068,8 @@ impl OwnerDesk for Orchard {
             waiting: &waiting,
         };
         let order = self.order(&account, resume.publication, resume.plan);
-        let who = self.tools.who(&account.id);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
-            self.launch(handed.worker, account.id, who);
+            self.launch(handed.worker, account.id, resume.signed_in);
         }
         self.full_task(&view.summary.id).await
     }
@@ -1268,6 +1266,7 @@ impl OwnerDesk for Orchard {
             // A Lead at work goes on for whoever started it.
             if !ask.working {
                 self.same_person(&account.id, &ask.signed_in)?;
+                fault::point("person compared");
             }
             account
         };
@@ -1279,12 +1278,11 @@ impl OwnerDesk for Orchard {
             waiting: &messages(&ask.waiting)?,
         };
         let order = self.order(&account, 0, 0);
-        let who = self.tools.who(&account.id);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(about_the_lead)?;
         if let Did::Now(Some(handed)) = asked {
             fault::point("lead started");
-            self.launch(handed.worker, account.id, who);
+            self.launch(handed.worker, account.id, ask.signed_in);
         }
         self.changed();
         self.full_task(&view.task).await
