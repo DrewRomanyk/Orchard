@@ -1,8 +1,9 @@
 {
-  "why": "What a room may not hold. closed are the folders of Orchard and of the other plugins. Those with rule fit the schema, so only the rules can refuse them.",
+  "why": "What a room may not hold. closed are the folders of Orchard and of the other plugins. Those with rule fit the schema, so only the rules can refuse them. Each of changed is allowed by itself, but not once the owner confirmed room.",
   "home": "/home/ann",
   "closed": ["/home/ann/orchard/private", "/home/ann/orchard/work", "/home/ann/plugins/other"],
   "room": {"call": "room", "is": "room", "program": "/opt/tool/host", "args": [], "readable": ["/opt/tool", "/home/ann/.codex/bin"], "writable": "/home/ann/.codex/auth.json", "servers": ["agents.example.com:443"]},
+  "changed": {"program": "/opt/tool/other", "args": ["--more"], "readable": ["/opt/tool"], "writable": null, "servers": []},
   "refused": [
     {"why": "the owner's home folder", "change": {"readable": ["/home/ann"]}, "rule": true},
     {"why": "a folder with the home folder in it", "change": {"readable": ["/home"]}, "rule": true},

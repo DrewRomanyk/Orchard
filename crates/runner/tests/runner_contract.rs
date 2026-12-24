@@ -173,10 +173,14 @@ fn a_room_that_holds_too_much_is_refused() {
             assert!(is_contradiction(told), "{}", case["why"]);
         }
     }
-    let mut line = all["room"].clone();
-    line["servers"] = json!([]);
-    let told = plan(&line).unwrap().check(home, &closed, Some(&fits));
-    assert!(is_contradiction(told), "The owner confirmed another one");
+    for (key, value) in all["changed"].as_object().unwrap() {
+        let mut line = all["room"].clone();
+        line[key] = value.clone();
+        let changed = plan(&line).unwrap();
+        assert_eq!(changed.check(home, &closed, None), Ok(()), "{key}");
+        let told = changed.check(home, &closed, Some(&fits));
+        assert!(is_contradiction(told), "The owner confirmed another {key}");
+    }
 }
 
 #[test]

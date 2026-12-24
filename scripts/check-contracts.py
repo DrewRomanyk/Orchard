@@ -575,8 +575,12 @@ class ContractTests(unittest.TestCase):
                 if case.get("rule"):
                     with self.assertRaises(Contradiction):
                         check_room(changed, *where)
-        with self.assertRaises(Contradiction):
-            check_room(room | {"servers": []}, *where, confirmed=room)
+        self.assertEqual(rooms["changed"].keys(), room.keys() - {"call", "is"})
+        for key, value in rooms["changed"].items():
+            with self.subTest(changed=key):
+                check_room(room | {key: value}, *where)
+                with self.assertRaises(Contradiction):
+                    check_room(room | {key: value}, *where, confirmed=room)
 
     def test_runner_stories(self):
         """Each line fits by itself, and the last one does not fit what was said before."""
