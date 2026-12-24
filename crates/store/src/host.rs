@@ -1,7 +1,7 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
-use orchard_core::{AccountKind, delivery::QUESTION};
+use orchard_core::{AccountKind, RunFor, delivery::QUESTION};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
@@ -10,8 +10,8 @@ use crate::{
     leads::may_act,
     projects::kind_name,
     read::{JoinedView, SaveView},
-    sessions::Role,
-    values::{json, new_id},
+    sessions::{Admitted, Role, admitted},
+    values::{is_for, json, new_id},
     workers::{Asks, Worker},
 };
 
@@ -57,9 +57,7 @@ pub struct Worked {
 /// Where a worker stands. The next save builds on this.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
-    pub project: String,
-    /// `None` for a Lead.
-    pub task: Option<String>,
+    pub is_for: RunFor,
     pub account: String,
     pub read_only: bool,
     pub publication: i64,
@@ -313,21 +311,14 @@ impl Store {
 
     /// The worker a token was given to, also after it ended. Only for reading what it did.
     pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
-        let found: Option<(String, String, i64, bool)> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.task IS NULL FROM worker_sessions s
+        let found: Option<Admitted> = sqlx::query_as(
+            "SELECT s.space, s.phase, s.generation, p.project, p.task FROM worker_sessions s
             JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
         )
         .bind(hash)
         .fetch_optional(&self.0)
         .await?;
-        Ok(found.map(|(space, phase, generation, leads)| {
-            let worker = Worker {
-                space,
-                phase,
-                generation,
-            };
-            (worker, if leads { Role::Lead } else { Role::Phase })
-        }))
+        Ok(found.map(admitted))
     }
 
     /// A call that asked for what was already there gets the same answer as the first one.
@@ -349,7 +340,7 @@ impl Store {
 
     pub async fn standing(&self, worker: &Worker) -> Result<Option<Standing>> {
         type Row = (
-            String,
+            Option<String>,
             Option<String>,
             String,
             bool,
@@ -391,8 +382,7 @@ impl Store {
                 model,
                 effort,
             )| Standing {
-                project,
-                task,
+                is_for: is_for(project, task),
                 account,
                 read_only,
                 publication,
