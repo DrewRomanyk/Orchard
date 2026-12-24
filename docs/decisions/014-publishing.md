@@ -1,6 +1,6 @@
 # 014 · From accepted to the project's branch
 
-Proposed on 2026-12-23. Nothing of it is built. It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
+Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#questions-for-drew) is open, and until then the picks there count. Nothing of it is built. It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
 
 ## What is missing today
 
@@ -14,15 +14,17 @@ Proposed on 2026-12-23. Nothing of it is built. It answers the largest gap that 
 
 **A project first gets a place.** In its settings the owner chooses where its work goes: GitHub, `owner/name`, branch. Orchard suggests what the base branch follows in the owner's folder. From then on Orchard also reads that branch, and nothing else changes.
 
-**The tap shows all that leaves this computer:** the repository and whether everybody can read it, the branch, the base, title, text, the commit with its author, and the changed files. It says so if checks failed or were missing at Accept. If anything but title and text changed since, the tap is refused and the page shows the new state.
+**The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If the repository is public, it says: "Everybody can read this." It also says so if checks failed or were missing at Accept. If anything but title and text changed since, the tap is refused and the page shows the new state.
 
 **One commit, with the files that were accepted.** Its message is the title and the text. Its parent is the commit that the task started from, and its author is who the owner's git says. The agent's saves stay in Orchard. "Implemented the Needs you empty-state rule in … Next: attach evidence" is a note to the next worker and no history. The files are the same to the byte, so the checks still speak for them.
 
-**Title and text are the owner's.** The title starts as the task's title. The text starts with the result's summary, its gaps, the checks as they stood and which agent did it. What an agent wrote can call people with `@` or close an issue with `Closes #5`, so Orchard puts those in backticks at first. The owner may take them out.
+**Title and text are the owner's.** The title starts as the task's title. The text starts with the result's summary, its gaps, the checks as they stood and which agent did it. What an agent wrote can call people with `@` or close an issue with `Closes #5`. That works in the title, in the text and in the message of a commit, so Orchard puts those in backticks at first, in the title too: a Lead may have written it. The owner may take them out.
 
 **Orchard sends it, with the owner's own `gh`.** It pushes from its own copy, so no hook of the project runs. `gh` gives git the sign-in for that one call, and Orchard keeps no token. It uses `gh api`, with the text on standard input. If `gh`, the sign-in, the right to push or the place is missing, the page says which one, and shows the branch to copy as today.
 
 **Merging stays on GitHub.** Once a minute and before a start, Orchard fetches the place's base branch into its own copy, and asks GitHub about each open pull request of its own. It never touches the owner's folder.
+
+**Reading is as careful as sending.** The fetch gets the sign-in from `gh` for that one call, never asks for anything, runs no hook and ends after a time limit. It brings the base branch and nothing else. If it fails, Orchard goes by the last state that it read. It tries less and less often, at most once in ten minutes, and right before a start. The settings and the place beside Start say in one quiet line since when and why. That is no news and no notice, however long it lasts.
 
 | How it was merged | What proves it |
 |---|---|
