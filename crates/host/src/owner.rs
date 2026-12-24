@@ -209,6 +209,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/proposals/accept", accept_proposal),
         tap!("/api/projects/{id}/proposals/decline", decline_proposal),
         tap!("/api/projects/{id}/tasks", add_task),
+        tap!("/api/projects/{id}/reviews", start_review),
         tap!("/api/projects/{id}/lead", set_lead),
         tap!("/api/projects/{id}/lead/stop", stop_lead),
         tap!("/api/projects/{id}/lead/messages", write_to_lead),

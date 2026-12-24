@@ -187,6 +187,11 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             by: s("Drew"),
             at: s(AT),
             note: Some(s("Again, please.")),
+            checks: Some(vec![CheckThen {
+                name: s("test"),
+                state: CheckState::Pass,
+                attempt: 1,
+            }]),
         }),
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
@@ -327,6 +332,7 @@ pub fn summary() -> TaskSummary {
             says: s("Build waits until “Alarms” is merged."),
         }],
         waited_for_by: vec![s("t-3")],
+        only_reads: false,
         initiative_id: None,
     }
 }
@@ -514,6 +520,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         left_out: None,
         rest: None,
         drafted_by: None,
+        review: None,
     }
 }
 
@@ -642,6 +649,35 @@ pub fn downloads() -> Downloads {
     }
 }
 
+pub fn review() -> Review {
+    let Incoming {
+        host,
+        id,
+        version,
+        base,
+        link,
+        read_at,
+        whose,
+        checks,
+        author,
+        copy,
+        ..
+    } = incoming();
+    Review {
+        host,
+        id,
+        version,
+        base,
+        link,
+        read_at,
+        whose,
+        checks,
+        author,
+        copy,
+        follows: Some(s("t1")),
+    }
+}
+
 pub fn incoming() -> Incoming {
     let file = |path, was, holds, steers| TheirFile {
         path: s(path),
@@ -650,6 +686,7 @@ pub fn incoming() -> Incoming {
         steers,
     };
     Incoming {
+        look: s("look-1"),
         host: s("github.com"),
         id: VersionOf {
             scope: s("tide/timer"),
@@ -672,6 +709,14 @@ pub fn incoming() -> Incoming {
         ],
         more: 0,
         steering: 1,
+        design: s("What is wrong with it?"),
+        checks: vec![s("Tests")],
+        kept_out: vec![s("Browser")],
+        earlier: Some(EarlierReview {
+            task_id: s("t1"),
+            title: s("Review #12: Ring later"),
+            version: "c3".repeat(20),
+        }),
         author: Some(s("sam")),
         copy: Some(s("sam/timer")),
     }
@@ -907,6 +952,7 @@ pub fn draft() -> Draft {
         mentions: Mentions {
             under: vec![s("Money")],
             somewhere: vec![s("Release")],
+            unclear: true,
         },
         design: Some(s("## Outcome\n\nNothing rings at night.")),
     }
@@ -940,11 +986,27 @@ pub fn plugin() -> Plugin {
             account: Some(s("plugin-t3-code")),
             confirmed_at: Some(s("2026-12-23T09:30:00Z")),
             changed: Some(s("Who pays has changed.")),
+            room: Some(closed_room()),
         }],
         agreed_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
         blocked: Some(s("runner.json is missing.")),
+    }
+}
+
+pub fn closed_room() -> ClosedRoom {
+    ClosedRoom {
+        command: s("/opt/agent/host --in-a-room"),
+        readable: vec![RoomPath {
+            path: s("/home/drew/.codex/auth.json"),
+            sign_in: Some(s("Your sign-in to Codex is in here.")),
+        }],
+        servers: vec![RoomServer {
+            name: s("agents.example.com:443"),
+            place: s("This server is in your own network."),
+        }],
+        warnings: vec![s("Whoever runs this server can steer the program.")],
     }
 }
 
@@ -972,6 +1034,11 @@ pub fn pack() -> Pack {
                 proof: s("The cases"),
                 read_only: false,
                 skills: vec![s("review")],
+                review: Some(true),
+                accept: Some(SuggestedAccept {
+                    by: SuggestedWho::LeadWhenSure,
+                    needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
+                }),
             }],
         }],
     }
@@ -1069,6 +1136,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
             "design": "# d", "draft": 7}),
+        ),
+        (
+            "StartReview",
+            json!({"requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
+            "design": "# d", "checks": ["c"], "accountId": "a", "signedIn": "m1", "pause": 1,
+            "asks": asks()}),
         ),
         (
             "NewRevision",
@@ -1495,6 +1568,7 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        review: Some(review()),
         ..task
     }
 }

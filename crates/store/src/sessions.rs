@@ -1,7 +1,9 @@
+use orchard_core::RunFor;
 use sqlx::Result;
 
 use crate::{
     Store,
+    values::is_for,
     workers::{Worker, is_active},
 };
 
@@ -12,6 +14,8 @@ pub enum Role {
     Phase,
     /// It answers questions for one project.
     Lead,
+    /// It answers the owner in a thread, which belongs to no project.
+    Thread,
 }
 
 impl Store {
@@ -39,8 +43,8 @@ impl Store {
 
     /// The worker behind a token. `None` once that worker is fenced.
     pub async fn admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
-        let found: Option<(String, String, i64, bool)> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.task IS NULL FROM worker_sessions s
+        let found: Option<Admitted> = sqlx::query_as(
+            "SELECT s.space, s.phase, s.generation, p.project, p.task FROM worker_sessions s
             JOIN workers w USING(space,phase,generation)
             JOIN phases p ON p.space=s.space AND p.id=s.phase
             WHERE s.hash=? AND w.state='active'",
@@ -48,13 +52,24 @@ impl Store {
         .bind(hash)
         .fetch_optional(&self.0)
         .await?;
-        Ok(found.map(|(space, phase, generation, leads)| {
-            let worker = Worker {
-                space,
-                phase,
-                generation,
-            };
-            (worker, if leads { Role::Lead } else { Role::Phase })
-        }))
+        Ok(found.map(admitted))
     }
+}
+
+/// A run, and the project and the task it is for.
+pub(crate) type Admitted = (String, String, i64, Option<String>, Option<String>);
+
+pub(crate) fn admitted(row: Admitted) -> (Worker, Role) {
+    let (space, phase, generation, project, task) = row;
+    let worker = Worker {
+        space,
+        phase,
+        generation,
+    };
+    let role = match is_for(project, task) {
+        RunFor::Task { .. } => Role::Phase,
+        RunFor::Lead { .. } => Role::Lead,
+        RunFor::Thread => Role::Thread,
+    };
+    (worker, role)
 }

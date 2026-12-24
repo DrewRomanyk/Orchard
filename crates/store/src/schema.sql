@@ -149,14 +149,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
--- A phase without a task is the project's Lead. When earlier work is reopened, `redo_after` is
+-- A phase is one of a task, or a project's Lead, which has no task, or a thread, which has no
+-- project either. `is_for` in the store reads which. When earlier work is reopened, `redo_after` is
 -- the last worker whose saves and results were built on the old work and no longer count. `review`
 -- is 1 if the workflow marks the phase as the independent review. It is 0 for every task from before
 -- a review had to end with a word, so those go on as they were.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
-    project TEXT NOT NULL,
+    project TEXT,
     task TEXT,
     position INTEGER NOT NULL,
     name TEXT NOT NULL,
@@ -170,7 +171,30 @@ CREATE TABLE IF NOT EXISTS phases (
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),
-    CHECK ((task IS NULL) = (position = 0))
+    CHECK ((task IS NULL) = (position = 0)),
+    CHECK (project IS NOT NULL OR task IS NULL)
+) STRICT;
+
+-- A task that reviews one commit of a pull request that somebody else wrote, as it was on the
+-- owner's screen when they started it. `version` is that commit, and `base` the one where it left
+-- the branch it is for. `read_at` is in Unix milliseconds. `follows` is the task that reviewed the
+-- same pull request before.
+CREATE TABLE IF NOT EXISTS reviews (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    host TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    base TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    author TEXT,
+    whose TEXT NOT NULL CHECK (whose IN ('place', 'own_copy', 'others_copy')),
+    copy TEXT,
+    follows TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, follows) REFERENCES tasks (space, id)
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
@@ -231,6 +255,14 @@ CREATE TABLE IF NOT EXISTS saves (
     PRIMARY KEY (space, phase, number),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
+
+-- The folder of a reviewer is not exactly the reviewed commit. So no other one can ever be its work,
+-- whoever writes it.
+CREATE TRIGGER IF NOT EXISTS a_review_saves_nothing_else BEFORE INSERT ON saves
+WHEN EXISTS (SELECT 1 FROM phases p JOIN reviews v ON v.space = p.space AND v.task = p.task
+    WHERE p.space = new.space AND p.id = new.phase AND v.version <> new.files) BEGIN
+    SELECT RAISE(ABORT, 'a review keeps the commit that it is about');
+END;
 
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY,
@@ -460,6 +492,83 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE UNIQUE INDEX IF NOT EXISTS one_accepted ON results (space, phase)
 WHERE decision = 'accepted' AND superseded = 0;
 
+-- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
+-- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
+-- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
+-- on that screen, and the right is only for a Lead on it. It is empty if the Lead accepts nothing. A number is never used again, and a setting never
+-- changes: another one takes its place, or the owner takes it back.
+CREATE TABLE IF NOT EXISTS who_accepts (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    workflow TEXT NOT NULL,
+    snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
+    phases TEXT NOT NULL CHECK (json_valid(phases)),
+    lead_account TEXT,
+    set_by TEXT NOT NULL,
+    set_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    ended_by TEXT,
+    ended_at TEXT,
+    PRIMARY KEY (space, project, number),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((ended_by IS NULL) = (ended_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_who_accepts ON who_accepts (space, project, workflow)
+WHERE ended_at IS NULL;
+
+-- The setting that each task falls under, if it has one. Two workflows can have the same text. Then only
+-- the newest can count, so an older one never comes back when the owner takes that back.
+CREATE VIEW IF NOT EXISTS counting_settings AS
+SELECT t.space, t.id AS task, w.number
+FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
+    AND w.number = (SELECT max(n.number) FROM who_accepts n
+        WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
+WHERE w.ended_at IS NULL;
+
+-- What the decision about a result rested on, beside what the result itself has. Nothing changes it
+-- later, and one from before this has none. `setting` is the number that counted for its phase then,
+-- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
+-- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
+-- result and word, for each review of the same commit and approval. `checks` as a
+-- role is for a later step of decision 012.
+CREATE TABLE IF NOT EXISTS result_decisions (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
+    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
+    setting INTEGER,
+    generation INTEGER,
+    reason TEXT NOT NULL DEFAULT '',
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    reviews TEXT NOT NULL CHECK (json_valid(reviews)),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((role = 'owner') = (permission = 'own_tap')),
+    CHECK (role = 'owner' OR setting IS NOT NULL),
+    CHECK ((role = 'lead') = (generation IS NOT NULL))
+) STRICT;
+
+-- A result that Orchard gave to the project's Lead, or did not, although the owner lets it accept such
+-- ones. It happens once for each result. `setting` is the number that counted then, and `touched` is
+-- what the Host saw in the change: four JSON lists of files, those that agents follow, those that a
+-- check runs, other tests and scripts, and those that the Lead cannot read. `checks` is a JSON list of each check with its attempt, as
+-- they were then. `owner_because` says in plain words why the owner has it,
+-- and `lead_note` is what the Lead wrote when it handed it up.
+CREATE TABLE IF NOT EXISTS result_offers (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    setting INTEGER NOT NULL,
+    touched TEXT NOT NULL CHECK (json_valid(touched)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    deadline INTEGER NOT NULL,
+    owner_because TEXT,
+    lead_note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK (lead_note = '' OR owner_because IS NOT NULL)
+) STRICT;
+
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
 -- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
 -- else has it, so an old screen matches nothing. One that is with the Lead at version 1 came there by
@@ -552,26 +661,44 @@ CREATE TABLE IF NOT EXISTS answers (
     CHECK ((kind = 'interpretation') = (basis <> ''))
 ) STRICT;
 
--- Open questions that are with a project's Lead, without those of dropped tasks. `seq` is the newest time each was given to it,
--- and `taken` means that a Lead has read it since.
+-- Open questions and results that are with a project's Lead, without those of dropped tasks. `seq` is
+-- the newest time each was given to it, and `taken` means that a Lead has read it since. A result is
+-- there only as long as the setting that gave it counts.
 CREATE VIEW IF NOT EXISTS lead_queue AS
-SELECT r.space, p.project, p.id AS lead, r.id AS request, r.lead_deadline AS deadline,
-    max(d.seq) AS seq, d.state <> 'pending' AS taken
+SELECT r.space, p.project, p.id AS lead, r.phase AS asks, r.id AS request, NULL AS result,
+    r.lead_deadline AS deadline, max(d.seq) AS seq, d.state <> 'pending' AS taken
 FROM requests r
 JOIN tasks t ON t.space = r.space AND t.id = r.task
 JOIN phases p ON p.space = r.space AND p.project = t.project AND p.task IS NULL
 JOIN deliveries d ON d.space = r.space AND d.phase = p.id
 JOIN events e ON e.space = d.space AND e.seq = d.seq AND e.kind = 'question' AND e.artifact = r.id
+    AND e.connection IS NULL
 WHERE r.state = 'open' AND r.with_lead = 1
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = r.space AND x.task = r.task
     AND x.taken_up IS NULL)
-GROUP BY r.space, r.id;
+GROUP BY r.space, r.id
+UNION ALL
+SELECT o.space, q.project, l.id, q.id, NULL, o.result, o.deadline, d.seq, d.state <> 'pending'
+FROM result_offers o
+JOIN results r ON r.space = o.space AND r.id = o.result
+JOIN phases q ON q.space = r.space AND q.id = r.phase
+JOIN phases l ON l.space = q.space AND l.project = q.project AND l.task IS NULL
+JOIN counting_settings c ON c.space = q.space AND c.task = q.task AND c.number = o.setting
+JOIN events e ON e.space = o.space AND e.artifact = o.result AND e.kind = 'result'
+    AND e.connection IS NULL
+JOIN deliveries d ON d.space = e.space AND d.phase = l.id AND d.seq = e.seq
+    AND d.state <> 'withdrawn'
+WHERE o.owner_because IS NULL AND r.decision IS NULL AND r.superseded = 0
+AND r.publication = (SELECT max(b.number) FROM publications b
+    WHERE b.space = q.space AND b.task = q.task)
+AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
+    AND x.taken_up IS NULL);
 
 -- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
-WHERE e.kind = 'question';
+WHERE e.kind = 'question' AND e.connection IS NULL;
 
 -- A worker's token, kept as a hash. A 64-digit hexadecimal hash is required, so a raw token cannot be saved by mistake.
 CREATE TABLE IF NOT EXISTS worker_sessions (
@@ -656,7 +783,7 @@ CREATE TABLE IF NOT EXISTS joined (
 ) STRICT;
 
 -- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at. `save` and `files` are the latest save that counts, and
+-- previous phase was accepted at, or the one that a review is about. `save` and `files` are the latest save that counts, and
 -- `started_from` is where the work that counts began.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
@@ -664,7 +791,9 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE b.space = p.space AND b.task = p.task) AS publication,
     (SELECT r.files FROM phases q JOIN results r ON r.space = q.space AND r.phase = q.id
         WHERE q.space = p.space AND q.task = p.task AND q.position = p.position - 1
-        AND r.decision = 'accepted' AND r.superseded = 0) AS base,
+        AND r.decision = 'accepted' AND r.superseded = 0
+        UNION ALL SELECT v.version FROM reviews v
+        WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
     (SELECT max(w.generation) FROM workers w
         WHERE w.space = p.space AND w.phase = p.id) AS generation,
     EXISTS (SELECT 1 FROM workers w WHERE w.space = p.space AND w.phase = p.id
@@ -760,6 +889,14 @@ CREATE TRIGGER IF NOT EXISTS how_to_try_delete AFTER DELETE ON how_to_try BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 
+CREATE TRIGGER IF NOT EXISTS who_accepts_insert AFTER INSERT ON who_accepts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS who_accepts_update AFTER UPDATE ON who_accepts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -795,9 +932,9 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project.
+-- What happens in a Lead's phase is a change of its project, and in a thread one of the space.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT space, id AS phase, iif(task IS NULL, project, '') AS project, coalesce(task, '') AS task
+SELECT space, id AS phase, iif(task IS NULL, coalesce(project, ''), '') AS project, coalesce(task, '') AS task
 FROM phases;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
@@ -855,6 +992,18 @@ CREATE TRIGGER IF NOT EXISTS results_insert AFTER INSERT ON results BEGIN
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
+CREATE TRIGGER IF NOT EXISTS result_offers_insert AFTER INSERT ON result_offers BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
+END;
+
+CREATE TRIGGER IF NOT EXISTS result_offers_update AFTER UPDATE ON result_offers BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
+END;
+
 CREATE TRIGGER IF NOT EXISTS log_lines_insert AFTER INSERT ON log_lines BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
@@ -866,7 +1015,7 @@ CREATE TRIGGER IF NOT EXISTS results_update AFTER UPDATE ON results BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
     INSERT INTO changes (space, project) SELECT space, project FROM phases
-        WHERE space = new.space AND id = new.phase;
+        WHERE space = new.space AND id = new.phase AND project IS NOT NULL;
 END;
 
 CREATE TRIGGER IF NOT EXISTS checks_update AFTER UPDATE ON checks BEGIN

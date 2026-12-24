@@ -30,9 +30,9 @@ mod way_out;
 
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort,
-    Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Model, Reader, Reset,
-    StandIn, Stream, TokenCommand, WhyNot, is_a_model, run_to_end, steers, told_to_stop,
-    tool_log_says_why,
+    Ending, Exit, Failure, Kind, LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, McpCommand,
+    Model, Reader, Reset, StandIn, Stream, TokenCommand, WhyNot, is_a_model, run_to_end, steers,
+    told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::Attempt;
@@ -52,6 +52,6 @@ pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
 pub use text::plain;
 pub use toolbox::{
-    Outcome, Toolbox, Tried, Where, before_mise, mise_trust, small_file, try_programs,
+    Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
 };
 pub use way_out::{MOST_TO_TOOLS, Reach, Tools};

@@ -1,6 +1,7 @@
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
+mod github;
 mod program;
 mod taps;
 
@@ -11,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use github::*;
 use orchard_core::{
     point::{Point, Source},
     wait::Step,
@@ -1715,6 +1717,19 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     );
 }
 
+/// Somebody else opened a pull request at the project's place.
+fn tap_a_review(taps: &mut Taps, place: &Place, project: &str) {
+    let github = GitHub::new(place);
+    github.install(place);
+    fs::write(github.copy.join("ring.txt"), "Later\n").unwrap();
+    github.push();
+    let id = project.trim_start_matches("/api/projects/");
+    let shown = taps.orchard.get(&asking(id, LINK));
+    let path = format!("{project}/reviews");
+    let start = starting(&shown, &shown["checks"]);
+    taps.tap("POST /api/projects/:id/reviews", &path, &start);
+}
+
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
 struct Taps<'a> {
     orchard: &'a Orchard,
@@ -2203,6 +2218,7 @@ finish
     place.script("default", QUICK);
     place.script("implement", QUICK);
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
+    tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();

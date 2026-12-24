@@ -1,6 +1,7 @@
 [
   {
     "id": "t-1",
+    "onlyReads": false,
     "phases": [
       {
         "id": "p-1",
@@ -67,6 +68,7 @@
   {
     "id": "t-1",
     "initiativeId": "i-1",
+    "onlyReads": false,
     "phases": [
       {
         "id": "p-1",
@@ -133,6 +135,7 @@
   {
     "id": "t-1",
     "initiativeId": "i-1",
+    "onlyReads": false,
     "phases": [
       {
         "id": "p-1",
@@ -199,6 +202,7 @@
   {
     "id": "t-1",
     "initiativeId": "i-1",
+    "onlyReads": false,
     "phases": [
       {
         "id": "p-1",
@@ -265,6 +269,7 @@
   {
     "id": "t-1",
     "initiativeId": "i-1",
+    "onlyReads": false,
     "phases": [
       {
         "id": "p-1",

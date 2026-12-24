@@ -408,6 +408,30 @@ test("a focused task row in the sidebar hands focus to a closed fold without ope
   await expect(nav).toHaveAttribute("data-focuses", "1");
 });
 
+test("a focused task row hands the focus on only once all the news is there", async ({ page, orchard }) => {
+  await orchard.open();
+  const nav = await sidebar(page);
+  const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  const row = its.getByRole("link", { name: /^Refuse late saves/ });
+  await row.focus();
+  let hear = () => {};
+  const held = new Promise<void>((done) => (hear = done));
+  await page.route("**/api/tasks", async (route) => { await held; await route.continue(); });
+  await nav.evaluate((el) => {
+    el.dataset.focuses = "0";
+    el.addEventListener("focusin", () => { el.dataset.focuses = String(Number(el.dataset.focuses) + 1); });
+  });
+  orchard.mock.phase("t-late-build")[0].status = "working";
+  orchard.mock.changed(["t-late"], ["prj-orchard"]);
+  // The inbox does not name it any more, and nobody knows yet that a worker has it.
+  await expect(its.getByRole("button", { name: "Waiting, 1" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(nav).toHaveAttribute("data-focuses", "0");
+  hear();
+  await expect(its.getByRole("button", { name: "Working, 1" })).toBeFocused();
+  await expect(nav).toHaveAttribute("data-focuses", "1");
+});
+
 test("the open task gets focus once after its new sidebar fold opens", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   const nav = await sidebar(page);

@@ -39,7 +39,7 @@ pub enum Skip {
     NotAllowed,
     /// Policy forbids any run on this account.
     Denied,
-    /// Only a question from a run that the owner started may start another one.
+    /// Only a question or a result from a run that the owner started may start another one.
     NotTheirRun,
     TooMany,
     Limited,
@@ -54,6 +54,9 @@ pub enum Skip {
     Unproven,
     /// The tool's list no longer has the model or the effort that the owner chose.
     NotOffered,
+    /// It comes from a review of what somebody wrote in their own copy. A text in there could speak
+    /// through it to a Lead that nothing holds back.
+    Strangers,
 }
 
 impl Skip {
@@ -63,7 +66,7 @@ impl Skip {
             Self::Paused => "The project is paused.",
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
-            Self::NotTheirRun => "You did not start the run that asked.",
+            Self::NotTheirRun => "It comes from a run that you did not start.",
             Self::TooMany => "The Lead had 10 questions since you last did something here.",
             Self::Limited => {
                 "The Lead reached its usage limit. It runs again only when you ask it."
@@ -81,6 +84,9 @@ impl Skip {
             }
             Self::NotOffered => {
                 "The Lead's tool does not list the model or the effort that you chose for it."
+            }
+            Self::Strangers => {
+                "It comes from the review of somebody else's copy, so no Lead reads it."
             }
         }
     }
