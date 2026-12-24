@@ -155,16 +155,18 @@ impl Store {
             Outcome::NeverLanded => ("never_landed", None),
             Outcome::Abandoned => ("abandoned", None),
         };
-        let settled = sqlx::query(
-            "UPDATE actions SET state=?1, receipt=?2 WHERE space=?3 AND id=?4
+        let settled = self
+            .change(
+                sqlx::query(
+                    "UPDATE actions SET state=?1, receipt=?2 WHERE space=?3 AND id=?4
             AND (state='sent' OR (state='abandoned' AND ?1='landed'))",
-        )
-        .bind(state)
-        .bind(receipt)
-        .bind(space)
-        .bind(id)
-        .execute(&self.1)
-        .await?;
+                )
+                .bind(state)
+                .bind(receipt)
+                .bind(space)
+                .bind(id),
+            )
+            .await?;
         Ok(settled.rows_affected() == 1)
     }
 }

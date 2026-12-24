@@ -616,8 +616,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("asked");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &standing.project);
+        let made = self.just_made(&worker, call).await?;
         asked(&made)
     }
 
@@ -691,8 +692,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("finished");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &written.standing.project);
+        let made = self.just_made(&worker, call).await?;
         proposed(&made)
     }
 

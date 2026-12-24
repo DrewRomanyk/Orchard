@@ -39,15 +39,16 @@ impl Store {
         name: &str,
         kind: AccountKind,
     ) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO accounts(space,id,name,kind) VALUES (?,?,?,?)
+        self.change(
+            sqlx::query(
+                "INSERT INTO accounts(space,id,name,kind) VALUES (?,?,?,?)
             ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(name)
+            .bind(name_of(&KINDS, kind)),
         )
-        .bind(space)
-        .bind(id)
-        .bind(name)
-        .bind(name_of(&KINDS, kind))
-        .execute(&self.1)
         .await?;
         Ok(())
     }

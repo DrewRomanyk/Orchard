@@ -271,6 +271,11 @@ impl Orchard {
         Ok(())
     }
 
+    /// Orchard stops. Requests that wait for the database hear that, before their time is up.
+    pub fn hurry(&self) {
+        self.store.hurry();
+    }
+
     /// Stops every agent and check, keeps unfinished edits and lets go of the database. False
     /// means that something was still running after `limit`. The next start looks after that.
     pub async fn close(&self, limit: Duration) -> bool {

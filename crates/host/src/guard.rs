@@ -339,7 +339,8 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
         .find_map(|(_, token)| app.door.session(token))
 }
 
-/// A change runs to its end even if the client goes away, so it never stops halfway.
+/// A change runs to its end even if the client goes away, so it never stops halfway. All of it
+/// shares the time that it may wait for the database.
 /// `turn` is given back once it is done.
 async fn run<D>(app: &App<D>, request: Request, next: Next, turn: impl Send + 'static) -> Response {
     if !is_change(&request) {
@@ -348,7 +349,7 @@ async fn run<D>(app: &App<D>, request: Request, next: Next, turn: impl Send + 's
     let in_progress = app.changes.subscribe();
     let change = next.run(request);
     let change = tokio::spawn(async move {
-        let response = change.await;
+        let response = orchard_store::within(orchard_store::IN_LINE, change).await;
         drop((in_progress, turn));
         response
     });

@@ -95,22 +95,24 @@ impl Store {
     /// Record the process of a worker before telling it to go. Without a true answer, do not let
     /// it go: it was fenced meanwhile, or another process or a plugin is already recorded.
     pub async fn record_process(&self, worker: &Worker, process: &Process) -> Result<bool> {
-        let recorded = sqlx::query(
-            "UPDATE runs SET process_group=?1, process_started=?2
+        let recorded = self
+            .change(
+                sqlx::query(
+                    "UPDATE runs SET process_group=?1, process_started=?2
             WHERE space=?3 AND phase=?4 AND generation=?5
             AND (process_group IS NULL OR (process_group=?1 AND process_started=?2))
             AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
                 AND w.generation=?5 AND w.state='active')
             AND NOT EXISTS (SELECT 1 FROM plugin_runs p WHERE p.space=?3 AND p.phase=?4
                 AND p.generation=?5)",
-        )
-        .bind(process.group)
-        .bind(&process.started)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.1)
-        .await?;
+                )
+                .bind(process.group)
+                .bind(&process.started)
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(recorded.rows_affected() == 1)
     }
 
@@ -168,19 +170,21 @@ impl Store {
     /// Record what the Host found after the worker's last save, once nothing of it is running.
     /// `None` means there was nothing. False means it may still run or this was recorded before.
     pub async fn set_aside(&self, worker: &Worker, found: Option<&SetAside>) -> Result<bool> {
-        let recorded = sqlx::query(
-            "UPDATE runs SET aside_ref=?1, aside_files=?2
+        let recorded = self
+            .change(
+                sqlx::query(
+                    "UPDATE runs SET aside_ref=?1, aside_files=?2
             WHERE space=?3 AND phase=?4 AND generation=?5 AND aside_files IS NULL
             AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?3 AND w.phase=?4
                 AND w.generation=?5 AND w.stopped=1)",
-        )
-        .bind(found.map(|found| &found.reference))
-        .bind(found.map_or(0, |found| found.files))
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.1)
-        .await?;
+                )
+                .bind(found.map(|found| &found.reference))
+                .bind(found.map_or(0, |found| found.files))
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation),
+            )
+            .await?;
         Ok(recorded.rows_affected() == 1)
     }
 

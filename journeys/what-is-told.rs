@@ -325,6 +325,31 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// Whoever waits hears it while Orchard still answers. How the run ended is recorded once the
+/// database is free, and nothing is left for the next start.
+#[test]
+fn a_call_that_waits_when_orchard_stops_is_answered() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = scope.spawn(|| {
+            let finish = json!({"summary": "Done", "gaps": []});
+            call(&place, phase(&view, BUILD), "finish_phase", &finish)
+        });
+        sleep(Duration::from_secs(1));
+        assert!(orchard.stop().success());
+        let refused = finish.join().unwrap().unwrap_err();
+        assert!(refused.contains("too busy"), "{refused}");
+    });
+    assert_eq!(place.rows("SELECT summary FROM results"), [""; 0]);
+    let ended = "SELECT ending || stopped FROM runs JOIN workers USING(space,phase,generation)";
+    assert_eq!(place.rows(ended), ["stopped1"]);
+}
+
 #[test]
 fn a_branch_that_could_not_be_added_says_why_until_it_is_there() {
     let place = Place::new();
@@ -1118,11 +1143,17 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
     until_noted(&place);
-    let (seen, kept) = (orchard.task(task), everything(&place));
+    // A last line of the log can still come in and change when something last happened.
+    let shown = || {
+        let mut shown = orchard.task(task);
+        shown.as_object_mut().unwrap().remove("updatedAt").unwrap();
+        shown
+    };
+    let (seen, kept) = (shown(), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
     assert_eq!(everything(&place), kept);
-    assert_eq!(orchard.task(task), seen);
+    assert_eq!(shown(), seen);
     // Only the save is new, and what waited still waits.
     assert_eq!(second["lastSave"]["note"], "Half");
     second.as_object_mut().unwrap().remove("lastSave");

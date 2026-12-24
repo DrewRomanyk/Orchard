@@ -709,6 +709,58 @@ async fn a_lost_reply_is_called_uncertain() {
     );
 }
 
+/// "Too busy" says nothing about an earlier try whose answer got lost.
+#[tokio::test]
+async fn a_lost_reply_stays_uncertain_while_the_host_is_too_busy() {
+    let first = host();
+    let (port, desk) = (first.port, first.desk.clone());
+    *desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
+    let params = json!({"name": "save_progress", "arguments": {"note": "lost"}});
+    let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
+    bridge.send(call).await;
+    until_a_save_arrives(&desk).await;
+    *desk.busy.lock().unwrap() = u32::MAX;
+    drop(first);
+    let _second = restart(port, &desk).await;
+    let (text, problem) = read(&bridge.next().await["result"]);
+    assert!(
+        problem && text.contains("may or may not have happened"),
+        "{text}"
+    );
+}
+
+/// The agent's time for each call begins when it sends it, also for those that wait for another.
+/// Whatever could no longer be answered in that time is not sent.
+#[tokio::test]
+async fn calls_that_wait_for_each_other_are_all_answered_in_time() {
+    let host = host();
+    *host.desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let (patience, answer, whole) = (1, 2, 5);
+    let times = format!("{patience},{answer},{whole}");
+    let mut bridge = Bridge::spawn(&host.run_file(WORKER), &[("ORCHARD_LOOKS_FOR", times)]);
+    bridge.greet("2025-11-25").await;
+    let began = Instant::now();
+    for n in 0..3 {
+        let params = json!({"name": "save_progress", "arguments": {"note": n.to_string()}});
+        let call = json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": params});
+        bridge.send(call).await;
+    }
+    for (n, says) in [
+        (0, "may or may not have happened"),
+        (1, "Nothing was done"),
+        (2, "Nothing was done"),
+    ] {
+        let next = bridge.next().await;
+        assert_eq!(next["id"], n);
+        let (text, problem) = read(&next["result"]);
+        assert!(problem && text.contains(says), "{n}: {text}");
+    }
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(whole + 3), "{took:?}");
+    assert_eq!(host.desk.calls.lock().unwrap().len(), 1);
+}
+
 /// The Host may have done it before the reply got lost, so a repeat has to be recognizable.
 #[tokio::test]
 async fn a_repeat_after_a_lost_reply_carries_the_same_id() {

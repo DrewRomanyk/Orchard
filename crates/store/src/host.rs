@@ -177,17 +177,18 @@ impl Store {
         kind: AccountKind,
         balanced: bool,
     ) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,?)
+        self.change(
+            sqlx::query(
+                "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,?)
             ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind
             WHERE name<>excluded.name OR kind<>excluded.kind",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(name)
+            .bind(kind_name(kind))
+            .bind(balanced),
         )
-        .bind(space)
-        .bind(id)
-        .bind(name)
-        .bind(kind_name(kind))
-        .bind(balanced)
-        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -285,16 +286,17 @@ impl Store {
 
     /// A call that asked for what was already there gets the same answer as the first one.
     pub async fn repeat_save(&self, worker: &Worker, call: &str, save: i64) -> Result<()> {
-        sqlx::query(
-            "UPDATE calls SET save=? WHERE space=? AND phase=? AND generation=? AND call=?
+        self.change(
+            sqlx::query(
+                "UPDATE calls SET save=? WHERE space=? AND phase=? AND generation=? AND call=?
             AND save IS NULL",
+            )
+            .bind(save)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(call),
         )
-        .bind(save)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .bind(call)
-        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -412,13 +414,14 @@ impl Store {
 
     /// Record a tool call even when Orchard refuses it.
     pub async fn reach(&self, worker: &Worker) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO reached(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+        self.change(
+            sqlx::query(
+                "INSERT INTO reached(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+            )
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation),
         )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -658,32 +661,33 @@ impl Store {
             Given::Failed(why) => why,
             Given::There => "",
         };
-        let recorded = sqlx::query(
-            "INSERT INTO given(space,result,at,problem,branch)
+        let recorded = self
+            .change(
+                sqlx::query(
+                    "INSERT INTO given(space,result,at,problem,branch)
             VALUES (?1,?2,iif(?3='',strftime('%Y-%m-%dT%H:%M:%fZ','now'),NULL),?3,?4)
             ON CONFLICT(space,result) DO UPDATE SET at=excluded.at, problem=excluded.problem,
                 branch=excluded.branch
             WHERE at IS NULL AND (excluded.at IS NOT NULL OR problem<>excluded.problem)",
-        )
-        .bind(space)
-        .bind(result)
-        .bind(problem)
-        .bind(branch)
-        .execute(&self.1)
-        .await?;
+                )
+                .bind(space)
+                .bind(result)
+                .bind(problem)
+                .bind(branch),
+            )
+            .await?;
         Ok(recorded.rows_affected() == 1)
     }
 
     /// A folder of this run was moved aside as it was. True if that is news.
     pub async fn record_kept(&self, worker: &Worker) -> Result<bool> {
-        let recorded = sqlx::query(
+        let recorded = self.change(sqlx::query(
             "INSERT INTO kept(space,phase,generation) VALUES (?,?,?) ON CONFLICT DO NOTHING",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
-        .bind(worker.generation)
-        .execute(&self.1)
-        .await?;
+        .bind(worker.generation))
+.await?;
         Ok(recorded.rows_affected() == 1)
     }
 
