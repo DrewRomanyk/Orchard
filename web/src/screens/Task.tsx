@@ -261,13 +261,13 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
           older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
         )}</More>
       )}
-      {(runs.length > 1 || (!isRunning(phase) && runs[0]?.models)) && (
+      {(runs.length > 1 || (!isRunning(phase) && runs[0] && modelWord(runs[0]))) && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
           <ol className="grid list-none gap-2">
             {runs.map((run) => (
               <li key={run.generation}>
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
-                {run.models && <> <Inert text={modelWord(run)!} />.</>}
+                {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
                 {run.detail && <> <Inert text={run.detail} /></>}
               </li>
             ))}

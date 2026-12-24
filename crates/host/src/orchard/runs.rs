@@ -15,11 +15,13 @@ use std::{
 };
 
 use orchard_runner::{
-    Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind, LeftOut,
-    LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, TokenCommand,
-    Waiting, park, stop_guarded,
+    Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
+    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
+    TokenCommand, Waiting, park, stop_guarded,
 };
-use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
+use orchard_store::{
+    Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
+};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -599,6 +601,7 @@ impl Orchard {
             match event {
                 Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
                 Event::Sign => gave_sign = true,
+                Event::Answered(answered) => self.name_model(worker, answered).await,
                 Event::Ended(end) => ended = Some(end),
             }
         }
@@ -608,6 +611,24 @@ impl Orchard {
         }
         self.write_down(worker, &lines).await;
         ended
+    }
+
+    /// Losing it must not change anything else.
+    async fn name_model(&self, worker: &Worker, answered: Answered) {
+        let asked = answered.instead_of.map(|model| (model, false));
+        for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
+            // A gateway could repeat a token here.
+            let model = self.tokens.hide(&model);
+            match self
+                .store
+                .name_model(worker, &Named { model, answered })
+                .await
+            {
+                Ok(true) => self.changed(),
+                Ok(false) => {}
+                Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
+            }
+        }
     }
 
     /// Nothing was stored, so the store has no news of it.

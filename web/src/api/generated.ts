@@ -810,7 +810,7 @@ export type MissingPlugin = {
 
 export type Model = {
   name: string,
-  /** It worked. Otherwise the tool was only asked for it, and did not say which one worked. */
+  /** It worked. Otherwise the tool was only asked for it. */
   answered: boolean,
 };
 
@@ -1504,8 +1504,8 @@ export type Run = {
    */
   closing?: boolean,
   /**
-   * Those that a plugin named, in that order. None if it named none. Absent for a run that
-   * Orchard looked after itself.
+   * Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
+   * if Orchard looked after the run itself, and the tool named none.
    */
   models?: Array<Model>,
 };

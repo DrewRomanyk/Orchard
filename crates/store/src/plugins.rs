@@ -28,15 +28,15 @@ pub struct PluginRun {
     pub after: Option<String>,
 }
 
-/// A model that a plugin named for a run.
+/// A model that a tool or a plugin named for a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     pub model: String,
-    /// It worked. Otherwise the product was only asked for it, and did not say which one worked.
+    /// It worked. Otherwise it was only asked for.
     pub answered: bool,
 }
 
-/// How many models of one run are kept. A plugin could name another one with each look.
+/// How many models of one run are kept. A tool could name another one with each look.
 const MOST_MODELS: i64 = 10;
 
 /// A plugin that was attached before, or is now.
@@ -468,7 +468,7 @@ impl Store {
         Ok(recorded.rows_affected() == 1)
     }
 
-    /// Keeps a model that the plugin of this run named. Returns whether that is news.
+    /// Keeps a model that was named for this run. Returns whether that is news.
     pub async fn name_model(&self, worker: &Worker, named: &Named) -> Result<bool> {
         let sql = format!(
             "INSERT OR IGNORE INTO run_models(space,phase,generation,model,answered)

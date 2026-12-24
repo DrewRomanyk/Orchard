@@ -315,10 +315,11 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
   const run = phase.run!;
   const account = accounts?.find((a) => a.id === run.accountId);
+  const model = modelWord(run);
   return (
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
-      {run.models && <p><Inert text={modelWord(run)!} />.</p>}
+      {model && <p><Inert text={model} />.</p>}
       {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
       <Facts rows={[...what(account, task).map((row, i): [string, ReactNode] => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row),

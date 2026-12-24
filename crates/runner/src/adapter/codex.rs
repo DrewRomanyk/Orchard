@@ -7,9 +7,10 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
-    gateway, installed, instructions_stay_inside, models, probe, ran, started_by, text,
+    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL,
+    LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure,
+    for_commands, gateway, installed, instructions_stay_inside, models, probe, ran, started_by,
+    text,
 };
 use crate::{
     error::{Result, refused},
@@ -331,6 +332,7 @@ impl Adapter for Codex {
 struct CodexReader {
     ending: Option<Ending>,
     trouble: Trouble,
+    model: Option<Answered>,
 }
 
 impl Reader for CodexReader {
@@ -343,7 +345,13 @@ impl Reader for CodexReader {
             }
         };
         match at(&event, "/type") {
-            "item.completed" => item(&event["item"]),
+            "item.completed" => {
+                let item = &event["item"];
+                if at(item, "/type") == "error" {
+                    self.model = rerouted(at(item, "/message"));
+                }
+                did(item)
+            }
             "turn.completed" => {
                 self.ending = Some(Ending::Finished);
                 Vec::new()
@@ -367,12 +375,24 @@ impl Reader for CodexReader {
         }
     }
 
+    fn answered(&mut self) -> Option<Answered> {
+        self.model.take()
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }
 }
 
-fn item(item: &Value) -> Vec<LogLine> {
+/// Codex says nothing about the model as long as it is the one it asked for, and nothing if the
+/// service does not name one.
+fn rerouted(said: &str) -> Option<Answered> {
+    let (asked, model) = said.strip_prefix("model rerouted: ")?.split_once(" -> ")?;
+    // A reason can follow.
+    Answered::new(asked, model.split(' ').next()?)
+}
+
+fn did(item: &Value) -> Vec<LogLine> {
     let said = |kind, text: &str| vec![LogLine::new(kind, text)];
     match at(item, "/type") {
         "agent_message" => said(LineKind::Said, at(item, "/text")),
