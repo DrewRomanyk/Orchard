@@ -92,6 +92,33 @@ pub(crate) async fn sending(
     }))
 }
 
+/// Whether this is about the accepted result of the whole task, and goes where the project's work
+/// goes. Asked in the transaction of every tap that sends.
+async fn still_so(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (project, task): (&str, &str),
+    what: &NewSending,
+) -> Result<bool> {
+    let accepted: Option<String> = sqlx::query_scalar(
+        "SELECT r.files FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            AND r.decision='accepted' AND r.superseded=0
+        WHERE p.space=?1 AND p.task=?2 AND r.id=?3 AND p.position=
+            (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(&what.result)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let place = upstream(tx, space, project).await?;
+    let same_place = place.is_some_and(|place| {
+        (&place.host, &place.repository, &place.branch)
+            == (&what.host, &what.repository, &what.base)
+    });
+    Ok(same_place && accepted.as_ref() == Some(&what.files))
+}
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen
     /// that did not get to the end, and that this one replaces. Gives the ID of the new one.
@@ -117,22 +144,6 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let accepted: Option<String> = sqlx::query_scalar(
-            "SELECT r.files FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
-                AND r.decision='accepted' AND r.superseded=0
-            WHERE p.space=?1 AND p.task=?2 AND r.id=?3 AND p.position=
-                (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
-        )
-        .bind(space)
-        .bind(task)
-        .bind(&new.result)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let place = upstream(&mut tx, space, &project).await?;
-        let same_place = place.is_some_and(|place| {
-            (&place.host, &place.repository, &place.branch)
-                == (&new.host, &new.repository, &new.base)
-        });
         let earlier = sending(&mut tx, space, task).await?;
         let replaced = match (&earlier, instead) {
             (None, None) => true,
@@ -142,7 +153,7 @@ impl Store {
             }
             _ => false,
         };
-        if accepted.as_ref() != Some(&new.files) || !same_place || !replaced {
+        if !replaced || !still_so(&mut tx, space, (&project, task), new).await? {
             return Ok(Refusal::Outdated.into());
         }
         if let Some(old) = earlier {
@@ -193,25 +204,36 @@ impl Store {
         let space = tap.space;
         let what = json(&("send on", task, shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+        // Of a complete initiative too, like the first tap.
+        let old = sending(&mut tx, space, task).await?;
+        let touches = old.as_ref().map_or(Touches::Task(task), |old| {
+            Touches::Accepted(&old.what.result)
+        });
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
         }
-        let changed = sqlx::query(
-            "UPDATE sendings SET state='sending', tries=tries+1, problem=''
-            WHERE space=? AND task=? AND id=? AND tries=? AND state='half'",
-        )
-        .bind(space)
-        .bind(task)
-        .bind(shown.0)
-        .bind(shown.1)
-        .execute(&mut *tx)
-        .await?;
-        if changed.rows_affected() == 0 {
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let on_screen = |old: &SendingView| {
+            let half = matches!(old.state, SendingState::Half { .. });
+            half && (&*old.id, old.tries) == shown
+        };
+        let Some(old) = old.filter(on_screen) else {
+            return Ok(Refusal::Outdated.into());
+        };
+        if !still_so(&mut tx, space, (&project, task), &old.what).await? {
             return Ok(Refusal::Outdated.into());
         }
-        let project = project_of(&mut tx, space, task).await?;
-        tap.record(&mut tx, &what, shown.0, project.as_deref())
-            .await?;
+        sqlx::query(
+            "UPDATE sendings SET state='sending', tries=tries+1, problem=''
+            WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(&old.id)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, &old.id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
     }
