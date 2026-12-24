@@ -82,7 +82,7 @@ So Orchard picks a number of its own range on which nobody listens, and starts. 
 - **The tap on a result carries what was on screen:** the ID of the result, its commit and the command. If one changed, it is refused. If the result is replaced or decided while the try starts, the try ends, no link appears, and the page says why. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
 - **One at a time in the whole Orchard.** If one runs already, a second tap starts nothing. The page names the project and the result of the one that runs and offers "Stop". The same tap again, or a page that loads after a lost answer, finds the running one.
 - **It ends** with "Stop", after an hour, when the result is replaced or decided, and with Orchard. Then its copy is removed.
-- **It says how it stands:** starting, open with the link, stopping, or ended with why and the end of the log. Only then is nothing of it left. While Orchard is not sure whose program answers, it says starting again and shows no link. If nothing answers after two minutes, it ends.
+- **It says how it stands:** starting, open with the link, stopping, or ended with why and the end of the log. Only then is nothing of it left. What the program printed so far stands there while it runs too, because nobody has a terminal of it. The Host sends it at its own looks, and only if it changed. While Orchard is not sure whose program answers, it says starting again and shows no link. If nothing answers after two minutes, it ends.
 - **It is never evidence.** It sets no check and is not stored. After a restart it is gone.
 - **Only a result that waits for the owner** can be tried, also while a question is open beside it.
 

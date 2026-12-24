@@ -195,7 +195,7 @@ impl Orchard {
             preview.state = PreviewState::Ended;
             preview.address = None;
             preview.why = Some(why);
-            preview.output = Some(output).filter(|output| !output.trim().is_empty());
+            preview.output = if_any(output);
         });
     }
 
@@ -270,6 +270,7 @@ impl Orchard {
         let link = format!("http://try-{name}.localhost:{port}{}", wanted.opens);
         let began = Began::now();
         let mut course = Course::default();
+        let mut sent = None;
         loop {
             self.pause(if course.is_open { LOOK } else { SOON }, &wanted.stop);
             // The look can take many seconds, and the program goes on meanwhile.
@@ -288,10 +289,15 @@ impl Orchard {
             let turn = (look == Look::Open).then(|| here.block_on(self.owner_turn.lock()));
             look = here.block_on(self.not_wanted(wanted)).unwrap_or(look);
             let next = course.after(look, began.ago());
-            if let Next::Show | Next::Hide = next {
-                let opens = next == Next::Show;
+            let turns = matches!(next, Next::Show | Next::Hide);
+            let opens = next == Next::Show;
+            // The owner has no terminal of this program. Every page reads again only if there is news.
+            let printed = if_any(program.printed());
+            if turns || printed != sent {
+                sent.clone_from(&printed);
                 self.set_preview(&wanted.id, &wanted.project, |preview, stopped| {
-                    if !stopped {
+                    preview.output = printed;
+                    if turns && !stopped {
                         preview.address = opens.then(|| link.clone());
                         preview.state = match opens {
                             true => PreviewState::Open,
@@ -350,6 +356,10 @@ impl Orchard {
         drop(one);
         self.tell_project(project);
     }
+}
+
+fn if_any(output: String) -> Option<String> {
+    Some(output).filter(|output| !output.trim().is_empty())
 }
 
 fn goes_on(preview: &Preview) -> bool {
