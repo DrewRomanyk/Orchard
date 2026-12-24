@@ -147,8 +147,6 @@ pub struct Half {
 struct Now {
     opened: Opened,
     has_ours: bool,
-    /// It has what was sent to it before, and nothing newer.
-    only_before: bool,
     base: String,
 }
 
@@ -302,9 +300,9 @@ impl Project {
         if now.has_ours {
             return Ok(Some(now.opened));
         }
-        if now.opened.stood != Stood::Open {
-            // It never gets a commit any more.
-            got.request = Known::No;
+        if now.opened.stood != Stood::Open && got.request == Known::Maybe {
+            let why = not_shown(onto.number);
+            return Err(Half { got, why });
         }
         (one.still_takes(onto, &now)).map_err(|error| half(got, error))?;
         self.push(one, &mut got).map_err(|error| half(got, error))?;
@@ -340,17 +338,13 @@ impl Project {
         };
         if let (Some(now), Some(onto)) = (onto, &one.onto) {
             let open = now.opened.stood == Stood::Open;
+            // Also of one that is closed, because GitHub can answer with something older.
+            let request = missing(got.request);
             return Ok(Looked {
                 found: Found::Nothing,
-                got: Got {
-                    branch,
-                    request: if open {
-                        missing(got.request)
-                    } else {
-                        Known::No
-                    },
-                },
+                got: Got { branch, request },
                 says: match at {
+                    _ if !open && request == Known::Maybe => None,
                     _ if !open => Some(one.too_late(onto.number, now.opened.stood)),
                     At::Ours => None,
                     At::Before if branch != Known::Yes => None,
@@ -511,6 +505,10 @@ impl Project {
     }
 }
 
+fn not_shown(number: u64) -> String {
+    format!("GitHub does not show the later commit in #{number} yet.")
+}
+
 impl Request {
     fn somebody_changed(&self, at: At) -> String {
         let (branch, repository) = (&self.branch, &self.place.repository);
@@ -559,7 +557,6 @@ impl Request {
         Ok(Now {
             // Somebody can have gone on with the branch.
             has_ours: opened.as_sent || !only_before && self.has_ours(number)?,
-            only_before,
             base: one.base.name,
             opened,
         })
@@ -594,34 +591,25 @@ impl Request {
         )
     }
 
-    /// Our commit is on the branch now. GitHub can take a moment until its pull request has it, and
-    /// until then nobody knows.
+    /// Our commit is on the branch now. GitHub can take a moment until its pull request has it. Until
+    /// then every answer without it can be an older one, whatever else it says, so nobody knows.
     fn has_arrived(&self, onto: &Onto) -> std::result::Result<Opened, Half> {
-        let number = onto.number;
-        let half = |request, why| {
-            let branch = Known::Yes;
-            let got = Got { branch, request };
-            Err(Half { got, why })
+        let got = Got {
+            branch: Known::Yes,
+            request: Known::Maybe,
         };
+        let half = |why| Err(Half { got, why });
         for pause in ARRIVES {
             std::thread::sleep(pause);
             let now = match self.asked(onto) {
                 Ok(now) => now,
-                Err(error) => return half(Known::Maybe, error.to_string()),
+                Err(error) => return half(error.to_string()),
             };
             if now.has_ours {
                 return Ok(now.opened);
             }
-            if now.opened.stood != Stood::Open {
-                return half(Known::No, self.too_late(number, now.opened.stood));
-            }
-            if !now.only_before {
-                // Somebody put something else into the branch right after the push.
-                return half(Known::No, self.somebody_changed(At::Other));
-            }
         }
-        let why = format!("GitHub does not show the later commit in #{number} yet.");
-        half(Known::Maybe, why)
+        half(not_shown(onto.number))
     }
 
     /// The pull request that was opened for exactly this commit, also if it is closed or merged.

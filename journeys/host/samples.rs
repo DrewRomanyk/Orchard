@@ -1148,6 +1148,7 @@ pub fn pull_request() -> PullRequest {
         text: s("Alarms ring."),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
+        merged_unsure: Some(true),
         instead: Some(sending_shown()),
         leaves: vec![left_branch()],
     }

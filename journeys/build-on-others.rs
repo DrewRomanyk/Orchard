@@ -1336,6 +1336,14 @@ fn a_later_result_goes_onto_the_open_pull_request() {
         assert!(*name != first["branch"] && *name != third["branch"]);
     }
 
+    // Others change the lines that were merged. Git cannot tell then whether a part of the work was
+    // taken back, so the page says that, and nothing is refused.
+    assert_eq!(would.get("mergedUnsure"), None);
+    std::fs::write(mine.join("notes.txt"), "Theirs\n").unwrap();
+    git(&mine, &["commit", "--quiet", "-am", "Theirs"]);
+    push();
+    assert_eq!(orchard.get(&path)["mergedUnsure"], true);
+
     // The project's work goes to an older branch now, which does not even have the start.
     let upstream = format!("/api/projects/{project}/upstream");
     let named =
@@ -1445,6 +1453,34 @@ fn one_that_is_open_again_gets_the_work_and_no_second_one_is_opened() {
         (&json!("opened"), &json!(7)),
         "{last}"
     );
+
+    // Number 8 comes after it and is closed too. Then somebody opens number 7 again.
+    let closes = |name: &str| {
+        let one = std::fs::read_to_string(github.join("all")).unwrap();
+        let one = one.replace("open", "closed");
+        std::fs::write(github.join("all"), &one).unwrap();
+        std::fs::write(github.join(name), one).unwrap();
+    };
+    closes("7");
+    better(&orchard, &task, "Louder.");
+    send(&orchard.get(&path));
+    assert_eq!(ended(&orchard, &task, 1)["number"], 8);
+    closes("8");
+    better(&orchard, &task, "Once more.");
+    let would = orchard.get(&path);
+    seven(&open);
+    let why = why_not(&orchard, &path);
+    assert!(why.contains(says), "{why}");
+    assert_eq!(orchard.refused(&path, &send_all(&would)).0, 422);
+    seven(&closed);
+    std::fs::write(github.join("refuses"), "").unwrap();
+    send(&orchard.get(&path));
+    let half = ended(&orchard, &task, 1);
+    std::fs::remove_file(github.join("refuses")).unwrap();
+    seven(&open);
+    let (code, why) = orchard.refused(&finish, &json!({ "shown": half["shown"] }));
+    assert!(code == 422 && why.contains(says), "{why}");
+    assert_eq!(posts(), 4);
 }
 
 /// The open pull request changes a program of GitHub's, and the later result takes all of that back.

@@ -98,7 +98,7 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   // Up here, so that what the owner read is still known after a refusal in between.
   const shown = useShown<Read>(value && factsOf(value), {
     sends: sendsChanged, instead: "how far the earlier one came", changes: "the files", leaves: "the branches that stay there",
-    title: "the title that Orchard proposes", text: "the text that Orchard proposes", programsUnsure: "whether GitHub takes such files from you",
+    title: "the title that Orchard proposes", text: "the text that Orchard proposes", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
   });
   const leave = () => { look(undefined); focusOn(HEAD); };
   if (value) return <Proposed task={task} of={value} shown={shown} again={sent?.resultId === value.sends.resultId && !sent.onto} leave={leave} />;
@@ -115,8 +115,8 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   );
 }
 
-type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean };
-const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true });
+type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean; mergedUnsure: boolean };
+const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
   const { sends, changes, leaves, instead } = of;
@@ -148,7 +148,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
-      {!onto && <Field label="Text" hint={again ? "It is what you sent before. It is sent as it is." : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
+      {!onto && <Field label="Text" hint={again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
       </Field>}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
@@ -174,6 +174,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       )}
       {without && <p className="note"><b>You accepted it<Inert text={without} />.</b>{!onto && ` The text ${says ? "says so" : "does not say so"}.`}</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
+      {of.mergedUnsure && <p className="note"><b>Orchard cannot tell whether everything that was merged before is still in <Name of={sends.base} />.</b> Others changed the same lines since.</p>}
       <Conflicts of={of} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
