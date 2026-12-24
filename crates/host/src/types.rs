@@ -140,6 +140,9 @@ words! {
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
+    /// `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
+    /// the pull request is now.
+    enum SendingState { Sending, Half, Opened, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
@@ -281,7 +284,34 @@ sent! {
         /// The newest such approval, also once all of it has started. Send it back as `before` when
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
+        pull_request: SentPullRequest,
     }
+
+    /// What the owner sent of the task.
+    struct SentPullRequest {
+        /// Send it back with Finish.
+        shown: SendingShown,
+        state: SendingState,
+        host: String,
+        repository: String,
+        base: String,
+        branch: String,
+        /// The one that was sent. It has the files of the accepted one, and another ID.
+        commit: String,
+        title: String,
+        sent_at: String,
+        /// Branches of earlier ones that this one took the place of. They can still be there, and
+        /// Orchard removes none.
+        left: Vec<LeftBranch>,
+        ;
+        number: i64,
+        /// Where to read it.
+        address: String,
+        /// How far it came and why not further, or what else is in it, in a sentence.
+        problem: String,
+    }
+
+    struct LeftBranch { host: String, repository: String, branch: String, }
 
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
     /// waits or the account change, or if the task is dropped.
@@ -992,42 +1022,28 @@ sent! {
     /// All that a pull request for a finished task would send, before anything is sent. If
     /// something speaks against it, the answer is a refusal that says what.
     struct PullRequest {
-        /// The accepted result that it is about.
-        result_id: Id,
-        host: String,
-        repository: String,
-        /// Everybody can read it.
-        public: bool,
-        /// The branch it is for, and the newest commit there.
-        base: String,
+        /// Send it back as it is. If anything of it changed, the tap is refused.
+        sends: Sends,
+        /// The newest commit of the branch that it is for. A newer one refuses nothing, because the
+        /// same would be sent.
         base_commit: String,
-        branch: String,
-        /// The one commit starts from this one and has exactly the accepted files.
-        parent: String,
-        /// Name and address, as the owner's own git says. The commit names them as its author and
-        /// as its committer.
-        author: String,
-        /// The last line of the commit. The rest is the title.
-        credit: String,
         changes: Changes,
-        /// The changed files that GitHub itself can run. Sending may also start programs that the
-        /// task does not change, with the repository's secrets and before anybody merges.
-        programs: Vec<String>,
-        /// Checks that had not passed when it was accepted.
-        not_passed: Vec<NotPassed>,
         /// What the owner can change before it is sent. In the text Orchard broke words apart that
         /// would do something on GitHub.
         title: String,
         text: String,
+        /// Branches that can still be there from earlier ones, once this one takes their place.
+        /// Orchard removes none.
+        leaves: Vec<LeftBranch>,
         ;
         /// Why this title cannot be sent as it is.
         title_problem: String,
+        /// One that did not get to the end, and that this one would replace. Send it back too.
+        instead: SendingShown,
         /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
         /// from this one. If not, sending fails.
         programs_unsure: bool,
     }
-
-    struct NotPassed { name: String, state: CheckState, }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
@@ -1037,6 +1053,51 @@ sent! {
         tasks: Vec<Id>,
         projects: Vec<Id>,
     }
+}
+
+/// All that would leave this computer, besides the files, the title and the text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Sends {
+    /// The accepted result that it is about. The commit has exactly its files.
+    pub result_id: Id,
+    pub host: String,
+    pub repository: String,
+    /// Everybody can read it.
+    pub public: bool,
+    /// The branch it is for.
+    pub base: String,
+    pub branch: String,
+    /// The one commit starts from this one.
+    pub parent: String,
+    /// Name and address, as the owner's own git says. The commit names them as its author and as
+    /// its committer.
+    pub author: String,
+    /// The last line of the commit. The rest is the title.
+    pub credit: String,
+    /// The changed files that GitHub itself can run. Sending may also start programs that the task
+    /// does not change, with the repository's secrets and before anybody merges.
+    pub programs: Vec<String>,
+    /// Checks that had not passed when it was accepted.
+    pub not_passed: Vec<NotPassed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotPassed {
+    pub name: String,
+    pub state: CheckState,
+}
+
+/// One that was sent, as it was on screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendingShown {
+    pub id: Id,
+    pub tries: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1120,6 +1181,18 @@ received! {
         /// What was on screen. Absent if there was none.
         was: Option<UpstreamAt>,
     }
+
+    /// The answer comes before anything is sent. Then the task says how far it is.
+    struct SendPullRequest {
+        request_id: RequestId,
+        /// Both as they were on screen.
+        sends: Sends,
+        instead: Option<SendingShown>,
+        title: String,
+        text: String,
+    }
+
+    struct FinishPullRequest { request_id: RequestId, shown: SendingShown, }
 
     struct UpstreamAt { host: String, repository: String, branch: String, }
 

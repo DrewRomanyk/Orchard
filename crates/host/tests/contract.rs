@@ -237,8 +237,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,
+        instead: None,
         ..pull_request()
     };
+    add(
+        "SentPullRequest",
+        all(SendingState::ALL, |state| json(&sent(state))),
+    );
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",
@@ -313,6 +318,9 @@ const PARTS: &[&str] = &[
     "HelpOption",
     "LeadShown",
     "NotPassed",
+    "Sends",
+    "SendingShown",
+    "LeftBranch",
     "Original",
     "PhaseLine",
     "RevisionLine",
@@ -428,6 +436,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
+            "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
+            "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

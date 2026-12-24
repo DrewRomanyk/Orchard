@@ -51,10 +51,11 @@ The tap is written down before anything is sent, with everything that goes into 
 | The same tap again, or from a second page | Shows the first one |
 | The answer to the push is lost, or it runs out of time | Looks at the branch. If it is at our commit, it goes on with the same tap, because nothing is unknown any more. Otherwise the rest needs a tap. |
 | The answer about the pull request is lost | Looks for one from this branch, also among closed and merged ones. Otherwise a branch that was deleted after its merge would be made again. GitHub allows only one open for the same two branches. If it finds none, nobody knows yet: GitHub can still be at it. |
-| Orchard is stopped in between, or a step takes longer than its time limit | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. |
+| Orchard is stopped in between, or a step takes longer than its time limit | Looks, and shows how far it came. The rest needs a tap, "Finish", which is refused for the same reasons as the first one. Orchard writes down that the branch arrived before it asks for the pull request. |
 | A branch of this name has something else, also if somebody made it a moment before the push | Changes nothing there, and offers another name |
 | A pull request from our branch, but of another commit | Before our branch arrived there, it is an older one and does not count. Afterwards Orchard reads the list of its commits. If ours is one of them, it is ours, also if it was merged as a squash and its branch is gone. If not, Orchard names it and opens nothing. |
 | Our branch arrived, and is gone now | It is never sent a second time. Orchard says it, and a new tap can send it anew. |
+| The repository became public since the tap | "Finish" is refused. The owner looks again and sends it anew. |
 | A later result, and the pull request is open | The next commit on top of the one that was sent, never a forced push. It needs its own tap. |
 | A later result, and the pull request is merged or closed | A new branch and a new pull request. Its commit goes on top of the one that was sent, if the base branch has that, and otherwise on the commit that the task started from. |
 | Somebody moved the branch on GitHub, such as with "Update branch" | Says so, sends nothing there, and offers a new pull request that names the old one. The old one has to be closed first, because a task has only one open. |
@@ -71,9 +72,9 @@ The border has four calls: look at the place, send the commit, open the pull req
 
 ## The smallest contract
 
-The page reads all that would be sent at `GET /api/tasks/{id}/pull-request`, as [`PullRequest`](../../crates/host/src/types.rs) and [an example of it](../../web/src/api/fixtures/host/PullRequest.json). The tap sends it back unchanged except for title and text. If something speaks against sending, the answer is a refusal that says what. A title that cannot be sent is no refusal, because the owner can change it right there.
+The page reads all that would be sent at `GET /api/tasks/{id}/pull-request`, as [`PullRequest`](../../crates/host/src/types.rs) and [an example of it](../../web/src/api/fixtures/host/PullRequest.json). The tap (`POST` to the same address) sends its `sends` back unchanged, with title and text beside it. The answer comes before anything has left, and Orchard sends right after it. If something speaks against sending, the answer is a refusal that says what. A title that cannot be sent is no refusal, because the owner can change it right there.
 
-Then a state: `sending`, `half` (with what is there and what is missing), `open`, `merged` or `closed`, with number and address, the commit that was sent with its time, and when the state was last read.
+Then the task has a `pullRequest` with a state: `sending`, `half` (with what is there, what is missing and what nobody knows) or `opened`, with number and address, and the commit that was sent with its time. `opened` says nothing about how it is now. If it was closed or merged already when Orchard saw it, that is said. How it stands now, and when that was last read, come with step 5. `POST …/pull-request/finish` goes on with one that is `half`, and only if the project's work still goes to the same place. A new tap can replace it instead, once it is certain that no pull request was opened. After a lost answer, or if Orchard was stopped, one can still arrive. So for ten minutes a look that finds nothing proves nothing, and a new tap is refused and says how long. GitHub ends its own work on a question after ten seconds, but a `gh` or a push that a stopped Orchard left behind can wait for a network much longer. Orchard removes nothing at GitHub, so the page names the branch that the replaced one leaves there, before the tap and after it.
 
 **An example.** The result `e9081f2` is accepted. The owner taps "Open a pull request…", shortens the text and taps "Send to tide/timer". The pull request is there with one commit. They merge it on GitHub. A minute later the task says "Merged", and a task that waited for it can start from code that has it. Nobody opened a terminal.
 
@@ -89,7 +90,7 @@ Each is one small or medium pull request.
 
 1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
 2. What would be sent, only to read, with every refusal. Built, except for the refusals about an earlier pull request of the same task, which need the record of step 3.
-3. The tap: record, commit, push, pull request, and going on after a stop. Built is the part that commits, pushes and opens. Nothing calls it yet. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
+3. The tap: record, commit, push, pull request, and going on after a stop. Built, without a later result for a pull request that is there. That is refused for now and comes after the page. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
 4. The page.
 5. Merges by squash, and the state of the pull request.
 

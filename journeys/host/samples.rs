@@ -454,6 +454,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         plan: plan(),
         starts_itself: None,
         starts_before: None,
+        pull_request: None,
     }
 }
 
@@ -829,6 +830,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "waitedForBy": ["t3"], "note": "n"}),
         ),
         (
+            "SendPullRequest",
+            json!({"requestId": "1", "sends": pull_request().sends, "instead": {"id": "s", "tries": 1},
+            "title": "t", "text": "x"}),
+        ),
+        (
+            "FinishPullRequest",
+            json!({"requestId": "1", "shown": {"id": "s", "tries": 1}}),
+        ),
+        (
             "TakeUpTask",
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
@@ -968,26 +978,64 @@ pub fn changes() -> Changes {
 
 pub fn pull_request() -> PullRequest {
     PullRequest {
-        result_id: s("r1"),
-        host: s("github.com"),
-        repository: s("tide/timer"),
-        public: false,
-        base: s("next"),
+        sends: Sends {
+            result_id: s("r1"),
+            host: s("github.com"),
+            repository: s("tide/timer"),
+            public: false,
+            base: s("next"),
+            branch: s("orchard/t1-alarms"),
+            parent: s("c0"),
+            author: s("Kim <kim@example.com>"),
+            credit: s("Made with Orchard by Codex"),
+            programs: vec![s(".github/workflows/test.yml")],
+            not_passed: vec![NotPassed {
+                name: s("Test"),
+                state: CheckState::Fail,
+            }],
+        },
         base_commit: s("c0"),
-        branch: s("orchard/t1-alarms"),
-        parent: s("c0"),
-        author: s("Kim <kim@example.com>"),
-        credit: s("Made with Orchard by Codex"),
         changes: changes(),
-        programs: vec![s(".github/workflows/test.yml")],
-        not_passed: vec![NotPassed {
-            name: s("Test"),
-            state: CheckState::Fail,
-        }],
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
+        instead: Some(sending_shown()),
+        leaves: vec![left_branch()],
+    }
+}
+
+fn left_branch() -> LeftBranch {
+    LeftBranch {
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        branch: s("orchard/t1-alarms-old"),
+    }
+}
+
+fn sending_shown() -> SendingShown {
+    SendingShown {
+        id: s("s1"),
+        tries: 1,
+    }
+}
+
+pub fn sent(state: SendingState) -> SentPullRequest {
+    let open = state == SendingState::Opened;
+    SentPullRequest {
+        shown: sending_shown(),
+        state,
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        base: s("next"),
+        branch: s("orchard/t1-alarms"),
+        commit: s("c2"),
+        title: s("Alarms"),
+        sent_at: s(AT),
+        left: vec![left_branch()],
+        number: open.then_some(7),
+        address: open.then(|| s("https://github.com/tide/timer/pull/7")),
+        problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
     }
 }
 
@@ -1012,6 +1060,7 @@ pub fn full_task() -> Task {
             number: 3,
             holds: true,
         }),
+        pull_request: Some(sent(SendingState::Half)),
         ..task
     }
 }

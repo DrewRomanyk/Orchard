@@ -42,7 +42,7 @@ pub(super) enum Did<T> {
     Before(String),
 }
 
-fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
+pub(super) fn tap<'a>(owner: &'a str, request: &'a RequestId) -> Tap<'a> {
     Tap {
         space: SPACE,
         owner,
@@ -1367,6 +1367,26 @@ impl OwnerDesk for Orchard {
             self.halt_all(&cut_off);
         }
         self.changed();
+        self.full_task(task).await
+    }
+
+    async fn send_pull_request(
+        &self,
+        owner: &str,
+        task: &str,
+        send: SendPullRequest,
+    ) -> Reply<Task> {
+        self.send(owner, task, send).await?;
+        self.full_task(task).await
+    }
+
+    async fn finish_pull_request(
+        &self,
+        owner: &str,
+        task: &str,
+        finish: FinishPullRequest,
+    ) -> Reply<Task> {
+        self.finish(owner, task, finish).await?;
         self.full_task(task).await
     }
 
