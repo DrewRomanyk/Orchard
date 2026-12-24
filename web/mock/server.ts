@@ -1767,12 +1767,15 @@ export class Mock {
     delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
-    phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
+    phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
     phase.waiting = [];
     phase.status = "result";
   }
 }
+
+/** The Host knows it from the mark in the workflow. In this story it is the phase with this name. */
+const isReview = (phase: Phase) => phase.readOnly && phase.name === "Review";
 
 /** A tap may only pass on what its screen showed. Results of checks are no instructions. */
 function unseen(waiting: Message[], shown: string[]): void {

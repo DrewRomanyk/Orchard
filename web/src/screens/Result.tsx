@@ -137,10 +137,10 @@ function Review({ review, phase, accounts }: { review: Reviewed; phase: Phase; a
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
       <p>{review.word === "clear"
-        ? <><b>The review says: clear.</b> It found nothing that has to be repaired before going on.</>
-        : <><b>The review says: findings.</b> Something has to be repaired or could not be checked. It stands below.</>}</p>
+        ? <><b>The review says: clear.</b> It says that nothing has to be repaired before going on.</>
+        : <><b>The review says: findings.</b> It says that something has to be repaired or could not be checked. That stands below.</>}</p>
       <p className="text-sm text-muted-foreground">
-        {account ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
+        {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
         {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard.
       </p>
     </div>
