@@ -44,6 +44,9 @@ pub struct PlanView {
     pub starts_shown: StartsShown,
     /// Its project is paused, and the owner did not choose this task to go on.
     pub held: bool,
+    /// Goes up whenever the owner lets the task go on in a paused project or holds it again, and
+    /// whenever such an approval is saved or ends. A tap that lets it go on names it.
+    pub pace: i64,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -274,6 +277,7 @@ pub(crate) struct Known {
     pub heard: Vec<Heard>,
     beforehand: Option<Beforehand>,
     held: bool,
+    pace: i64,
 }
 
 impl Known {
@@ -381,9 +385,10 @@ impl Board {
         let rows = sqlx::query(
             "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
                 WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped, d.by,
-            d.note, EXISTS (SELECT 1 FROM held_tasks h
+            d.note, s.pace, EXISTS (SELECT 1 FROM held_tasks h
                 WHERE h.space=t.space AND h.task=t.id) AS held
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
+            JOIN task_paces s ON s.space=t.space AND s.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
         )
@@ -420,6 +425,7 @@ impl Board {
                 heard: Vec::new(),
                 beforehand: None,
                 held: row.try_get("held")?,
+                pace: row.try_get("pace")?,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -730,6 +736,7 @@ impl<'a> Look<'a> {
             starts_shown: (known.beforehand.as_ref())
                 .map_or_else(StartsShown::default, Beforehand::shown),
             held: known.held,
+            pace: known.pace,
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self

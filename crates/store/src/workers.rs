@@ -17,7 +17,7 @@ use crate::{
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
-    pauses::{For, goes_on},
+    pauses::{For, PauseShown, goes_on},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -49,9 +49,9 @@ pub struct Order<'a> {
     /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
-    /// The project's pause that was on screen, or 0. Only the owner's start or Continue of a task
-    /// carries one, and then the task goes on. See [`crate::PauseView::open`].
-    pub pause: i64,
+    /// Only the owner's own taps carry a pause. One that starts or continues work on a task lets
+    /// that task go on.
+    pub pause: PauseShown,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -181,15 +181,17 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
+        // The start itself can end what was approved for another account.
+        let knew = knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         let by = Trigger::OwnerRequest;
         let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
         let (handed, project) = match first {
             Ok(first) => first,
             Err(refusal) => return Ok(refusal.into()),
         };
-        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
-            && still_stand(&mut tx, tap.space, phase, &earlier).await?
-            && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
+        let seen = knew
+            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
             return Ok(Refusal::Outdated.into());
         }
@@ -593,25 +595,26 @@ async fn sees_waiting(
     Ok(named == messages)
 }
 
-/// The owner starts a phase, so its task goes on while the rest of the project stays paused. False if
-/// they did not know of that pause. The caller then gives up its changes.
+/// The owner starts a phase, so its task goes on while the rest of the project stays paused. False
+/// as in [`goes_on`]. The caller then gives up its changes, as it does for a phase that is none.
 async fn knew_the_pause(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
-    shown: i64,
+    shown: PauseShown,
 ) -> Result<bool> {
     let facts = PhaseFacts::read(tx, space, phase).await?;
-    let facts = facts.expect("it was read in the same transaction");
-    let task = facts.task.expect("a Lead has its own way to start");
-    goes_on(tx, space, &facts.project, &task, shown).await
+    let Some((project, Some(task))) = facts.map(|facts| (facts.project, facts.task)) else {
+        return Ok(false);
+    };
+    goes_on(tx, space, &project, &task, shown).await
 }
 
 /// Without a pause a tap says what it always said, so that one from before an update is known again.
-fn with_pause(what: String, pause: i64) -> String {
-    match (pause, what.strip_suffix(']')) {
-        (0, _) | (_, None) => what,
-        (pause, Some(open)) => format!("{open},{pause}]"),
+pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
+    match what.strip_suffix(']') {
+        Some(open) if pause.number != 0 => format!("{open},{}]", json(&pause)),
+        _ => what,
     }
 }
 

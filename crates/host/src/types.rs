@@ -220,7 +220,7 @@ sent! {
     struct Pausing {
         /// The newest pause, also one that ended, or 0.
         newest: i64,
-        /// Every worker in the project, the Lead last.
+        /// Every worker in the project, the Lead last. Also one that Orchard still prepares.
         running: Vec<RunsNow>,
         /// What starts right after the project goes on, because it was approved to start by itself
         /// and got ready meanwhile. Empty if the project is not paused.
@@ -372,6 +372,9 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        /// Goes up whenever the owner lets the task go on in a paused project or holds it again,
+        /// and whenever what they approved to start by itself is saved or ends.
+        pace: i64,
         ;
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
@@ -681,6 +684,10 @@ sent! {
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
+        /// What the owner or the Lead said since the last accepted result and a worker marked as
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
+        taken_up: Vec<Message>,
         ;
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
@@ -1687,6 +1694,8 @@ received! {
         request_id: RequestId,
         /// `Paused.number` on screen.
         pause: i64,
+        /// `Task.pace` on screen.
+        pace: i64,
     }
 
     /// A phase's newest save as it was on screen.
@@ -1710,6 +1719,8 @@ received! {
         /// `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
         /// the project is not paused.
         pause: Option<i64>,
+        /// `Task.pace` on screen, with `pause`.
+        pace: Option<i64>,
     }
 
     struct Continue {
@@ -1732,8 +1743,9 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
-        /// As in `Start`.
+        /// Both as in `Start`.
         pause: Option<i64>,
+        pace: Option<i64>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }
@@ -1759,6 +1771,7 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
     }
 
@@ -1942,6 +1955,9 @@ received! {
         waiting: Vec<Id>,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+        /// `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
+        /// not paused.
+        pause: Option<i64>,
     }
 
     /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
@@ -1960,6 +1976,8 @@ received! {
         newest: i64,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
+        /// As in `AskLead`.
+        pause: Option<i64>,
     }
 
     /// All tasks of the list on screen, or nothing.

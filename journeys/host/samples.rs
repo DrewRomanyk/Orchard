@@ -136,6 +136,7 @@ pub fn phase() -> Phase {
         evidence: vec![],
         earlier: vec![],
         waiting: vec![],
+        taken_up: vec![],
         blocked_by: None,
         starts_without: None,
         branch: None,
@@ -189,6 +190,12 @@ pub fn full_phase() -> Phase {
             text: s("Keep it."),
             at: s(AT),
         }),
+        taken_up: vec![Message {
+            id: s("m-0"),
+            kind: MessageKind::Note,
+            text: s("Keep the old name too."),
+            at: s(AT),
+        }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
@@ -468,6 +475,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         plan: plan(),
+        pace: 2,
         starts_itself: None,
         starts_before: None,
         pull_request: None,
@@ -989,16 +997,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
-        ("InPause", json!({"requestId": "1", "pause": 1})),
+        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
-            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1}),
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "pause": 1}),
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "pause": 1, "pace": 2}),
         ),
         (
             "Reopen",
@@ -1040,7 +1048,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
         ),
         (
             "AcceptProposal",
@@ -1055,7 +1063,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
-            "working": false, "waiting": ["m1"], "reviewed": true}),
+            "working": false, "waiting": ["m1"], "reviewed": true, "pause": 1}),
         ),
     ])
 }

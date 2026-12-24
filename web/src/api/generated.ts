@@ -172,6 +172,11 @@ export type AskLead = {
   waiting: Array<string>,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+  /**
+   * `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
+   * not paused.
+   */
+  pause?: number,
 };
 
 /** Changes nothing, so there is nothing to compare. */
@@ -357,8 +362,9 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
-  /** As in `Start`. */
+  /** Both as in `Start`. */
   pause?: number,
+  pace?: number,
 };
 
 export type Corrected = {
@@ -585,6 +591,8 @@ export type InPause = {
   requestId: string,
   /** `Paused.number` on screen. */
   pause: number,
+  /** `Task.pace` on screen. */
+  pace: number,
 };
 
 export type Inbox = {
@@ -952,7 +960,7 @@ export type Paused = {
 export type Pausing = {
   /** The newest pause, also one that ended, or 0. */
   newest: number,
-  /** Every worker in the project, the Lead last. */
+  /** Every worker in the project, the Lead last. Also one that Orchard still prepares. */
   running: Array<RunsNow>,
   /**
    * What starts right after the project goes on, because it was approved to start by itself
@@ -996,6 +1004,12 @@ export type Phase = {
    * because nobody has to do anything about it. The worker still hears of it.
    */
   waiting: Array<Message>,
+  /**
+   * What the owner or the Lead said since the last accepted result and a worker marked as
+   * handled, oldest first. The brief has it, so the next worker can still read it. What is
+   * from before an accepted result does not come back if that is reopened.
+   */
+  takenUp: Array<Message>,
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
@@ -1436,6 +1450,7 @@ export type ResultDecision = {
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
+  /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
 };
 
@@ -1790,6 +1805,8 @@ export type Start = {
    * the project is not paused.
    */
   pause?: number,
+  /** `Task.pace` on screen, with `pause`. */
+  pace?: number,
 };
 
 /** The same for a design that is approved already. It takes the place of an earlier one. */
@@ -1915,6 +1932,11 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   plan: TaskPlan,
+  /**
+   * Goes up whenever the owner lets the task go on in a paused project or holds it again,
+   * and whenever what they approved to start by itself is saved or ends.
+   */
+  pace: number,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**
@@ -2181,4 +2203,6 @@ export type WriteToLead = {
   newest: number,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+  /** As in `AskLead`. */
+  pause?: number,
 };

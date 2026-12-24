@@ -256,6 +256,10 @@ told! {
         /// The accepted results of the phases before this one that the workflow names.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         earlier: Vec<EarlierResult>,
+        /// What the owner or the Lead said since the last accepted result and a worker of this phase
+        /// already marked as handled. It is not handed out again.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        taken_up: Vec<Message>,
         /// What was tried in this run's sandbox before it started.
         #[serde(skip_serializing_if = "Option::is_none")]
         commands: Option<Commands>,

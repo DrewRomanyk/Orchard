@@ -12,7 +12,7 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
-    Order, Plan, ProjectView, Receiver, Refusal as No, Running, Says, Settings, Shown,
+    Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running, Says, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
@@ -181,6 +181,14 @@ fn seen_checks(checks: Vec<SeenCheck>) -> Vec<store::CheckShown> {
         .collect()
 }
 
+/// What the page knew about the pause of the project. Only a tap about a task has its number too.
+fn pause_shown(pause: Option<i64>, pace: Option<i64>) -> PauseShown {
+    PauseShown {
+        number: pause.unwrap_or(0),
+        pace: pace.unwrap_or(0),
+    }
+}
+
 fn messages(shown: &[Id]) -> Reply<Vec<i64>> {
     let why = "The page named a message that Orchard does not know.";
     show::deliveries(shown).ok_or_else(|| Refusal::new(Problem::Invalid, why))
@@ -269,7 +277,7 @@ impl Orchard {
     }
 
     /// The owner starts work and knew this pause, or none. In a paused project it is about one task
-    /// only, so they have to have read that. The store compares it again.
+    /// or the Lead only, so they have to have read that. The store compares it again.
     async fn same_pause(&self, project: &str, shown: Option<i64>) -> Reply<()> {
         let now = self.project_view(project).await?.pause.open();
         if now == shown.unwrap_or(0) {
@@ -368,8 +376,8 @@ impl Orchard {
             account: &account.id,
             publication,
             plan,
-            // Only a tap that starts or continues a task compares it.
-            pause: 0,
+            // Only a tap that starts something compares it.
+            pause: PauseShown::default(),
             policy: self.policy(account),
             reach: self.reach(account),
         }
@@ -828,7 +836,11 @@ impl OwnerDesk for Orchard {
     async fn choose_task(&self, owner: &str, task: &str, choose: InPause) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &choose.request_id);
-        did(self.store.choose_task(tap, task, choose.pause).await?)?;
+        let shown = PauseShown {
+            number: choose.pause,
+            pace: choose.pace,
+        };
+        did(self.store.choose_task(tap, task, shown).await?)?;
         self.changed();
         self.full_task(task).await
     }
@@ -836,7 +848,11 @@ impl OwnerDesk for Orchard {
     async fn hold_task(&self, owner: &str, task: &str, hold: InPause) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &hold.request_id);
-        did(self.store.hold_task(tap, task, hold.pause).await?)?;
+        let shown = PauseShown {
+            number: hold.pause,
+            pace: hold.pace,
+        };
+        did(self.store.hold_task(tap, task, shown).await?)?;
         self.changed();
         self.full_task(task).await
     }
@@ -937,6 +953,7 @@ impl OwnerDesk for Orchard {
             self.account(&write.account_id).await?
         } else {
             let account = self.usable(&write.account_id).await?;
+            self.same_pause(project, write.pause).await?;
             self.same_person(&account.id, &write.signed_in)?;
             fault::point("person compared");
             account
@@ -948,7 +965,11 @@ impl OwnerDesk for Orchard {
             reviewed: write.reviewed,
             newest: write.newest,
         };
-        let (text, order) = (write.text.as_deref(), self.order(&account, 0, 0));
+        let text = write.text.as_deref();
+        let order = Order {
+            pause: pause_shown(write.pause, None),
+            ..self.order(&account, 0, 0)
+        };
         let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
@@ -1211,7 +1232,7 @@ impl OwnerDesk for Orchard {
             (ready.view.summary.id, ready.account)
         };
         let order = Order {
-            pause: start.pause.unwrap_or(0),
+            pause: pause_shown(start.pause, start.pace),
             ..self.order(&account, start.publication, start.plan)
         };
         let waiting = messages(&start.waiting)?;
@@ -1252,7 +1273,7 @@ impl OwnerDesk for Orchard {
             waiting: &waiting,
         };
         let order = Order {
-            pause: resume.pause.unwrap_or(0),
+            pause: pause_shown(resume.pause, resume.pace),
             ..self.order(&account, resume.publication, resume.plan)
         };
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
@@ -1453,6 +1474,7 @@ impl OwnerDesk for Orchard {
             let account = self.usable(&ask.account_id).await?;
             // A Lead at work goes on for whoever started it.
             if !ask.working {
+                self.same_pause(&view.project, ask.pause).await?;
                 self.same_person(&account.id, &ask.signed_in)?;
                 fault::point("person compared");
             }
@@ -1465,7 +1487,10 @@ impl OwnerDesk for Orchard {
             reviewed: ask.reviewed,
             waiting: &messages(&ask.waiting)?,
         };
-        let order = self.order(&account, 0, 0);
+        let order = Order {
+            pause: pause_shown(ask.pause, None),
+            ..self.order(&account, 0, 0)
+        };
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
         let asked = did(asked.await?).map_err(about_the_lead)?;
         if let Did::Now(Some(handed)) = asked {

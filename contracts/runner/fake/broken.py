@@ -350,7 +350,7 @@ class Room_with_another_plugin(Roomy):
 
 class Room_with_a_service(Roomy):
     def needed(self):
-        return {**super().needed(), "readable": ["/sys"]}
+        return {**super().needed(), "readable": ["/dev"]}
 
 
 class Room_through_a_link(Roomy):

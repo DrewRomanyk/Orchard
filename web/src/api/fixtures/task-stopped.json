@@ -89,6 +89,7 @@
         "note": "Leave drafts out and name them",
         "at": "2026-12-21T22:01:00.000Z"
       },
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -107,11 +108,13 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],
   "requests": [],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

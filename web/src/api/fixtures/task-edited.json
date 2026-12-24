@@ -110,6 +110,7 @@
         "note": "Five stops, each with a restart",
         "at": "2026-12-21T22:10:00.000Z"
       },
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -128,6 +129,7 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],
@@ -167,6 +169,7 @@
     }
   ],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

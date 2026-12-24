@@ -124,6 +124,7 @@
           "Not tried with two Orchards on one computer."
         ]
       },
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -142,11 +143,13 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],
   "requests": [],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

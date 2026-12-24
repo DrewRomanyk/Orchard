@@ -464,7 +464,13 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
             }
             orchard.until_status(task, name, "result");
             orchard.until_checked(task, name);
-            orchard.accept(task, name, true);
+            // What the owner tested themselves goes with it.
+            let (path, mut yes) = decide(&orchard.task(task), name, "accept");
+            yes["despiteChecks"] = true.into();
+            if task == alarms && name == "Implement" {
+                yes["note"] = " Rang it on my phone, fixes #5 ".into();
+            }
+            orchard.tap(&path, &yes);
         }
     };
     accept_all(&alarms);
@@ -535,7 +541,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
                   @ kim (skip ci)\n\n**What is missing**\n";
     assert!(about.starts_with(begins), "{about}");
     assert!(
-        about.contains("- No sound\n- Not tried on a phone\n"),
+        about.contains(
+            "- No sound\n- Not tried on a phone\n\n**What the owner tested**\n\nRang it on my phone, \
+             fixes issue #5\n\n**Checks"
+        ),
         "{about}"
     );
     let asked = std::fs::read_to_string(&asked).unwrap();
@@ -2774,6 +2783,8 @@ fn a_paused_project_starts_nothing_over_a_restart() {
     assert_eq!(status, 409);
     assert!(why.starts_with("The project is paused now."), "{why}");
     body["pause"] = number.clone();
+    let pace = || orchard.task(&chimes)["pace"].clone();
+    body["pace"] = pace();
     orchard.tap(&path, &body);
     orchard.until_status(&chimes, "Implement", "result");
     let goes_on = || orchard.get("/api/projects")[0]["paused"]["goesOn"].clone();
@@ -2785,8 +2796,16 @@ fn a_paused_project_starts_nothing_over_a_restart() {
     };
     assert_eq!(result(), "needs_you");
     let hold = format!("/api/tasks/{chimes}/hold");
-    orchard.tap(&hold, &json!({ "pause": number }));
+    let seen = pace();
+    orchard.tap(&hold, &json!({ "pause": number, "pace": seen }));
     assert_eq!((goes_on(), result()), (json!([]), json!("paused")));
+    // Another page still shows that it goes on, or that nobody said anything yet.
+    let choose = format!("/api/tasks/{chimes}/go-on");
+    for (path, old) in [(&hold, &seen), (&choose, &json!(0))] {
+        let (status, _) = orchard.refused(path, &json!({ "pause": number, "pace": old }));
+        assert_eq!(status, 409, "{path}");
+    }
+    assert_eq!(goes_on(), json!([]));
     assert_eq!(run(&bells), Value::Null);
 
     // Only the list that was on screen ends the pause.
@@ -2808,6 +2827,21 @@ fn a_paused_project_starts_nothing_over_a_restart() {
         why.starts_with("The project is not paused any more."),
         "{why}"
     );
+
+    // A worker counts as soon as it is recorded, also while its agent is still prepared.
+    let echoes = orchard.add_task(&project, "Echoes");
+    let (path, body) = start(&orchard.task(&echoes), "Implement");
+    orchard.tap(&path, &body);
+    let shown = orchard.get(&pause);
+    assert_eq!(shown["running"][0]["title"], "Echoes", "{shown}");
+    let stops = json!([{ "phaseId": shown["running"][0]["phaseId"], "generation": 1 }]);
+    orchard.tap(
+        &pause,
+        &json!({ "newest": shown["newest"], "stops": stops }),
+    );
+    let task = orchard.until_status(&echoes, "Implement", "stopped");
+    assert_eq!(phase(&task, "Implement")["run"]["ending"], "stopped");
+    assert_eq!(phase(&task, "Implement")["result"], Value::Null);
 }
 
 /// What the page knew about starting by itself, as a tap sends it.

@@ -16,8 +16,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Moved, NewSending, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    LeadStarted, Moved, NewSending, NewsView, PauseShown, Plan, Planned, Receiver, Refusal,
+    Replaced, Report, Rest, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -1170,7 +1170,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
     let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
     check("renew_checks", said == Tapped::Refused(NO)).await?;
-    let said = store.choose_task(tap(), &half, 1).await?;
+    let said = store
+        .choose_task(tap(), &half, PauseShown { number: 1, pace: 0 })
+        .await?;
     check("choose_task", said == Tapped::Refused(NO)).await?;
     let first = store
         .start(tap(), &of_half, "base", &[], &[], order)

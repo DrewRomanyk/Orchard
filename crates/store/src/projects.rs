@@ -529,8 +529,8 @@ pub(crate) async fn stored_policy(
 }
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
-/// transaction that starts the work, so a budget that just ran out counts, and so does a pause. `None` means there is
-/// no such account.
+/// transaction that starts the work, so a budget that just ran out counts, and so does a pause.
+/// `None` means there is no such account.
 pub(crate) async fn dispatch(
     tx: &mut SqliteConnection,
     space: &str,

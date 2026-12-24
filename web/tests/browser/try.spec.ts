@@ -342,7 +342,7 @@ test("what goes by itself hands the focus on", async ({ page, orchard }) => {
   await expect(card(page).getByRole("heading", { name: "Result of Build" })).toBeFocused();
 });
 
-const toTest = (page: Page) => card(page).getByRole("button", { name: "Test it yourself" });
+const toTest = (page: Page) => card(page).getByRole("button", { name: "Test it yourself", exact: true });
 const copies = (page: Page) => card(page).getByRole("button", { name: "Copy the command" });
 
 test("the owner copies how to get exactly this commit, and how to remove it again", async ({ page, orchard, context }) => {

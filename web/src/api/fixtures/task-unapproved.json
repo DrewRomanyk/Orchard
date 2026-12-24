@@ -49,6 +49,7 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "The design is not approved yet.",
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -67,11 +68,13 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],
   "requests": [],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

@@ -91,6 +91,7 @@
         "note": "Edits survive a crash at every step",
         "at": "2026-12-21T22:39:00.000Z"
       },
+      "takenUp": [],
       "wentAhead": false
     },
     {
@@ -109,6 +110,7 @@
       "earlier": [],
       "waiting": [],
       "blockedBy": "Build has to be accepted first.",
+      "takenUp": [],
       "wentAhead": false
     }
   ],
@@ -152,6 +154,7 @@
     }
   ],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

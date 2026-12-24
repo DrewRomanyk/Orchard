@@ -15,7 +15,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
-    pauses::{For, pace},
+    pauses::{For, PauseShown, is_same, pace},
     projects::dispatch,
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
@@ -24,7 +24,7 @@ use crate::{
     values::{PhaseFacts, json},
     workers::{
         Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
-        save_in,
+        save_in, with_pause,
     },
 };
 
@@ -71,8 +71,9 @@ pub enum LeadStarted {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Which {
     All,
-    /// Only those a Lead already took.
-    Taken,
+    /// Only what was this Lead's own: what it took, and what only the owner's hand gave to it. No
+    /// other Lead starts by itself for either.
+    Its,
 }
 
 impl Store {
@@ -113,20 +114,20 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
-        // Nothing starts for a question of a paused task, also not for one that the owner gave to
-        // the Lead before. So the owner has them all.
-        hand_up_held(&mut tx, space, project, true).await?;
+        // One that only the owner's hand gave to a Lead is no right to start another one. That one may
+        // still answer it if it starts for something else.
         let asks: Option<String> = sqlx::query_scalar(
             "SELECT r.phase FROM lead_queue q JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0 LIMIT 1",
+            WHERE q.space=? AND q.project=? AND q.taken=0 AND r.version=1 LIMIT 1",
         )
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(asks) = asks else {
+            hand_up(&mut tx, space, project, Which::All, Skip::NotHandled).await?;
             tx.commit().await?;
-            return Ok(LeadStarted::Skipped(Skip::Paused));
+            return Ok(LeadStarted::Skipped(Skip::NotHandled));
         };
         // These questions were counted when they arrived.
         let start = For::Phase(&asks);
@@ -165,6 +166,7 @@ impl Store {
             ("ask-lead", request, version, order.account),
             (shown.generation, shown.working, shown.reviewed, &waiting),
         ));
+        let what = with_pause(what, order.pause);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Request(request))
@@ -193,6 +195,10 @@ impl Store {
         let working = lead.last == LastRun::Working;
         let same_run = (generation, working) == (shown.generation, shown.working);
         if !current || !same_run || lead.account != order.account {
+            return Ok(Refusal::Outdated.into());
+        }
+        let pause = order.pause.number;
+        if !working && !is_same(&mut tx, tap.space, &found.project, pause).await? {
             return Ok(Refusal::Outdated.into());
         }
         if !working && lead.waiting(&mut tx).await? != waiting {
@@ -660,7 +666,7 @@ impl Lead {
             account: &self.account,
             publication: 0,
             plan: 0,
-            pause: 0,
+            pause: PauseShown::default(),
             policy,
             reach,
         };
@@ -782,7 +788,7 @@ pub(crate) async fn hand_up(
     let handed = sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
         WHERE space=?2 AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
-            AND (?4 OR taken=1))",
+            AND (?4 OR taken=1 OR version>1))",
     )
     .bind(why.words())
     .bind(space)
@@ -794,23 +800,24 @@ pub(crate) async fn hand_up(
 }
 
 /// Give the owner each question of a paused task that no Lead took yet. One that the owner gave to a
-/// Lead at work stays there. `also_theirs` is for when none is at work, because no start is left for it.
+/// Lead stays there as long as that one is at work, because no other starts for it.
 pub(crate) async fn hand_up_held(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
-    also_theirs: bool,
 ) -> Result<()> {
     sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
-        WHERE space=?2 AND (lead_by_owner=0 OR ?4)
+        WHERE space=?2
         AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3 AND taken=0)
+        AND (lead_by_owner=0 OR NOT EXISTS (SELECT 1 FROM workers w JOIN phases p
+            ON p.space=w.space AND p.id=w.phase WHERE p.space=?2 AND p.project=?3
+            AND p.task IS NULL AND w.state='active'))
         AND task IN (SELECT task FROM held_tasks WHERE space=?2)",
     )
     .bind(Skip::Paused.words())
     .bind(space)
     .bind(project)
-    .bind(also_theirs)
     .execute(tx)
     .await?;
     Ok(())
@@ -834,7 +841,7 @@ pub(crate) async fn withdraw_refused(
     let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
         return Ok(());
     };
-    hand_up_held(tx, space, &facts.project, false).await?;
+    hand_up_held(tx, space, &facts.project).await?;
     // They were counted when they arrived. It runs, so nothing starts for them, and what it took
     // before a pause it may finish.
     let by_itself = lead.may_take(tx, policy, 0, For::Nothing).await?.err();

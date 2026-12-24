@@ -266,6 +266,7 @@ impl Visitor {
             earlier: vec![],
             waiting: vec![],
             pause: None,
+            pace: None,
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())
