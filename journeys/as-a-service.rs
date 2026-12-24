@@ -2,7 +2,7 @@
 //! and starts again while a worker, what that worker left and a check run. Then nothing of them
 //! may stay, and a program that the owner started meanwhile may not hold up the next worker.
 //!
-//! Two shorter ways to write the file each fail three of these cases. With `KillMode=mixed` systemd
+//! Two shorter ways to write the file fail some of these cases. With `KillMode=mixed` systemd
 //! ends the guards too, and then Orchard cannot tell the owner's programs from what a worker left.
 //! With `KillMode=process` a git that hangs stays, and so does a worker whose guard is gone.
 //!
