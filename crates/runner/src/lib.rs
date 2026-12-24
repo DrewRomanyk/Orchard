@@ -7,6 +7,7 @@ mod attempt;
 mod below;
 #[cfg(not(target_os = "linux"))]
 mod by_group;
+mod claude_names;
 pub mod contract;
 mod error;
 mod git;
