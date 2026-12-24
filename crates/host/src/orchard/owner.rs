@@ -238,6 +238,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
+            without: BTreeMap::new(),
             unasked: self.unasked(),
         })
     }
@@ -252,7 +253,9 @@ impl Orchard {
     async fn full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
-        Ok(show::task(&view, &self.around(Some(&project)).await?))
+        let mut around = self.around(Some(&project)).await?;
+        around.without = self.all_without(&view, &project, &around).await?;
+        Ok(show::task(&view, &around))
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {
