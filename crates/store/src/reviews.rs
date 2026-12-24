@@ -214,6 +214,16 @@ impl Store {
             .fetch_all(&self.0)
             .await
     }
+
+    /// The tasks with the pull request's own title in theirs. That of somebody else's copy has only
+    /// its number.
+    pub async fn titled_by_others(&self, space: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar("SELECT task FROM reviews WHERE space=? AND whose<>?")
+            .bind(space)
+            .bind(OTHERS_COPY)
+            .fetch_all(&self.0)
+            .await
+    }
 }
 
 /// Whether this question comes from a review of somebody else's copy. No Lead may read it, whatever
