@@ -236,10 +236,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&file(None)), json(&file(Some(s("+x"))))],
     );
     let all_listed = Changes {
-        more: 0,
-        more_become: None,
+        more: vec![],
         ..changes()
     };
+    let name = |becomes| ChangedName {
+        becomes,
+        ..changes().more.remove(0)
+    };
+    add(
+        "ChangedName",
+        vec![json(&name(None)), json(&name(Some(FileKind::Link)))],
+    );
     add("Changes", vec![json(&changes()), json(&all_listed)]);
     let fine = PullRequest {
         title_problem: None,

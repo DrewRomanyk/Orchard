@@ -62,6 +62,8 @@ interface Options {
   now?: () => Date;
   /** How long the Host may stay silent, in milliseconds, before it counts as gone. */
   silence?: number;
+  /** The same for a change that makes the Host ask GitHub several things first. The event stream says whether the Host is there. */
+  patience?: number;
   /** Reaches the other tabs. It carries only that a session began or ended. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
@@ -84,7 +86,7 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => path.endsWith("/pull-request");
+const asksOutside = (path: string) => /\/pull-request(\/finish)?$/.test(path);
 
 /**
  * The only connection to the Host and the only place that holds what it said. Everything on
@@ -96,6 +98,7 @@ export class Host {
   #newId: () => string;
   #now: () => Date;
   #silence: number;
+  #patience: number;
   #tabs: Options["tabs"];
   #renew: Options["renew"];
   #keep: Keep;
@@ -133,6 +136,7 @@ export class Host {
     this.#newId = options.newId ?? (() => crypto.randomUUID());
     this.#now = options.now ?? (() => new Date());
     this.#silence = options.silence ?? 40_000;
+    this.#patience = options.patience ?? 300_000;
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
@@ -331,7 +335,8 @@ export class Host {
     this.#busy.add(path);
     this.#tell();
     const patience = new AbortController();
-    const timer = setTimeout(() => patience.abort(), this.#silence);
+    const outside = asksOutside(path);
+    const timer = setTimeout(() => patience.abort(), outside ? this.#patience : this.#silence);
     try {
       const answer = await this.#ask("POST", path, { ...body, requestId }, AbortSignal.any([life.signal, patience.signal]));
       if (!answer.ok) {
@@ -351,7 +356,9 @@ export class Host {
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.set(path, { body: text, requestId });
-      this.#lost();
+      // It can be GitHub that took so long, and that says nothing about the Host.
+      if (outside && patience.signal.aborted) void this.#reload(true);
+      else this.#lost();
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);

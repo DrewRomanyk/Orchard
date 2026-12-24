@@ -452,7 +452,7 @@ case "$*" in
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
-    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}"
+    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\"}}"
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;
@@ -671,8 +671,31 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         send
     };
 
+    // What the owner hears of it under "Needs you".
+    let rows = |orchard: &Orchard| {
+        let items = orchard.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        let ours = items.filter(|item| item["kind"] == "pull_request");
+        ours.cloned().collect::<Vec<_>>()
+    };
+    let row = |orchard: &Orchard, half: &Value| {
+        let [row] = &rows(orchard)[..] else {
+            panic!("{half}");
+        };
+        assert_eq!(
+            (&row["taskId"], &row["section"]),
+            (&json!(task), &json!("needs_you"))
+        );
+        assert_eq!(row["detail"], half["problem"]);
+        row["id"].clone()
+    };
+
     // The tap is written down, and then nothing about the task can be read for a while.
     let first = orchard.get(&path);
+    assert!(
+        rows(&orchard).is_empty(),
+        "nobody has to send accepted work"
+    );
     answers("refuses", true);
     hold.on();
     std::thread::scope(|scope| {
@@ -689,6 +712,27 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         problem.contains("no pull request for main has this commit"),
         "{half}"
     );
+    let first_row = row(&orchard, &half);
+    // It is known what is there, so a look that fails has nothing to add.
+    let all = github.join("all");
+    let hide = || std::fs::rename(&all, github.join("away")).unwrap();
+    let show = || std::fs::rename(github.join("away"), &all).unwrap();
+    let cannot_look = |orchard: &Orchard| {
+        let (code, why) = orchard.try_get(&path).unwrap();
+        assert_ne!(code, 200, "{why}");
+        text(&why["message"]).to_owned()
+    };
+    let problem_of = |orchard: &Orchard| orchard.task(&task)["pullRequest"]["problem"].clone();
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    // Its result was taken back, so there is nothing to finish now.
+    let result = text(&half["resultId"]);
+    let superseded = |yes| format!("UPDATE results SET superseded={yes} WHERE id='{result}'");
+    place.sql(&superseded(1));
+    assert!(rows(&orchard).is_empty());
+    place.sql(&superseded(0));
 
     // Only the commit that the owner agreed to goes on.
     let finish = format!("{path}/finish");
@@ -702,7 +746,13 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         text(&half["commit"])
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
+    assert_ne!(
+        row(&orchard, &half),
+        first_row,
+        "another try that failed is news"
+    );
 
+    let waited = place.path("waited");
     // The owner agreed to send it to a repository that only a few could read. The data is of a
     // version that did not ask whether the company can.
     let orchard = {
@@ -712,7 +762,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             ALTER TABLE sendings DROP COLUMN let_be; PRAGMA user_version = 13;
             UPDATE clock SET last=last",
         );
-        Orchard::start(&place)
+        Orchard::start_as(&place, Some(("ORCHARD_WAITED", waited.to_str().unwrap())))
     };
     assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
@@ -755,9 +805,39 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let mut third = send(&second);
     third["instead"] = half["shown"].clone();
     assert_eq!(orchard.refused(&path, &third).0, 422);
+    assert!(rows(&orchard).is_empty(), "it can still arrive by itself");
 
     answers("broken", false);
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(
+        problem_of(&orchard),
+        half["problem"],
+        "it is too early to say why"
+    );
+    assert!(rows(&orchard).is_empty());
+
+    // The time of day says that it was long ago, but it can jump.
     place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    let (code, why) = orchard.try_get(&path).unwrap();
+    let why = text(&why["message"]);
+    assert!(code == 422 && why.contains("in 10 minutes"), "{why}");
+    hide();
+
+    // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why. Nobody
+    // is called before Orchard has looked, such as after a night with the computer closed.
+    std::fs::write(&waited, "").unwrap();
+    assert!(rows(&orchard).is_empty());
+    let why = cannot_look(&orchard);
+    let waits = orchard.task(&task)["pullRequest"].clone();
+    assert!(text(&waits["problem"]).contains(&why), "{waits}");
+    row(&orchard, &waits);
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), waits["problem"], "it is said once");
+    show();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
     git(&there, &["update-ref", "-d", &old]);
     let third = orchard.get(&path);
@@ -767,6 +847,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let opened_view = ended(&orchard, &task, 1);
     assert_eq!(opened_view["state"], "opened", "{opened_view}");
     assert_eq!(branches(&opened_view["left"]), one(&second));
+    assert!(rows(&orchard).is_empty());
 
     // An answer can come late. One about an earlier try, or about one that was opened, is no news.
     orchard.stop();
@@ -802,6 +883,29 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         };
         says(1, &opened(8), true).await;
         assert!(matches!(state().await, SendingState::Half { .. }));
+        // Two looks can overlap. The one that ends late knows nothing newer.
+        let unsure = There {
+            branch: Some(true),
+            request: None,
+        };
+        let sent = store.sent("home", (id, 2), &half, unsure);
+        sent.await.unwrap();
+        let view = async || {
+            store
+                .task("home", &task)
+                .await
+                .unwrap()
+                .unwrap()
+                .sending
+                .unwrap()
+        };
+        let was = view().await;
+        assert!(store.looked("home", &was, there(false), "").await.unwrap());
+        assert!(!store.looked("home", &was, unsure, "Late").await.unwrap());
+        assert_eq!(
+            (view().await.there, view().await.unsure_since),
+            (there(false), None)
+        );
         says(2, &opened(9), true).await;
         says(2, &half, false).await;
         assert_eq!(state().await, opened(9));

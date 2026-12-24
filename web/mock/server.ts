@@ -66,7 +66,9 @@ export class Mock {
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<PullRequest> | string = {};
   /** What GitHub says to one that is sent. `lost` is an answer that never came. */
-  github: "takes" | "lost" = "takes";
+  github: "takes" | "lost" | "refuses" = "takes";
+  /** Whether ten minutes went by since an answer was lost. Until then nothing asks the owner. */
+  waitedLong = false;
   /** Whether Claude does not say at the moment who is signed in. */
   nobodyNamed = false;
   /** Whether it says that it is a demo. */
@@ -261,7 +263,7 @@ export class Mock {
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
-      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { title?: string }) =>
+      const add = (item: Omit<InboxItem, "id" | "taskId" | "project" | "title"> & { id?: string; title?: string }) =>
         items.push({ id: `${task.id} ${items.length}`, title: task.title, taskId: task.id, project, ...item });
       if (!publication || edit) {
         add({
@@ -294,6 +296,11 @@ export class Mock {
       }
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation")) {
         add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
+      }
+      const sent = task.pullRequest;
+      const merged = task.plan.words.findLast((w) => w.point === "merged" && w.resultId === this.#delivered(task))?.reached;
+      if (sent?.state === "half" && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
+        add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
       }
       if (task.phaseDetails.every((p) => p.status === "done")) {
         add({ section: "settled", kind: "done", detail: "Every phase is accepted.", at: task.updatedAt });
@@ -392,7 +399,7 @@ export class Mock {
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
-      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
@@ -413,7 +420,7 @@ export class Mock {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: 0 };
+    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -594,7 +601,7 @@ export class Mock {
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
       },
       baseCommit: NEWEST,
-      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: 0 },
+      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };
@@ -625,6 +632,7 @@ export class Mock {
   sent(task: Task): void {
     const one = found(task.pullRequest);
     if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number: 7, address: `https://${one.host}/${one.repository}/pull/7` });
+    else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
     this.changed([task.id], [task.projectId]);
   }

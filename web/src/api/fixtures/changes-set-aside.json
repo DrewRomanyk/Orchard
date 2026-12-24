@@ -16,5 +16,5 @@
       "patch": "--- /dev/null\n+++ b/notes.txt\n@@ -0,0 +1 @@\n+check zip order too\n"
     }
   ],
-  "more": 0
+  "more": []
 }

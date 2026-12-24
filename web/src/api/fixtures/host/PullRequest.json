@@ -17,8 +17,14 @@
         }
       ],
       "from": "c0",
-      "more": 3,
-      "moreBecome": 1,
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
       "of": "c1",
       "to": "c1"
     },
@@ -77,8 +83,14 @@
         }
       ],
       "from": "c0",
-      "more": 3,
-      "moreBecome": 1,
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
       "of": "c1",
       "to": "c1"
     },

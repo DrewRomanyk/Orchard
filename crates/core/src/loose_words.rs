@@ -163,21 +163,25 @@ fn calls(before: &str, rest: &str, at: usize) -> Option<Found> {
     })
 }
 
-/// Whether the address of a page began and goes on until here.
+/// Whether the address of a page began and certainly goes on until here. Many signs end one, in
+/// Markdown and in other scripts, so only those that never do may stand in it.
 fn in_address(before: &str) -> bool {
-    let from = before.rfind(|c: char| c.is_whitespace() || c == '(');
-    let word = &before[from.map_or(0, |at| at + 1)..];
+    let word = before
+        .rsplit(|c: char| c.is_whitespace() || c == '(')
+        .next();
+    let word = word.unwrap_or_default();
     let page = word
         .strip_prefix("https://")
         .or(word.strip_prefix("http://"));
-    let host = page
-        .and_then(|page| page.split_once('/'))
-        .map(|(host, _)| host);
-    let is_host = |host: &str| {
-        let part = |part: &str| !part.is_empty() && part.chars().all(|c| is_word(c) || c == '-');
-        host.contains('.') && host.split('.').all(part)
+    let Some((host, path)) = page.and_then(|page| page.split_once('/')) else {
+        return false;
     };
-    host.is_some_and(is_host) && !word.contains(['<', '>', '`'])
+    let part = |part: &str| !part.is_empty() && part.chars().all(|c| is_word(c) || c == '-');
+    let goes_on = |c| is_word(c) || "-._~/?=&%+#@".contains(c);
+    host.contains('.')
+        && host.split('.').all(part)
+        && path.chars().all(goes_on)
+        && word.ends_with(['/', '='])
 }
 
 /// `at` is the sign before `by`, and `line` where this line begins.
@@ -413,6 +417,101 @@ mod tests {
                         assert!(left.is_empty(), "{a:?} {b:?} {c:?} → {without:?}: {left:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// The whole of an address is written in these. Everything else can end it, and then what
+    /// follows is no longer a part of it.
+    #[test]
+    fn a_name_is_kept_only_where_it_certainly_is_in_an_address() {
+        for end in [
+            ")", ">", "]", "\"", "'", "”", "»", "。", "،", "\u{A0}", "\u{3000}", ".", ",", ";", "|",
+        ] {
+            for text in [
+                format!("[link](https://example.org/path{end}@kim"),
+                format!("https://example.org/{end}@kim"),
+                format!("Hello{end}@kim"),
+            ] {
+                assert_eq!(in_title(&text), Some(("@kim", Does::Calls)), "{text}");
+                assert!(apart(&text).ends_with(&format!("{end}@ kim")), "{text}");
+            }
+        }
+        let kept = "(https://example.org/@kim/@lee?by=1) and http://a.b/~c/@kim";
+        assert_eq!(apart(kept), kept);
+    }
+
+    /// Made of signs of one to four bytes. Asked in another way than `find` does it, so that both
+    /// would have to be wrong.
+    #[test]
+    fn no_made_up_text_breaks_it_or_calls_anybody() {
+        let parts = [
+            "@",
+            "@kim",
+            "#12",
+            "fixes",
+            "Closes",
+            "[skip ci]",
+            "[",
+            "]",
+            "(",
+            ")",
+            "<",
+            ">",
+            "`",
+            "&",
+            "-by:",
+            "co-authored",
+            "skip-checks:",
+            "https://",
+            "example.org/",
+            "a.b/",
+            "/",
+            "\u{A0}",
+            "\u{3000}",
+            "\u{2028}",
+            "é",
+            "ß",
+            "漢",
+            "。",
+            "”",
+            "🙂",
+            "\u{200D}",
+            "\u{200B}",
+            "\u{301}",
+            "İ",
+            " ",
+            "\n",
+            "\r\n",
+            "\t",
+            "x",
+            ".",
+            ":",
+            "_",
+            "#",
+        ];
+        let mut seed = 1_u64;
+        let mut any = |below: usize| {
+            // From Knuth. What comes only has to be the same each time.
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % below
+        };
+        for _ in 0..20_000 {
+            let long = 1 + any(12);
+            let text: String = (0..long).map(|_| parts[any(parts.len())]).collect();
+            let _ = in_title(&text);
+            let without = apart(&text);
+            let left = find(&without, has_plain_code(&without));
+            assert!(left.is_empty(), "{text:?} → {without:?}: {left:?}");
+            if has_plain_code(&without) {
+                continue;
+            }
+            for (at, _) in without.match_indices('@') {
+                let (before, after) = (&without[..at], &without[at + 1..]);
+                let calls = after.starts_with(is_word) && !before.ends_with(is_word);
+                let word = before.split_whitespace().next_back().unwrap_or_default();
+                let in_page = before.ends_with('/') && word.contains("://");
+                assert!(!calls || in_page, "{text:?} → {without:?}");
             }
         }
     }

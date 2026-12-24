@@ -135,9 +135,10 @@ words! {
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
+    /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch,
+        Done, Branch, PullRequest,
     }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
@@ -1038,11 +1039,17 @@ sent! {
         /// The commit that `of` names.
         to: String,
         files: Vec<FileChange>,
-        /// Files changed beyond the ones listed.
-        more: i64,
+        /// All others that changed, without what changed in them.
+        more: Vec<ChangedName>,
+    }
+
+    /// The same as in a `FileChange`.
+    struct ChangedName {
+        path: String,
+        added: i64,
+        removed: i64,
         ;
-        /// How many of those can be run from now on, or not any more, or are links.
-        more_become: i64,
+        becomes: FileKind,
     }
 
     struct FileChange {

@@ -66,7 +66,7 @@ A runner can say `over` while the agent's last call to `finish_phase` is still o
 2. Three waits begin, each with a limit of its own:
    - **Calls on their way** get about 5 seconds to arrive. Then the token takes no new ones.
    - **Calls that arrived** are finished, however long the save is. The bridge gives an answer 5 minutes today, and that stays.
-   - **The last lines** get about 30 seconds and 4 MB. After either the Host records that lines are missing, keeps what it has, and lets the runner keep the rest. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
+   - **The last lines** get about 30 seconds and 4 MB. After either the Host keeps what it has and says in the log that the rest may be missing. Then it removes the run's notes, so it never asks for the rest again, and the runner may forget the run and remove what it made in its product. Nothing that the agent handed in is lost. If the agent works again meanwhile, the end does not count, and the Host goes back to `stop`.
 3. Then it records the end in one transaction. The first lasting end counts: a result, a request for help, a stop by the owner, or the runner's word. Whatever comes later is refused and logged.
 
 If the Host cannot store lines, it does not move `after` on. The 30 seconds in which an agent may go on talking after it handed in stay as they are.
