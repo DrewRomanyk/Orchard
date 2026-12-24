@@ -202,6 +202,26 @@ class ContractTests(unittest.TestCase):
         named = {"on": "t1", "step": "phase", "why": "w"}
         self.assert_longest(plan, example, "waits", 80, lambda n: [{**named, "phase": "p" * n}])
 
+    def test_proposal(self):
+        tasks = validator("proposal", "tasks.schema.json")
+        example = load("proposal", "example.json")
+        tasks.validate(example)
+        self.assert_refused("proposal", {None: (tasks, example)})
+        self.assert_strict(tasks, example, optional=())
+        ready, draft = example["tasks"]
+        one = lambda **change: tasks.is_valid({**example, "tasks": [{**ready, **change}]})
+        self.assertTrue(one(initiative="exports"))
+        self.assertFalse(tasks.is_valid({**example, "tasks": [{**draft, "starts": ready["starts"]}]}))
+        self.assertFalse(one(waits=[{"why": "For nothing"}]))
+        self.assertFalse(one(waits=[{"on": "t1", "onNew": "button", "why": "For two"}]))
+        self.assertTrue(one(waits=[{"on": "t1", "step": "phase", "phase": "Review", "why": "w"}]))
+        self.assertFalse(one(waits=[{"on": "t1", "step": "phase", "why": "w"}]))
+        self.assertFalse(one(startsItself=True))
+        self.assert_longest(tasks, example, "why", 300, SIZED["text"])
+        self.assert_longest(tasks, example, "tasks", 20, lambda n: [{**ready, "key": f"k{i}"} for i in range(n)])
+        for field, most in (("title", 200), ("outcome", 1200)):
+            self.assert_longest(tasks, example, "tasks", most, lambda n: [{**ready, field: "x" * n}])
+
     def test_the_cases_about_waits_use_the_words_of_the_plan(self):
         """The rules in Rust answer these cases. Here a wait in them has to be a valid one."""
         schema = load("waits", "plan.schema.json")
