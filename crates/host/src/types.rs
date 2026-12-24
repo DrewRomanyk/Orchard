@@ -1025,6 +1025,8 @@ sent! {
         models: Vec<OfferedModel>,
         ;
         why: String,
+        /// Who left some out, if that is not all there are. The owner can write another name.
+        cut_by: String,
     }
 
     struct OfferedModel {

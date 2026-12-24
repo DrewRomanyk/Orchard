@@ -14,7 +14,7 @@ use std::{
 
 use orchard_runner::contract::{
     Answer, Argument, Count, Decide, Description, EACH_ASKED, Few, FullPath, Hint, Id,
-    LONGEST_LINE, Left, Limit, Look, Looked, MOST_ASKED, Message, Moment, Name, NoAnswer, Planned,
+    LONGEST_LINE, Left, Limit, Listed, Look, Looked, MOST_ASKED, Message, ModelsOf, Moment, Name, NoAnswer, Planned,
     Prepare, Prepared, Reply, Request, RoomFor, RoomPlan, Run, RunId, Runner, Set, Settled,
     Started, Talk, Wait, Why, Words, ask,
 };
@@ -529,6 +529,7 @@ fn every_list_ends_where_its_schema_says() {
         (1, "room/properties/args", "room", "/args"),
         (1, "room/properties/readable", "room", "/readable"),
         (1, "room/properties/servers", "room", "/servers"),
+        (1, "models/properties/models", "models", "/models"),
     ];
     for (side, place, call, way) in tried {
         let list = schemas[side].pointer(&format!("/$defs/{place}")).unwrap();
@@ -642,6 +643,7 @@ impl Runner for Script {
         decide, Decide, Decide, Settled;
         answer, Reply, Answer, Settled;
         room, RoomFor, Room, Planned;
+        models, ModelsOf, Models, Listed;
     }
 }
 
@@ -706,6 +708,9 @@ fn an_optional_call_that_a_runner_does_not_have_does_nothing() {
     let (asked, _) = said(&json!("room"), &Value::Null);
     let told = ask(&Plain, &request(&asked), &soon()).unwrap();
     assert!(matches!(told, Answer::Room(Planned::Refused { .. })));
+    let (asked, _) = said(&json!("models"), &Value::Null);
+    let told = ask(&Plain, &request(&asked), &soon()).unwrap();
+    assert!(matches!(told, Answer::Models(Listed::Unknown { .. })));
 }
 
 /// Whoever freed the run's place has to know that it was too early.

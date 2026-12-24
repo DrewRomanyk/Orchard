@@ -12,7 +12,8 @@
     { "$ref": "#/$defs/settled" },
     { "$ref": "#/$defs/refused" },
     { "$ref": "#/$defs/unknown" },
-    { "$ref": "#/$defs/room" }
+    { "$ref": "#/$defs/room" },
+    { "$ref": "#/$defs/models" }
   ],
   "$defs": {
     "describe": {
@@ -289,6 +290,28 @@
         "servers": { "description": "Every server that something in the room can reach, by its name and port. Orchard lets nothing else through.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/server" } }
       }
     },
+    "models": {
+      "description": "A help for the owner and never a limit. They can ask for a model that is not in it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "is", "models", "all"],
+      "properties": {
+        "call": { "const": "models" },
+        "is": { "const": "models" },
+        "models": { "description": "In the product's own order. No name is there twice.", "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/model" } },
+        "all": { "description": "True only if the runner is sure that there are no others. Also what it had to leave out makes this false.", "type": "boolean" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "title", "efforts"],
+      "properties": {
+        "name": { "description": "What prepare takes as its model.", "type": "string", "pattern": "^(?!-)[!-~]{1,200}(?![\\s\\S])" },
+        "title": { "description": "What people call it. Null if the product has no other word.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "efforts": { "description": "Those that prepare can ask of this model. None if there is no choice.", "oneOf": [{ "type": "array", "maxItems": 3, "uniqueItems": true, "items": { "enum": ["low", "medium", "high"] } }, { "type": "null" }] }
+      }
+    },
     "server": {
       "description": "In small letters, and without a wildcard.",
       "type": "string",
@@ -309,11 +332,11 @@
       "properties": {"call": {"enum": ["prepare", "go", "room"]}, "is": {"const": "refused"}, "why": { "$ref": "#/$defs/why" }}
     },
     "unknown": {
-      "description": "It may have happened, or another call for this run is still at work.",
+      "description": "It may have happened, or another call for this run is still at work. For models, nobody can say them now.",
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "is", "why"],
-      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer"]}, "is": {"const": "unknown"}, "why": { "$ref": "#/$defs/why" }}
+      "properties": {"call": {"enum": ["prepare", "go", "hint", "decide", "answer", "models"]}, "is": {"const": "unknown"}, "why": { "$ref": "#/$defs/why" }}
     },
     "id": {
       "description": "One line without spaces around it. Both sides use the same limit.",

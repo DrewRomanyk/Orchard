@@ -145,6 +145,9 @@ class Talk:
             return self.describe(answer["accounts"])
         if request["call"] == "room":
             return None
+        if request["call"] == "models":
+            names = [one["name"] for one in answer.get("models", [])]
+            return ensure(len(set(names)) == len(names), "Two models share a name")
         run = self.runs.setdefault(request["run"], {
             "files": request["files"], "demands": None, "thread": None, "turn": None,
             "end": None, "wishes": {}, "unnamed": set(), "settled": set(), "asked": 0, "next": None,

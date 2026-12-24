@@ -24,7 +24,7 @@ const FRESH: Duration = Duration::from_secs(60);
 
 /// How long a list of models counts if its tool does not say who is signed in. Orchard would not
 /// notice that it is somebody else, with other models.
-const LISTED: Duration = Duration::from_secs(60 * 60);
+pub(super) const LISTED: Duration = Duration::from_secs(60 * 60);
 
 /// How long a start that nobody taps waits before the tool is asked again for a model that it did not
 /// list. Only a question shows that the model is back, and on a plan nothing is asked often in the
@@ -436,6 +436,7 @@ impl Tools {
         let unknown = |why: String| Models {
             models: vec![],
             why: Some(why),
+            cut_by: None,
         };
         if let Some(why) = self.why_not(id) {
             return unknown(why);
@@ -447,10 +448,15 @@ impl Tools {
             return Models {
                 models: tool.named(),
                 why: None,
+                cut_by: None,
             };
         }
         match tool.models(counts) {
-            Some(models) => Models { models, why: None },
+            Some(models) => Models {
+                models,
+                why: None,
+                cut_by: None,
+            },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
     }
