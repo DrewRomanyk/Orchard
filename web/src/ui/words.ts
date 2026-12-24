@@ -140,6 +140,16 @@ export function list(items: string[]): string {
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * How long a tool has been silent, once that is worth a word. The Host tells an open page of a sign once a minute, so
+ * the last one can be a minute newer than the page knows. That minute is left out, and what this says is sure.
+ */
+export function silence(lastSign: string, now: number): string | undefined {
+  const minutes = Math.floor((now - Date.parse(lastSign)) / 60_000) - 1;
+  if (!(minutes >= 5)) return undefined;
+  return minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour");
+}
+
 /** How this browser's language writes the time. */
 export const usualHours = (): 12 | 24 =>
   (new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle?.startsWith("h1") ? 12 : 24);

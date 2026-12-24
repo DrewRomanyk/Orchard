@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -8,8 +8,8 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useSeenEnd } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, short } from "../ui/words.ts";
+import { focusOn, useChange, useSeenEnd, useStatus } from "../ui/use.ts";
+import { accountName, count, howItEnded, list, messageWord, short, silence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
@@ -194,6 +194,26 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
+/**
+ * That a tool wrote nothing for minutes. No event says so, because nothing happens, so this counts by itself. Without
+ * an answer of Orchard nobody knows, and then it says nothing.
+ */
+function Silence({ of, lastSign }: { of: string; lastSign: string }) {
+  const { online } = useStatus();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const toNextMinute = 60_000 - (Math.max(0, Date.now() - Date.parse(lastSign)) % 60_000);
+    const timer = setTimeout(() => setNow(Date.now()), toNextMinute + 50);
+    return () => clearTimeout(timer);
+  }, [lastSign, now]);
+  const minutes = online && silence(lastSign, now);
+  return minutes && (
+    <p className="text-muted-foreground">
+      No sign of <Inert text={of} /> for {minutes}. That can be normal, because a long command gives none.
+    </p>
+  );
+}
+
 export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const [asked, setAsked] = useState(false);
   const { task, accounts } = view;
@@ -202,6 +222,7 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>
+      {run.lastSign && <Silence of={accountName(accounts, run.accountId)} lastSign={run.lastSign} />}
       <Facts rows={what(account, task).map((row, i) => i === 0 && run.publication !== task.design.publication?.number
         ? ["Works from", `Design r${run.revision}, an earlier approval`] : row)} />
       {asked

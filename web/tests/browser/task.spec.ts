@@ -351,3 +351,33 @@ test("the revision one was reading is still there after a look at the overview",
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
 });
+
+test("a worker's silence is told by itself, without an alarm, and not while nobody knows", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const run = mock.task("t-pays").phaseDetails.find((p) => p.name === "Review")!.run!;
+  // Six minutes ago is five for sure. A few seconds are missing, and no event will come for it.
+  run.lastSign = new Date(Date.now() - 6 * 60_000 + 3000).toISOString();
+  await orchard.open("tasks/t-pays");
+  const worker = page.getByRole("region", { name: "Worker of Review" });
+  await expect(worker).toBeVisible();
+  const silent = worker.getByText("No sign of Claude Code for 5 minutes. That can be normal, because a long command gives none.");
+  await expect(silent).toHaveCount(0);
+  await expect(silent).toBeVisible();
+  await audit(page);
+
+  mock.stop();
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  await expect(silent).toHaveCount(0);
+  mock.up = true;
+  await expect(silent).toBeVisible({ timeout: 8000 });
+
+  run.lastSign = new Date().toISOString();
+  mock.changed(["t-pays"]);
+  await expect(silent).toHaveCount(0);
+
+  // The Host forgets it when it starts again. Then nobody knows, so the page says nothing.
+  delete run.lastSign;
+  mock.changed(["t-pays"]);
+  await expect(worker.getByText(/No sign/)).toHaveCount(0);
+  await expect(worker.getByRole("button", { name: "Stop this worker" })).toBeVisible();
+});

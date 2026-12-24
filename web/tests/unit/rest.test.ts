@@ -5,7 +5,7 @@ import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
 import { compare, condense } from "../../src/ui/lines.ts";
 import { href, parse } from "../../src/ui/route.ts";
-import { joinCommand, splitCommand } from "../../src/ui/words.ts";
+import { joinCommand, silence, splitCommand } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
   const stream = ': hello\r\n\r\nid: 1\r\ndata: {"a":1}\r\n\r\nevent: x\nid: 2\ndata: one\ndata: two\n\nid: 3\ndata: cut off';
@@ -104,3 +104,12 @@ function isForAnother(entry: string) {
   // Of two for the same Linux, only the one for its C library is installed.
   return other("os", process.platform) || other("cpu", process.arch) || (process.platform === "linux" && /^ {4}libc:/m.test(entry));
 }
+
+test("silence of a tool gets a word after five sure minutes", () => {
+  const sign = "2026-12-23T12:00:00Z";
+  const after = (minutes: number) => silence(sign, Date.parse(sign) + minutes * 60_000);
+  // An open page can miss the last minute of signs, so that minute is not counted.
+  assert.deepEqual([5.9, 6, 7.5, 60, 61, 180, 181].map(after), [undefined, "5 minutes", "6 minutes", "59 minutes", "1 hour", "2 hours", "3 hours"]);
+  assert.equal(after(-3), undefined);
+  assert.equal(silence("no time", Date.now()), undefined);
+});

@@ -500,7 +500,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         },
       }),
       phase("t-pays", "Review", "working", {
-        branch: "orchard/show-who-pays-review", baseCommit: "d3385f6ab901", run: run(1, "acc-claude", 12),
+        branch: "orchard/show-who-pays-review", baseCommit: "d3385f6ab901", run: run(1, "acc-claude", 12, { lastSign: ago(8) }),
       }),
     ],
   });
