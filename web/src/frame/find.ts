@@ -73,7 +73,7 @@ export function find(query: string, { projects = [], tasks = [], states }: {
     .sort((a, b) => a.at - b.at).map(({ one }) => one);
   // Only for a project that the words name too, or "settings" alone would find those of every project.
   const settings = projects.filter(({ name }) => rank(name) === undefined && words.some((word) => fold(name).includes(word)));
-  const done = (task: TaskSummary) => (states?.get(task.id) === "done" ? .5 : 0);
+  const done = (task: TaskSummary) => (["done", "dropped"].includes(states?.get(task.id) ?? "") ? .5 : 0);
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
     ...group("Projects", best(projects, (project) => rank(project.name)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),

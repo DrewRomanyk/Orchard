@@ -23,6 +23,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+/// For how many seconds the bridge of a test looks for a Host that is gone. Otherwise it is longer.
+const LOOKS_FOR: u32 = 5;
+
 /// The bridge as a model's client starts it, with its private file.
 struct Bridge {
     child: Child,
@@ -41,10 +44,19 @@ fn private_file(dir: &Path, run: &RunFile) -> PathBuf {
 
 impl Bridge {
     fn start(run: &RunFile) -> Self {
+        Self::spawn(run, &[("ORCHARD_LOOKS_FOR", LOOKS_FOR.to_string())])
+    }
+
+    fn as_outside_of_tests(run: &RunFile) -> Self {
+        Self::spawn(run, &[])
+    }
+
+    fn spawn(run: &RunFile, env: &[(&str, String)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_orchard"))
             .args(["mcp", "--run"])
             .arg(private_file(dir.path(), run))
+            .envs(env.iter().cloned())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -627,6 +639,50 @@ async fn a_host_that_is_gone_did_nothing() {
     assert!(desk.done().is_empty());
 }
 
+/// On a busy computer a connection can break after a while, and the Host can be away for longer
+/// than a restart takes. The result counts all the same, and once.
+#[tokio::test]
+async fn a_result_waits_for_a_host_that_answers_late() {
+    let first = host();
+    let (port, desk) = (first.port, first.desk.clone());
+    let mut bridge = Bridge::as_outside_of_tests(&first.run_file(WORKER));
+    bridge.greet("2025-11-25").await;
+    assert!(!bridge.call("get_brief", json!({})).await.1);
+    drop(first);
+    let silent = listen_again(port).await;
+    let params = json!({"name": "finish_phase", "arguments": {"summary": "Done", "gaps": []}});
+    let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
+    bridge.send(call).await;
+    let (stream, _) = silent.accept().await.unwrap();
+    drop(silent);
+    // It used to give up after 5 seconds.
+    sleep(Duration::from_secs(6)).await;
+    drop(stream);
+    let _second = restart(port, &desk).await;
+    let (text, problem) = read(&bridge.next().await["result"]);
+    assert!(!problem && text.contains("\"resultId\": \"r-1\""), "{text}");
+    assert_eq!(desk.done(), ["brief Worker", "result Done"]);
+}
+
+#[tokio::test]
+async fn a_call_that_finds_the_host_too_busy_is_made_again() {
+    let host = host();
+    let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
+    *host.desk.busy.lock().unwrap() = 3;
+    let finish = json!({"summary": "Done", "gaps": []});
+    let (text, problem) = bridge.call("finish_phase", finish).await;
+    assert!(!problem, "{text}");
+    assert_eq!(host.desk.done(), ["result Done"]);
+    assert_eq!(*host.desk.busy.lock().unwrap(), 0);
+
+    // If it stays like that, the agent hears what to do.
+    let host = self::host();
+    let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
+    *host.desk.busy.lock().unwrap() = u32::MAX;
+    let (text, problem) = bridge.call("save_progress", json!({"note": "x"})).await;
+    assert!(problem && text == "Too busy. Try again.", "{text}");
+}
+
 async fn until_a_save_arrives(desk: &Desk) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while desk.calls.lock().unwrap().is_empty() {
@@ -651,6 +707,57 @@ async fn a_lost_reply_is_called_uncertain() {
         problem && text.contains("may or may not have happened"),
         "{text}"
     );
+}
+
+/// "Too busy" says nothing about an earlier try whose answer got lost.
+#[tokio::test]
+async fn a_lost_reply_stays_uncertain_while_the_host_is_too_busy() {
+    let first = host();
+    let (port, desk) = (first.port, first.desk.clone());
+    *desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let mut bridge = Bridge::greeted(&first.run_file(WORKER)).await;
+    let params = json!({"name": "save_progress", "arguments": {"note": "lost"}});
+    let call = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params});
+    bridge.send(call).await;
+    until_a_save_arrives(&desk).await;
+    *desk.busy.lock().unwrap() = u32::MAX;
+    drop(first);
+    let _second = restart(port, &desk).await;
+    let (text, problem) = read(&bridge.next().await["result"]);
+    assert!(
+        problem && text.contains("may or may not have happened"),
+        "{text}"
+    );
+}
+
+/// The agent's time for each call begins when it sends it, also for those that wait for another.
+/// Whatever could no longer be answered in that time is not sent.
+#[tokio::test]
+async fn calls_that_wait_for_each_other_are_all_answered_in_time() {
+    let host = host();
+    *host.desk.slow.lock().unwrap() = Duration::from_secs(60);
+    let (patience, answer, whole) = (1, 2, 5);
+    let times = format!("{patience},{answer},{whole}");
+    let mut bridge = Bridge::spawn(&host.run_file(WORKER), &[("ORCHARD_LOOKS_FOR", times)]);
+    bridge.greet("2025-11-25").await;
+    let began = Instant::now();
+    for n in 0..3 {
+        let params = json!({"name": "save_progress", "arguments": {"note": n.to_string()}});
+        let call = json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": params});
+        bridge.send(call).await;
+    }
+    for _ in 0..3 {
+        let next = bridge.next().await;
+        let says = match next["id"].as_i64() {
+            Some(0) => "may or may not have happened",
+            _ => "Nothing was done",
+        };
+        let (text, problem) = read(&next["result"]);
+        assert!(problem && text.contains(says), "{next}");
+    }
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(whole + 3), "{took:?}");
+    assert_eq!(host.desk.calls.lock().unwrap().len(), 1);
 }
 
 /// The Host may have done it before the reply got lost, so a repeat has to be recognizable.
@@ -730,16 +837,21 @@ async fn a_run_file_others_can_read_or_that_points_elsewhere_is_refused() {
     refused("cannot be used").await;
 }
 
-/// Takes the port of a Host that is gone and answers everything as the Host would.
-async fn impostor(port: u16, status: &'static str, body: &'static str) -> JoinHandle<()> {
+/// Takes the port of a Host that is gone.
+async fn listen_again(port: u16) -> TcpListener {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let listener = loop {
+    loop {
         match TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(listener) => break listener,
+            Ok(listener) => return listener,
             Err(error) => assert!(Instant::now() < deadline, "{error}"),
         }
         sleep(Duration::from_millis(10)).await;
-    };
+    }
+}
+
+/// Answers everything at the port of a Host that is gone, as the Host would.
+async fn impostor(port: u16, status: &'static str, body: &'static str) -> JoinHandle<()> {
+    let listener = listen_again(port).await;
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
