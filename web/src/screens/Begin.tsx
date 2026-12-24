@@ -10,12 +10,13 @@ import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
-import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
+import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
+import { Unseen, useUnseen, WaitList } from "./Waits.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
 function handedOn(task: Task, phase: Phase) {
@@ -62,12 +63,8 @@ export function Plan({ task }: { task: Task }) {
   return (flag !== undefined || waits.length > 0) && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h4 className="font-semibold">What the plan says</h4>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-1">
-        {flag !== undefined && <li>It ships behind the flag <code><Inert text={flag} /></code>.</li>}
-        {waits.map((w, i) => (
-          <li key={i}>{w.says === undefined ? "One thing that it waited for is there." : <Inert text={w.says} />}{w.why && <> <Quote text={w.why} /></>}</li>
-        ))}
-      </ul>
+      {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
+      <WaitList task={task} />
     </section>
   );
 }
@@ -77,6 +74,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
+  const unseen = useUnseen(task, phase);
   const [chosen, setChosen] = useState(last?.accountId);
   const shown = useShown(accounts && {
     design: approved(task),
@@ -89,6 +87,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: handedOn(task, phase),
     needsReview: phase.needsReview,
     waiting: instructions(phase.waiting),
+    unseen: unseen.map(({ id }) => id),
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
@@ -101,6 +100,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: earlierChanged,
     needsReview: "whether you have to look at its log",
     waiting: "what the next worker is told",
+    unseen: (was, now) => (now.some((id) => !was.includes(id)) ? "which merged code it may not get" : undefined),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
@@ -179,7 +179,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       <Facts rows={what(account, task, phase)} />
+      {account && <RunsAs account={account} />}
       <Plan task={task} />
+      <Unseen tasks={unseen} project={view.project} goesOn={last && phase.baseCommit} />
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}

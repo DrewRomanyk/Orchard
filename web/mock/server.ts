@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check,
-  CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask,
-  NewInitiative, NewProject, NewRevision, NewTask, Note, OpenInitiative, Phase, Plugin, Project, Proposal, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision,
-  RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetUpstream, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer,
-  Trial, TryCheck, WriteToLead,
+  AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Project, Proposal, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -76,6 +76,10 @@ export class Mock {
   readonly #ends = new Map<string, Pick<Check, "state" | "output">>();
   readonly #trials = new Map<string, Trial[]>();
   readonly #openedAgain = new Map<string, string>();
+  /** The number of the newest word about a point. */
+  #words = 1;
+  /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
+  readonly #planned = new Set<string>();
   #sessions = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
@@ -117,6 +121,7 @@ export class Mock {
 
   /** Tells every open page to load again. */
   changed(tasks: string[] = [], projects: string[] = []): void {
+    this.#settle();
     this.#cursor++;
     const data: Changed = { tasks, projects };
     for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -437,13 +442,13 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopTrial(id, body) : this.#tryCheck(id, body);
       return this.trials(id);
     }
-    if (kind === "projects" && part === "lead" && more === "messages") {
-      if (!repeat) this.#writeToLead(id, body);
-      return this.#talk(id).slice(-TALK);
-    }
     if (kind === "projects" && part === "proposals") {
       if (!repeat) more === "accept" ? this.#acceptList(id, body) : this.#declineList(id, body);
       return this.proposals(id);
+    }
+    if (kind === "projects" && part === "lead" && more === "messages") {
+      if (!repeat) this.#writeToLead(id, body);
+      return this.#talk(id).slice(-TALK);
     }
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
@@ -488,7 +493,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "initiative" ? this.#move(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -571,6 +576,7 @@ export class Mock {
     const task = this.task(id);
     if (task.stage !== "on_its_way") return;
     task.stage = "done";
+    task.plan.words.push({ number: ++this.#words, by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof: "The base branch contains its commit." });
     task.updatedAt = iso();
     this.#stand(task);
     this.changed([id], [task.projectId]);
@@ -665,6 +671,69 @@ export class Mock {
     task.stage = "dropped";
     task.plan.dropped = { at: iso(), by: this.world.owner, ...(note && { note }) };
     this.project(task.projectId).openTasks--;
+  }
+
+  #known(id: string): Known {
+    const task = this.task(id);
+    return { approved: task.design.publication !== undefined, result: this.#delivered(task), flag: task.plan.flag, dropped: task.stage === "dropped", words: task.plan.words };
+  }
+
+  #listed = (task: Task): Waits[] => task.plan.waits.map((wait) => placed(task.phaseDetails.map((p) => p.name), wait));
+
+  /** The checks and the limits of the Host, in `plans.rs`. */
+  #setPlan(task: Task, { version, flag, waits }: SetPlan): void {
+    const names = task.phaseDetails.map((p) => p.name);
+    const bad = invalid(names, flag, waits);
+    if (bad) throw new Refused("invalid", bad);
+    const now = task.plan.waits.map(({ on, step, phase, until, why }) => [on, step, phase, until, why]);
+    if (flag === task.plan.flag && JSON.stringify(now) === JSON.stringify(waits.map(({ on, step, phase, until, why = "" }) => [on, step, phase, until, why.trim()]))) return;
+    if (version !== task.plan.version) throw outdated("What this task waits for has changed.");
+    if (waits.some(({ on }) => !this.world.tasks.some(({ id }) => id === on))) throw new Refused("not_found", "Orchard has no such task to wait for.");
+    const all = new Map(this.world.tasks.map((one) => [one.id, this.#listed(one)]));
+    const why = impossible(task, waits.map((wait) => placed(names, wait)), flag, all, this.world.tasks);
+    if (why) throw new Refused("blocked", why);
+    const before = task.plan.waits;
+    task.plan.version++;
+    task.plan.waits = waits.map(({ why = "", ...wait }) => {
+      const same = before.find((one) => one.on === wait.on && one.step === wait.step && one.phase === wait.phase && one.until === wait.until);
+      return { ...wait, why: why.trim(), byOwner: same?.byOwner ?? true, reads: "not_yet", notInBase: false };
+    });
+    this.#endStarts(task, "its flag or what it waits for changed");
+    this.#planned.add(task.id);
+  }
+
+  /** Says what follows from the waits that were set: what each still holds back, and which phase cannot start. */
+  #settle(): void {
+    const all = [...this.#planned].flatMap((id) => this.world.tasks.find((task) => task.id === id) ?? []);
+    const read = (on: string, point: Waits["until"]) => reads(this.#known(on), point);
+    const title = (id: string) => this.task(id).title;
+    const steps = new Map(all.map((task) => {
+      const { phaseDetails } = task;
+      const accepted = phaseDetails.findIndex((p) => p.status !== "done");
+      const at = stepOf(this.#known(task.id), accepted < 0 ? phaseDetails.length : accepted);
+      const list = this.#listed(task);
+      task.plan.waits = task.plan.waits.map(({ says: _, ...wait }, i) => {
+        const now = read(wait.on, wait.until);
+        const says = at === undefined || now === "reached" ? undefined : sentence(nameOf(task, Math.max(at, list[i]!.step)), [[list[i]!, now]], title);
+        const seen = this.task(wait.on).plan.words.some((word) => word.by === "repository" && word.reached);
+        return { ...wait, reads: now, notInBase: now === "reached" && !["design_approved", "accepted"].includes(wait.until) && !seen, ...(says !== undefined && { says }) };
+      });
+      task.waits = task.plan.waits.flatMap(({ on, says }) => (says === undefined ? [] : [{ on, says }]));
+      const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title);
+      delete task.plan.says;
+      if (says !== undefined) task.plan.says = says;
+      const phase = phaseDetails[accepted];
+      if (phase && at === accepted + 1) {
+        if (says === undefined) this.#unblock(task);
+        else if (["ready", "stopped", "continue", "blocked"].includes(phase.status)) Object.assign(phase, { status: "blocked", blockedBy: says });
+      }
+      return [task.id, at] as const;
+    }));
+    if (!all.length) return;
+    for (const one of this.world.tasks) {
+      const waiting = all.filter((task) => steps.get(task.id) !== undefined && task.plan.waits.some(({ on }) => on === one.id));
+      one.waitedForBy = [...one.waitedForBy.filter((id) => !this.#planned.has(id)), ...waiting.map(({ id }) => id)];
+    }
   }
 
   #openAnew(one: InitiativeSummary): void {
@@ -942,7 +1011,7 @@ export class Mock {
     this.changed([task.id], [task.projectId]);
   }
 
-  /** In the words of the Host, for a task that waits for no other one. */
+  /** In the words of the Host. What it waits for in other tasks stands beside it. */
   #says(task: Task): Pick<Task, "startsItself"> {
     const starts = task.startsItself;
     if (!starts?.holds) return {};

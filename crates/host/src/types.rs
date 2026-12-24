@@ -827,8 +827,8 @@ sent! {
         /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
         /// sends it back when something shall start by itself, and never shows it.
         signed_in: String,
-        /// Present if the tool never says who is signed in. The owner has to read it before they
-        /// approve that something starts by itself on it.
+        /// Present if the tool does not say who is signed in. The owner has to read it before
+        /// anything starts on it, by a tap or by itself.
         runs_as: String,
     }
 
