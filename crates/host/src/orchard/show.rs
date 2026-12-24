@@ -371,9 +371,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number,
-            as_sent,
-            stood,
+            number, as_sent, ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
@@ -382,13 +380,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                     what.branch
                 )
             });
-            let stood = match stood {
-                store::Stood::Open => None,
-                store::Stood::Closed => Some(format!("#{number} was closed when Orchard saw it.")),
-                store::Stood::Merged => Some(format!("#{number} was merged when Orchard saw it.")),
-            };
-            let says: Vec<_> = changed.into_iter().chain(stood).collect();
-            (SendingState::Opened, Some(*number), some(&says.join(" ")))
+            (SendingState::Opened, Some(*number), changed)
         }
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
@@ -408,10 +400,16 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                 ),
                 (_, None) => format!("Nobody knows whether anything of it is at {there}."),
             };
+            // What a program says about its failure has no full stop.
+            let end = if why.ends_with(['.', '!', '?', '…']) {
+                ""
+            } else {
+                "."
+            };
+            let first = format!("{why}{end}");
             // The look after a try can find the same as the try.
-            let seen = seen.as_str();
-            let news = (!seen.is_empty() && !why.contains(seen)).then_some(seen);
-            let says: Vec<_> = [Some(&**why), news, Some(&has)]
+            let news = (!seen.is_empty() && !why.contains(&**seen)).then_some(&**seen);
+            let says: Vec<_> = [Some(&*first), news, Some(&*has)]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -421,6 +419,15 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     SentPullRequest {
         shown: sending(one),
         state,
+        result_id: what.result.clone(),
+        stands: match &one.state {
+            store::SendingState::Opened { stood, .. } => Some(match stood {
+                store::Stood::Open => Stands::Open,
+                store::Stood::Closed => Stands::Closed,
+                store::Stood::Merged => Stands::Merged,
+            }),
+            _ => None,
+        },
         // Put together here, so that no answer from outside leads the owner anywhere else.
         address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
         number,

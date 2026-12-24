@@ -366,7 +366,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     scopes("");
     let (_, sent) = shown();
     assert_eq!(sent["sends"]["public"], false);
+    assert_eq!(sent["sends"]["internal"], false);
     assert_eq!(sent["programsUnsure"], true);
+    says(json!({ "visibility": "internal" }));
+    assert_eq!(shown().1["sends"]["internal"], true);
 
     // A task that changed nothing, and one that was dropped.
     let ask = |task: &str| {
@@ -432,7 +435,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `refuses`, `broken` and `slow` change how it answers.
+/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -440,7 +443,8 @@ case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
     private=true; [ ! -e public ] || private=false
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
+    who=private; [ ! -e internal ] || who=internal
+    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
     while [ -e slow ]; do sleep 0.05; done
@@ -578,6 +582,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
     assert!(open["problem"].is_null(), "{open}");
+    assert_eq!(open["stands"], "open");
+    assert_eq!(open["resultId"], shown["sends"]["resultId"]);
 
     let asked = std::fs::read_to_string(github.join("asked")).unwrap();
     assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
@@ -697,9 +703,24 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
 
-    // The owner agreed to send it to a repository that only a few could read.
-    answers("public", true);
+    // The owner agreed to send it to a repository that only a few could read. The data is of a
+    // version that did not ask whether the company can.
+    let orchard = {
+        orchard.stop();
+        place.sql(
+            "ALTER TABLE sendings DROP COLUMN internal; ALTER TABLE sendings DROP COLUMN merged_as;
+            ALTER TABLE sendings DROP COLUMN let_be; PRAGMA user_version = 13;
+            UPDATE clock SET last=last",
+        );
+        Orchard::start(&place)
+    };
+    assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
+    answers("internal", true);
+    let (code, why) = orchard.refused(&finish, &shown);
+    assert!(code == 422 && why.contains("in the company"), "{why}");
+    answers("internal", false);
+    answers("public", true);
     let (code, why) = orchard.refused(&finish, &shown);
     assert!(code == 422 && why.contains("Everybody can read"), "{why}");
 
@@ -707,6 +728,11 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let second = orchard.get(&path);
     assert_eq!(second["instead"], half["shown"]);
     assert_eq!(second["sends"]["public"], true);
+    // What the owner wrote for the first one is still theirs.
+    assert_eq!(
+        (&second["title"], &second["text"]),
+        (&json!("Alarms"), &json!("Mine"))
+    );
     assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
     // The first branch stays there, and the owner has to hear about it.
     let branches = |all: &Value| {

@@ -17,7 +17,7 @@ export function useAccounts(): Loaded<Account[]> {
   const next = ends.length ? Math.min(...ends) : undefined;
   useEffect(() => {
     if (next === undefined) return undefined;
-    const timer = setTimeout(() => host.again(paths.read.accounts), Math.min(next - Date.now() + 1000, LONGEST));
+    const timer = setTimeout(() => void host.again(paths.read.accounts), Math.min(next - Date.now() + 1000, LONGEST));
     return () => clearTimeout(timer);
   }, [host, next]);
   return accounts;

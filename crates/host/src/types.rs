@@ -143,6 +143,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
     /// the pull request is now.
     enum SendingState { Sending, Half, Opened, }
+    enum Stands { Open, Closed, Merged, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
@@ -293,6 +294,8 @@ sent! {
         /// Send it back with Finish.
         shown: SendingShown,
         state: SendingState,
+        /// The accepted result that it has. The task can have a later one.
+        result_id: Id,
         host: String,
         repository: String,
         base: String,
@@ -308,6 +311,8 @@ sent! {
         number: i64,
         /// Where to read it.
         address: String,
+        /// How it was when Orchard saw it. Present if it was opened.
+        stands: Stands,
         /// How far it came and why not further, or what else is in it, in a sentence.
         problem: String,
     }
@@ -1067,6 +1072,8 @@ pub struct Sends {
     pub repository: String,
     /// Everybody can read it.
     pub public: bool,
+    /// Everybody in the company that owns it can read it, and nobody else.
+    pub internal: bool,
     /// The branch it is for.
     pub base: String,
     pub branch: String,
@@ -1077,7 +1084,7 @@ pub struct Sends {
     pub author: String,
     /// The last line of the commit. The rest is the title.
     pub credit: String,
-    /// The changed files that GitHub itself can run. Sending may also start programs that the task
+    /// The changed files that GitHub itself can run, without those that are gone. Sending may also start programs that the task
     /// does not change, with the repository's secrets and before anybody merges.
     pub programs: Vec<String>,
     /// Checks that had not passed when it was accepted.

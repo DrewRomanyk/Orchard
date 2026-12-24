@@ -1125,6 +1125,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         host: "github.com".into(),
         repository: "tide/timer".into(),
         public: false,
+        internal: false,
         base: "main".into(),
         branch: "orchard/x".into(),
         parent: "base".into(),

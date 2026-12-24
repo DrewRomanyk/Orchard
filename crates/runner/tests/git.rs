@@ -1802,6 +1802,26 @@ fn work_is_there_also_after_a_squash() {
 }
 
 #[test]
+fn a_program_that_is_gone_is_not_one_that_can_run() {
+    let desk = Desk::new();
+    let first = desk.save();
+    fs::create_dir_all(desk.folder.join(".github/workflows")).unwrap();
+    desk.write(".github/workflows/old.yml", "a\n");
+    let with_old = desk.save();
+    fs::remove_file(desk.folder.join(".github/workflows/old.yml")).unwrap();
+    fs::create_dir_all(desk.folder.join(".github/workflows")).unwrap();
+    desk.write(".github/workflows/new.yml", "b\n");
+    let with_new = desk.save();
+    let programs = |from, to| {
+        let all = desk.project.programs(from, to).unwrap();
+        (all.run, all.removed)
+    };
+    let [old, new] = ["old", "new"].map(|name| vec![format!(".github/workflows/{name}.yml")]);
+    assert_eq!(programs(&first, &with_old), (old.clone(), vec![]));
+    assert_eq!(programs(&with_old, &with_new), (new, old));
+}
+
+#[test]
 fn an_author_is_only_who_the_owner_says() {
     let desk = Desk::new();
     let own = desk.owner.join(".git");

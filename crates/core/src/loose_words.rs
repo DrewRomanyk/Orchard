@@ -47,10 +47,25 @@ pub fn in_title(title: &str) -> Option<(&str, Does)> {
     Some((&title[first.word], first.does))
 }
 
-/// The same text, in which no word does anything on GitHub. Ask it for the whole text at once,
-/// because a word at the end of one part does something with the start of the next one.
+/// The same text without the signs that nobody can see, the same ones that `inert.ts` of the page
+/// marks. A word can hide behind one from everybody here and do something once it is taken out.
+/// Joiners (U+200C, U+200D) stay, because emoji and several scripts need them.
+pub fn seen(text: &str) -> String {
+    let hidden = |c: char| {
+        matches!(c, '\u{0}'..='\u{8}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
+            | '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+            | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+    };
+    text.chars().filter(|c| !hidden(*c)).collect()
+}
+
+/// The same text, in which no word does anything on GitHub, and without the signs that [`seen`]
+/// takes out. Ask it for the whole text at once, because a word at the end of one part does
+/// something with the start of the next one.
 pub fn apart(text: &str) -> String {
-    let mut text = text.to_owned();
+    let mut text = seen(text);
     // A space that breaks one word can end an address, and with it what the address hid.
     for _ in 0..MOST_ROUNDS {
         let found = find(&text, has_plain_code(&text));
@@ -323,6 +338,15 @@ mod tests {
             assert_eq!(in_title(text), Some((word, does)), "{text}");
             assert_eq!(apart(text), without);
         }
+    }
+
+    #[test]
+    fn no_word_hides_behind_a_sign_that_nobody_can_see() {
+        for hidden in ['\u{200B}', '\u{202E}', '\u{AD}', '\u{FEFF}', '\u{E0020}'] {
+            let text = format!("Fix{hidden}es{hidden} #12");
+            assert_eq!(apart(&text), "Fixes issue #12", "{hidden:?}");
+        }
+        assert_eq!(apart("a\u{200D}b\nc\td"), "a\u{200D}b\nc\td");
     }
 
     #[test]

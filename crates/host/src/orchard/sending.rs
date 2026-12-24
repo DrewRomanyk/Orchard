@@ -4,11 +4,11 @@
 use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, time::Duration};
 
 use orchard_core::{
-    loose_words::{Does, apart, in_title},
+    loose_words::{Does, apart, in_title, seen},
     point::{Point, Stage},
 };
 use orchard_runner::{
-    Commit, Found, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author,
+    Commit, Found, Got, Known, OneCommit, Place, Programs, Request, SignIn, Upstream, author,
 };
 use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
@@ -237,7 +237,7 @@ struct There<'a> {
     sign_in: SignIn,
     said: Place,
     base: Commit,
-    programs: Vec<String>,
+    programs: Programs,
 }
 
 impl Orchard {
@@ -266,12 +266,13 @@ impl Orchard {
         let copy = self.copy_of(&project.id).await?;
         let (from, to) = (finished.parent.clone(), finished.files.clone());
         let programs = runner(move || copy.programs(&from, &to)).await?;
-        if !programs.is_empty() && said.takes_workflows == Some(false) {
+        let changed = [&programs.run[..], &programs.removed].concat();
+        if !changed.is_empty() && said.takes_workflows == Some(false) {
             return Err(blocked(format!(
                 "This task changed {}, and GitHub takes such files only from a sign-in that may \
                  change workflows. Yours in gh may not. To allow it, run gh auth refresh \
                  --hostname {} --scopes workflow in a terminal.",
-                programs.join(", "),
+                changed.join(", "),
                 upstream.host
             )));
         }
@@ -371,21 +372,31 @@ impl Orchard {
 
         let credit = format!("Made with Orchard by {}", self.who_worked(&finished).await?);
         let checks = view.phases.last().map_or(&[][..], |phase| &phase.checks);
-        let title = one_line(&view.summary.title);
+        // What they wrote for the one before is still theirs, as long as it is about the same.
+        let before = view.sending.as_ref().map(|old| &old.what);
+        let (title, text) = match before.filter(|old| old.result == finished.last.id) {
+            Some(old) => (old.title.clone(), old.text.clone()),
+            None => (
+                one_line(&seen(&view.summary.title)),
+                finished.text(checks, &credit),
+            ),
+        };
         self.still_the_same(&view, &project).await?;
-        let programs = there.programs.clone();
-        let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
+        let Programs { run, removed } = there.programs.clone();
+        let changed = !run.is_empty() || !removed.is_empty();
+        let unsure = changed && there.said.takes_workflows.is_none();
         let shown = PullRequest {
             sends: Sends {
                 result_id: finished.last.id.clone(),
                 host: upstream.host.clone(),
                 repository: upstream.repository.clone(),
                 public: there.said.public,
+                internal: there.said.internal,
                 base: upstream.branch.clone(),
                 branch,
                 parent: finished.parent.as_str().into(),
                 author,
-                programs,
+                programs: run,
                 not_passed: (checks.iter())
                     .filter(|check| check.state != CheckState::Pass)
                     .map(|check| NotPassed {
@@ -398,7 +409,7 @@ impl Orchard {
             base_commit: there.base.as_str().into(),
             changes,
             programs_unsure: unsure.then_some(true),
-            text: finished.text(checks, &credit),
+            text,
             title_problem: title_problem(&title),
             title,
             instead,
@@ -419,6 +430,7 @@ impl Orchard {
             host: send.sends.host.clone(),
             repository: send.sends.repository.clone(),
             public: send.sends.public,
+            internal: send.sends.internal,
             base: send.sends.base.clone(),
             branch: send.sends.branch.clone(),
             parent: send.sends.parent.clone(),
@@ -543,14 +555,19 @@ impl Orchard {
             ));
         }
         let there = self.there(&project, &Finished::of(view)?).await?;
-        if there.said.public && !one.what.public {
-            return Err(blocked(format!(
-                "Everybody can read {} now, and that was not so when you sent this. Look at all \
-                 of it again and send it anew.",
-                one.what.repository
-            )));
-        }
-        Ok(())
+        let (what, said) = (&one.what, &there.said);
+        let who = if said.public && !what.public {
+            "Everybody"
+        } else if said.internal && !what.internal && !what.public {
+            "Everybody in the company that owns it"
+        } else {
+            return Ok(());
+        };
+        Err(blocked(format!(
+            "{who} can read {} now, and that was not so when you sent this. Look at all of it \
+             again and send it anew.",
+            what.repository
+        )))
     }
 
     /// Asks what is there of one that is half there, and writes it down. It sends nothing.
