@@ -53,7 +53,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   mock.changed(["t-index"], ["prj-orchard"]);
   mock.changed([], []);
   await part.getByLabel("Title").fill(" One index for all journeys ");
-  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^No problem found/);
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^You can find and run any recovery journey from one page\.\n\nNo problem found/);
   expect(asked).toBe(before);
   // Loading the page again leads back here, because it is in the address.
   await expect(page).toHaveURL(/send=1/);

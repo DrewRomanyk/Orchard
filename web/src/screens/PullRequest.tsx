@@ -36,7 +36,7 @@ export function PullRequestPart({ task, project, ...open }: Looking & { task: Ta
   if (sent) return <Card><Sent task={task} project={project} sent={sent} result={result} may={may} {...open} /></Card>;
   if (!may || !project) return null;
   if (!project.upstream) {
-    return <p className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
+    return <p id={HEAD} tabIndex={-1} className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
   }
   if (open.looking) return <Card><Proposal task={task} project={project} look={open.look} /></Card>;
   return (
