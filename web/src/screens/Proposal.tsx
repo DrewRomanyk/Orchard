@@ -236,7 +236,8 @@ function Decide({ list, project, accounts, starter, unread, change }: {
   });
   const used = [...Map.groupBy(lines, ({ accountId }) => accountId)];
   const shown = useShown(accounts && { list: { number, tasks, checks }, base, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })) }, {
-    list: (was, now) => (was.number === now.number ? "the name of a task that this list waits for" : "the list, because the Lead sent a new one"),
+    // In the same list only the sentences about its waits can change: another title, or a point that is reached now.
+    list: (was, now) => (was.number === now.number ? "what a task of this list waits for" : "the list, because the Lead sent a new one"),
     base: (was, now) => `the base branch of the project, from ${was} to ${now}`,
     flags: "the flag of a task that this list waits for",
     accounts: (was, now) => both(used.flatMap(([id]) => accountsChanged(was, now, id) ?? [])) || undefined,

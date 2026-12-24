@@ -135,6 +135,12 @@ test("each line says when it starts, and the tap holds if somebody else signed i
   await expect(with_).toContainText("Runs asThe person who is signed in to Codex now. If that is somebody else later, it asks you before each start.");
   await expect(line(page, "Export button")).toContainText("Pack: engineering, not Orchard’s own");
   await audit(page);
+  // A wait that ends makes the start certain, so the owner reads that first.
+  mock.world.proposals[0]!.tasks[1]!.waits[1]!.reached = true;
+  mock.changed([], ["prj-orchard"]);
+  await expect(with_.getByRole("listitem").nth(1)).toContainText("Build starts right after your tap.");
+  await expect(changed(page)).toContainText("what a task of this list waits for");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
   codex.signedIn = "somebody-2";
   mock.changed();
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
