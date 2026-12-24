@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Asker};
 use orchard_store::{
-    Approve, NewPhase, NewProject, NewTask, Order, Progress, Reach, Replaced, Saving, Store, Tap,
-    Tapped, Worker,
+    Approve, NewPhase, NewProject, NewTask, Order, PauseShown, Progress, Reach, Replaced, Saving,
+    Store, Tap, Tapped, Worker,
 };
 use sqlx::Result;
 
@@ -42,6 +42,7 @@ fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
         account: "any",
         publication: 1,
         plan: 0,
+        pause: PauseShown::default(),
         policy,
         reach,
         asks: &orchard_store::Asks::NOTHING,

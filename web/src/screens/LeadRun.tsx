@@ -1,6 +1,6 @@
 import * as paths from "../api/paths.ts";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
-import type { Account, Lead, LeadMessage, Run, WriteToLead } from "../api/types.ts";
+import type { Account, Lead, LeadMessage, Paused, Run, WriteToLead } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
@@ -8,7 +8,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { type Change, useSeenEnd } from "../ui/use.ts";
 import { howItEnded, tooLong } from "../ui/words.ts";
 import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, chosenAccount, notReady, terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, notReady, pauseChanged, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
@@ -72,8 +72,8 @@ export interface Written {
  * Sends a message to the Lead, and starts it with the same tap unless it is at work. Without a text it only starts it,
  * for the messages that have no answer.
  */
-export function ToLead({ project, lead, talk, written, focus, change }: {
-  project: string; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change;
+export function ToLead({ project, paused, lead, talk, written, focus, change }: {
+  project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change;
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   const { run, needsReview } = lead;
@@ -85,7 +85,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
   const idle = !text && !(starts && waiting(talk).length > 0);
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
   const shown = useShown(account && (written || !atWork) ? {
-    lead: terms(account), needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })),
+    lead: terms(account), needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number },
   } : undefined, {
     // What a start costs is nothing to a message that starts none. Another account is another reader.
     lead: named((was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now))),
@@ -93,6 +93,8 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     needsReview: (_, now) => (now ? "whether you have to look at the Lead’s log" : undefined),
     // Once it is at work, a message starts nothing any more. That takes nothing from what the owner read.
     run: (_, now) => (now.working || idle && !needsReview ? undefined : "that the Lead is not at work any more"),
+    // One at work gets it, whatever is paused.
+    pause: named((was, now) => (starts ? pauseChanged(was, now) : undefined)),
     // Where the owner writes, they know their own words.
     talk: named((was, now) => (now.some(({ n, from }) => (from === "lead" || !written) && n > (was.at(-1)?.n ?? 0)) ? "what you and the Lead wrote" : undefined)),
   });
@@ -106,6 +108,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     <>
       {starts ? account && <Starts account={account} />
         : <p className="text-muted-foreground">The Lead is at work and reads this before it ends. Nothing else starts.</p>}
+      {starts && paused && <p className="text-muted-foreground">The project is paused. Only the Lead starts with this tap.</p>}
       {starts && account && <RunsAs account={account} />}
       {starts && (needsReview ? <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} /> : !atWork && <LastRun run={run} />)}
       {starts && account && <Through account={account} who="Lead" />}
@@ -113,7 +116,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
       {starts && account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) => {
         const told = written?.told ?? {
-          ...(text && { text }), ...chosenAccount(was.lead), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed,
+          ...(text && { text }), ...chosenAccount(was.lead), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed, ...was.pause,
         };
         const over = () => written?.tell(undefined);
         if (text) written?.tell(told);

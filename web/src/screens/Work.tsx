@@ -116,7 +116,7 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       <Wait of={together({ all: work.all, its: its ? { value: its } : {} })} what="all work">
         {({ all: { tasks } }) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
           : n === 0 && !groups?.some((one) => one.parts?.length) ? <p>None. <a href={href(["work"])} className="text-primary">Show all work</a></p>
-          : groups?.map((one) => (one.tasks.length > 0 || (one.parts?.length ?? 0) > 0) && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
+          : groups?.map((one) => (one.tasks.length > 0 || (one.parts?.length ?? 0) > 0) && <TaskGroup key={one.key} group={one} states={states!} about={about} asks={work.inbox?.asks ?? []} />)}
       </Wait>
     </div>
   );
@@ -144,7 +144,7 @@ interface Tasks {
   parts?: { one: InitiativeSummary | undefined; tasks: TaskSummary[] }[];
 }
 
-function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, about }: { group: Tasks; states: Map<string, State>; about: Map<string, InboxItem[]> }) {
+function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, about, asks }: { group: Tasks; states: Map<string, State>; about: Map<string, InboxItem[]>; asks: string[] }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="pt-2">
@@ -158,7 +158,7 @@ function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, ab
             <h3 id={`${id}${one?.id ?? NONE}`} className="font-sans text-base font-semibold">
               {one ? <a href={href(["initiatives", one.id])} className="inline-flex items-center text-foreground underline-offset-2 hover:underline touch:min-h-touch"><Inert text={one.name} /></a> : "No initiative"}
             </h3>
-            {one && <p className={`text-sm ${one.state === "asks" ? "font-semibold text-needs" : "text-muted-foreground"}`}>{initiativeWord(one)}</p>}
+            {one && <p className={`text-sm ${asks.includes(one.id) ? "font-semibold text-needs" : "text-muted-foreground"}`}>{initiativeWord(one)}</p>}
           </div>
           <Rows tasks={tasks} projects={projects} states={states} about={about} />
         </section>

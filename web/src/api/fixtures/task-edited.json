@@ -169,6 +169,7 @@
     }
   ],
   "stage": "open",
+  "pace": 0,
   "waits": [],
   "waitedForBy": [],
   "plan": {

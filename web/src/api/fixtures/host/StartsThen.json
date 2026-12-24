@@ -1,0 +1,21 @@
+[
+  {
+    "accountId": "codex",
+    "approval": 4,
+    "at": "2026-12-21T22:20:00Z",
+    "name": "Build",
+    "phaseId": "p-1",
+    "taskId": "t-1",
+    "title": "Quiet hours"
+  },
+  {
+    "accountId": "codex",
+    "approval": 4,
+    "at": "2026-12-21T22:20:00Z",
+    "detail": "Codex has reached its limit for now.",
+    "name": "Build",
+    "phaseId": "p-1",
+    "taskId": "t-1",
+    "title": "Quiet hours"
+  }
+]

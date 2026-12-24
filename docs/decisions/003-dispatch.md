@@ -137,6 +137,25 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 - **Such an account will follow the row "API key" above,** also with Claude Code, because the terms of the providers for plans do not speak about it. So far each one follows the row of its tool's plan, so every start of Claude Code asks. One of Codex asks until the owner chose Balanced and a budget. Then the same holds for Claude Code: a comment, a restart after a failure or a question to the Lead can start it, once the owner chose that. It will ask at first, because every run costs money. A shared job and a message from somebody unknown will still never start it by themselves.
 
+### A paused project
+
+**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). It is built, up to the page.**
+
+The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored. While nothing can start by itself, nobody asks a tool in the background whether it could.
+
+- **One place decides.** `RoutePolicy::evaluate` answers whether something may start now, and nobody can ask it without saying how that stands with a pause. The store reads the pause in the transaction that makes the worker. Two answers leave it out on purpose, because nothing starts with them: saving an approval for later, and what a Lead at work may keep.
+- **The owner's taps work as always.** Approving, accepting, answering and writing to a Lead at work need no word about the pause. An approval to start by itself is saved and waits.
+- **Workers that run finish, or stop with the same tap.** The owner chooses. Only workers that were on screen are stopped. "Let them finish" means everybody who works at that moment, also one that began since the page was drawn. The page then shows who is still at work. A Lead at work keeps what it took before. Every question that no Lead took goes to the owner. One that they give to that Lead by hand comes back to them if it ends without it, because it is no right to start another Lead, with or without a pause.
+- **The end of a pause is no approval.** What got ready meanwhile starts because the owner approved exactly that before, and every condition [above](#what-the-owner-approved-beforehand) is looked at again. This matters most on a Claude subscription. The owner reads the list before the tap, and the tap carries it. If the list changed, nothing happens and they see the new one. Whatever has no such approval asks, and so does a worker that was stopped. An approved start that something else holds back, such as a tool that is signed out, stands in that list with its reason. The count of what waits leaves it out.
+- **A tap names the pause that was on screen** when it pauses, goes on, chooses or holds a task, or starts one or the Lead. Its number only goes up, so an old page starts nothing in a project that was paused since.
+- **A tap that lets one task go on also names what was said about that task.** Each task has a number that goes up when it is chosen or held, and when an approval to start by itself is saved or ends. Otherwise a page that missed a "Hold it again" would undo it, and one that missed an approval would let go of it. It counts only during a pause, and what happens to another task does not change it.
+
+Three choices, with their reason:
+
+1. **What asked before the pause is quiet too.** It is not gone: one line counts it and leads to the project, with the questions of workers apart. A pause that still asks is none. One function in the Host says what may ask, so Needs you, its number and the notifications agree. A pull request that stopped halfway still asks, because half of it is outside of this computer already.
+2. **A chosen task goes on until it is held again** or until the next pause, with its questions and its approved phases. The owner's start or Continue chooses it. If each phase needed its own tap, choosing a task would be no more than a start.
+3. **Checks go on,** and so do reading GitHub and handing out accepted work. They belong to work that was started before and use no plan. Each check can still be stopped.
+
 ### What the providers say
 
 Checked 2026-12-21 against the public pages. This is our reading, not legal advice.

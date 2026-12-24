@@ -1,4 +1,4 @@
-import type { Account, HelpRequest, Message, Phase, Task, UsageLimit } from "../api/types.ts";
+import type { Account, HelpRequest, Message, Phase, Project, Task, UsageLimit } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
@@ -18,6 +18,24 @@ export function approved(task: Task): Approved | undefined {
 export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
   if (!was || !now) return "the approval of the design";
   return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
+}
+
+/** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
+export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
+  project?.paused !== undefined && stage !== "dropped" && !project.paused.goesOn.includes(id);
+
+/** What a tap that starts something knew about the pause, as it is sent. Without a task it is about the Lead. */
+export interface InThePause {
+  pause: number;
+  pace?: number;
+}
+export const pauseFor = (project: Project | undefined, task?: Task): InThePause | undefined =>
+  project?.paused && { pause: project.paused.number, ...(task && { pace: task.pace }) };
+
+export function pauseChanged(was: InThePause | undefined, now: InThePause | undefined): string {
+  if (!now) return "that the project is not paused any more";
+  if (was?.pause !== now.pause) return "that the project is paused now";
+  return "what you said about this task while its project is paused";
 }
 
 /** The phases that the owner went on without. */

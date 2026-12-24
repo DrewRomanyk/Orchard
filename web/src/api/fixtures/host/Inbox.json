@@ -1,6 +1,8 @@
 [
   {
-    "initiatives": 1,
+    "asks": [
+      "i-1"
+    ],
     "items": [
       {
         "at": "2026-12-21T22:20:00Z",
@@ -39,6 +41,16 @@
         "kind": "start",
         "project": "Orchard",
         "section": "settled",
+        "taskId": "t-1",
+        "title": "Wake a snoozed task?"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "detail": "Build",
+        "id": "i-1",
+        "kind": "start",
+        "project": "Orchard",
+        "section": "paused",
         "taskId": "t-1",
         "title": "Wake a snoozed task?"
       },
@@ -189,6 +201,13 @@
     ],
     "leads": [
       "project-1"
+    ],
+    "paused": [
+      {
+        "others": 2,
+        "projectId": "pr-2",
+        "questions": 1
+      }
     ],
     "plugins": 1,
     "proposals": [
