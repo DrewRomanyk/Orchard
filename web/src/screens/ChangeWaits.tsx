@@ -67,7 +67,8 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   const change = useChange();
   const { now: { waits }, wanted, nothing, outdated, edit, goOn, drop } = useEdit(`waits ${task.id}`, saved(task), trimmed, change);
   const [choosing, choose] = useState(false);
-  const picked = useRef(false);
+  /** The row of the task that was just chosen. Its first field takes the focus. */
+  const row = useRef<string>(undefined);
   const { flag } = task.plan;
   // Another list is said above the form. The owner then decides which one counts.
   const shown = useShown({
@@ -119,7 +120,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
           );
         })}
         {waits.length >= MOST ? <p>A task can wait for at most {MOST} things.</p> : near.length === 0 ? <p>There is no other task that is open.</p>
-          : <Button variant="outline" className="min-h-11 justify-self-start" onClick={() => { picked.current = false; choose(true); }}>{waits.length ? "Add another task" : "Choose a task to wait for"}</Button>}
+          : <Button variant="outline" className="min-h-11 justify-self-start" onClick={() => { row.current = undefined; choose(true); }}>{waits.length ? "Add another task" : "Choose a task to wait for"}</Button>}
       </Fields>
       <CommandDialog
         open={choosing} onOpenChange={choose} title="Task to wait for" placeholder="Search the open tasks"
@@ -127,9 +128,9 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
         groups={(query) => findTasks(query, projects, near).map(({ label, tasks }) => ({
           label, items: tasks.map(({ task: one, beside }) => ({ id: `${one.title} ${one.id}`, label: one.title, to: one.id, ...(beside !== undefined && { detail: beside }) })),
         }))}
-        finalFocus={(from) => (picked.current ? document.getElementById(`${id}-${waits.length - 1}`) : from)}
+        finalFocus={(from) => (row.current === undefined ? from : document.getElementById(row.current))}
         onPick={({ to }) => {
-          picked.current = true;
+          row.current = `${id}-${waits.length}`;
           set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: "merged", why: "" }]);
         }} />
       {flag !== undefined && <p className="text-muted-foreground">It ships behind the flag <code><Inert text={flag} /></code>. That stays as it is.</p>}

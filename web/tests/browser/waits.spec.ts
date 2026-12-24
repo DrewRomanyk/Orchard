@@ -134,8 +134,12 @@ async function change(page: Page, name = "Let it wait for another task") {
   return page.getByRole("main").locator("details").filter({ hasText: name });
 }
 const pick = async (form: Locator, title: string) => {
-  await form.getByRole("combobox", { name: /ask to wait for$/ }).selectOption({ label: title });
-  await form.getByRole("button", { name: "Add it to the list" }).click();
+  await form.getByRole("button", { name: /^(Add another task|Choose a task to wait for)$/ }).click();
+  const search = form.page().getByRole("dialog", { name: "Task to wait for" });
+  await search.getByRole("combobox").fill(title);
+  await expect(search.getByRole("option")).toHaveCount(1);
+  await search.getByRole("option").click();
+  await expect(search).toHaveCount(0);
 };
 const SAVE = { name: "Save what it waits for" };
 
@@ -146,7 +150,7 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   await expect(form.getByRole("button", SAVE)).toHaveAttribute("aria-disabled", "true");
   await pick(form, "Refuse late saves from a stopped worker");
   const first = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
-  await expect(first).toBeFocused();
+  await expect(first.getByLabel("What waits")).toBeFocused();
   await expect(first.getByLabel("What waits")).toHaveValue("phase Build");
   await expect(first.getByLabel("Until")).toHaveValue("merged");
   await first.getByLabel("Until").selectOption("It is accepted");
@@ -163,8 +167,13 @@ test("the owner lets a phase wait for another task, which then frees it", async 
 
   // Without the wait it can start again.
   const again = page.getByRole("main").locator("details").filter({ hasText: "Change what it waits for" });
+  // Another reason for the same wait does not make it anybody else's.
+  await again.getByLabel("Why (optional)").fill("Both change it.");
+  await expect(again.getByText("Saving starts nothing.", { exact: true })).toBeVisible();
   await again.getByRole("button", { name: "Do not wait for this" }).click();
   await expect(again.getByText("It waits for no other task.")).toBeFocused();
+  await expect(again.getByText("Saving starts nothing.", { exact: true })).toBeVisible();
+  await expect(again).toContainText("After that, no other task holds back Build, so you can start it.");
   await again.getByRole("button", SAVE).click();
   await expect(page.getByRole("region", { name: "Start Build" })).toBeVisible();
   expect(mock.task("t-late").waitedForBy).toEqual([]);
@@ -232,4 +241,76 @@ test("the owner reads that a change of the waits ends what starts by itself", as
   await expect(note).toBeVisible();
   await form.getByRole("button", SAVE).click();
   await expect(page.getByText("It does not start by itself any more, because its flag or what it waits for changed.")).toBeVisible();
+});
+
+test("the search for a task finds words inside a title, tells the projects apart and offers nothing that is over", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.task("t-council").title = mock.task("t-late").title;
+  mock.task("t-aside").stage = "dropped";
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await form.getByRole("button", { name: "Choose a task to wait for" }).click();
+  const search = page.getByRole("dialog", { name: "Task to wait for" });
+  await search.getByRole("combobox").fill("stopped late");
+  await expect(search.getByRole("option")).toHaveText(["Refuse late saves from a stopped workerOrchard", "Refuse late saves from a stopped workerEngineering pack"]);
+  await search.getByRole("combobox").fill("unfinished");
+  await expect(search).toContainText("No open task fits.");
+  await search.getByRole("combobox").fill("late engineering");
+  await audit(page);
+  await page.keyboard.press("Enter");
+  const added = form.getByRole("group", { name: "Refuse late saves from a stopped worker in Engineering pack" });
+  await expect(added.getByLabel("What waits")).toBeFocused();
+  // The design is approved, so nothing can wait there any more.
+  await expect(added.getByLabel("What waits").getByRole("option")).toHaveText(["Build", "Review", "Merging, which you do"]);
+});
+
+test("what another window changed around the list holds the tap", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  waits(orchard, "t-logs", [{ on: "t-pays", step: "designing", says: PAYS }]);
+  task.plan.flag = "long-logs";
+  await orchard.open("tasks/t-logs");
+  const form = await change(page, "Change what it waits for");
+  const save = form.getByRole("button", SAVE);
+  const row = form.getByRole("group", { name: "Show who pays before every start" });
+  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveValue("designing");
+  await expect(form).toContainText("It ships behind the flag long-logs. That stays as it is.");
+  await row.getByLabel("Why (optional)").fill("It comes first.");
+  await expect(save).toHaveAttribute("aria-disabled", "false");
+  const held = async (what: string) => {
+    await expect(form).toContainText(`Changed while you were here: ${what}. Nothing was sent.`);
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await form.getByRole("button", { name: "I read what changed" }).click();
+    await expect(save).toHaveAttribute("aria-disabled", "false");
+  };
+
+  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: ["t-logs-review"], by: "Sam", at: new Date().toISOString(), holds: true, says: "" };
+  task.startsBefore = { number: 1, holds: true };
+  mock.changed(["t-logs"]);
+  await held("what starts by itself");
+  await expect(form).toContainText("Nothing of this task starts by itself after that, until you allow it again.");
+
+  task.plan.flag = "logs-2";
+  mock.changed(["t-logs"]);
+  await held("the flag it ships behind, “long-logs” before and “logs-2” now");
+
+  mock.task("t-pays").stage = "dropped";
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await held("that a task in this list was dropped");
+  await expect(row).toContainText("This task was dropped. Whatever waits for it waits in vain.");
+  await audit(page);
+});
+
+test("the Host refuses a list that cannot be before it compares it with another one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "Refuse late saves from a stopped worker");
+  mock.task("t-logs").plan.flag = "not a flag";
+  mock.task("t-logs").plan.version = 7;
+  await form.getByRole("button", SAVE).click();
+  await expect(form).toContainText("What this task waits for has changed.");
+  await form.getByRole("button", { name: "I read what changed" }).click();
+  await form.getByRole("button", SAVE).click();
+  await expect(form).toContainText("The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
 });
