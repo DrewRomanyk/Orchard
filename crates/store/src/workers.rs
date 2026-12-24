@@ -626,12 +626,21 @@ async fn startable(
     let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
         .bind(space)
         .bind(&facts.task)
-        .fetch_one(tx)
+        .fetch_one(&mut *tx)
         .await?;
+    let other_runs: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM unsettled WHERE space=? AND task=? AND phase<>?)",
+    )
+    .bind(space)
+    .bind(&facts.task)
+    .bind(phase)
+    .fetch_one(tx)
+    .await?;
     Ok(match facts.status {
         _ if (facts.publication, plan) != (order.publication, order.plan) => Err(Refusal::Outdated),
         Status::Blocked(why) => Err(Refusal::PhaseBlocked(why)),
         Status::Done => Err(Refusal::PhaseDone),
+        _ if other_runs => Err(Refusal::Handoff(Blocked::OtherPhaseRuns)),
         _ => Ok(facts),
     })
 }
