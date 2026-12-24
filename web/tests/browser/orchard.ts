@@ -46,7 +46,7 @@ export const NOTHING_SENT = "The page had just moved this button, so nothing was
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
-function tapsLikeAPerson(page: Page): void {
+export function tapsLikeAPerson(page: Page): void {
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
