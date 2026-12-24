@@ -1,10 +1,13 @@
 //! How the owner prepares what the checks of a project download. Orchard finds the lock files on the
 //! base branch and says which command fits. It never runs one: that needs the network, and it runs
 //! code of the project outside of any sandbox.
+//!
+//! The owner's command also notes the ID that git gives the lock file. So a check that fails later
+//! can say that the downloads are for another one. Orchard only reads these notes.
 
 use std::{collections::BTreeSet, path::Path};
 
-use orchard_runner::Commit;
+use orchard_runner::{Commit, Project, small_file};
 use orchard_store::ProjectView;
 
 use super::{Orchard, Reply, attached::quoted, runner};
@@ -12,6 +15,13 @@ use crate::types::{Downloads, Preparing, Problem, Refusal};
 
 /// A project with many packages can have a lock file in each.
 const SHOWN: usize = 6;
+
+/// The notes stand in here, inside of a project's prepared downloads, each at the path of its file.
+const NOTES: &str = "orchard";
+
+/// Of the lock files that changed, a check names so many, and none with a longer path.
+const NAMED: usize = 3;
+const LONGEST_PATH: usize = 100;
 
 struct Tool {
     name: &'static str,
@@ -88,10 +98,15 @@ const DOTNET: &str = "dotnet build {F} -m:1 -nodeReuse:false -p:UseSharedCompila
                       -p:NuGetAudit=false";
 
 impl Tool {
+    /// A solution of .NET says nothing about the versions of its packages.
+    fn is_lock(&self) -> bool {
+        !self.file.starts_with('.')
+    }
+
     fn of(name: &str) -> Option<&'static Self> {
-        TOOLS.iter().find(|tool| match tool.file.starts_with('.') {
-            true => name.len() > tool.file.len() && name.ends_with(tool.file),
-            false => name == tool.file,
+        TOOLS.iter().find(|tool| match tool.is_lock() {
+            true => name == tool.file,
+            false => name.len() > tool.file.len() && name.ends_with(tool.file),
         })
     }
 }
@@ -108,6 +123,47 @@ impl Orchard {
         let prepared = self.places.prepared(&project.id);
         Ok(downloads(files, Path::new(&project.repo), &prepared))
     }
+}
+
+/// For the end of what a failed check says, if its commit has another lock file than the one that
+/// the downloads were prepared for. Without a note nobody knows. Blocks.
+pub(super) fn changed_since(
+    prepared: &Path,
+    copy: &Project,
+    commit: &Commit,
+) -> orchard_runner::Result<Option<String>> {
+    let notes = prepared.join(NOTES);
+    if !notes.is_dir() {
+        return Ok(None);
+    }
+    let known = |name: &str| Tool::of(name).is_some_and(Tool::is_lock);
+    let files = copy.files_named(commit, known)?.into_iter();
+    let changed = files.filter(|file| {
+        let note = small_file(&notes, &file.path).unwrap_or_default();
+        let note = note.trim();
+        // In the same repository every ID is as long.
+        note.len() == file.id.len() && Commit::parse(note).is_ok() && note != file.id
+    });
+    Ok(say_changed(changed.map(|file| file.path).collect()))
+}
+
+fn say_changed(mut files: Vec<String>) -> Option<String> {
+    files.sort();
+    let all = files.len();
+    files.retain(|path| path.chars().count() <= LONGEST_PATH);
+    files.truncate(NAMED);
+    let which = match (files.is_empty(), all - files.len()) {
+        _ if all == 0 => return None,
+        (true, 1) => "A lock file".into(),
+        (true, all) => format!("{all} lock files"),
+        (false, 0) => files.join(", "),
+        (false, more) => format!("{} and {more} more", files.join(", ")),
+    };
+    let have = if all == 1 { "has" } else { "have" };
+    Some(format!(
+        "{which} {have} changed since the downloads were prepared. That can be why. The command is \
+         in the project's settings."
+    ))
 }
 
 /// The names come from the repository, so whoever wrote it chose them.
@@ -151,14 +207,22 @@ fn preparing(
     if !folder.is_empty() {
         check = format!("cd {} && {check}", word(Path::new(folder)));
     }
+    let at = word(&repo.join(folder));
+    let prepare = filled(tool.prepare);
+    let notes = prepared.join(NOTES);
+    // In brackets, so the terminal stays where it is.
+    let command = match tool.is_lock() {
+        true => format!(
+            "(cd {at} && mkdir -p {} && {prepare} && git hash-object {} > {})",
+            word(&notes.join(folder)),
+            word(Path::new(name)),
+            word(&notes.join(&file))
+        ),
+        false => format!("(cd {at} && mkdir -p {own} && {prepare})"),
+    };
     Preparing {
         tool: tool.name.into(),
-        // In brackets, so the terminal stays where it is.
-        command: format!(
-            "(cd {} && mkdir -p {own} && {})",
-            word(&repo.join(folder)),
-            filled(tool.prepare)
-        ),
+        command,
         check: vec!["sh".into(), "-c".into(), check],
         file,
     }
@@ -182,12 +246,13 @@ mod tests {
         };
         assert_eq!((&*cargo.file, &*cargo.tool), ("Cargo.lock", "Cargo"));
         assert_eq!(cargo.check, ["sh", "-c", "cargo test --locked"]);
-        let own = "'/Users/tide/Library/Application Support/Orchard/prepared/j1'";
+        let own = "/Users/tide/Library/Application Support/Orchard/prepared/j1";
         assert_eq!(
             pnpm.command,
             format!(
-                "(cd /code/bells/apps/web && mkdir -p {own} && XDG_CACHE_HOME={own} pnpm fetch \
-                 --store-dir {own}/pnpm-store)"
+                "(cd /code/bells/apps/web && mkdir -p '{own}/orchard/apps/web' && \
+                 XDG_CACHE_HOME='{own}' pnpm fetch --store-dir '{own}'/pnpm-store && \
+                 git hash-object pnpm-lock.yaml > '{own}/orchard/apps/web/pnpm-lock.yaml')"
             )
         );
         assert!(pnpm.check[2].starts_with("cd apps/web && "), "{pnpm:?}");
@@ -203,6 +268,25 @@ mod tests {
         let folder = r"'/code/bells/a'\''; rm -rf ~; '\''/{P}'";
         assert!(one.command.starts_with(&format!("(cd {folder} && ")));
         assert!(one.command.ends_with("dotnet restore 'My {F}.sln')"));
+    }
+
+    #[test]
+    fn a_failed_check_names_few_files_and_no_long_path() {
+        let say = |files: &[&str]| say_changed(files.iter().map(|&file| file.into()).collect());
+        assert_eq!(say(&[]), None);
+        let long = "a/".repeat(60) + "go.sum";
+        let begins = |files: &[&str], with: &str| {
+            let said = say(files).unwrap();
+            assert!(
+                said.starts_with(&format!("{with} changed since ")),
+                "{said}"
+            );
+        };
+        begins(&["go.sum"], "go.sum has");
+        begins(&["b/go.sum", "a/go.sum"], "a/go.sum, b/go.sum have");
+        begins(&["a", "b", "c", "d", &long], "a, b, c and 2 more have");
+        begins(&[&long], "A lock file has");
+        begins(&[&long, &long], "2 lock files have");
     }
 
     #[test]

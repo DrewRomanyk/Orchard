@@ -19,7 +19,7 @@ use orchard_runner::{
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
-use super::{Orchard, Reply, SPACE, blocking, fault, lock};
+use super::{Orchard, Reply, SPACE, blocking, downloads::changed_since, fault, lock, runner};
 use crate::types::StopCheck;
 
 /// How often to look whether a running check still matters.
@@ -258,6 +258,7 @@ impl Orchard {
         let program = self.options.program.clone();
         let extension = self.options.run_checks.clone();
         let (private, orchard) = (self.places.private(), self.clone());
+        let (prepared, whole, checked) = (self.places.prepared(&project), copy.clone(), at.clone());
         let request = Request {
             revision: commit.into(),
             items: vec![Item {
@@ -325,6 +326,13 @@ impl Orchard {
             }
         };
         Ok(match outcome {
+            Outcome::Ended(CheckState::Fail, said) => {
+                let look = move || changed_since(&prepared, &whole, &checked);
+                // It is only a hint, so the check has failed also without it.
+                let hint = runner(look).await.ok().flatten();
+                let said = hint.map_or(said.clone(), |hint| format!("{said}\n\n{hint}"));
+                Outcome::Ended(CheckState::Fail, told(CheckState::Fail, said))
+            }
             Outcome::Ended(state, said) => Outcome::Ended(state, told(state, said)),
             left => left,
         })
