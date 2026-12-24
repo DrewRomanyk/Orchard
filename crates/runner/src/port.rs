@@ -3,8 +3,9 @@
 
 use std::{
     fs, io,
+    ops::RangeInclusive,
     process::{Command, Output},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
@@ -39,7 +40,8 @@ impl Attempt {
         }
         // First the port and then the processes. The other way round, a new one of ours would
         // look like a stranger.
-        let listeners = listeners(port)?;
+        let mut listeners = listeners()?;
+        listeners.retain(|one| one.port == port);
         if listeners.is_empty() {
             return Ok(Listening::Nobody);
         }
@@ -68,15 +70,29 @@ impl Attempt {
     }
 }
 
+/// One of these on which nobody listens now. `None` if all are taken. Not always the first one, so
+/// that a browser seldom finds anything there that it knows from before.
+pub fn free_port(among: RangeInclusive<u16>) -> Result<Option<u16>> {
+    let taken: Vec<u16> = listeners()?.into_iter().map(|one| one.port).collect();
+    let mut free: Vec<u16> = among.filter(|port| !taken.contains(port)).collect();
+    if free.is_empty() {
+        return Ok(None);
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let any = now.unwrap_or_default().subsec_micros() as usize % free.len();
+    Ok(Some(free.swap_remove(any)))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Listener {
     process: u32,
+    port: u16,
     only_here: bool,
 }
 
 /// Not `lsof`, which leaves out the programs of other users. And not `netstat`: macOS 27.2 shows
 /// it nothing, without an error, below a program without a developer's signature, as Cargo makes it.
-fn listeners(port: u16) -> Result<Vec<Listener>> {
+fn listeners() -> Result<Vec<Listener>> {
     let output = listed(
         Command::new("/usr/bin/nettop")
             // One look, addresses as numbers, and only the state beside them.
@@ -85,15 +101,15 @@ fn listeners(port: u16) -> Result<Vec<Listener>> {
             .env("LC_ALL", "C"),
         Duration::from_secs(5),
     )?;
-    told(&output, port)
+    told(&output)
 }
 
 /// Only an answer that can be read as a whole says that nobody listens.
-fn told(output: &Output, port: u16) -> Result<Vec<Listener>> {
+fn told(output: &Output) -> Result<Vec<Listener>> {
     if !output.status.success() {
         return failed("nettop could not list the ports");
     }
-    parse(&String::from_utf8_lossy(&output.stdout), port).or_else(|line| {
+    parse(&String::from_utf8_lossy(&output.stdout)).or_else(|line| {
         let line = plain(line.as_bytes(), 100);
         failed(format!(
             "Orchard cannot read what nettop says about the ports: \"{line}\""
@@ -103,7 +119,7 @@ fn told(output: &Output, port: u16) -> Result<Vec<Listener>> {
 
 /// Each program stands above its connections. The error is the first unknown line, because the next
 /// ones could then be taken for another program's. A line break in a program's name makes one.
-fn parse(text: &str, port: u16) -> std::result::Result<Vec<Listener>, &str> {
+fn parse(text: &str) -> std::result::Result<Vec<Listener>, &str> {
     let mut lines = text.lines();
     let title = lines.next().unwrap_or_default();
     if title != ",state," {
@@ -114,11 +130,12 @@ fn parse(text: &str, port: u16) -> std::result::Result<Vec<Listener>, &str> {
     for line in lines {
         match read(line).ok_or(line)? {
             Line::Process(id) => process = Some(id),
-            Line::Listens(address, number) if number == port => found.push(Listener {
+            Line::Listens(address, port) => found.push(Listener {
                 process: process.ok_or(line)?,
+                port,
                 only_here: ["127.0.0.1", "::1"].contains(&address),
             }),
-            Line::Listens(..) | Line::Connected => {}
+            Line::Connected => {}
         }
     }
     Ok(found)
@@ -167,18 +184,24 @@ tcp6 ::1.4001<->*.*,Listen,
 
     #[test]
     fn each_listener_is_read_whatever_its_program_is_called() {
-        let one = |process, only_here| Listener { process, only_here };
-        let both = vec![one(127, true), one(128, false)];
-        assert_eq!(parse(SAID, 4000), Ok(both));
-        assert_eq!(parse(SAID, 4001), Ok(vec![one(128, true)]));
-        assert_eq!(parse(SAID, 4002), Ok(vec![]));
+        let one = |process, port, only_here| Listener {
+            process,
+            port,
+            only_here,
+        };
+        let all = vec![
+            one(127, 4000, true),
+            one(128, 4000, false),
+            one(128, 4001, true),
+        ];
+        assert_eq!(parse(SAID), Ok(all));
     }
 
     /// Its real number comes last, whatever it writes before that.
     #[test]
     fn a_name_that_pretends_to_be_another_program_changes_nothing() {
         let named = SAID.replace("a.1,b.128,,", "a.1,,\nb.127,,.128,,");
-        assert_eq!(parse(&named, 4001), parse(SAID, 4001));
+        assert_eq!(parse(&named), parse(SAID));
     }
 
     #[test]
@@ -195,12 +218,12 @@ tcp6 ::1.4001<->*.*,Listen,
             ("::1.4001<->*.*", "::1"),
         ] {
             let said = output(0, &SAID.replace(from, to));
-            assert!(told(&said, 4002).is_err(), "{to}");
+            assert!(told(&said).is_err(), "{to}");
         }
-        let why = told(&output(0, &SAID.replace("a.1,b.128,,", "x\ny.128,,")), 4002);
+        let why = told(&output(0, &SAID.replace("a.1,b.128,,", "x\ny.128,,")));
         assert!(why.unwrap_err().to_string().ends_with("ports: \"x\""));
-        assert!(told(&output(0, SAID), 4002).unwrap().is_empty());
-        assert!(told(&output(1, SAID), 4002).is_err(), "it failed");
+        assert!(told(&output(0, SAID)).unwrap().len() == 3);
+        assert!(told(&output(1, SAID)).is_err(), "it failed");
     }
 
     fn output(code: i32, said: &str) -> Output {

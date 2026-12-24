@@ -1560,6 +1560,34 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     assert!(without["risk"].is_null(), "the fake proves its end");
 }
 
+/// The taps that start and stop the page of a result. No program here has one, so it only starts.
+fn try_a_result(taps: &mut Taps, project: &str, of: &Value) {
+    if cfg!(target_os = "linux") {
+        taps.left.retain(|tap| !tap.route.contains("/preview"));
+        return;
+    }
+    let orchard = taps.orchard;
+    let how = json!({ "command": ["sleep", "600"], "opens": "/" });
+    let set = format!("{project}/how-to-try");
+    orchard.tap(&set, &json!({ "howToTry": how }));
+    let mut start = json!({
+        "resultId": of["result"]["id"], "commit": of["result"]["commit"], "howToTry": how,
+    });
+    let path = format!("/api/phases/{}/preview", text(&of["id"]));
+    let stop = "/api/previews/stop";
+    let first = &orchard.tap(&path, &start)[0]["id"];
+    orchard.tap(stop, &json!({ "previewId": first }));
+    while orchard.get("/api/previews")[0]["state"] != "ended" {
+        sleep(Duration::from_millis(30));
+    }
+    start["newest"] = first.clone();
+    let second = &taps.tap("POST /api/phases/:id/preview", &path, &start)[0];
+    assert_ne!(&second["id"], first);
+    let second = json!({ "previewId": second["id"] });
+    taps.tap("POST /api/previews/stop", stop, &second);
+    orchard.tap(&set, &json!({ "was": how }));
+}
+
 /// The Lead at work: its phase and its run.
 fn lead_at_work(place: &Place) -> Value {
     let rows = place.rows("SELECT id FROM phases WHERE task IS NULL");
@@ -1745,6 +1773,14 @@ finish
         &path,
         &json!({ "was": upstream }),
     );
+    let try_it = json!({ "command": ["vite"], "opens": "/needs", "note": "Sample data." });
+    let path = format!("{project}/how-to-try");
+    orchard.tap(&path, &json!({ "howToTry": try_it }));
+    taps.tap(
+        "POST /api/projects/:id/how-to-try",
+        &path,
+        &json!({ "was": try_it }),
+    );
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1863,6 +1899,7 @@ finish
     let path = at(implement, "checks/stop");
     let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
     assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
+    try_a_result(&mut taps, &project, phase(&task, BUILD));
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);

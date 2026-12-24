@@ -122,6 +122,11 @@ words! {
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
+    /// - `starting`: there is no link yet, or Orchard has to look again whose program answers.
+    /// - `open`: `address` leads to the page.
+    /// - `stopping`: Orchard ends its programs and removes its copy.
+    /// - `ended`: nothing of it runs any more, unless `why` says so.
+    enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
@@ -183,6 +188,8 @@ sent! {
         ;
         /// Where its work goes outside of this computer. Absent means nowhere.
         upstream: Upstream,
+        /// Absent if the owner did not say how.
+        how_to_try: HowToTry,
         /// Absent means every question goes to the owner.
         lead: Lead,
         /// Tasks under way that keep the checks from their first approval, because the
@@ -206,6 +213,30 @@ sent! {
         state: CheckState,
         ;
         commit: String,
+        output: String,
+    }
+
+    /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
+    /// it stops.
+    struct Preview {
+        id: Id,
+        project_id: Id,
+        /// The name of the project.
+        project: String,
+        task_id: Id,
+        /// Of the task.
+        title: String,
+        phase_id: Id,
+        result_id: Id,
+        commit: String,
+        how_to_try: HowToTry,
+        state: PreviewState,
+        ;
+        /// Only while it is open. Open it in a tab of its own, without `opener`.
+        address: String,
+        /// Why it ended, in plain words.
+        why: String,
+        /// The end of what it printed, once it ended.
         output: String,
     }
 
@@ -1236,6 +1267,21 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// How the owner tries a result of the project themselves, in a browser. It is no check and proves
+/// nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct HowToTry {
+    /// Program and arguments. Never a shell string.
+    pub command: Vec<String>,
+    /// The address to open there, from its first slash, such as `/needs`.
+    pub opens: String,
+    /// The owner's line beside the link, such as what it does not show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1314,6 +1360,15 @@ received! {
         was: Option<UpstreamAt>,
     }
 
+    /// Starts nothing.
+    struct SetHowToTry {
+        request_id: RequestId,
+        /// Absent takes it away.
+        how_to_try: Option<HowToTry>,
+        /// `Project.howToTry` as it was on screen.
+        was: Option<HowToTry>,
+    }
+
     /// The answer comes before anything is sent. Then the task says how far it is.
     struct SendPullRequest {
         request_id: RequestId,
@@ -1357,6 +1412,20 @@ received! {
         /// The newest trial on screen. Absent if there is none.
         newest: Option<Id>,
     }
+
+    /// Starts the project's program from this result, on this computer only. Not a change, so a
+    /// repeat after a restart of Orchard starts it again.
+    struct StartPreview {
+        request_id: RequestId,
+        result_id: Id,
+        commit: String,
+        /// `Project.howToTry` as it was on screen.
+        how_to_try: HowToTry,
+        /// The one that `GET /api/previews` showed. Absent if there was none.
+        newest: Option<Id>,
+    }
+
+    struct StopPreview { request_id: RequestId, preview_id: Id, }
 
     struct StopTrial { request_id: RequestId, trial_id: Id, }
 

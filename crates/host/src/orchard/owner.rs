@@ -23,7 +23,7 @@ use super::{
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
     lists, lock, nothing_here, places, plans,
-    projects::{check_new, real_folder, repository_of},
+    projects::{check_how_to_try, check_new, real_folder, repository_of},
     runner,
     runs::Why,
     show::{self, Around},
@@ -672,6 +672,24 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn set_how_to_try(&self, owner: &str, project: &str, set: SetHowToTry) -> Reply<Project> {
+        let new = set.how_to_try.map(show::stored_how_to_try);
+        if let Some(new) = &new {
+            check_how_to_try(new)?;
+        }
+        let was = set.was.map(show::stored_how_to_try);
+        let _turn = self.owner_turn.lock().await;
+        let set = self.store.set_how_to_try(
+            tap(owner, &set.request_id),
+            project,
+            new.as_ref(),
+            was.as_ref(),
+        );
+        did(set.await?)?;
+        self.changed();
+        self.full_project(project).await
+    }
+
     async fn set_upstream(&self, owner: &str, project: &str, set: SetUpstream) -> Reply<Project> {
         let tap = tap(owner, &set.request_id);
         let stored = |at: UpstreamAt| store::UpstreamView {
@@ -730,6 +748,25 @@ impl OwnerDesk for Orchard {
     async fn stop_trial(&self, _: &str, project: &str, stop: StopTrial) -> Reply<Vec<Trial>> {
         Self::stop_trial(self, project, &stop.trial_id)?;
         Ok(self.trials_of(project))
+    }
+
+    async fn previews(&self) -> Reply<Vec<Preview>> {
+        Ok(self.all_previews())
+    }
+
+    async fn start_preview(
+        &self,
+        _: &str,
+        phase: &str,
+        start: StartPreview,
+    ) -> Reply<Vec<Preview>> {
+        self.begin_preview(phase, start).await?;
+        Ok(self.all_previews())
+    }
+
+    async fn stop_preview(&self, _: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
+        self.end_preview(&stop.preview_id)?;
+        Ok(self.all_previews())
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {

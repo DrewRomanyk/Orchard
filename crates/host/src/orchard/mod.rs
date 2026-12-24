@@ -21,6 +21,7 @@ mod owner;
 mod places;
 mod plans;
 mod plugins;
+mod previews;
 mod programs;
 mod projects;
 mod repair;
@@ -49,6 +50,7 @@ use tokio::{
 };
 
 pub use demo::Demo;
+pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
 pub(crate) use runs::{LEAD, WORKER};
 
@@ -118,6 +120,7 @@ pub struct Parts {
     not_finished: Mutex<HashSet<(Worker, String)>>,
     checks: checks::Checks,
     trials: trials::Trials,
+    previews: previews::Previews,
     heads: Mutex<HashMap<String, projects::Head>>,
     upstreams: Mutex<HashMap<String, upstream::Asked>>,
     /// The try of each half one that can still arrive, and when it ended.
@@ -250,6 +253,7 @@ impl Orchard {
             not_finished: Mutex::default(),
             checks: checks::Checks::default(),
             trials: trials::Trials::default(),
+            previews: previews::Previews::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
             settling: Mutex::default(),
@@ -363,6 +367,16 @@ impl Orchard {
             }
             // Agents can write many lines in a moment.
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// For what the store knows nothing about, so it cannot tell the page.
+    fn tell_project(&self, project: &str) {
+        if let Some(outside) = self.outside.get() {
+            outside.feed.changed(Changed {
+                tasks: vec![],
+                projects: vec![project.into()],
+            });
         }
     }
 

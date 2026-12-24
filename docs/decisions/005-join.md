@@ -23,6 +23,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
+| `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
@@ -41,6 +42,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
+| `POST /api/previews/stop` | `previewId` | |
 | `POST /api/phases/:id/reopen` | `resultId` `publication` `undoes` `closes` `saves` `opens` | `note` |
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |

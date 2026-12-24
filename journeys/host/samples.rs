@@ -481,7 +481,16 @@ pub fn project(lead: Option<Lead>) -> Project {
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         upstream: lead.as_ref().map(|_| upstream()),
+        how_to_try: lead.as_ref().map(|_| how_to_try()),
         lead,
+    }
+}
+
+pub fn how_to_try() -> HowToTry {
+    HowToTry {
+        command: ["pnpm", "exec", "vite"].map(s).into(),
+        opens: s("/needs"),
+        note: Some(s("This shows sample data.")),
     }
 }
 
@@ -521,6 +530,26 @@ pub fn trial(state: CheckState) -> Trial {
         state,
         commit: ended.then(|| s("c1")),
         output: ended.then(|| s("Done.")),
+    }
+}
+
+pub fn preview(state: PreviewState) -> Preview {
+    let ended = state == PreviewState::Ended;
+    let open = state == PreviewState::Open;
+    Preview {
+        id: s("1"),
+        project_id: s("orchard"),
+        project: s("Orchard"),
+        task_id: s("task-1"),
+        title: s("Quiet hours"),
+        phase_id: s("phase-1"),
+        result_id: s("r1"),
+        commit: s("c1"),
+        how_to_try: how_to_try(),
+        state,
+        address: open.then(|| s("http://try-1.localhost:21800/needs")),
+        why: ended.then(|| s("You stopped it.")),
+        output: ended.then(|| s("Ready.")),
     }
 }
 
@@ -770,6 +799,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1",
             "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
             "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
+        ),
+        (
+            "SetHowToTry",
+            json!({"requestId": "1", "howToTry": {"command": ["vite"], "opens": "/", "note": "n"},
+            "was": {"command": ["vite"], "opens": "/needs"}}),
+        ),
+        (
+            "StartPreview",
+            json!({"requestId": "1", "resultId": "r1", "commit": "c1",
+            "howToTry": {"command": ["vite"], "opens": "/needs"}, "newest": "0"}),
         ),
         (
             "RenewChecks",

@@ -637,3 +637,37 @@ async fn a_check_with_a_network_is_another_check() -> Result<()> {
     assert_eq!(desk.run_all().await?, open);
     Ok(())
 }
+
+#[tokio::test]
+async fn data_number_14_gets_a_place_for_how_to_try_a_result() -> Result<()> {
+    let desk = Desk::open(&[check("test", "test")]).await?;
+    let made: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
+    sqlx::raw_sql("DROP TABLE how_to_try; PRAGMA user_version = 14;")
+        .execute(&desk.raw)
+        .await?;
+    let desk = Desk {
+        one: Store::open(&desk.dir.path().join("orchard.db")).await?,
+        ..desk
+    };
+    let now: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
+    assert_eq!(now, made);
+    let how = HowToTry {
+        command: vec!["vite".into()],
+        opens: "/needs".into(),
+        note: String::new(),
+    };
+    let kept = async || -> Result<_> { Ok(desk.one.projects("home").await?.remove(0).how_to_try) };
+    assert_eq!(kept().await?, None);
+    let set = desk
+        .one
+        .set_how_to_try(tap(), &desk.project, Some(&how), None);
+    done(set.await?);
+    assert_eq!(kept().await?.as_ref(), Some(&how));
+    // Whose page shows something else changes nothing.
+    let blind = desk.one.set_how_to_try(tap(), &desk.project, None, None);
+    assert_eq!(blind.await?, Refusal::Outdated.into());
+    let nowhere = desk.one.set_how_to_try(tap(), "nowhere", Some(&how), None);
+    assert_eq!(nowhere.await?, Refusal::Missing.into());
+    assert_eq!(kept().await?.as_ref(), Some(&how));
+    Ok(())
+}

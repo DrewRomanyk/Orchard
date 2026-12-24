@@ -112,7 +112,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 14;
+const VERSION: i64 = 15;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

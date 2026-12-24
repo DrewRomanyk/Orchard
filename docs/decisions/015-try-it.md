@@ -74,16 +74,17 @@ Between two looks, a tab can meet a stranger. That is another program of this co
 
 **One look can fail for a moment.** A program anywhere on the computer with a line break in its name makes the list unreadable, and `nettop` can take too long. So a failed look takes the link away at once, and the try ends only if a second one fails too.
 
-So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that.
+So Orchard picks a number of its own range on which nobody listens, and starts. If somebody takes it meanwhile, the program ends or a stranger is seen, and the owner reads that. **Known limit:** two Orchards on one computer can pick the same number at the same moment, and then one try or both end like that.
 
 ## The smallest first version
 
-- **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
+- **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. It is a setting of its own beside the checks, because it is none: changing it touches no task and no result. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
 - **The tap on a result carries what was on screen:** the ID of the result, its commit and the command. If one changed, it is refused. If the result is replaced or decided while the try starts, the try ends, no link appears, and the page says why. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
 - **One at a time in the whole Orchard.** If one runs already, a second tap starts nothing. The page names the project and the result of the one that runs and offers "Stop". The same tap again, or a page that loads after a lost answer, finds the running one.
 - **It ends** with "Stop", after an hour, when the result is replaced or decided, and with Orchard. Then its copy is removed.
-- **It says how it stands:** starting, open with the link, or ended with why and the end of the log. If nothing answers after two minutes, it ends.
+- **It says how it stands:** starting, open with the link, stopping, or ended with why and the end of the log. Only then is nothing of it left. While Orchard is not sure whose program answers, it says starting again and shows no link. If nothing answers after two minutes, it ends.
 - **It is never evidence.** It sets no check and is not stored. After a restart it is gone.
+- **Only a result that waits for the owner** can be tried, also while a question is open beside it.
 
 **What carries it:** the way checks run. The copy of the commit, the prepared downloads, the sandbox, the leash, stopping and cleaning up after a crash stay as they are. Two things differ. The program is started in the [room](../../crates/runner/src/sandbox.rs) directly and not through the extension for checks, because that one gives a result at the end. And the room gets a third choice beside no network and the local network: one port. What Orchard remembers is as small as for a [command that is tried](011-changing-checks.md#trying-a-command).
 

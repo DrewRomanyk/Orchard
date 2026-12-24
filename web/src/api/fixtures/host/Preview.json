@@ -1,0 +1,85 @@
+[
+  {
+    "commit": "c1",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
+    "id": "1",
+    "phaseId": "phase-1",
+    "project": "Orchard",
+    "projectId": "orchard",
+    "resultId": "r1",
+    "state": "starting",
+    "taskId": "task-1",
+    "title": "Quiet hours"
+  },
+  {
+    "address": "http://try-1.localhost:21800/needs",
+    "commit": "c1",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
+    "id": "1",
+    "phaseId": "phase-1",
+    "project": "Orchard",
+    "projectId": "orchard",
+    "resultId": "r1",
+    "state": "open",
+    "taskId": "task-1",
+    "title": "Quiet hours"
+  },
+  {
+    "commit": "c1",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
+    "id": "1",
+    "phaseId": "phase-1",
+    "project": "Orchard",
+    "projectId": "orchard",
+    "resultId": "r1",
+    "state": "stopping",
+    "taskId": "task-1",
+    "title": "Quiet hours"
+  },
+  {
+    "commit": "c1",
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
+    "id": "1",
+    "output": "Ready.",
+    "phaseId": "phase-1",
+    "project": "Orchard",
+    "projectId": "orchard",
+    "resultId": "r1",
+    "state": "ended",
+    "taskId": "task-1",
+    "title": "Quiet hours",
+    "why": "You stopped it."
+  }
+]

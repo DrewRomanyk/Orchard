@@ -86,6 +86,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
         show!("/api/projects/{id}/feedback", feedback, id),
         show!("/api/projects/{id}/trials", trials, id),
+        show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
@@ -150,8 +151,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.add_project(&by.owner, new).await.map(Json)
             },
         ),
+        change(
+            "/api/previews/stop",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
+                app.desk.stop_preview(&by.owner, stop).await.map(Json)
+            },
+        ),
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
+        tap!("/api/projects/{id}/how-to-try", set_how_to_try),
         tap!("/api/projects/{id}/trials", try_check),
         tap!("/api/projects/{id}/trials/stop", stop_trial),
         tap!("/api/projects/{id}/proposals/accept", accept_proposal),
@@ -170,6 +178,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/stop", stop),
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/result", decide_result),
+        tap!("/api/phases/{id}/preview", start_preview),
         tap!("/api/phases/{id}/reopen", reopen),
         tap!("/api/phases/{id}/branch", add_branch),
         tap!("/api/phases/{id}/checks", run_checks),

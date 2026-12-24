@@ -1,0 +1,19 @@
+[
+  {
+    "command": [
+      "pnpm",
+      "exec",
+      "vite"
+    ],
+    "note": "This shows sample data.",
+    "opens": "/needs"
+  },
+  {
+    "command": [
+      "pnpm",
+      "exec",
+      "vite"
+    ],
+    "opens": "/needs"
+  }
+]
