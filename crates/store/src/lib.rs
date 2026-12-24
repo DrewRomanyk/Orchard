@@ -16,6 +16,7 @@ mod proposals;
 mod read;
 mod requests;
 mod results;
+mod reviews;
 mod runs;
 mod sendings;
 mod sessions;
@@ -52,6 +53,7 @@ pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
+pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
     Arrived, Before, LeftBranch, NewSending, SendingState, SendingView, Stood, There,
@@ -116,7 +118,10 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = JOINED;
+const VERSION: i64 = REVIEWS;
+
+/// The version that brought reviews of pull requests. Whoever is merged takes the next free number.
+const REVIEWS: i64 = 21;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
@@ -233,8 +238,8 @@ impl Store {
                 tx.execute(&*add).await?;
             }
         }
-        if version < JOINED {
-            // Since then the start of the work can move.
+        if version < REVIEWS {
+            // Since then the start of the work can move, and a review starts at its own commit.
             tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.

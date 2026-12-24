@@ -10,5 +10,9 @@
   "project-lead": {
     "select": "A worker in your project asks which of two test folders to use.",
     "avoid": "You are the worker and need an answer before you can go on."
+  },
+  "review-a-pull-request": {
+    "select": "Orchard gave you a pull request of a stranger to review at one commit.",
+    "avoid": "Review what the Implement phase of this task changed."
   }
 }

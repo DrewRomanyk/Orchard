@@ -70,6 +70,9 @@ pub struct Standing {
     /// This worker saved something itself.
     pub has_saved: bool,
     pub asks: Asks,
+    /// Set if the task reviews a pull request: where that left its branch. The folder has the files
+    /// that steer a tool from there, so it is not exactly `files`.
+    pub before: Option<String>,
 }
 
 /// Something a worker was handed.
@@ -329,11 +332,13 @@ impl Store {
             Option<String>,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files, r.asked_model, r.asked_effort
+            r.base, s.files, r.asked_model, r.asked_effort,
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
                 (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
@@ -357,6 +362,7 @@ impl Store {
                 files,
                 model,
                 effort,
+                before,
             )| Standing {
                 project,
                 task,
@@ -367,6 +373,7 @@ impl Store {
                 has_saved: files.is_some(),
                 files: files.unwrap_or(base),
                 asks: Asks { model, effort },
+                before,
             },
         ))
     }

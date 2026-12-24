@@ -35,6 +35,8 @@ pub enum Refusal {
     Handoff(handoff::Blocked),
     /// A check failed, is missing or still runs, and the owner did not accept that.
     ChecksNotPassed,
+    /// Which checks run on a pull request of somebody else is chosen once, when its review starts.
+    ReviewKeepsChecks,
     /// Stop the later phase first.
     LaterPhaseRunning,
     NoLead,

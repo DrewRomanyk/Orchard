@@ -22,6 +22,7 @@ use crate::{
     left_out::{LeftOut, Rest, left_out, rest},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
+    reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json},
@@ -275,6 +276,8 @@ pub struct TaskView {
     pub phases: Vec<PhaseView>,
     /// What was sent to the place of the project.
     pub sending: Option<SendingView>,
+    /// The pull request of somebody else that it reviews.
+    pub review: Option<ReviewView>,
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
@@ -799,6 +802,7 @@ impl Store {
         let phases = phases(&mut tx, space, task).await?;
         let sending = sending(&mut tx, space, task).await?;
         Ok(Some(TaskView {
+            review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,
             rest: rest(&mut tx, space, task).await?,
             sending,
@@ -1051,6 +1055,7 @@ async fn older_checks(
             ON t.space=k.space AND t.id=k.task
         JOIN projects j ON j.space=t.space AND j.id=t.project
         WHERE t.space=? AND t.project=? AND k.checks<>j.checks
+        AND NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=t.space AND v.task=t.id)
         AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=t.space AND f.task=t.id
             AND f.accepted=0 AND f.left_out=0)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id

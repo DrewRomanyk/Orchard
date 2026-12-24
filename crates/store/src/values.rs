@@ -89,7 +89,8 @@ pub(crate) struct PhaseFacts {
     /// `None` for a project's Lead.
     pub task: Option<String>,
     pub publication: i64,
-    /// The commit the previous phase was accepted at. `None` for the first phase.
+    /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
+    /// any other first phase.
     pub base: Option<String>,
     /// The newest worker's, or 0.
     pub generation: i64,
