@@ -1,0 +1,599 @@
+//! `orchard account`, for the owner in a terminal.
+
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Write as _},
+    io::{self, BufRead, Write},
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+use super::{ByUse, Found, Kept, Program, Setup, new_token};
+
+/// Some commands wait for the owner in a browser the first time.
+const LIMIT: Duration = Duration::from_secs(120);
+
+pub const USAGE: &str = "\
+  orchard account add <claude|codex> --model <name> [--name <name>] [--address <url>]
+                      [--header <name=value>] [--data <folder>] [-- <command>]
+      Keep an account that is paid by use, at a gateway or at the maker of the tool. Orchard keeps
+      the command that prints a fresh token, never a token. It shows the account and asks you.
+      Then it runs the command once and saves if a token came. No work starts on it yet.
+      --model        a model as it is called there. Can be repeated.
+      --address      of the gateway, or `maker` for none. Without it, Orchard takes the one in the
+                     settings file of the tool.
+      --header       one that the gateway wants with each request, never a secret. Can be repeated.
+      -- <command>   a program with its arguments, without a shell. For a pipe write
+                     -- sh -c '<commands>'. Without it, Orchard looks into that file too.
+
+  orchard account list [--data <folder>]
+  orchard account remove <name> [--data <folder>]
+      Show such accounts, or take one away.
+";
+
+/// Why the command did not do what it should.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Told {
+    Usage(String),
+    Failed(String),
+}
+
+impl From<io::Error> for Told {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+fn failed<T>(why: impl Into<String>) -> Result<T, Told> {
+    Err(Told::Failed(why.into()))
+}
+
+/// `args` is what follows `orchard account`. `setup` finds the owner's own setup of a tool. `stop`
+/// is called right before the command runs, and what it gives is set when the owner ends that.
+pub fn run(
+    args: impl IntoIterator<Item = String>,
+    standard: Option<&Path>,
+    setup: impl FnOnce(Program) -> Option<Setup>,
+    stop: impl FnOnce() -> io::Result<Arc<AtomicBool>>,
+    answers: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<(), Told> {
+    let asked = Asked::from_args(args.into_iter())?;
+    let data = asked.data.as_deref().map(Path::new).or(standard);
+    let data = data.ok_or_else(|| Told::Usage("There is no home folder, so say --data.".into()))?;
+    let kept = Kept::of(data)?;
+    match asked.what {
+        What::List => {
+            let all = kept.read()?;
+            if all.is_empty() {
+                writeln!(out, "There is no account that is paid by use.")?;
+            }
+            for one in all {
+                writeln!(out, "{}", Shown(&one, &Sources::default()))?;
+            }
+        }
+        What::Remove(name) => {
+            if !kept.read()?.iter().any(|one| one.name == name) {
+                return failed(format!("There is no account that is called {name:?}."));
+            }
+            kept.remove(&name)?;
+            writeln!(out, "{name} is gone. Your gateway and its sign-in stay.")?;
+        }
+        What::Add(new) => add(new, &kept, setup, stop, answers, out)?,
+    }
+    Ok(())
+}
+
+fn add(
+    new: New,
+    kept: &Kept,
+    setup: impl FnOnce(Program) -> Option<Setup>,
+    stop: impl FnOnce() -> io::Result<Arc<AtomicBool>>,
+    answers: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<(), Told> {
+    let (account, sources) = new.with(setup(new.program))?;
+    if let Some(why) = account.misfit() {
+        return Err(Told::Usage(why));
+    }
+    writeln!(out, "{}", Shown(&account, &sources))?;
+    if sources.headers {
+        writeln!(
+            out,
+            "Your own setup of {} also sends headers. Orchard does not read them, because a token \
+             can be there. If the gateway needs one that is no secret, name it with --header.\n",
+            account.program.name()
+        )?;
+    }
+    if kept.read()?.iter().any(|one| one.name == account.name) {
+        writeln!(out, "It replaces the account that has this name now.")?;
+    }
+    write!(
+        out,
+        "Orchard keeps this command and never a token. It runs the command as you, now once and \
+         later whenever an agent needs a token.\nRun it and save the account? [y/N] "
+    )?;
+    out.flush()?;
+    let mut answer = String::new();
+    answers.read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        writeln!(out, "Nothing was run or saved.")?;
+        return Ok(());
+    }
+    match new_token(&account.command, LIMIT, &*stop()?) {
+        Err(why) => return failed(format!("{why} Nothing was saved.")),
+        // Not where it stands, because that would show it.
+        Ok(token) if account.holds(&token) => {
+            return failed(
+                "The token that came stands in the account itself, so it is a fixed one. Orchard \
+                 keeps none, so nothing was saved. It needs a command that gets a fresh one.",
+            );
+        }
+        Ok(_) => {}
+    }
+    kept.save(account)?;
+    writeln!(
+        out,
+        "A token came, and the account is saved. This Orchard starts no work on it yet."
+    )?;
+    Ok(())
+}
+
+struct Asked {
+    data: Option<String>,
+    what: What,
+}
+
+enum What {
+    List,
+    Remove(String),
+    Add(New),
+}
+
+/// What the owner typed about a new account.
+struct New {
+    program: Program,
+    name: Option<String>,
+    address: Option<String>,
+    models: Vec<String>,
+    headers: BTreeMap<String, String>,
+    command: Option<Vec<String>>,
+}
+
+impl Asked {
+    fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Told> {
+        let usage = |why: &str| Told::Usage(why.into());
+        let mut what = match args.next().as_deref() {
+            Some("list") => What::List,
+            Some("remove") => {
+                let name = args.next().filter(|name| !name.starts_with("--"));
+                What::Remove(name.ok_or_else(|| usage("Say which account to remove."))?)
+            }
+            Some("add") => What::Add(New {
+                program: match args.next().as_deref() {
+                    Some("claude") => Program::Claude,
+                    Some("codex") => Program::Codex,
+                    _ => return Err(usage("Say `claude` or `codex` after `add`.")),
+                },
+                name: None,
+                address: None,
+                models: Vec::new(),
+                headers: BTreeMap::new(),
+                command: None,
+            }),
+            _ => return Err(usage("Say `add`, `list` or `remove` after `account`.")),
+        };
+        let mut data = None;
+        while let Some(flag) = args.next() {
+            if let ("--", What::Add(new)) = (flag.as_str(), &mut what) {
+                new.command = Some(args.collect());
+                break;
+            }
+            let mut value = || {
+                let value = args.next().filter(|value| value != "--");
+                value.ok_or_else(|| Told::Usage(format!("{flag} needs a value.")))
+            };
+            match (flag.as_str(), &mut what) {
+                ("--data", _) => data = Some(value()?),
+                ("--name", What::Add(new)) => new.name = Some(value()?),
+                ("--address", What::Add(new)) => new.address = Some(value()?),
+                ("--model", What::Add(new)) => new.models.push(value()?),
+                ("--header", What::Add(new)) => {
+                    let header = value()?;
+                    // What stands there can be a secret, so it is not repeated.
+                    let (name, value) = header
+                        .split_once('=')
+                        .ok_or_else(|| usage("--header needs a name, `=` and a value."))?;
+                    new.headers.insert(name.trim().into(), value.trim().into());
+                }
+                _ => {
+                    // Whoever forgets `--` could have typed a secret here.
+                    let why = if flag.starts_with("--") && !flag.contains('=') {
+                        format!("`orchard account` does not know {flag} here.")
+                    } else {
+                        "There is a word too much. The command for the token stands after `--`."
+                            .into()
+                    };
+                    return Err(Told::Usage(why));
+                }
+            }
+        }
+        Ok(Self { data, what })
+    }
+}
+
+/// Which values the owner did not type.
+#[derive(Default)]
+struct Sources {
+    address: Option<String>,
+    command: Option<String>,
+    headers: bool,
+}
+
+impl New {
+    /// The owner's own setup fills in what they left out. A command from there is only for the
+    /// address from there, so its token never goes anywhere else. Without an address there, nobody
+    /// knows where it belongs.
+    fn with(&self, setup: Option<Setup>) -> Result<(ByUse, Sources), Told> {
+        let mut sources = Sources::default();
+        let (mut address, mut command) = (self.address.clone(), self.command.clone());
+        if let Some(setup) = setup.filter(|_| address.is_none() || command.is_none()) {
+            let place = setup.place();
+            let found = setup.read().map_err(Told::Failed)?;
+            sources.headers = found.headers && self.headers.is_empty();
+            if command.is_none() {
+                command = Some(self.command_of(&found, &place)?);
+                sources.command = Some(place.clone());
+            }
+            if address.is_none() && found.address.is_some() {
+                address = found.address;
+                sources.address = Some(place);
+            }
+        }
+        // The owner's terminal can name a gateway in a way that is not seen here. So nobody
+        // guesses where a token goes.
+        let address = address.ok_or_else(|| {
+            Told::Usage("Say the --address of the gateway, or `--address maker` for none.".into())
+        })?;
+        let address = (address != "maker").then(|| address.trim_end_matches('/').to_owned());
+        let host = address.as_deref().and_then(|address| {
+            let rest = address.split_once("://")?.1;
+            rest.split('/').next()
+        });
+        let name = self.name.clone().unwrap_or_else(|| {
+            let host = host.unwrap_or("paid by use");
+            let name = format!("{}, {host}", self.program.name());
+            name.chars().take(60).collect()
+        });
+        let account = ByUse {
+            name,
+            program: self.program,
+            address,
+            models: self.models.clone(),
+            headers: self.headers.clone(),
+            command: command
+                .ok_or_else(|| Told::Usage("Say the command for the token after `--`.".into()))?,
+        };
+        Ok((account, sources))
+    }
+
+    fn command_of(&self, found: &Found, place: &str) -> Result<Vec<String>, Told> {
+        let same = |typed: &String| {
+            let there = found.address.as_deref().unwrap_or_default();
+            typed.trim_end_matches('/') == there.trim_end_matches('/')
+        };
+        match &found.command {
+            Some(_) if found.address.is_none() => Err(Told::Usage(format!(
+                "{place} has a command for a token, but does not say for which address. So say \
+                 --address, and the command after `--`."
+            ))),
+            Some(command) if self.address.as_ref().is_none_or(same) => Ok(command.clone()),
+            Some(_) => failed(format!(
+                "The command for a token in {place} belongs to another address. Say the command \
+                 for this one after `--`."
+            )),
+            None if found.fixed => failed(format!(
+                "{place} has a fixed token and no command that prints one. Orchard keeps no \
+                 token, so it cannot take that. If your gateway has a command that prints a fresh \
+                 token, say it after `--`."
+            )),
+            None => Err(Told::Usage(format!(
+                "{place} names no command for a token, so say it after `--`."
+            ))),
+        }
+    }
+}
+
+struct Shown<'a>(&'a ByUse, &'a Sources);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(account, sources) = self;
+        let from = |source: &Option<String>| match source {
+            Some(place) => format!("\n           from {place}"),
+            None => String::new(),
+        };
+        let address = match &account.address {
+            Some(address) => format!("{address}{}", from(&sources.address)),
+            None => format!("{}, without a gateway", account.program.own_address()),
+        };
+        let mut command = String::new();
+        for word in &account.command {
+            write!(command, "{} ", quoted(word))?;
+        }
+        writeln!(f, "{}", account.name)?;
+        writeln!(f, "  Tool     {}", account.program.name())?;
+        writeln!(f, "  Address  {address}")?;
+        writeln!(f, "  Models   {}", account.models.join(", "))?;
+        for (name, value) in &account.headers {
+            writeln!(f, "  Header   {name}: {value}")?;
+        }
+        let from = from(&sources.command);
+        writeln!(f, "  Command  {}{from}", command.trim_end())
+    }
+}
+
+/// As the owner would type it.
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,@%+".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.into();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    struct Desk(tempfile::TempDir);
+
+    impl Desk {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+
+        fn data(&self) -> std::path::PathBuf {
+            self.0.path().join("data")
+        }
+
+        /// What the owner's own setup of Claude Code says.
+        fn setup(&self, text: &str) {
+            fs::write(self.0.path().join("settings"), text).unwrap();
+        }
+
+        fn run(&self, args: &[&str], answer: &str) -> (Result<(), Told>, String) {
+            let mut out = Vec::new();
+            let file = self.0.path().join("settings");
+            let outcome = run(
+                args.iter().map(ToString::to_string),
+                Some(&self.data()),
+                |program| Some(Setup::at(program, file)),
+                || Ok(Arc::default()),
+                &mut answer.as_bytes(),
+                &mut out,
+            );
+            (outcome, String::from_utf8(out).unwrap())
+        }
+
+        fn kept(&self) -> Vec<ByUse> {
+            Kept::of(&self.data()).unwrap().read().unwrap()
+        }
+
+        fn why(&self, args: &[&str], answer: &str) -> String {
+            match self.run(args, answer).0.unwrap_err() {
+                Told::Usage(why) | Told::Failed(why) => why,
+            }
+        }
+    }
+
+    const ADD: [&str; 5] = ["add", "claude", "--model", "main.models.opus", "--"];
+
+    #[test]
+    fn an_account_is_shown_tried_and_saved_and_its_token_is_nowhere() {
+        let desk = Desk::new();
+        let args = [
+            "add",
+            "codex",
+            "--name",
+            "Work",
+            "--address",
+            "https://gateway.example/v1/",
+            "--model",
+            "a",
+            "--model",
+            "b",
+            "--header",
+            "x-mode=coding=yes",
+            "--",
+            "sh",
+            "-c",
+            "echo made-$((1 + 1))-up",
+        ];
+        let (outcome, said) = desk.run(&args, "y\n");
+        assert_eq!(outcome, Ok(()));
+        for line in [
+            "  Tool     Codex\n",
+            "  Address  https://gateway.example/v1\n",
+            "  Models   a, b\n",
+            "  Header   x-mode: coding=yes\n",
+            "  Command  sh -c 'echo made-$((1 + 1))-up'\n",
+            "A token came, and the account is saved.",
+        ] {
+            assert!(said.contains(line), "{line:?} in {said}");
+        }
+        assert_eq!(desk.kept().len(), 1);
+        let (_, list) = desk.run(&["list"], "");
+        assert!(list.starts_with("Work\n"), "{list}");
+        for file in fs::read_dir(desk.data().join("private")).unwrap() {
+            let text = fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("made-2-up"), "{text}");
+        }
+        assert!(!said.contains("made-2-up") && !list.contains("made-2-up"));
+        assert!(desk.why(&["remove", "work"], "").contains("no account"));
+        assert_eq!(desk.run(&["remove", "Work"], "").0, Ok(()));
+        assert_eq!(desk.kept(), []);
+    }
+
+    #[test]
+    fn nothing_runs_or_stays_without_a_yes_or_without_a_token() {
+        let desk = Desk::new();
+        let marker = desk.0.path().join("ran");
+        let script = format!("echo one > '{}'; echo one $((1 + 1))", marker.display());
+        let maker = ["--address", "maker", "--"];
+        let args = [&ADD[..4], &maker, &["sh", "-c", &script]].concat();
+        for answer in ["", "\n", "n\n", "sure\n"] {
+            let (outcome, said) = desk.run(&args, answer);
+            assert_eq!(outcome, Ok(()));
+            assert!(said.ends_with("Nothing was run or saved.\n"), "{said}");
+            assert!(said.contains("https://api.anthropic.com, without a gateway"));
+            assert!(!marker.exists());
+        }
+        let why = desk.why(&args, "y\n");
+        assert!(why.contains("no token") && why.ends_with("Nothing was saved."));
+        assert!(marker.exists());
+        assert_eq!(desk.kept(), []);
+    }
+
+    #[test]
+    fn the_owners_own_setup_fills_in_the_address_and_the_command() {
+        let desk = Desk::new();
+        desk.setup(
+            r#"{"apiKeyHelper": "echo made-$((1 + 1))-up | cat", "env": {
+                "ANTHROPIC_BASE_URL": "https://gateway.example/anthropic",
+                "ANTHROPIC_CUSTOM_HEADERS": "x-token: secret"}}"#,
+        );
+        let (outcome, said) = desk.run(&ADD[..4], "y\n");
+        assert_eq!(outcome, Ok(()), "{said}");
+        let place = desk.0.path().join("settings").display().to_string();
+        let command = "'echo made-$((1 + 1))-up | cat'";
+        for line in [
+            format!("  Address  https://gateway.example/anthropic\n           from {place}\n"),
+            format!("  Command  /bin/sh -c {command}\n           from {place}\n"),
+            "also sends headers".into(),
+        ] {
+            assert!(said.contains(&line), "{line:?} in {said}");
+        }
+        assert!(!said.contains("secret:") && !said.contains("x-token"));
+        assert_eq!(desk.kept()[0].name, "Claude Code, gateway.example");
+        // Its token is for that address alone.
+        let other = [&ADD[..4], &["--address", "https://other.example"]].concat();
+        let why = desk.why(&other, "y\n");
+        assert!(why.contains("belongs to another address"), "{why}");
+        let maker = [&ADD[..4], &["--address", "maker"]].concat();
+        let why = desk.why(&maker, "y\n");
+        assert!(why.contains("belongs to another address"), "{why}");
+        let same = [
+            &ADD[..4],
+            &["--address", "https://gateway.example/anthropic/"],
+        ]
+        .concat();
+        assert_eq!(desk.run(&same, "n\n").0, Ok(()));
+    }
+
+    #[test]
+    fn a_command_for_an_unknown_address_is_not_taken() {
+        let desk = Desk::new();
+        desk.setup(r#"{"apiKeyHelper": "gateway-login"}"#);
+        for address in [&[][..], &["--address", "maker"]] {
+            let args = [&ADD[..4], address].concat();
+            let why = desk.why(&args, "y\n");
+            assert!(why.contains("does not say for which address"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_token_that_stands_in_the_account_is_not_shown_and_not_saved() {
+        let desk = Desk::new();
+        let maker = ["--address", "maker", "--"];
+        for command in [
+            &["echo", "secret-1"][..],
+            &["sh", "-c", "echo secret-1"],
+            &["bash", "-lc", "cd /; echo secret-1"],
+        ] {
+            let (outcome, said) = desk.run(&[&ADD[..4], &maker, command].concat(), "y\n");
+            let Err(Told::Usage(why)) = outcome else {
+                panic!("{outcome:?}")
+            };
+            assert!(why.contains("a fixed token") && !why.contains("secret-1"));
+            assert_eq!(said, "");
+        }
+        desk.setup(
+            r#"{"apiKeyHelper": "echo secret-1",
+                "env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}}"#,
+        );
+        let (outcome, said) = desk.run(&ADD[..4], "y\n");
+        assert!(outcome.is_err() && said.is_empty(), "{said}");
+        // With others, only the run shows it.
+        let header = ["--header", "x-mode=secret-1"];
+        let hidden = ["sh", "-c", "a=secret-; echo ${a}1"];
+        for args in [
+            [&ADD[..4], &maker, &["sh", "-c", "a=secret-1; echo $a"]].concat(),
+            [&ADD[..4], &header, &maker, &hidden].concat(),
+            [&ADD[..3], &["secret-1"], &maker, &hidden].concat(),
+        ] {
+            let why = desk.why(&args, "y\n");
+            assert!(why.contains("stands in the account itself"), "{why}");
+            assert!(!why.contains("secret-1"), "{why}");
+        }
+        assert_eq!(desk.kept(), []);
+    }
+
+    #[test]
+    fn a_fixed_token_in_the_owners_setup_is_said_and_never_taken() {
+        let desk = Desk::new();
+        desk.setup(
+            r#"{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example",
+                "ANTHROPIC_AUTH_TOKEN": "made-up"}}"#,
+        );
+        let (outcome, said) = desk.run(&ADD[..4], "y\n");
+        let Err(Told::Failed(why)) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(why.contains("has a fixed token and no command"), "{why}");
+        assert!(!why.contains("made-up") && said.is_empty());
+        assert_eq!(desk.kept(), []);
+        // A command that the owner types is enough.
+        let typed = [&ADD[..], &["sh", "-c", "echo other-$((1 + 1))"]].concat();
+        let (outcome, said) = desk.run(&typed, "y\n");
+        assert_eq!(outcome, Ok(()));
+        assert!(said.contains("https://gateway.example\n") && !said.contains("made-up"));
+    }
+
+    #[test]
+    fn what_is_missing_or_wrong_is_said_before_anything_runs() {
+        let desk = Desk::new();
+        for (args, says) in [
+            (&["add"][..], "`claude` or `codex`"),
+            (&["add", "agy"], "`claude` or `codex`"),
+            (&["show"], "`add`, `list` or `remove`"),
+            (&["remove"], "which account"),
+            (&["add", "claude", "--model"], "--model needs a value"),
+            (&["add", "claude", "--model", "a"], "names no command"),
+            (
+                &["add", "claude", "--model", "a", "--", "true"],
+                "--address",
+            ),
+            (
+                &["add", "claude", "--address", "maker", "--", "true"],
+                "at least one model",
+            ),
+            (
+                &["add", "claude", "--address", "maker", "--model", "a", "--"],
+                "needs a program",
+            ),
+            (&["list", "--model", "a"], "does not know --model here"),
+            (&["add", "claude", "--token=made-up"], "a word too much"),
+            (&["add", "claude", "made-up"], "a word too much"),
+            (&["add", "claude", "--header", "made-up"], "a name, `=`"),
+        ] {
+            let why = desk.why(args, "y\n");
+            assert!(why.contains(says), "{args:?}: {why}");
+            assert!(!why.contains("made-up"), "{why}");
+        }
+        assert_eq!(desk.kept(), []);
+    }
+}

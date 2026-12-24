@@ -14,6 +14,7 @@ use std::{
 pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
+pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask as asked};
 use serde::{Deserialize, Serialize};
 pub use stand_in::StandIn;
