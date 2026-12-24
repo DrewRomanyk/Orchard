@@ -1360,6 +1360,7 @@ test("an approval lets phases start by themselves only if the owner says so, and
   await expect(tap).toHaveAccessibleDescription("This account’s budget is used up.");
   Object.assign(codex!, { budget: "no_limit" });
   mock.changed([], []);
+  await approve.getByRole("button", { name: "I read what changed" }).click();
   await tap.click();
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
   await expect(page.getByRole("main")).toContainText(whoever);
