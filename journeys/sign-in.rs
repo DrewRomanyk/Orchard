@@ -491,7 +491,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 57] = [
+const DOES: [(&str, &str); 59] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -508,6 +508,10 @@ const DOES: [(&str, &str); 57] = [
         "lead_log x LogPart { after: None, before: None }",
     ),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
+    (
+        "GET /api/projects/:id/lead/messages",
+        "lead_talk x LogPart { after: None, before: None }",
+    ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
@@ -532,6 +536,10 @@ const DOES: [(&str, &str); 57] = [
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
+    (
+        "POST /api/projects/:id/lead/messages",
+        "Drew write_to_lead x 1",
+    ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/phases/:id/start", "Drew start x 1"),
@@ -614,6 +622,7 @@ fn sample_of(answer: &str) -> Value {
         "InitiativeSummary" => json!(samples::an_initiative()),
         "Initiative" => json!(samples::initiative()),
         "NewsLine" => json!(samples::news()),
+        "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
         "Changes" => json!(samples::changes()),

@@ -16,6 +16,9 @@ pub const LONGEST_TITLE: usize = 200;
 /// The same for a design. An older one that is longer can still be corrected, but not grow.
 pub const LONGEST_DESIGN: usize = 100_000;
 
+/// The same for a message to the Lead.
+pub const LONGEST_MESSAGE: usize = 4_000;
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -123,6 +126,9 @@ words! {
     enum HelpState { Open, Answered, Closed, }
     enum With { Lead, Owner, }
     enum AnswerKind { Decision, Interpretation, }
+    /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
+    /// `with_lead` means that the run that goes on has read it.
+    enum TalkState { Waits, WithLead, Answered, }
     enum Section { NeedsYou, Working, Waiting, Settled, }
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
@@ -402,6 +408,21 @@ sent! {
         text: String,
         /// The tasks that it names.
         tasks: Vec<Id>,
+    }
+
+    /// What the owner and the project's Lead wrote to each other. A Lead's message is a word and
+    /// decides nothing.
+    struct LeadMessage {
+        n: i64,
+        from: With,
+        /// The owner's name, or the ID of the account that the Lead ran on.
+        by: String,
+        at: String,
+        text: String,
+        ;
+        /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
+        /// `waits` needs a tap.
+        state: TalkState,
     }
 
     struct Design {
@@ -1329,6 +1350,22 @@ received! {
         /// That run was still going on, so the question goes to it and nothing starts.
         working: bool,
         waiting: Vec<Id>,
+        /// The owner looked at what the Lead's last run did.
+        reviewed: bool,
+    }
+
+    /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
+    struct WriteToLead {
+        request_id: RequestId,
+        /// Left out, the tap only starts the Lead for the messages that have no answer.
+        text: Option<String>,
+        /// The Lead's account, which this may start.
+        account_id: Id,
+        /// The Lead's newest generation on screen, or 0, and whether it was at work.
+        generation: i64,
+        working: bool,
+        /// The last message on screen, or 0.
+        newest: i64,
         /// The owner looked at what the Lead's last run did.
         reviewed: bool,
     }

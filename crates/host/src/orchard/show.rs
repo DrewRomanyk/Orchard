@@ -266,6 +266,24 @@ pub fn news(news: store::NewsView) -> NewsLine {
     }
 }
 
+pub fn talk(message: store::TalkView) -> LeadMessage {
+    LeadMessage {
+        n: message.seq,
+        from: match message.state {
+            Some(_) => With::Owner,
+            None => With::Lead,
+        },
+        by: message.by,
+        at: message.at,
+        text: message.says,
+        state: message.state.map(|state| match state {
+            store::TalkState::Waits => TalkState::Waits,
+            store::TalkState::WithLead => TalkState::WithLead,
+            store::TalkState::Answered => TalkState::Answered,
+        }),
+    }
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {

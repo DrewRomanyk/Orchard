@@ -126,6 +126,8 @@ pub enum Progress {
     /// The owner wrote or an answer came, and this worker never got it. It has to read that
     /// before it can propose a result. Nothing changed.
     Unread,
+    /// The owner wrote to this Lead and has no answer yet. Nothing changed.
+    OwnerWaits,
     /// A Lead tried what only a phase's worker does, or the other way round.
     WrongRole,
     Fenced,

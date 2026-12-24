@@ -5,7 +5,7 @@ use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
     Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
-    LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
+    LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
     Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ use crate::{
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
+/// How much of its conversation with the owner a Lead gets beside what waits for an answer.
+const LEAD_TALK: i64 = 20;
 
 /// What a save answers beside what the store knows.
 #[derive(Default, Serialize, Deserialize)]
@@ -110,6 +112,11 @@ fn not_saved(progress: &Progress) -> Refusal {
             Problem::Outdated,
             "A message came for you that you have not read. Nothing was proposed, and your run \
              goes on. Call take_messages, do what the message needs, and then finish.",
+        ),
+        Progress::OwnerWaits => refuse(
+            Problem::Blocked,
+            "The owner wrote to you and waits for an answer. Call take_messages if you have not \
+             read it, answer with reply_to_owner, and then finish.",
         ),
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
@@ -504,11 +511,16 @@ impl WorkerDesk for Orchard {
         if worker.role == Role::Lead {
             let news = self.store.news_for_lead(&holder, LEAD_NEWS).await?;
             let (news, news_left_out) = news.ok_or_else(over)?;
+            let talk = self.store.talk_for_lead(&holder, LEAD_TALK).await?;
+            let talk = talk.ok_or_else(over)?;
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
+                conversation: talk.lines.into_iter().map(show::talk).collect(),
+                conversation_left_out: talk.left_out,
+                conversation_more: talk.more,
             });
         }
         let standing = self.standing(&holder).await?;
@@ -541,6 +553,9 @@ impl WorkerDesk for Orchard {
             questions: vec![],
             news: vec![],
             news_left_out: 0,
+            conversation: vec![],
+            conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -784,6 +799,39 @@ impl WorkerDesk for Orchard {
                 with: With::Owner,
             }),
         }
+    }
+
+    async fn reply_to_owner(
+        &self,
+        worker: &Worker,
+        call: &str,
+        reply: ReplyToOwner,
+    ) -> Reply<Replied> {
+        // The message keeps the call itself, so there is nothing to begin.
+        let worker = holder(worker);
+        let said = self
+            .store
+            .reply_to_owner(&worker, call, reply.answers, &reply.text);
+        let message = match said.await? {
+            LeadSaid::Kept(message) => message,
+            LeadSaid::Fenced => return Err(over()),
+            LeadSaid::NotAsked => {
+                return Err(refuse(
+                    Problem::Blocked,
+                    "`answers` names no message of the owner that waits. Nothing was sent. Call \
+                     take_messages and use the `n` of the last one you answer. If the owner wrote \
+                     nothing, pass up the question that needs them.",
+                ));
+            }
+            LeadSaid::TooMany => {
+                return Err(refuse(
+                    Problem::Blocked,
+                    "This run wrote to the owner as often as one run may. Finish now.",
+                ));
+            }
+        };
+        self.changed();
+        Ok(Replied { message })
     }
 
     async fn finish(&self, worker: &Worker, call: &str, finish: Finish) -> Reply<Saved> {

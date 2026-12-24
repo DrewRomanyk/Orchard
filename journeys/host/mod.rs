@@ -165,6 +165,11 @@ impl OwnerDesk for Desk {
         Ok(samples::log())
     }
 
+    async fn lead_talk(&self, project: &str, part: LogPart) -> Reply<Vec<LeadMessage>> {
+        self.note(format!("lead_talk {project} {part:?}"));
+        Ok(vec![samples::lead_message(None)])
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])
@@ -195,6 +200,7 @@ impl OwnerDesk for Desk {
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
+        tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -338,6 +344,9 @@ impl WorkerDesk for Desk {
             questions: vec![],
             news: vec![],
             news_left_out: 0,
+            conversation: vec![],
+            conversation_left_out: 0,
+            conversation_more: 0,
         })
     }
 
@@ -434,6 +443,14 @@ impl WorkerDesk for Desk {
                 state: HelpState::Open,
                 with: With::Owner,
             })
+        })
+        .await
+    }
+
+    async fn reply_to_owner(&self, by: &Worker, call: &str, reply: ReplyToOwner) -> Reply<Replied> {
+        self.change(by, call, Tool::ReplyToOwner, |_| {
+            self.note(format!("reply {} {}", reply.answers, reply.text));
+            Ok(Replied { message: 1 })
         })
         .await
     }

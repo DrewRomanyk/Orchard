@@ -9,8 +9,8 @@ use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, questio
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
-    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself, TakingUp, Tap,
-    Tapped, TaskView, Undoes,
+    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself, TakingUp,
+    TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -33,6 +33,8 @@ use crate::{
 const LOG_LINES: i64 = 500;
 /// The most news in one answer.
 const NEWS: i64 = 100;
+/// The most messages between the owner and a Lead in one answer.
+const TALK: i64 = 100;
 
 pub(super) enum Did<T> {
     Now(T),
@@ -170,6 +172,16 @@ fn opens(shown: &Option<SeenInitiative>) -> Option<(&str, i64)> {
     shown.as_ref().map(|one| (&*one.id, one.version))
 }
 
+/// The words for a phase's worker do not all fit a Lead.
+fn about_the_lead(refusal: Refusal) -> Refusal {
+    if refusal.message != show::blocked(Blocked::NotReviewed) {
+        return refusal;
+    }
+    let why = "The Lead's last run did not end normally, and it had its own logins. Look at what \
+               it did and say so first.";
+    Refusal::new(Problem::Blocked, why)
+}
+
 fn needs_words(what: &str, text: &str) -> Reply<()> {
     if text.trim().is_empty() {
         let message = format!("{what} is empty.");
@@ -262,6 +274,18 @@ impl Orchard {
     async fn request_view(&self, request: &str) -> Reply<store::RequestView> {
         let request = self.store.request(SPACE, request).await?;
         request.ok_or_else(|| nothing_here("question"))
+    }
+
+    async fn talk_of(&self, project: &str, part: LogPart) -> Reply<Vec<LeadMessage>> {
+        let talk = match part.after {
+            Some(after) => (self.store).talk_after(SPACE, project, after, TALK).await?,
+            None => {
+                (self.store)
+                    .talk_before(SPACE, project, part.before, TALK)
+                    .await?
+            }
+        };
+        Ok(talk.into_iter().map(show::talk).collect())
     }
 
     async fn lead_phase(&self, project: &str) -> Reply<String> {
@@ -454,6 +478,11 @@ impl OwnerDesk for Orchard {
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.log_of(&self.lead_phase(project).await?, part).await
+    }
+
+    async fn lead_talk(&self, project: &str, part: LogPart) -> Reply<Vec<LeadMessage>> {
+        self.project_view(project).await?;
+        self.talk_of(project, part).await
     }
 
     async fn lead_notes(&self, project: &str) -> Reply<Changes> {
@@ -667,6 +696,45 @@ impl OwnerDesk for Orchard {
             self.halt(&worker, Why::Owner);
         }
         self.full_project(project).await
+    }
+
+    async fn write_to_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        write: WriteToLead,
+    ) -> Reply<Vec<LeadMessage>> {
+        if let Some(text) = &write.text {
+            needs_words("The message", text)?;
+            fits("The message", text.trim(), LONGEST_MESSAGE)?;
+        }
+        let tap = tap(owner, &write.request_id);
+        // A Lead at work gets the message whatever its tool says now. Nothing starts.
+        if !write.working && !self.store.was_made(tap).await? {
+            self.ask_before_start(&write.account_id).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let account = if write.working || self.store.was_made(tap).await? {
+            self.account(&write.account_id).await?
+        } else {
+            self.usable(&write.account_id).await?
+        };
+        let base = self.empty_notes(project).await?;
+        let shown = TalkShown {
+            generation: write.generation,
+            working: write.working,
+            reviewed: write.reviewed,
+            newest: write.newest,
+        };
+        let (text, order) = (write.text.as_deref(), self.order(&account, 0, 0));
+        let who = self.tools.who(&account.id);
+        let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
+        if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
+            fault::point("lead started");
+            self.launch(handed.worker, account.id, who);
+        }
+        self.changed();
+        self.talk_of(project, LogPart::default()).await
     }
 
     async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {
@@ -1049,16 +1117,7 @@ impl OwnerDesk for Orchard {
         let order = self.order(&account, 0, 0);
         let who = self.tools.who(&account.id);
         let asked = (self.store).ask_lead(tap, request, ask.version, shown, &base, order);
-        let asked = did(asked.await?).map_err(|refusal| {
-            // The words for a phase's worker do not fit here.
-            let review = refusal.message == show::blocked(Blocked::NotReviewed);
-            if review {
-                let why = "The Lead's last run did not end normally, and it had its own logins. \
-                           Look at what it did and say so first.";
-                return Refusal::new(Problem::Blocked, why);
-            }
-            refusal
-        })?;
+        let asked = did(asked.await?).map_err(about_the_lead)?;
         if let Did::Now(Some(handed)) = asked {
             fault::point("lead started");
             self.launch(handed.worker, account.id, who);
