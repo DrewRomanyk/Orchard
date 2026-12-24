@@ -206,7 +206,7 @@ fn choice_for_npm(mise: &Path, home: &Path, private: &Path) -> Option<String> {
 /// sends that into `scratch`, so nothing reaches the owner's own list of trusted folders.
 pub fn mise_trust(project: &Path, scratch: &Path) -> Vec<(String, String)> {
     let mut names = MISE.iter().chain(&MISE_ASKS);
-    if !names.any(|name| project_file(project, name).is_some()) {
+    if !names.any(|name| small_file(project, name).is_some()) {
         return vec![];
     }
     // mise takes a colon for the start of another folder.
@@ -353,12 +353,12 @@ fn before(path: &str, own: &Path, more: &[PathBuf]) -> String {
         .unwrap_or(path.into())
 }
 
-/// A small text file in the project. A link on the way could lead to a file of the owner.
-fn project_file(project: &Path, name: &str) -> Option<String> {
+/// A small text file in this folder. A link on the way could lead to another file of the owner.
+pub fn small_file(folder: &Path, name: &str) -> Option<String> {
     let plain = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let mut at = openat(
         CWD,
-        project,
+        folder,
         OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -411,7 +411,7 @@ fn open_first(path: &str, readable: &[PathBuf]) -> String {
 
 /// Tools and versions, in the order the project names them.
 fn pins(project: &Path) -> Vec<(String, String)> {
-    let read = |name: &str| project_file(project, name);
+    let read = |name: &str| small_file(project, name);
     let mut pins: Vec<(String, String)> = Vec::new();
     let settings = MISE.iter().filter_map(|name| read(name));
     let versions = read(".tool-versions");
@@ -507,7 +507,7 @@ fn chooses_npm(project: &Path) -> bool {
     };
     MISE.iter().chain(&MISE_ASKS).any(|name| {
         let there = || fs::symlink_metadata(project.join(name)).is_ok();
-        project_file(project, name).map_or_else(there, speaks)
+        small_file(project, name).map_or_else(there, speaks)
     })
 }
 
