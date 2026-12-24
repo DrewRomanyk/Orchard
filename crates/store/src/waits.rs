@@ -58,7 +58,7 @@ pub enum Planned {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum By {
+pub(crate) enum By {
     Owner,
     Lead,
 }
@@ -125,7 +125,7 @@ impl Store {
 
 /// Writes only if it answers [`Planned::Set`]. Every check runs in the transaction that writes, so
 /// of two lists that would close a circle together, the second one is refused.
-async fn set(
+pub(crate) async fn set(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,

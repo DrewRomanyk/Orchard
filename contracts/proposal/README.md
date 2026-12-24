@@ -1,6 +1,6 @@
 # The Lead's list of new tasks, format 1
 
-Proposal, and nothing of it is built. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
+The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead's tool and the page are not built, so nobody can send one yet. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
 
 **Format 1 only adds tasks.** To change, split, move or drop one that exists comes later, each with what it does to a running worker. Until then the Host refuses those fields.
 
