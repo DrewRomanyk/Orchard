@@ -18,6 +18,7 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 | `hint`, optional | Tells the running turn that a message waits in `take_messages` | `taken`, `outdated`, `unknown` | `unknown` |
 | `decide`, optional | Settles one permission, as the owner chose | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `answer`, optional | Answers one question that the product itself asked | `taken`, `outdated`, `unknown` | `unknown`. Look. |
+| `room`, optional | Says what has to be in the closed room around the agent | `room`, `refused` | No start |
 
 An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing is added to a call that exists. What comes later is a new optional call, so an old plugin stays valid.
 
@@ -57,6 +58,30 @@ A line about something that left this computer is marked `sent`. The runner keep
 
 All text is untrusted, also a reason or a model's name.
 
+## A room that Orchard holds
+
+Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **Orchard does not do this yet.** Until then it never sends the call. The call, its rules and a [fake](fake/roomy.py) that needs a room are here to be judged first.
+
+- **It is asked about an account, not about a run.** The owner confirms the account together with its room: the program and its arguments, each path and each server. Orchard asks again before each start. If anything differs, nothing starts until the owner confirms it.
+- **The order.** `prepare` puts what this one run needs into `home` inside `files`. That is the home folder in the room. Then Orchard starts the room, and only then sends `go`. For a stop, Orchard ends the room first and then sends `stop`.
+- **What else is in it:** the system's programs, the run's own folders and Orchard's tools. There is no field for variables, because one could hold a sign-in.
+- **No way out but the servers.** Each is one name with one port.
+
+This is what Orchard refuses. [refused-rooms.json](refused-rooms.json) has a case for each, or the test of the files on disk does.
+
+| Refused | Because |
+|---|---|
+| The home folder, or a folder with it inside | It holds the owner's sign-ins and private files |
+| Orchard's data and private folders, also the runner's own one | They hold the tokens of other runs and the part of a sign-in that renews it |
+| The folder of another plugin | Whoever changes it acts as the owner |
+| `/proc`, `/sys`, `/dev`, `/run` and `/var/run` | A service behind a socket there would work for the agent outside the room |
+| A path through a link, or to something that is not there | It could lead elsewhere at the next start |
+| More than one file to write, or a folder to write | What the agent leaves there reaches the next run |
+| A file to write that is the program, or is in something only there to read | One run could change what the next one starts |
+| A server, path, program or argument that the owner did not confirm | The owner agreed to another room |
+
+These rules catch a runner that names too much. They hold back no runner that means harm, because its program already runs as the owner. They also do not look inside a folder that is named. A socket in there would still answer.
+
 ## A runner as a program
 
 A folder with a [runner.json](plugin.schema.json) names the program. [The fake's](fake/runner.json) is an example, and [refused-plugins.json](refused-plugins.json) lists what is refused. It says how the program is started and nothing about accounts or permissions. Those come from `describe` and from the owner. A [bundle](../bundle/README.md) can point to such a folder.
@@ -71,9 +96,9 @@ A folder with a [runner.json](plugin.schema.json) names the program. [The fake's
 
 ## Examples and cases
 
-[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json), [lost contact](lost-contact.json), [a start that is heard late](late-start.json) and [a turn that gets its name later](named-later.json). [refused.json](refused.json), [refused-stories.json](refused-stories.json) and [refused-lines.json](refused-lines.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how a line is written and fits the others. The sentences under `then` are not checked yet.
+[A whole run](example.json), [a lost start](lost-start.json), [missing lines](missed-lines.json), [a wait that looks idle](permission-looks-idle.json), [lost contact](lost-contact.json), [a start that is heard late](late-start.json) and [a turn that gets its name later](named-later.json). [refused.json](refused.json), [refused-rooms.json](refused-rooms.json), [refused-stories.json](refused-stories.json) and [refused-lines.json](refused-lines.json) list what must be refused, by a schema or by the [rules](../../scripts/runner_rules.py) about how a line is written and fits the others. The sentences under `then` are not checked yet.
 
-[runner_cases.py](../../scripts/runner_cases.py) drives any runner as Orchard does, with a new process for each call. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py). [Versions that each break one rule](fake/broken.py) must be caught.
+[runner_cases.py](../../scripts/runner_cases.py) drives any runner as Orchard does, with a new process for each call. What really happened comes from a [bench](fake/bench.py) beside it, never from the runner. The [fake](fake/runner.py) passes, also [with an honest limit](fake/limited.py) and [with a room](fake/roomy.py). [Versions that each break one rule](fake/broken.py) must be caught.
 
 ```sh
 ORCHARD_RUNNER_BENCH=path/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases

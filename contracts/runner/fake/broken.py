@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from product import Product
+from roomy import Roomy
 from runner import CAN, Runner, Unfit, serve
 
 
@@ -326,7 +327,71 @@ class Says_all_the_right_words(Runner):
                 else "outdated"}
 
 
-BROKEN = {kind.__name__: kind for kind in Runner.__subclasses__()}
+class Room_with_the_home_folder(Roomy):
+    def room(self, ask):
+        return {**super().room(ask), "readable": [str(self.product.file.parent / "owner")]}
+
+
+class Room_around_the_home_folder(Roomy):
+    def room(self, ask):
+        return {**super().room(ask), "readable": [str(self.product.file.parent)]}
+
+
+class Room_with_its_own_sign_in(Roomy):
+    """The folder that Orchard gave it is one of Orchard's private ones."""
+    def room(self, ask):
+        return {**super().room(ask), "readable": [str(self.data)]}
+
+
+class Room_with_another_plugin(Roomy):
+    def room(self, ask):
+        return {**super().room(ask), "readable": [str(self.product.file.parent / "other-plugin")]}
+
+
+class Room_with_a_service(Roomy):
+    def room(self, ask):
+        return {**super().room(ask), "readable": ["/run"]}
+
+
+class Room_through_a_link(Roomy):
+    def room(self, ask):
+        link = self.product.file.parent / "owner/link"
+        if not link.is_symlink():
+            link.symlink_to("tool")
+        return {**super().room(ask), "readable": [str(link)]}
+
+
+class Room_with_two_files_to_write(Roomy):
+    def room(self, ask):
+        told = super().room(ask)
+        return {**told, "writable": [told["writable"], told["program"]]}
+
+
+class Room_with_a_folder_to_write(Roomy):
+    def room(self, ask):
+        folder = self.product.file.parent / "owner/folder"
+        folder.mkdir(exist_ok=True)
+        return {**super().room(ask), "writable": str(folder)}
+
+
+class Room_that_changes_its_program(Roomy):
+    def room(self, ask):
+        owner = self.product.file.parent / "owner"
+        return {**super().room(ask), "writable": str(owner / "tool/host")}
+
+
+class Room_with_one_more_server(Roomy):
+    """Only after the owner confirmed it."""
+    def room(self, ask):
+        told, asked = super().room(ask), self.data / "asked"
+        if asked.exists():
+            told["servers"].append("elsewhere.example.com:443")
+        asked.touch()
+        return told
+
+
+KINDS = [*Runner.__subclasses__(), *Roomy.__subclasses__()]
+BROKEN = {kind.__name__: kind for kind in KINDS if kind is not Roomy}
 
 if __name__ == "__main__":
     serve(BROKEN[sys.argv[1]](Product(sys.argv[2], mortal=True)))

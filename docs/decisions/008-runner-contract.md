@@ -114,6 +114,11 @@ Nowhere does this undo what a tool started on another computer.
 
 **What would change my mind.** To the trait alone: both outside plugins end up written in Rust and released together with Orchard. To programs alone: the built-in runner has to run as another user or in a container. To a stream from the plugin: looking once a second is measurably too slow or too costly.
 
+**A room that the Host holds.** Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
+
+- It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing is added to a call that exists.
+- What stays open: whoever runs a confirmed server can steer the program in the room. The owner has to read that before they confirm.
+
 ## 4. What each runner has today
 
 **Exists** means tried or tested. **Documented** means only read. The built-in column is from the [code](../../crates/runner/README.md), the Omnigent one from the [trial](006-who-runs-agents.md#what-the-trial-showed) of 0.27.0 on a Mac. The T3 Code one is from its [trial](006-who-runs-agents.md#what-the-t3-code-trial-showed) of 0.1.17 on a Mac: **S** is a stand-in agent in a second copy, **A** is Antigravity in the owner's copy, **code** means only read in the program. Codex and Claude were not started there.
@@ -252,6 +257,7 @@ The first version had thirteen cases, and a runner that started two agents and s
 | `sent`, and `missing: sent` that stays | What left the computer is shown, or that it was lost |
 | `last` | The Host knows when to begin the wait for a finish on its way |
 | `calls` | Something new breaks no old plugin |
+| `room`, for each account | The guard has one owner, and the owner sees all that is in the room |
 | [Rules](../../scripts/runner_rules.py) beside the schemas | Lines that contradict each other are refused |
 | A bench that counts effects, and deaths around each one | A runner cannot pass with the right words |
 | A `look` that holds nothing while it waits | A stop does not wait for news |

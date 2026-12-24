@@ -19,7 +19,7 @@ import runner_cases  # noqa: E402
 from runner_cases import FAKE, RunnerCases  # noqa: E402
 from runner_rules import (  # noqa: E402
     ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
-    read,
+    check_room, read,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +38,7 @@ SIZED = {
 
 # Each broken runner in contracts/runner/fake, and the case that has to notice.
 SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
+ROOM = "a_room_holds_only_what_it_may_and_stays_the_one_that_was_confirmed"
 GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
 CAUGHT = {
     "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
@@ -82,6 +83,12 @@ CAUGHT = {
     "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
     "Says_more_than_its_answer": "each_end_says_how",
     "Fails_after_its_answer": "each_end_says_how",
+    **dict.fromkeys((
+        "Room_with_the_home_folder", "Room_around_the_home_folder", "Room_with_its_own_sign_in",
+        "Room_with_another_plugin", "Room_with_a_service", "Room_through_a_link",
+        "Room_with_two_files_to_write", "Room_with_a_folder_to_write", "Room_with_one_more_server",
+        "Room_that_changes_its_program",
+    ), ROOM),
 }
 # One mistake, and each order in which it does harm.
 IN_EACH_ORDER = {
@@ -555,6 +562,22 @@ class ContractTests(unittest.TestCase):
                     with self.assertRaises(Contradiction):
                         Talk().exchange(request, answer)
 
+    def test_runner_rooms(self):
+        """Each change alone is refused, and the room that it changes is not."""
+        rooms = load("runner", "refused-rooms.json")
+        room, where = rooms["room"], (rooms["home"], rooms["closed"])
+        ANSWER.validate(room)
+        check_room(room, *where, confirmed=room)
+        for case in rooms["refused"]:
+            with self.subTest(why=case["why"]):
+                changed = room | case["change"]
+                self.assertEqual(ANSWER.is_valid(changed), case.get("rule", False))
+                if case.get("rule"):
+                    with self.assertRaises(Contradiction):
+                        check_room(changed, *where)
+        with self.assertRaises(Contradiction):
+            check_room(room | {"servers": []}, *where, confirmed=room)
+
     def test_runner_stories(self):
         """Each line fits by itself, and the last one does not fit what was said before."""
         for story in load("runner", "refused-stories.json"):
@@ -649,9 +672,10 @@ class ContractTests(unittest.TestCase):
                 slow = any("does not answer" in why for _, why in result.failures)
                 self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
 
-    def test_an_honest_runner_with_a_limit_passes(self):
-        cases = unittest.TestLoader().getTestCaseNames(RunnerCases)
-        for _, case, result in self.play([(["limited.py"], c.removeprefix("test_")) for c in cases]):
+    def test_an_honest_runner_with_a_limit_or_a_room_passes(self):
+        cases = [c.removeprefix("test_") for c in unittest.TestLoader().getTestCaseNames(RunnerCases)]
+        pairs = [*((["limited.py"], c) for c in cases if c != ROOM), (["roomy.py"], ROOM)]
+        for _, case, result in self.play(pairs):
             with self.subTest(case=case):
                 self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
 
