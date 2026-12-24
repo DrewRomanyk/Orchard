@@ -124,7 +124,7 @@ function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, ab
         <section key={one?.id ?? NONE} aria-labelledby={`${id}${one?.id ?? NONE}`} className="pt-2">
           <div className="flex flex-wrap items-baseline gap-x-3">
             <h3 id={`${id}${one?.id ?? NONE}`} className="font-sans text-base font-semibold">
-              {one ? <a href={href(["initiatives", one.id])} className="text-foreground underline-offset-2 hover:underline"><Inert text={one.name} /></a> : "No initiative"}
+              {one ? <a href={href(["initiatives", one.id])} className="inline-flex items-center text-foreground underline-offset-2 hover:underline touch:min-h-touch"><Inert text={one.name} /></a> : "No initiative"}
             </h3>
             {one && <p className={`text-sm ${one.state === "asks" ? "font-semibold text-needs" : "text-muted-foreground"}`}>{initiativeWord(one)}</p>}
           </div>
