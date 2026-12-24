@@ -37,7 +37,7 @@ Open the link it prints. The link works once. A made-up project fills with work 
 
 ## Use it on a project of yours
 
-1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its page and packs from here. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
+1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its packs and its extension for checks from here. You can move it, but only as a whole. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
 2. **Look at Accounts.** Orchard asks each agent tool it finds whether it is signed in. That uses no model. Set a budget for those you want to use.
 3. **Add the project:** its folder, the branch that work starts from, and your check commands. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
 4. **Write a task, approve its design and start the first phase.** Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.

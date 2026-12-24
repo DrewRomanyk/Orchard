@@ -253,6 +253,38 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(page.getByRole("button", { name: /Review Ready to continue/ })).toBeVisible();
 });
 
+test("a title or a design that is too long says so before the tap", async ({ page, orchard }) => {
+  const long = (what: string, has: number, most: number) => `${what} has ${has} characters. At most ${most} are possible.`;
+  await orchard.open("projects/prj-orchard/new");
+  await page.getByRole("radio", { name: /Build and review/ }).check();
+  const title = page.getByLabel("Title");
+  const create = page.getByRole("button", { name: "Create task" });
+  // Spaces around it are not sent, and a browser and the Host count this sign as two.
+  await title.fill(` ${"x".repeat(200)} `);
+  await expect(create).not.toHaveAttribute("aria-disabled", "true");
+  await title.fill(`${"x".repeat(199)}😀`);
+  await expect(create).toHaveAccessibleDescription(long("The title", 201, 200));
+  await expect(create).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await title.fill("Bells");
+  await page.getByLabel("Design", { exact: true }).fill("x".repeat(100_001));
+  await expect(create).toHaveAccessibleDescription(long("The design", 100_001, 100_000));
+
+  // An older design that is longer can be corrected, but not grow.
+  const { latest } = orchard.mock.task("t-pays").design;
+  latest.text = "x".repeat(100_002);
+  await orchard.open("tasks/t-pays?show=design");
+  const inspector = page.getByRole("tabpanel");
+  await inspector.getByRole("button", { name: "Edit the design" }).click();
+  const text = inspector.getByRole("textbox", { name: "Design" });
+  const save = inspector.getByRole("button", { name: "Save as a new revision" });
+  await text.fill("y".repeat(100_003));
+  await expect(save).toHaveAccessibleDescription(long("The design", 100_003, 100_002));
+  await text.fill("y".repeat(100_002));
+  await expect(save).not.toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toHaveLength(0);
+});
+
 test("start shows who pays first, sends one request, and can be stopped", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
@@ -322,6 +354,53 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   await expect(page.getByRole("button", { name: /Build Done/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Review Ready to start/ })).toBeVisible();
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", commit: "a41f09c2be70", publication: 1, despiteChecks: true });
+});
+
+test("what the worker did not show stands below the checks, leads to a test of one's own, and what that showed goes along", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  const says = result.getByText("The worker did not show everything.");
+  await expect(says).toBeVisible();
+  const gaps = result.getByRole("group", { name: "Gaps the worker names" });
+  await expect(gaps).toHaveCount(1);
+  const top = async (one: typeof gaps) => (await one.boundingBox())!.y;
+  expect(await top(gaps)).toBeGreaterThan(await top(result.getByText("Recovery journey")));
+  await result.getByRole("button", { name: "See how to test it yourself" }).click();
+  await expect(result.getByRole("button", { name: "Test it yourself", exact: true })).toBeFocused();
+  await expect(result.getByRole("button", { name: "Copy the command" })).toBeVisible();
+
+  await result.getByRole("button", { name: "Say what you tested yourself" }).click();
+  const own = result.getByLabel("What did you test yourself?");
+  await expect(own).toBeFocused();
+  // It may be empty again, and stays where it was typed.
+  await own.fill("x");
+  await own.fill("");
+  await expect(own).toBeFocused();
+  await own.fill("The browser tests: 139 pass.");
+  await audit(page);
+  await result.getByRole("button", { name: "Accept commit a41f09c" }).click();
+  await expect(result.getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
+  await result.getByRole("button", { name: "Accept a41f09c despite the checks" }).click();
+  await page.getByRole("button", { name: /Build Done/ }).click();
+  await expect(result.getByRole("group", { name: "What the owner tested" })).toContainText("The browser tests: 139 pass.");
+  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
+  // Decided, it asks for nothing any more.
+  await expect(says).toHaveCount(0);
+  await expect(gaps).toBeVisible();
+});
+
+test("a result without gaps says so, and an empty field sends no words", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  phase.result!.gaps = [];
+  phase.checks.forEach((c) => { c.state = "pass"; });
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await expect(result).toContainText("The worker names no gaps.");
+  await expect(result.getByText("The worker did not show everything.")).toHaveCount(0);
+  await result.getByRole("button", { name: "Say what you tested yourself" }).click();
+  await result.getByRole("button", { name: "Accept commit a41f09c" }).click();
+  await expect(page.getByRole("button", { name: /Build Done/ })).toBeVisible();
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("note");
 });
 
 test("send a result back with a note", async ({ page, orchard }) => {
@@ -569,6 +648,7 @@ test("the outcome stays the same in a design that was edited, until the owner wr
   const edit = async (from: string, to: string) => design.fill((await design.inputValue()).replace(from, to));
   // Edited while there is no outcome yet. Then other workflows are looked at: one has another hint, one has no such section.
   await page.getByRole("radio", { name: /Build and review/ }).check();
+  await expect(design).toHaveAccessibleDescription(/write under Acceptance what only you can try/);
   const before = await design.inputValue();
   await edit("## Acceptance", "## Acceptance\n\nMine.");
   await page.getByRole("radio", { name: /Look back at an incident/ }).check();

@@ -118,7 +118,7 @@ Nowhere does this undo what a tool started on another computer.
 
 Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
 
-It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing is added to a call that exists.
+It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing new is required of a call that exists.
 
 **The mark comes before the room.** A run without the mark of `go` is settled without any proof, because no agent can have started. In a room, something runs before `go` is sent. So the Host sets the same mark before it starts the room, and [the table above](#when-the-host-dies) stays true. That needs nothing new in the store.
 
@@ -164,7 +164,7 @@ The price: a run that outlasts the sign-in fails, and a plugin has to see to it 
 | `look`, state | Exists | Exists, from the status and the open permissions together. A killed agent and a wrong model look the same. | Exists, S and A: running, completed, failed, `interrupted`, and `cancelled` after a restart. Waiting shows only in `pendingRequestCount` and the open item. A crash and an error differ only in their text. |
 | `look`, lines | Exists while the Host lives. Keeping `sent` lines until they are confirmed is missing. | Exists in the stored history. The stream alone has gaps. | Exists, S: read by position, from new processes. The last item grows, so the plugin asks for it again. |
 | `seesSent` | Partly, as its notes say for each tool | Not confirmed | Not tried. Commands and tool calls are in the thread, A. |
-| Facts | Missing, all unknown | Exists for model, tokens and context | Model that answered: exists as `executedModel`, A, and empty for S. Tokens, context and limits: missing in the tools of MCP. |
+| Facts | The model that answered, if the tool names it. The rest is missing. | Exists for model, tokens and context | Model that answered: exists as `executedModel`, A, and empty for S and for Codex. There `model` names the one that was asked for. Tokens, context and limits: missing in the tools of MCP. |
 | `hint` | Missing. Messages wait in `take_messages`. | A message steered a running answer. It is not bound to a turn, so `hint` is not offered until it can be. | A message steered a running turn, S. It is not bound to a turn and starts one if none runs, so not offered. |
 | `decide` | Missing. What needs a permission is refused. | Exists, also for Codex's own with `codex-native`. A late answer gets the same reply as a good one, so the plugin has to look before and after. | Missing, S and A: the permission is shown, and only the app can decide it |
 | `answer` | Missing. The agent uses `request_help`. | Exists for questions of `codex-native` that block, told apart from permissions. Others vanish with the turn. Claude Code: not tried. | Exists, S: told apart from permissions, once, also after eight hours. An answer outside the options was taken and reached the agent as cancelled, so the plugin checks it first. With a real product: not tried. |
@@ -215,11 +215,11 @@ A plugin's program runs as the owner, without a sandbox. So a yes holds for exac
 - its name and version, the full path of its program, its arguments and the names of its variables,
 - a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top and the `.DS_Store` that the Finder writes are left out, and a manifest that names one of them is refused.
 
-If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
+If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. So is the same name in another folder: if the plugin moved, or a newer one lies beside it, the page says that it is not the one from the old folder and that it has to be connected again. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does. `room` counts both ways.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. What they accepted about the risk then ends too, and counts only for the runs that are there. If somebody else pays, its budget is gone. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call, such as `models`, does not count either, but a missing one does. `room` counts both ways.
 
 #### When a start or a look goes wrong
 
@@ -249,7 +249,7 @@ This costs something. The contract is first proven by a fake and by T3 Code, and
 ## Room for later
 
 - **Another computer.** `place` says what kind it is, and only `local` exists. A new kind describes how the folder and the tools get there. Only a plugin that said it takes that kind may get it, so an old one never sees it. The notes already stay with Orchard.
-- **More calls.** Interrupting, changing model or effort, and listing or stopping inner agents and commands become optional calls. An old plugin does not list them and stays valid. Names that Orchard does not know stay plain words and are passed over.
+- **More calls.** Interrupting, changing model or effort, and listing or stopping inner agents and commands become optional calls. An old plugin does not list them and stays valid. An answer may also get an optional field. Then a plugin that sends it needs an Orchard that knows it. Names that Orchard does not know stay plain words and are passed over.
 - **Several turns.** The run, the product's `thread` and the present `turn` have names of their own. Today a run has one turn, and `over` ends it. Going on needs a new turn that the Host allowed first, and only then may this rule change.
 
 ## Settled for now

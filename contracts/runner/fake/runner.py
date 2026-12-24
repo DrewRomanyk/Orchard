@@ -44,6 +44,8 @@ class Runner:
         call = ask["call"]
         if call == "describe":
             return self.describe(ask)
+        if call == "models":
+            return self.models(ask)  # It is about no run, so there are no notes to own.
         try:
             if call == "look":
                 return self.wait_for_news(ask)
@@ -124,9 +126,21 @@ class Runner:
             "id": f"script-{now['who']}-{now['pays']}-{now['to']}", "name": "Script",
             "version": None, "pays": now["pays"], "reach": "orchard_only",
             "about": f"It is a script. What it reads goes {now['to']}.", "ready": ready,
-            "can": CAN, "calls": ["hint", "decide", "answer"],
+            "can": CAN, "calls": ["hint", "decide", "answer", "models"],
         }
         return {"format": 1, "name": "Fake", "version": "1", "accounts": [account]}
+
+    def models(self, ask):
+        (account,) = self.describe(None)["accounts"]
+        why = None if self.is_signed_in() else SIGNED_OUT
+        if ask["account"] != account["id"]:
+            why = "There is no such account."
+        if why:
+            return {"is": "unknown", "why": why}
+        # CAN says that it takes no effort. It takes any name, so it cannot say that these are all.
+        names = {"script-large": "Large script", "script-small": None}
+        models = [{"name": name, "title": title, "efforts": []} for name, title in names.items()]
+        return {"is": "models", "models": models, "all": False}
 
     def why_not(self, ask):
         (account,) = self.describe(None)["accounts"]

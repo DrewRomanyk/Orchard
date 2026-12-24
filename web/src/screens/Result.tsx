@@ -1,14 +1,15 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check, Phase, PhaseResult, ResultDecision, SeenCheck, Task } from "../api/types.ts";
+import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
-import { checkWord, count, list, short } from "../ui/words.ts";
+import { checkWord, count, list, modelWord, short } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
@@ -39,6 +40,19 @@ export function CheckLine({ check }: { check: Check }) {
   );
 }
 
+/** What the waiting checks of a phase wait for, if that runs elsewhere. The task of a check that runs here says so itself. */
+export function WaitsFor({ phase, commit, project }: { phase: Phase; commit: string; project: Project | undefined }) {
+  const now = project?.runningCheck;
+  const wait = phase.checks.some((c) => c.state === "waiting" && c.commit === commit);
+  if (!now || !wait || phase.checks.some((c) => c.startedAt)) return null;
+  return (
+    <p>
+      A project runs one check at a time. These wait for “<Inert text={now.name} />”, which started at <When at={now.startedAt} /> for{" "}
+      {now.taskId === phase.taskId ? "another phase of this task" : <a className="text-primary" href={href(["tasks", now.taskId], { show: "checks" })}><Inert text={now.title} /></a>}.
+    </p>
+  );
+}
+
 function doubt(checks: Check[]): string | undefined {
   const named = (states: Check["state"][]) => checks.filter((c) => states.includes(c.state)).map((c) => c.name);
   const parts = [
@@ -58,6 +72,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const claims = phase.evidence.length;
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
+  const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   return (
     <article className={cardVariants({ tone: open && current && !overtaken ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
@@ -67,12 +82,10 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           <span>Commit <code>{short(result.commit)}</code></span>
           <span>For design r{result.revision}{current ? "" : ", an earlier approval"}</span>
           <When at={result.at} />
+          {!overtaken && phase.run && modelWord(phase.run) && <span><Inert text={modelWord(phase.run)!} /></span>}
         </p>
       </div>
       <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>
-      {result.gaps.length
-        ? <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
-        : <p className="text-muted-foreground">The worker names no gaps.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
         {checks.length ? (
@@ -80,11 +93,22 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
             {checks.map((c) => <li key={c.name} className="py-1.75"><CheckLine check={c} /></li>)}
           </ul>
         ) : <p className="text-muted-foreground">This task has no checks, so nothing but the worker’s word supports this result.</p>}
+        {task.stage !== "dropped" && <WaitsFor phase={phase} commit={result.commit} project={view.project} />}
         {open && view.projectUnread && <Unread />}
         {open && olderOf(task, view.project) && (
           <p><b>The project has other checks now.</b> This task keeps those from its first approval. <Button variant="link" className="h-auto px-0" onClick={() => view.show("checks")}>Compare them</Button></p>
         )}
       </div>
+      {/* Right below the checks, because a green one says nothing about these. */}
+      {result.gaps.length ? (
+        <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
+          {waits && <p><b>The worker did not show everything.</b> A check above may cover this, or nothing does.</p>}
+          <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
+          {waits && result.testIt && (
+            <p><Button variant="link" className="h-auto px-0" onClick={() => { setTesting(true); focusOn(`test-${phase.id}`); }}>See how to test it yourself</Button></p>
+          )}
+        </div>
+      ) : <p className="text-muted-foreground">The worker names no gaps.</p>}
       <p className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
         <Button variant="outline" onClick={() => view.show("checks")}>
@@ -99,7 +123,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
       {/* It changes its height by itself. Below them it moves no button that decides. */}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
-      {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} />}
+      {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </article>
   );
 }
@@ -111,7 +135,7 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
-      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by="With the note"><Doc text={d.note} top={5} /></Said>)}
+      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : "With the note"}><Doc text={d.note} top={5} /></Said>)}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
       {/* What a worker of this phase does now stands right below. */}
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
@@ -158,6 +182,9 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
   const [returning, setReturning] = useState<string>();
+  const testedKey = `tested ${phase.id}`;
+  const [tested, setTested] = useWords(testedKey, result.id);
+  const [tells, setTells] = useState(false);
   const change = useChange(`phase ${phase.id}`);
   const shown = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps },
@@ -183,7 +210,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), focus, ...(body.note === undefined ? {} : { sent: key }) });
+    }, { say, shows: paths.read.task(task.id), focus, ...(body.note === undefined ? {} : { sent: body.decision === "accept" ? testedKey : key }) });
+  const own = tested.text.trim();
+  const accept = (was: NonNullable<typeof shown.facts>, more: Pick<ResultDecision, "despiteChecks"> = {}) =>
+    send(was, { decision: "accept", ...more, ...(own && { note: own }) }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
   const leave = () => {
     setDespite(false);
     setReturning(undefined);
@@ -211,8 +241,9 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         <p id={`d-${phase.id}`} tabIndex={-1}>
           <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, the phase is done with that on record.
         </p>
+        {own && <Said by="What you tested yourself"><Doc text={own} top={5} /></Said>}
         <div className="btns">
-          <Act look="stop" change={change} shown={shown} onAct={(was) => send(was, { decision: "accept", despiteChecks: true }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`)}>
+          <Act look="stop" change={change} shown={shown} onAct={(was) => accept(was, { despiteChecks: true })}>
             Accept {commit} despite the checks
           </Act>
           <Button variant="outline" onClick={leave}>Go back</Button>
@@ -220,11 +251,20 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       </div>
     );
   }
+  const telling = tells || Boolean(tested.text || tested.old);
   return (
     <div className={PART}>
+      {telling && (
+        <>
+          <OldWords words={tested} set={setTested} />
+          <Field label="What did you test yourself?" hint="You can leave it empty. It stays with the result, and Orchard puts it into the text that it proposes for a pull request.">
+            {(ids) => <Textarea {...ids} autoFocus={tells} rows={3} value={tested.text} onChange={(e) => { setTells(true); setTested({ text: e.target.value }); }} />}
+          </Field>
+        </>
+      )}
       <div className="btns">
         <Act look="go" change={change} shown={shown} onAct={(was) => {
-          if (was.checks.every((c) => c.state === "pass")) return send(was, { decision: "accept" }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
+          if (was.checks.every((c) => c.state === "pass")) return accept(was);
           setDespite(true);
           focusOn(`d-${phase.id}`);
         }}>
@@ -236,6 +276,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
         It merges nothing and starts nothing.
       </p>
+      {!telling && <p><Button variant="link" className="h-auto px-0" onClick={() => setTells(true)}>Say what you tested yourself</Button></p>}
     </div>
   );
 }

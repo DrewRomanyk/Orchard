@@ -1,6 +1,6 @@
 use std::{
     env,
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
@@ -40,6 +40,11 @@ pub fn ask_with(
     set: &[(&str, &str)],
     limit: Duration,
 ) -> Option<Answer> {
+    answer(question(program, args, own, set), limit)
+}
+
+/// The command for that. It has nothing to read and starts outside of every project.
+pub fn question(program: &Path, args: &[&str], own: &[&str], set: &[(&str, &str)]) -> Command {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -55,7 +60,20 @@ pub fn ask_with(
         }
     }
     command.envs(set.iter().copied());
-    answer(command, limit)
+    command
+}
+
+/// The same for a tool that is asked in lines it reads, and that may answer with this many bytes.
+pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -> Option<Answer> {
+    if !says.is_empty() {
+        let (from, mut to) = io::pipe().ok()?;
+        // Far less than a pipe holds, so this waits for nobody. Then the tool reads its end.
+        to.write_all(says.as_bytes()).ok()?;
+        command.stdin(from);
+    }
+    run_up_to(command, limit, &AtomicBool::new(false), most)
+        .ok()
+        .flatten()
 }
 
 /// Runs a command to its end and gives back what it said. `None` if it did not end in time.
@@ -69,14 +87,24 @@ pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
 /// leaves behind goes on if the command itself ended, because that can be the browser that the
 /// owner signs in with.
 pub fn run_to_end(
-    mut command: Command,
+    command: Command,
     limit: Duration,
     stop: &AtomicBool,
 ) -> io::Result<Option<Answer>> {
+    run_up_to(command, limit, stop, 256 * 1024)
+}
+
+/// `most` is how many bytes of each output count.
+fn run_up_to(
+    mut command: Command,
+    limit: Duration,
+    stop: &AtomicBool,
+    most: u64,
+) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawning(command.process_group(0))?;
-    let out = collect(child.stdout.take().expect("it was asked for"));
-    let err = collect(child.stderr.take().expect("it was asked for"));
+    let out = collect(child.stdout.take().expect("it was asked for"), most);
+    let err = collect(child.stderr.take().expect("it was asked for"), most);
     let end = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
@@ -121,10 +149,10 @@ impl Collected {
     }
 }
 
-fn collect(from: impl Read + Send + 'static) -> Collected {
+fn collect(from: impl Read + Send + 'static, most: u64) -> Collected {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
-        let mut from = from.take(256 * 1024);
+        let mut from = from.take(most);
         let mut piece = vec![0; 8 * 1024];
         while let Ok(size @ 1..) = from.read(&mut piece) {
             if send.send(piece[..size].to_vec()).is_err() {

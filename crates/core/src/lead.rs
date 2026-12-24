@@ -50,6 +50,8 @@ pub enum Skip {
     TurnedOff,
     /// The owner accepted that something of its last run could have got away. That is their risk.
     Unproven,
+    /// The tool's list no longer has the model or the effort that the owner chose.
+    NotOffered,
 }
 
 impl Skip {
@@ -73,6 +75,9 @@ impl Skip {
             Self::Unproven => {
                 "Nobody could prove that everything of the Lead's last run has ended. It runs \
                  again only when you ask it."
+            }
+            Self::NotOffered => {
+                "The Lead's tool does not list the model or the effort that you chose for it."
             }
         }
     }

@@ -11,6 +11,7 @@ use crate::{
     leads::{Which, hand_up},
     read::{HowToTry, UpstreamView, how_to_try, upstream},
     values::{json, new_id},
+    workers::Asks,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +30,25 @@ pub struct Settings<'a> {
     pub name: &'a str,
     pub base: &'a str,
     pub checks: &'a [ProjectCheck],
+}
+
+/// Who leads a project, and how.
+#[derive(Clone, Copy, Debug)]
+pub struct LeadSetting<'a> {
+    pub account: &'a str,
+    /// A worker's question may start it.
+    pub starts_itself: bool,
+    pub asks: &'a Asks,
+}
+
+impl<'a> LeadSetting<'a> {
+    fn of(account: &'a str, starts_itself: bool) -> Self {
+        Self {
+            account,
+            starts_itself,
+            asks: &Asks::NOTHING,
+        }
+    }
 }
 
 impl Store {
@@ -390,14 +410,7 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// Give a project a Lead on this account, change it, or turn it off with `None`.
-    ///
-    /// Turning it off or choosing another account fences the current one and gives its open
-    /// questions to the owner. The Host must stop the worker this returns. `starts_itself` is
-    /// the owner's consent. It is not kept for a plan that may never start by itself.
-    ///
-    /// `was` and `working` are what the screen showed: the setting, and the generation of the
-    /// Lead's run if one was going on.
+    /// The same as [`Store::choose_lead`] for one whose tool takes its own model.
     pub async fn set_lead(
         &self,
         tap: Tap<'_>,
@@ -407,20 +420,56 @@ impl Store {
         was: Option<(&str, bool)>,
         working: Option<i64>,
     ) -> Result<Tapped<Option<Worker>>> {
+        let new = account.map(|account| LeadSetting::of(account, starts_itself));
+        let was = was.map(|(account, starts_itself)| LeadSetting::of(account, starts_itself));
+        self.choose_lead(tap, project, new, was, working).await
+    }
+
+    /// Give a project a Lead on this account, change it, or turn it off with `None`.
+    ///
+    /// Turning it off or choosing another account fences the current one and gives its open
+    /// questions to the owner. The Host must stop the worker this returns. Another model counts from
+    /// the next run on. `starts_itself` is the owner's consent. It is not kept for a plan that may
+    /// never start by itself.
+    ///
+    /// `was` and `working` are what the screen showed: the setting, and the generation of the
+    /// Lead's run if one was going on.
+    pub async fn choose_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: Option<LeadSetting<'_>>,
+        was: Option<LeadSetting<'_>>,
+        working: Option<i64>,
+    ) -> Result<Tapped<Option<Worker>>> {
         let space = tap.space;
+        let account = new.map(|new| new.account);
+        let starts_itself = new.is_some_and(|new| new.starts_itself);
+        let asks = |setting: Option<LeadSetting<'_>>| {
+            setting.map_or(Asks::NOTHING, |setting| setting.asks.clone())
+        };
+        let (asks, asked) = (asks(new), asks(was));
+        let was = was.map(|was| (was.account, was.starts_itself));
         let what = json(&("lead", project, account, starts_itself, was, working));
+        // Without a choice it is stored as it always was, so that the tap can come again.
+        let what = match (&asks, &asked) == (&Asks::NOTHING, &Asks::NOTHING) {
+            true => what,
+            false => json(&(what, &asks, &asked)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let before: Option<(Option<String>, bool)> = sqlx::query_as(
-            "SELECT lead_account,lead_starts_itself FROM projects WHERE space=? AND id=?",
+        type Before = (Option<String>, bool, Option<String>, Option<String>);
+        let before: Option<Before> = sqlx::query_as(
+            "SELECT lead_account,lead_starts_itself,lead_model,lead_effort
+            FROM projects WHERE space=? AND id=?",
         )
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((before, started_itself)) = before else {
+        let Some((before, started_itself, model, effort)) = before else {
             return Ok(Refusal::Missing.into());
         };
         let now: Option<i64> = sqlx::query_scalar(
@@ -432,7 +481,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let setting = before.as_deref().map(|account| (account, started_itself));
-        if (was, working) != (setting, now) {
+        if (was, &asked, working) != (setting, &Asks { model, effort }, now) {
             return Ok(Refusal::Outdated.into());
         }
         let mut may_ever = false;
@@ -463,10 +512,13 @@ impl Store {
             .await?;
         }
         sqlx::query(
-            "UPDATE projects SET lead_account=?, lead_starts_itself=? WHERE space=? AND id=?",
+            "UPDATE projects SET lead_account=?, lead_starts_itself=?, lead_model=?, lead_effort=?
+            WHERE space=? AND id=?",
         )
         .bind(account)
         .bind(starts_itself && may_ever)
+        .bind(&asks.model)
+        .bind(&asks.effort)
         .bind(space)
         .bind(project)
         .execute(&mut *tx)

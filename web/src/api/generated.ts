@@ -179,6 +179,16 @@ export type AskTool = {
   requestId: string,
 };
 
+/**
+ * What the owner chose for a run, in the tool's own words. It takes its own default for what is
+ * absent. This is what it was asked for, and not what answered.
+ */
+export type Asks = {
+  model?: string,
+  /** How hard it thinks. */
+  effort?: string,
+};
+
 /** The flag of a task that exists and that a line of a Lead's list waits for. */
 export type AwaitedFlag = {
   taskId: string,
@@ -230,6 +240,7 @@ export type ByItself = {
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  asks?: Asks,
 };
 
 /** All of it replaces what was there. */
@@ -305,6 +316,11 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+export type ChosenBefore = {
+  accountId: string,
+  asks: Asks,
+};
+
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -357,6 +373,13 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
+  asks?: Asks,
+  /**
+   * `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+   * Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+   * `baseCommit` is this one.
+   */
+  newerBase?: string,
 };
 
 export type Corrected = {
@@ -676,6 +699,8 @@ export type Lead = {
   needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
+  /** What its next run asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   run?: Run,
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string,
@@ -702,6 +727,7 @@ export type LeadMessage = {
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
+  asks?: Asks,
 };
 
 export type LeadStatus = "idle" | "working" | "stopped";
@@ -749,6 +775,7 @@ export type LineStart = {
   /** `Account.kind` and `Account.signedIn` on screen. */
   kind: AccountKind,
   signedIn?: string,
+  asks?: Asks,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -779,6 +806,21 @@ export type MissingPlugin = {
   name: string,
   /** Where it was then. */
   folder: string,
+};
+
+export type Model = {
+  name: string,
+  /** It worked. Otherwise the tool was only asked for it. */
+  answered: boolean,
+};
+
+/** What an account's tool says about its models. Orchard keeps no list of its own. */
+export type Models = {
+  /** In the tool's order. Empty if nobody knows, and then `why` says so. */
+  models: Array<OfferedModel>,
+  why?: string,
+  /** Who left some out, if that is not all there are. The owner can write another name. */
+  cutBy?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */
@@ -863,6 +905,20 @@ export type Note = {
   outdates?: string,
 };
 
+export type OfferedModel = {
+  /** What a run asks for. */
+  name: string,
+  /** What people call it. */
+  title?: string,
+  /** The full name that `name` stands for at the moment. */
+  standsFor?: string,
+  /**
+   * How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+   * and empty if there is nothing to choose.
+   */
+  efforts?: Array<string>,
+};
+
 export type OlderChecks = {
   taskId: string,
   title: string,
@@ -933,9 +989,21 @@ export type Phase = {
   earlier: Array<string>,
   /**
    * Messages the next or current worker has not handled yet. A check that passed is left out,
-   * because nobody has to do anything about it. The worker still hears of it.
+   * because nobody has to do anything about it. The worker still hears of it. What somebody
+   * said comes before the results of checks.
    */
   waiting: Array<Message>,
+  /**
+   * What the owner or the Lead said since the last accepted result and a worker marked as
+   * handled, oldest first. The brief has it, so the next worker can still read it. What is
+   * from before an accepted result does not come back if that is reopened.
+   */
+  takenUp: Array<Message>,
+  /**
+   * What the owner chose last for a phase of this name in the project, for each account where
+   * they chose anything.
+   */
+  chosenBefore?: Array<ChosenBefore>,
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
@@ -948,6 +1016,12 @@ export type Phase = {
   baseCommit?: string,
   /** Why nobody knows what it would start from, and what to do. */
   baseProblem?: string,
+  /**
+   * The newest commit of the base branch, if Continue can bring it into the work first. Never
+   * do that without asking. Absent for a phase that builds on another one, that only reads or
+   * that cannot be continued now.
+   */
+  newerBase?: string,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -1149,6 +1223,16 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+  /**
+   * The names of the checks that never passed or failed, neither for a task nor when the
+   * owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+   */
+  unseenChecks?: Array<string>,
+  /**
+   * The one check that runs in the project now. Those of its other tasks wait for it. Absent
+   * if none runs.
+   */
+  runningCheck?: RunningCheck,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -1271,6 +1355,11 @@ export type PullRequest = {
    * Orchard removes none.
    */
   leaves: Array<LeftBranch>,
+  /**
+   * What one reads now at the pull request that it goes onto. This tap does not change it, so
+   * say that the owner should look if it still fits.
+   */
+  stays?: StaysThere,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
   /**
@@ -1374,6 +1463,7 @@ export type ResultDecision = {
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
+  /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
 };
 
@@ -1402,6 +1492,8 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /** Absent if the owner chose nothing. */
+  asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
    * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
@@ -1423,6 +1515,11 @@ export type Run = {
    * nobody has read all of it yet.
    */
   closing?: boolean,
+  /**
+   * Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
+   * if Orchard looked after the run itself, and the tool named none.
+   */
+  models?: Array<Model>,
 };
 
 export type RunChecks = {
@@ -1430,6 +1527,14 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** Two tasks can have the same commit. Then it counts for both, and this names the first. */
+export type RunningCheck = {
+  name: string,
+  taskId: string,
+  title: string,
+  startedAt: string,
 };
 
 export type RunningWorker = {
@@ -1555,6 +1660,11 @@ export type Sends = {
    * commit gets the title. Absent if this opens a new one.
    */
   onto?: number,
+  /**
+   * The commit of the base branch that came into the work after `parent`. It becomes the second
+   * parent, so the commit is a merge, and `changes` compares with this one instead.
+   */
+  joined?: string,
 };
 
 /** What the owner sent of the task. */
@@ -1647,6 +1757,8 @@ export type SetLead = {
   was?: LeadShown,
   /** The generation of the Lead's run if one was going on. */
   working?: number,
+  /** What it asks its tool for, from its next run on. */
+  asks?: Asks,
 };
 
 /** The whole plan beside the design. It replaces what was there. */
@@ -1707,6 +1819,7 @@ export type Start = {
   /** What the next worker gets, as shown. */
   earlier: Array<string>,
   waiting: Array<string>,
+  asks?: Asks,
 };
 
 /** The same for a design that is approved already. It takes the place of an earlier one. */
@@ -1723,6 +1836,7 @@ export type StartByItself = {
   newest: number,
   /** `Task.plan.version` on screen. */
   plan: number,
+  asks?: Asks,
 };
 
 /**
@@ -1757,6 +1871,8 @@ export type StartsItself = {
   holds: boolean,
   /** When the next of them starts, in a sentence. */
   says: string,
+  /** What each of them asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   /** It should have started and could not, in a sentence. Orchard tries again. */
   stuck?: string,
 };
@@ -1765,6 +1881,12 @@ export type StartsItself = {
 export type StartsShown = {
   number: number,
   holds: boolean,
+};
+
+/** The words of a pull request at GitHub. Somebody else can have written them. */
+export type StaysThere = {
+  title: string,
+  text: string,
 };
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
@@ -2059,6 +2181,21 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+};
+
+/** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
+export type WouldBring = {
+  /** The branch as the owner knows it. */
+  branch: string,
+  /** How many commits the work does not have yet. With 0 there is nothing to bring in. */
+  commits: number,
+  /** The files that would not fit. The next worker would get both sides and solve that. */
+  conflicts: Array<string>,
+  /**
+   * Files with work of this task that was merged there and taken out again. The work would
+   * lose it too.
+   */
+  takenBack: Array<string>,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */

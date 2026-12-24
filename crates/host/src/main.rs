@@ -12,7 +12,7 @@ use orchard_host::{
     data::DataFolder,
     link,
     orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
-    own_name,
+    own_name, own_parts,
     types::Refusal,
 };
 
@@ -154,11 +154,6 @@ impl From<Refusal> for Stop {
     }
 }
 
-/// A part of this checkout. Orchard is not installed apart from it yet.
-fn in_checkout(path: &str) -> PathBuf {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(path)
-}
-
 impl Serve {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Stop> {
         let mut serve = Self {
@@ -166,7 +161,7 @@ impl Serve {
             data: DataFolder::standard(),
             web: None,
             print_link: false,
-            packs: vec![in_checkout("packs")],
+            packs: vec![],
             bundles: vec![],
             runners: vec![],
             demo: false,
@@ -256,14 +251,20 @@ async fn host(
         key: key.clone(),
         demo: demo.is_some(),
     };
+    let program = env::current_exe()?.canonicalize()?;
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
+    let own = own_parts::beside(&program, built.unwrap_or_else(|| Path::new("/")));
+    let (own, from_elsewhere) = own.map_err(Stop::Failed)?;
+    let mut packs = vec![own.join("packs")];
+    packs.extend_from_slice(&serve.packs);
     let options = Options {
         data: data.path().into(),
-        program: env::current_exe()?.canonicalize()?,
-        packs: serve.packs.clone(),
+        program,
+        packs,
         bundles: serve.bundles.clone(),
         runners: serve.runners.clone(),
-        own_pack: in_checkout("packs/orchard"),
-        run_checks: in_checkout("extensions/run-checks"),
+        own_pack: own.join("packs/orchard"),
+        run_checks: own.join("extensions/run-checks"),
         path,
         stand_in: serve.stand_in.clone(),
         demo: demo.map(Demo::repository),
@@ -285,6 +286,9 @@ async fn host(
             );
         }
         None => println!("It keeps its data in {}", data.path().display()),
+    }
+    if let Some(told) = from_elsewhere {
+        println!("{told}");
     }
     let by_command = data.accept_links(&host.door(), host.port());
     if let Err(error) = &by_command {

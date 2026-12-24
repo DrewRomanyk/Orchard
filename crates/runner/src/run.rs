@@ -22,7 +22,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    adapter::{Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
+    adapter::{Answered, Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
@@ -75,6 +75,8 @@ pub enum Event {
     Line(LogLine),
     /// The tool wrote something, also if none of it becomes a line or the log is full.
     Sign,
+    /// The tool named the model that works.
+    Answered(Answered),
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -496,7 +498,11 @@ impl Log {
             self.signed = Some(Instant::now());
             self.send(Event::Sign);
         }
-        for line in self.reader.line(stream, line) {
+        let lines = self.reader.line(stream, line);
+        if let Some(answered) = self.reader.answered() {
+            self.send(Event::Answered(answered));
+        }
+        for line in lines {
             if !line.always {
                 self.write(line.kind, &line.shown(&self.folder));
             } else {

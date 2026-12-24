@@ -19,12 +19,13 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 | `decide`, optional | Settles one permission, as the owner chose | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `answer`, optional | Answers one question that the product itself asked | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `room`, optional | Says what has to be in the [closed room](#a-room-that-orchard-holds) around the agent | `room`, `refused` | No start |
+| `models`, optional | Lists the [models of an account](#the-models-of-an-account) | `models`, `unknown` | The owner writes the name |
 
-An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing is added to a call that exists. What comes later is a new optional call, so an old plugin stays valid.
+An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing new is required of a call that exists, so an old plugin stays valid. What comes later is a new optional call, or an optional field in an answer, such as `asked`. An Orchard that does not know the field refuses the answer, so a plugin that sends it needs an Orchard that knows it.
 
 **No answer is not `unknown`.** The program died, its time ran out, its line cannot be read, or the line contradicts an earlier one. Then the runner is at fault or too slow, and Orchard shows that. About the run it means only what the table says.
 
-**One line** has at most 16 MiB and is UTF-8. Each key is there once, none is missing and none is added. Numbers are whole and written without a point or an exponent.
+**One line** has at most 16 MiB and is UTF-8. Each key is there once, none that is required is missing and none is there that this format does not name. Numbers are whole and written without a point or an exponent.
 
 ## What a runner promises
 
@@ -54,9 +55,21 @@ An account lists the optional calls it takes, and Orchard sends no others. Withi
 
 State and facts are whole in each `seen`. Only lines can go missing, and then `missing` says so. Orchard stores the lines together with `next` and asks for what comes `after` it. That also confirms them, so it asks once more after the last one.
 
+`model` is the one that answered. A runner whose product does not always say that also names the one that was `asked` for. Orchard never shows that one as the one that worked.
+
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
 All text is untrusted, also a reason or a model's name.
+
+## The models of an account
+
+`models` helps the owner to choose, and it is never a limit. They can always ask for a model that is not in the list, and `prepare` says whether the runner takes it.
+
+- **It is asked about an account, not about a run,** and only when the owner opens a list or the choice. It starts nothing and sends nothing to a model.
+- **`all` is true only if the runner is sure that there are no others.** If its product shows a part of them, or a name does not fit here, it is false. Then the page says that there can be others.
+- **`name` is what `prepare` takes.** It has at most 200 characters, no spaces and no special letters, and does not start with `-`, because it becomes an argument of a program. No name is there twice, and there are at most 100 of them.
+- **`efforts` are those that `prepare` can ask for,** also if the product has more. An empty list says that there is no choice, and `null` that nobody knows.
+- **A runner that cannot say it now** answers `unknown` with a reason, and never with an empty list.
 
 ## A room that Orchard holds
 

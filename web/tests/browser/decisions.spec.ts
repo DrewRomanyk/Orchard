@@ -461,6 +461,76 @@ test("a check that ends does not stop the owner from continuing", async ({ page,
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
+/** The panel of an open phase, when the base branch has something newer. */
+async function besideContinue(page: Page, orchard: Orchard, would: Orchard["mock"]["wouldBring"]) {
+  orchard.mock.phase("t-drafts-build")[0].needsReview = false;
+  orchard.mock.wouldBring = would;
+  await orchard.open("tasks/t-drafts");
+  const panel = page.getByRole("region", { name: "Continue Build" });
+  return { panel, bring: panel.getByRole("checkbox", { name: "Bring them into this work first" }), go: panel.getByRole("button", { name: "Continue with Codex" }) };
+}
+
+test("the newest base branch comes in only if the owner wants it", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, { conflicts: ["1", "2", "3", "4", "5", "6", "7"] });
+  await expect(panel).toContainText("has 3 commits that this work does not include");
+  await expect(panel).toContainText("They conflict with this work in these files. If you bring them in, the next worker gets both sides and solves that first:");
+  await expect(panel).toContainText("And 2 more files.");
+  await expect(panel).not.toContainText("out of the base branch again");
+  await expect(bring).not.toBeChecked();
+  await audit(page);
+
+  // Nobody chose it, so a newer one is nothing that they have to read.
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.newerBase = "bbbbbbb12345";
+  const looked = page.waitForResponse((answer) => answer.url().includes("of=bbbbbbb12345"));
+  orchard.mock.changed();
+  await looked;
+  await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("newerBase");
+});
+
+test("the owner brings in exactly what they read about", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, { commits: 1, conflicts: [], takenBack: ["scripts/drafts.py"] });
+  await expect(panel).toContainText("No file conflicts. That does not prove that both work together");
+  await expect(panel).toContainText("Somebody took work of this task out of the base branch again, in this file. If you bring them in, it is gone here too.");
+  await expect(panel).toContainText("The next one starts from save 2, ");
+  await bring.check();
+  await expect(panel).toContainText("The next one starts from save 2 together with what others merged since, ");
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.newerBase = "bbbbbbb12345";
+  orchard.mock.changed();
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what others merged since");
+  await go.click({ force: true });
+  expect(orchard.sent()).toEqual([]);
+  await page.getByRole("button", { name: /I read/ }).click();
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({ newerBase: "bbbbbbb12345", save: 2, baseCommit: "66714c6e02ab" });
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  const note = "Brought in the newest next. Somebody took work of this task out there again: scripts/drafts.py.";
+  expect(phase).toMatchObject({ baseCommit: "bbbbbbb12345", save: { number: 3, note } });
+});
+
+test("nothing is offered if nothing comes in, and it is said if nobody can tell", async ({ page, orchard }) => {
+  const { panel, bring, go } = await besideContinue(page, orchard, { error: "failed", message: "Git did not answer in time." });
+  await expect(panel).toContainText("Nobody knows whether they fit: Git did not answer in time.");
+  await bring.check();
+  await expect(go).toHaveAttribute("aria-disabled", "false");
+  // Then there is nothing to choose either, and only the reason.
+  orchard.mock.wouldBring = { error: "blocked", message: "Somebody rewrote its history." };
+  orchard.mock.changed();
+  await expect(panel).toContainText("The newest base branch cannot come into this work now. Somebody rewrote its history.");
+  await expect(bring).toHaveCount(0);
+  orchard.mock.wouldBring = { commits: 0, conflicts: [] };
+  orchard.mock.changed();
+  await expect(bring).toHaveCount(0);
+  await go.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("newerBase");
+});
+
 test("what the owner writes names the result that it makes outdated", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-late-build");
   await orchard.open("tasks/t-late");
@@ -962,6 +1032,29 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
 });
 
+test("checks that wait for one of another task name it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-late-build");
+  const project = mock.project(task.projectId);
+  for (const check of phase.checks) Object.assign(check, { state: "waiting", attempt: 2, output: undefined });
+  project.runningCheck = { name: "Browser tests", taskId: "t-quiet", title: "Quiet <hours>", startedAt: "2026-12-22T09:00:00Z" };
+  await orchard.open("tasks/t-late?show=checks");
+  const list = page.getByRole("tabpanel");
+  const says = /These wait for “Browser tests”, which started at .+ for Quiet <hours>\./;
+  await expect(list.getByText(says)).toBeVisible();
+  await expect(list.getByRole("link", { name: "Quiet <hours>" })).toHaveAttribute("href", "#/tasks/t-quiet?show=checks");
+  await audit(page);
+
+  project.runningCheck.taskId = task.id;
+  mock.changed([], [project.id]);
+  await expect(list.getByText("for another phase of this task.")).toBeVisible();
+  // One that runs here has its own line, also if the project was read earlier.
+  Object.assign(phase.checks[0]!, { state: "running", startedAt: "2026-12-22T09:05:00Z" });
+  mock.changed([task.id]);
+  await expect(list).toContainText("Repository checks started at");
+  await expect(list.getByText("These wait for")).toHaveCount(0);
+});
+
 test("checks that never ran can run, and the owner's own tap is no change to read about", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase] = mock.phase("t-late-build");
@@ -1453,6 +1546,14 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await expect(itself).toContainText("Build starts by itself with Codex. Then Review does too, as soon as it can. Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
   await expect(page.getByRole("heading", { name: "Starts by itself" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
+  // Also if the owner chose nothing. Only the stand-in has no model.
+  await expect(itself).toContainText("Asks forthe model and effort that Codex takes by itself");
+  task.startsItself!.accountId = "acc-demo";
+  mock.changed([task.id]);
+  await expect(itself).toContainText("AgentStand-in");
+  await expect(itself).not.toContainText("Asks for");
+  task.startsItself!.accountId = "acc-codex";
+  mock.changed([task.id]);
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("You approved that this starts by itself on Codex. You need not tap.");
   await audit(page);

@@ -148,6 +148,7 @@
         "purpose": "Make it work",
         "readOnly": false,
         "status": "ready",
+        "takenUp": [],
         "taskId": "t-1",
         "waiting": [],
         "wentAhead": false
@@ -209,6 +210,15 @@
             "state": "unknown"
           }
         ],
+        "chosenBefore": [
+          {
+            "accountId": "codex",
+            "asks": {
+              "effort": "high",
+              "model": "big"
+            }
+          }
+        ],
         "delivery": {
           "branch": "orchard/task-build",
           "otherName": "orchard-task-build-r1",
@@ -235,6 +245,12 @@
             "ending": "stopped",
             "generation": 2,
             "kept": "/Users/drew/Orchard/kept/p-1",
+            "models": [
+              {
+                "answered": false,
+                "name": "gpt-6.3-astra"
+              }
+            ],
             "publication": 3,
             "revision": 1,
             "setAside": {
@@ -247,6 +263,7 @@
         "id": "p-1",
         "name": "Build",
         "needsReview": false,
+        "newerBase": "c9",
         "proof": "The cases",
         "purpose": "Make it work",
         "readOnly": false,
@@ -268,6 +285,10 @@
         },
         "run": {
           "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
           "generation": 2,
           "lastSign": "2026-12-21T22:20:00Z",
           "publication": 3,
@@ -285,6 +306,14 @@
           "says": "“Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet."
         },
         "status": "ready",
+        "takenUp": [
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "id": "m-0",
+            "kind": "note",
+            "text": "Keep the old name too."
+          }
+        ],
         "taskId": "t-1",
         "waiting": [
           {
@@ -636,6 +665,10 @@
     },
     "startsItself": {
       "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
       "holds": true,

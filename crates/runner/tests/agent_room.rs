@@ -134,7 +134,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
     loop {
         match events.recv_timeout(20 * SECOND).expect("it did not end") {
             Event::Line(line) => lines.push(line.text),
-            Event::Sign => {}
+            Event::Sign | Event::Answered(_) => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }

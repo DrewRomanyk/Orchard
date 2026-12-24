@@ -71,6 +71,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
+ * GET    /api/phases/:id/newer-base?of=x&save=n WouldBring   What Continue would bring into save n with this `newerBase`
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
@@ -85,6 +86,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
+ * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.

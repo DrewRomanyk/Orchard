@@ -16,11 +16,20 @@ use crate::{
     by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
-    types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit},
+    types::{Account, AccountKind, KeptAnswer, Models, OfferedModel, Starts, UsageLimit},
 };
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
+
+/// How long a list of models counts if its tool does not say who is signed in. Orchard would not
+/// notice that it is somebody else, with other models.
+pub(super) const LISTED: Duration = Duration::from_secs(60 * 60);
+
+/// How long a start that nobody taps waits before the tool is asked again for a model that it did not
+/// list. Only a question shows that the model is back, and on a plan nothing is asked often in the
+/// background.
+const MISSED: Duration = Duration::from_secs(10 * 60);
 
 /// How long Orchard waits before it asks a tool again that said nothing definite: after the first
 /// time, the second and so on. The last one stays.
@@ -65,8 +74,43 @@ struct Definite {
     /// `None` if it can be used.
     why_not: Option<String>,
     at: String,
+    version: Option<String>,
     /// Who is signed in, as a hash. `None` if the tool does not say.
     who: Option<String>,
+}
+
+/// What a tool said about its models.
+struct Listed {
+    /// The version, and who was signed in.
+    by: (Option<String>, Option<String>),
+    asked: Instant,
+    /// `None` if it did not say.
+    models: Option<Vec<orchard_runner::Model>>,
+    /// The owner asked the tool about itself since. Then the list is too old for a start that nobody
+    /// taps.
+    owner_asked: bool,
+}
+
+impl Listed {
+    fn counts(&self, by: &(Option<String>, Option<String>)) -> bool {
+        let age = self.asked.elapsed();
+        self.by == *by
+            && match self.models {
+                Some(_) => by.1.is_some() || age < LISTED,
+                None => age < FRESH,
+            }
+    }
+
+    /// The same for a start that nobody taps. `is_missed` if the list stands in its way.
+    fn counts_for_a_start(&self, is_missed: bool) -> bool {
+        let counts = if is_missed { MISSED } else { FRESH };
+        !self.owner_asked && self.asked.elapsed() < counts
+    }
+
+    fn shown(&self) -> Vec<OfferedModel> {
+        let models = self.models.iter().flatten();
+        models.cloned().map(show::model).collect()
+    }
 }
 
 #[derive(Clone)]
@@ -84,9 +128,13 @@ struct Tool {
     how: How,
     /// Only for an account that is paid by use.
     token: Option<Vec<String>>,
+    /// Those that the owner named for such an account. Nobody asks its tool then.
+    named: Vec<String>,
     /// Held while the tool is asked, so that never happens twice at a time.
     asking: Mutex<()>,
     answer: Mutex<Known>,
+    /// Held while the tool is asked for them.
+    listed: Mutex<Option<Listed>>,
 }
 
 enum How {
@@ -153,8 +201,10 @@ impl Tools {
                 pays: "Your ChatGPT plan, within its limits.".into(),
                 how: installed("codex", Arc::new(Codex::installed(path))),
                 token: None,
+                named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
+                listed: Mutex::default(),
             },
             Tool {
                 id: "antigravity".into(),
@@ -164,8 +214,10 @@ impl Tools {
                 pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
                 token: None,
+                named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
+                listed: Mutex::default(),
             },
             Tool {
                 id: "claude".into(),
@@ -177,8 +229,10 @@ impl Tools {
                     .into(),
                 how: installed("claude", Arc::new(Claude::installed(path))),
                 token: None,
+                named: vec![],
                 asking: Mutex::default(),
                 answer: Mutex::default(),
+                listed: Mutex::default(),
             },
         ];
         known.extend(by_use.iter().map(|one| {
@@ -334,6 +388,79 @@ impl Tools {
         self.known.iter().find(|tool| tool.id == id)
     }
 
+    /// Which models there are on this account. Asks its tool, unless the present version said so
+    /// already to whoever is signed in now. Blocks.
+    pub fn models(&self, id: &str) -> Models {
+        self.models_if(id, |_| true)
+    }
+
+    /// The same right before a start that nobody taps. `unfit` says why it could not go with these.
+    pub fn models_for_a_start(
+        &self,
+        id: &str,
+        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
+    ) -> Models {
+        self.models_if(id, |listed| {
+            listed.counts_for_a_start(unfit(&listed.shown()).is_some())
+        })
+    }
+
+    /// Why such a start could not go, from what the tool said last. Asks nobody, but waits for whoever
+    /// asks it at this moment. Blocks.
+    pub fn known_misfit(
+        &self,
+        id: &str,
+        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
+    ) -> Option<String> {
+        let tool = self.find(id)?;
+        if !tool.named.is_empty() {
+            return unfit(&tool.named());
+        }
+        let listed = lock(&tool.listed);
+        let listed = listed.as_ref()?;
+        let counts = listed.counts(&tool.by()?) && listed.counts_for_a_start(true);
+        unfit(&listed.shown()).filter(|_| counts)
+    }
+
+    /// The owner asked this tool about itself, so whatever waits for a model may look again. Blocks.
+    pub fn owner_asked(&self, id: &str) {
+        let Some(tool) = self.find(id) else {
+            return;
+        };
+        if let Some(listed) = lock(&tool.listed).as_mut() {
+            listed.owner_asked = true;
+        }
+    }
+
+    fn models_if(&self, id: &str, counts: impl Fn(&Listed) -> bool) -> Models {
+        let unknown = |why: String| Models {
+            models: vec![],
+            why: Some(why),
+            cut_by: None,
+        };
+        if let Some(why) = self.why_not(id) {
+            return unknown(why);
+        }
+        let Some(tool) = self.find(id) else {
+            return unknown("This Orchard was started without it.".into());
+        };
+        if !tool.named.is_empty() {
+            return Models {
+                models: tool.named(),
+                why: None,
+                cut_by: None,
+            };
+        }
+        match tool.models(counts) {
+            Some(models) => Models {
+                models,
+                why: None,
+                cut_by: None,
+            },
+            None => unknown(format!("{} does not say which models it has.", tool.name)),
+        }
+    }
+
     /// Prints a token for this account, if it is paid by use.
     pub fn token(&self, id: &str) -> Option<&[String]> {
         self.find(id)?.token.as_deref()
@@ -438,6 +565,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What a tool said just now.
 struct Found {
+    version: Option<String>,
     why_not: Option<WhyNot>,
     who: Option<String>,
 }
@@ -458,6 +586,7 @@ impl Known {
                 definite: Some(Definite {
                     why_not: why_not.map(|why| sentence(&why.text)),
                     at: at.into(),
+                    version: found.version,
                     who: found.who,
                 }),
                 miss: None,
@@ -508,12 +637,14 @@ impl Tool {
             ),
             pays: format!(
                 "By use, whoever gets the bill of {address}. Orchard does not count it. Models: \
-                 {models}. The first one does the work."
+                 {models}. The first one does the work if you choose none."
             ),
             how,
             token: Some(account.command.clone()),
+            named: account.models.clone(),
             asking: Mutex::default(),
             answer: Mutex::default(),
+            listed: Mutex::default(),
         }
     }
 
@@ -525,12 +656,14 @@ impl Tool {
             reach: "Its own copy of the project. It follows a script and asks no model.".into(),
             pays: "Nobody. It costs nothing.".into(),
             token: None,
+            named: vec![],
             how: How::Script {
                 program: program.into(),
                 scripts: scripts.into(),
             },
             asking: Mutex::default(),
             answer: Mutex::default(),
+            listed: Mutex::default(),
         }
     }
 
@@ -568,10 +701,11 @@ impl Tool {
             return false;
         }
         let began = Instant::now();
-        let mut who = None;
+        let (mut version, mut who) = (None, None);
         let why_not = match &self.how {
             How::Installed(adapter) => {
                 let found = adapter.available();
+                version = found.version;
                 who = found.who.map(|who| hash(&who));
                 found.why_not
             }
@@ -587,8 +721,50 @@ impl Tool {
         };
         let mut known = lock(&self.answer);
         let was = known.shown();
-        *known = std::mem::take(&mut *known).after(Found { why_not, who }, began, at);
+        let found = Found {
+            version,
+            why_not,
+            who,
+        };
+        *known = std::mem::take(&mut *known).after(found, began, at);
         known.shown() != was
+    }
+
+    fn named(&self) -> Vec<OfferedModel> {
+        let named = self.named.iter().map(|name| OfferedModel {
+            name: name.clone(),
+            title: None,
+            stands_for: None,
+            efforts: None,
+        });
+        named.collect()
+    }
+
+    /// Whose list it would be: the version, and who is signed in.
+    fn by(&self) -> Option<(Option<String>, Option<String>)> {
+        let known = lock(&self.answer).definite.clone()?;
+        Some((known.version, known.who))
+    }
+
+    /// `counts` says whether a list that is still right for this sign-in is new enough.
+    fn models(&self, counts: impl Fn(&Listed) -> bool) -> Option<Vec<OfferedModel>> {
+        let How::Installed(adapter) = &self.how else {
+            return None;
+        };
+        let mut listed = lock(&self.listed);
+        // Before the question, so that a list never counts for somebody who signs in meanwhile.
+        let by = self.by()?;
+        if !(listed.as_ref()).is_some_and(|listed| listed.counts(&by) && counts(listed)) {
+            let asked = Instant::now();
+            *listed = Some(Listed {
+                by,
+                asked,
+                models: adapter.models(),
+                owner_asked: false,
+            });
+        }
+        let listed = listed.as_ref()?;
+        listed.models.as_ref().map(|_| listed.shown())
     }
 }
 
@@ -735,6 +911,10 @@ mod tests {
         says: Mutex<Option<WhyNot>>,
         asked: Mutex<(usize, usize)>,
         takes: Mutex<Duration>,
+        version: Mutex<Option<String>>,
+        who: Mutex<Option<String>>,
+        offers: Mutex<Option<Vec<orchard_runner::Model>>>,
+        listed: Mutex<usize>,
     }
 
     impl Adapter for Told {
@@ -750,10 +930,14 @@ mod tests {
             std::thread::sleep(takes.max(Duration::from_millis(50)));
             lock(&self.asked).1 -= 1;
             orchard_runner::Availability {
-                version: None,
+                version: lock(&self.version).clone(),
                 why_not: lock(&self.says).clone(),
-                who: None,
+                who: lock(&self.who).clone(),
             }
+        }
+        fn models(&self) -> Option<Vec<orchard_runner::Model>> {
+            *lock(&self.listed) += 1;
+            lock(&self.offers).clone()
         }
         fn prepare(
             &self,
@@ -814,6 +998,163 @@ mod tests {
         assert!(tools.ask("codex", Ask::Now, "later"));
         assert_eq!(tools.why_not_start("codex"), None);
         assert_eq!(lock(&tools.known[0].answer).kept(), None);
+    }
+
+    /// Nobody asks for it by themselves, because that starts the tool once more.
+    #[test]
+    fn a_list_of_models_counts_until_the_version_or_the_sign_in_changes() {
+        let (tools, tool) = told();
+        let times = || *lock(&tool.listed);
+        let names = || {
+            let found = tools.models("codex");
+            let names = found.models.into_iter().map(|model| model.name);
+            (names.collect::<Vec<_>>(), found.why)
+        };
+        assert!(names().1.unwrap().contains("still asking"));
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(times(), 0, "it was only asked whether it is ready");
+
+        let silent = "Codex does not say which models it has.";
+        assert_eq!(names(), (vec![], Some(silent.into())));
+        assert_eq!((names().1.is_some(), times()), (true, 1));
+        let older = |age| {
+            let mut listed = lock(&tools.known[0].listed);
+            let listed = listed.as_mut().unwrap();
+            listed.asked = listed.asked.checked_sub(age).unwrap();
+        };
+        older(FRESH);
+        *lock(&tool.offers) = Some(vec![orchard_runner::Model {
+            name: "big".into(),
+            title: "Big".into(),
+            stands_for: None,
+            efforts: vec!["low".into()],
+        }]);
+        for _ in 0..2 {
+            assert_eq!(names(), (vec!["big".into()], None));
+            assert_eq!(times(), 2);
+        }
+        // It does not say who is signed in, so that can have changed unseen.
+        older(LISTED);
+        assert_eq!((names().0.len(), times()), (1, 3));
+        for (changed, now) in [(&tool.who, 4), (&tool.version, 5)] {
+            *lock(changed) = Some("another".into());
+            tools.ask("codex", Ask::Now, AT);
+            assert_eq!((names().0.len(), times()), (1, now));
+            older(LISTED);
+            assert_eq!((names().0.len(), times()), (1, now));
+        }
+        says(&tool, "It is signed out", false);
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(names(), (vec![], Some("It is signed out.".into())));
+        assert_eq!(times(), 5);
+    }
+
+    /// Nobody would see a mistake there, and nobody asks a tool often in the background.
+    #[test]
+    fn a_start_that_nobody_taps_looks_at_a_new_list_and_waits_long_for_a_model_that_is_gone() {
+        let (tools, tool) = told();
+        let times = || *lock(&tool.listed);
+        let offers = |name: &str| {
+            *lock(&tool.offers) = Some(vec![orchard_runner::Model {
+                name: name.into(),
+                title: name.into(),
+                stands_for: None,
+                efforts: vec![],
+            }]);
+        };
+        let older = |age: Duration| {
+            let mut listed = lock(&tools.known[0].listed);
+            let listed = listed.as_mut().unwrap();
+            listed.asked = listed.asked.checked_sub(age).unwrap();
+        };
+        let unfit = |offered: &[OfferedModel]| {
+            let there = offered.is_empty() || offered.iter().any(|one| one.name == "big");
+            (!there).then(|| "gone".to_owned())
+        };
+        let known = || tools.known_misfit("codex", unfit);
+        // Whether it goes, as somebody who starts it would find out.
+        let goes = || unfit(&tools.models_for_a_start("codex", unfit).models).is_none();
+        *lock(&tool.who) = Some("me".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(known(), None, "nobody asked yet");
+
+        // For the page and for a tap, a list counts as long as this version and sign-in do.
+        offers("big");
+        assert_eq!(tools.models("codex").models[0].name, "big");
+        older(Duration::from_secs(50));
+        assert!(goes());
+        assert_eq!(times(), 1, "from a moment ago");
+        offers("small");
+        older(Duration::from_secs(10));
+        assert_eq!(tools.models("codex").models[0].name, "big");
+        assert_eq!((times(), known()), (1, None));
+        assert!(!goes());
+        assert_eq!((times(), known()), (2, Some("gone".into())));
+
+        // It is back, and nobody notices for ten minutes.
+        offers("big");
+        older(MISSED - Duration::from_secs(5));
+        assert!(!goes());
+        assert_eq!((times(), known()), (2, Some("gone".into())));
+        older(Duration::from_secs(5));
+        assert_eq!(known(), None);
+        assert!(goes());
+        assert_eq!(times(), 3);
+
+        // The owner asked the tool, or somebody else is signed in: then at once.
+        offers("small");
+        tools.owner_asked("codex");
+        assert!(!goes());
+        offers("big");
+        assert_eq!((times(), known()), (4, Some("gone".into())));
+        tools.owner_asked("codex");
+        assert_eq!((times(), known()), (4, None));
+        assert!(goes());
+        offers("small");
+        older(FRESH);
+        assert!(!goes());
+        *lock(&tool.who) = Some("somebody else".into());
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!((times(), known()), (6, None));
+
+        // One that says nothing decides about the name itself.
+        *lock(&tool.offers) = None;
+        assert!(goes());
+        assert_eq!((times(), known()), (7, None));
+    }
+
+    #[test]
+    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codex"), "").unwrap();
+        let account = ByUse {
+            name: "Work".into(),
+            program: Program::Codex,
+            address: Some("https://gateway.example/v1".into()),
+            models: vec!["one".into(), "two".into()],
+            headers: Default::default(),
+            command: vec!["/bin/token".into()],
+        };
+        let path = dir.path().to_str().unwrap();
+        let mut tools = Tools::new(path, Path::new("/nowhere"), None, &[account]);
+        let tool = Arc::new(Told::default());
+        let place = tools.known.len() - 1;
+        tools.known[place].how = How::Installed(tool.clone());
+        let id = tools.known[place].id.clone();
+        tools.ask(&id, Ask::Now, AT);
+        let found = tools.models(&id);
+        assert_eq!(found.why, None);
+        let found = found
+            .models
+            .iter()
+            .map(|model| (&*model.name, &model.efforts));
+        assert_eq!(found.collect::<Vec<_>>(), [("one", &None), ("two", &None)]);
+        let unfit = |offered: &[OfferedModel]| {
+            let there = offered.iter().any(|one| one.name == "three");
+            (!there).then(|| "gone".to_owned())
+        };
+        assert_eq!(tools.known_misfit(&id, unfit), Some("gone".into()));
+        assert_eq!(*lock(&tool.listed), 0, "nobody has to ask for them");
     }
 
     #[test]

@@ -28,6 +28,17 @@ pub struct PluginRun {
     pub after: Option<String>,
 }
 
+/// A model that a tool or a plugin named for a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub model: String,
+    /// It worked. Otherwise it was only asked for.
+    pub answered: bool,
+}
+
+/// How many models of one run are kept. A tool could name another one with each look.
+const MOST_MODELS: i64 = 10;
+
 /// A plugin that was attached before, or is now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownPlugin {
@@ -43,6 +54,7 @@ pub struct PluginFolder {
     pub id: String,
     pub name: String,
     pub folder: String,
+    pub agreed_at: Option<String>,
 }
 
 /// An account as a plugin offers it and as the owner saw it.
@@ -122,14 +134,20 @@ impl Store {
 
     /// Every plugin that was ever attached.
     pub async fn plugin_folders(&self, space: &str) -> Result<Vec<PluginFolder>> {
-        let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT id,name,folder FROM plugins WHERE space=? ORDER BY id")
-                .bind(space)
-                .fetch_all(&self.0)
-                .await?;
+        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT id,name,folder,agreed_at FROM plugins WHERE space=? ORDER BY id",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
         let all = rows.into_iter();
         Ok(all
-            .map(|(id, name, folder)| PluginFolder { id, name, folder })
+            .map(|(id, name, folder, agreed_at)| PluginFolder {
+                id,
+                name,
+                folder,
+                agreed_at,
+            })
             .collect())
     }
 
@@ -448,6 +466,22 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(recorded.rows_affected() == 1)
+    }
+
+    /// Keeps a model that was named for this run. Returns whether that is news.
+    pub async fn name_model(&self, worker: &Worker, named: &Named) -> Result<bool> {
+        let sql = format!(
+            "INSERT OR IGNORE INTO run_models(space,phase,generation,model,answered)
+            SELECT ?1,?2,?3,?4,?5 WHERE (SELECT count(*) FROM run_models WHERE {OF}) < ?6"
+        );
+        let add = sqlx::query(&sql)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(&named.model)
+            .bind(named.answered)
+            .bind(MOST_MODELS);
+        Ok(self.change(add).await?.rows_affected() == 1)
     }
 
     /// Add what a plugin said since `after` to the log, together with the place to go on from. So

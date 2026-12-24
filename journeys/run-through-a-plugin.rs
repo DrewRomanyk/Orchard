@@ -8,6 +8,8 @@ mod program;
 
 use std::{
     fs,
+    path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -53,11 +55,25 @@ def describe():
     if product.get("gone"):
         return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
-    can |= {"sandbox": "no", "model": "no", "effort": "no", "confirmStop": product["proves"]}
+    lists = "models" in product
+    chooses = "yes" if lists else "no"
+    can |= {"sandbox": "no", "model": chooses, "effort": chooses, "confirmStop": product["proves"]}
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
         "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody", "reach": "own_logins",
-        "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can, "calls": [],
+        "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can,
+        "calls": ["models"] if lists else [],
     }]}
+
+
+def models():
+    with (PLACE / "listed").open("a") as listed:
+        listed.write(f"{os.getpid()}\n")
+    if product["models"] == "dies":
+        sys.exit(3)
+    time.sleep(product.get("takes", 0))
+    if not product["models"]:
+        return {"is": "unknown", "why": "The Workshop is dark"}
+    return {"is": "models", "models": product["models"], "all": product.get("all", False)}
 
 
 def prepare():
@@ -105,6 +121,7 @@ def picture():
         wish = {"id": str(len(said)), "for": "permission", "text": said[-1]["text"]}
         state = {"is": "waiting", "turn": "1", "on": [wish]}
     facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
+    facts |= {name: product[name] for name in ("model", "asked") if name in product}
     return {
         "is": "seen", "thread": "thread-7", "state": state, "facts": facts, "lines": lines[place:to],
         "missing": "nothing", "next": str(to), "last": not alive and to == len(lines),
@@ -158,6 +175,10 @@ struct Workshop {
 
 impl Workshop {
     fn new(proves: &str, script: &str) -> Self {
+        Self::like(&json!({ "proves": proves }), script)
+    }
+
+    fn like(product: &Value, script: &str) -> Self {
         let place = Place::new();
         place.script("implement", script);
         let folder = place.path("runners/workshop");
@@ -174,7 +195,7 @@ impl Workshop {
             "command": ["python3", "-B", "./plugin.py"], "environment": [],
         });
         fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
-        behaves(&place, &json!({ "proves": proves }));
+        behaves(&place, product);
 
         let host = Orchard::start(&place);
         let plugin = plugin_when(&host, "attached", |plugin| !plugin.is_null());
@@ -252,11 +273,15 @@ impl Workshop {
 
     /// The program of the only agent so far.
     fn agent(&self) -> String {
+        self.notes()["agent"].to_string()
+    }
+
+    /// What the plugin noted about the only run so far.
+    fn notes(&self) -> Value {
         let notes = self.place.data().join("private/plugin-notes");
         let run = fs::read_dir(notes).unwrap().next().unwrap().unwrap();
         let notes = fs::read(run.path().join("notes.json")).unwrap();
-        let notes: Value = serde_json::from_slice(&notes).unwrap();
-        notes["agent"].to_string()
+        serde_json::from_slice(&notes).unwrap()
     }
 
     fn until_clean(&self) {
@@ -310,6 +335,317 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    shop.host.stop();
+}
+
+/// An update is a new build beside the old one, or a folder with another name.
+#[test]
+fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
+    let mut shop = Workshop::new("yes", WORKS);
+    let before = shop.place.path("runners/workshop");
+    let before = before.canonicalize().unwrap();
+    shop.host.stop();
+    fs::rename(&before, shop.place.path("runners/newer")).unwrap();
+
+    let moved = shop.place.path("moved");
+    let program = moved.join("target/debug/orchard");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::copy(own(env!("CARGO_BIN_EXE_orchard")), &program).unwrap();
+    for part in ["packs", "extensions"] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(part);
+        let copied = Command::new("cp").arg("-R").args([&from, &moved]).status();
+        assert!(copied.unwrap().success());
+    }
+    let pack = moved.join("packs/engineering/pack.json");
+    let mut words: Value = serde_json::from_slice(&fs::read(&pack).unwrap()).unwrap();
+    words["description"] = "The pack of the build that moved.".into();
+    fs::write(&pack, words.to_string()).unwrap();
+
+    shop.host = Orchard::start_build(&program, &shop.place, None);
+    let packs = shop.host.get("/api/packs").to_string();
+    assert!(
+        packs.contains("The pack of the build that moved."),
+        "{packs}"
+    );
+    // Its checks run with the extension beside it.
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.start_phase(&task, "Implement");
+    let done = shop.host.until_checked(&task, "Implement");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
+
+    // The plugin is another one now. It has no sign-in and no yes, and the page says why.
+    let plugin = plugin_when(&shop.host, "attached", |plugin| !plugin.is_null());
+    assert_eq!(plugin["id"], "workshop-2");
+    assert!(plugin["agreedAt"].is_null());
+    let why = format!(
+        "This is not the workshop from {}, and it does not get the sign-in of that one. Connect it \
+         again, or start Orchard with that folder after --runner.",
+        before.display()
+    );
+    assert_eq!(plugin["changed"], json!([why]));
+    shop.host.tap(
+        "/api/plugins/workshop-2/agree",
+        &json!({ "needs": plugin["needs"] }),
+    );
+    let plugin = plugin_when(&shop.host, "agreed", |one| one["agreedAt"].is_string());
+    assert_eq!(plugin["changed"], json!([]));
+    shop.host.stop();
+}
+
+/// The one that it was asked for is not said to have worked, and a change on the way is kept.
+#[test]
+fn the_models_that_a_plugin_names_are_kept_and_told_to_the_next_agent() {
+    let mut shop = Workshop::new("yes", "hang\n");
+    let models = |task: &Value| phase(task, "Implement")["run"]["models"].clone();
+    let task = shop.begin();
+    let named_until = |shop: &Workshop, product: Value, expected: Value| {
+        behaves(&shop.place, &product);
+        shop.host.until(&task, "Implement", |phase| {
+            phase["run"]["models"] == expected
+        });
+    };
+    named_until(&shop, json!({ "proves": "yes" }), json!([]));
+    let asked = json!({ "name": "gpt-one", "answered": false });
+    let one = json!({ "name": "gpt-one", "answered": true });
+    let two = json!({ "name": "gpt-two", "answered": true });
+    named_until(
+        &shop,
+        json!({ "proves": "yes", "asked": "gpt-one" }),
+        json!([asked]),
+    );
+    named_until(
+        &shop,
+        json!({ "proves": "yes", "asked": "gpt-one", "model": "gpt-one" }),
+        json!([asked, one]),
+    );
+    let last = json!({ "proves": "yes", "model": "gpt-two" });
+    named_until(&shop, last, json!([asked, one, two]));
+
+    // They are kept, and named to whoever works on this result.
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    shop.until_clean();
+    shop.host.stop();
+    shop.host = Orchard::start(&shop.place);
+    let kept = shop.host.task(&task);
+    assert_eq!(models(&kept), json!([asked, one, two]));
+    shop.host.stop();
+}
+
+#[test]
+fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
+    let shop = Workshop::new("yes", WORKS);
+    behaves(&shop.place, &json!({ "proves": "yes", "asked": "gpt-one" }));
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
+    shop.host.accept(&task, "Implement", false);
+    shop.until_clean();
+    shop.place.script("implement", "hang\n");
+    let next = shop.on_it(start(&shop.host.task(&task), "Verify"));
+    let brief = call(&shop.place, phase(&next, "Verify"), "get_brief", &json!({})).unwrap();
+    assert_eq!(
+        brief["earlier"][0]["by"]["model"],
+        "It was asked for gpt-one, and did not say which one answered."
+    );
+    shop.host.stop();
+}
+
+/// What the owner writes when they send a result back is the next worker's order. It gets all of it
+/// before it can finish, and before the results of checks.
+#[test]
+fn a_note_on_a_returned_result_reaches_the_next_worker_whole() {
+    let script = r#"
+write quiet.txt TODO say when.
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+
+== run 2
+call get_brief {}
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+call take_messages {}
+hang
+"#;
+    let shop = Workshop::new("yes", script);
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    let (path, mut back) = decide(&done, "Implement", "send_back");
+    let points = (1..=400).map(|n| format!("{n}. Ring at {n} \u{2026} \"loud\".\n"));
+    let note = format!("Two things.\n\n{}The end.", points.collect::<String>());
+    back["note"] = note.as_str().into();
+    shop.host.tap(&path, &back);
+    shop.until_clean();
+    let view = shop.host.until_status(&task, "Implement", "continue");
+    // That agent had its own logins, so the owner says that they looked at what it did.
+    let (path, mut goes_on) = resume(&view, "Implement");
+    goes_on["reviewed"] = true.into();
+    shop.on_it((path, goes_on));
+
+    shop.until_said(&task, "orchard take_messages: ");
+    let log = shop.log(&task);
+    let refused = log.find("A message came for you that you have not read");
+    assert!(refused < log.find("orchard take_messages: "), "{log}");
+    assert!(refused.is_some(), "{log}");
+    let view = shop.host.task(&task);
+    let told = call(
+        &shop.place,
+        phase(&view, "Implement"),
+        "take_messages",
+        &json!({}),
+    )
+    .unwrap();
+    let told = told["messages"].as_array().unwrap();
+    let kinds: Vec<_> = told.iter().map(|m| text(&m["kind"])).collect();
+    assert_eq!(kinds, ["note", "check", "check"], "checks are older");
+    assert_eq!(told[0]["text"], *note);
+    shop.host.stop();
+}
+
+/// Without a list the owner has to know the name of a model by heart.
+#[test]
+fn a_plugin_is_asked_for_its_models_when_the_owner_looks_and_its_list_forbids_nothing() {
+    let model = |name: &str, title: Value, efforts: Value| json!({ "name": name, "title": title, "efforts": efforts });
+    let long = "x".repeat(200);
+    let offers =
+        |models: Value, all: bool| json!({ "proves": "yes", "models": models, "all": all });
+    let some = [
+        model("large", json!("Large"), json!(["low", "high"])),
+        model("small", json!("small"), json!([])),
+        model("odd", json!(long), Value::Null),
+    ];
+    let shop = Workshop::like(&offers(json!(some), false), "call get_brief {}\nhang\n");
+    let path = format!("/api/accounts/{}/models", shop.account);
+    let listed = || {
+        let asked = fs::read_to_string(shop.place.path("listed"));
+        asked.unwrap_or_default().lines().count()
+    };
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.get("/api/accounts");
+    assert_eq!(listed(), 0, "nobody looked at the choice yet");
+
+    let told = json!({ "cutBy": "Workshop", "models": [
+        { "name": "large", "title": "Large", "efforts": ["low", "high"] },
+        { "name": "small", "efforts": [] },
+        { "name": "odd", "title": "x".repeat(80) },
+    ] });
+    // The page reads it again after each change. That asks the plugin nothing.
+    for _ in 0..3 {
+        assert_eq!(shop.host.get(&path), told);
+    }
+    assert_eq!(listed(), 1);
+
+    let (start, mut body) = start(&shop.host.task(&task), "Implement");
+    body["asks"] = json!({ "model": "not-in-the-list", "effort": "medium" });
+    shop.on_it((start, body));
+    shop.until_said(&task, "get_brief");
+    let asked = &shop.notes()["ask"];
+    assert_eq!(
+        (&asked["model"], &asked["effort"]),
+        (&json!("not-in-the-list"), &json!("medium"))
+    );
+    assert_eq!(listed(), 1, "a start does not look at the list");
+
+    // The owner asks the plugin about itself, so the list is asked for anew when they look at it.
+    let look_again = |product: &Value| {
+        behaves(&shop.place, product);
+        let ask = format!("/api/accounts/{}/ask", shop.account);
+        shop.host.tap(&ask, &json!({}));
+        shop.host.get(&path)
+    };
+    let whole = look_again(&offers(json!([some[1]]), true));
+    assert_eq!(
+        whole,
+        json!({ "models": [{ "name": "small", "efforts": [] }] })
+    );
+    for (wrong, why) in [
+        (json!([some[0], some[0]]), "Two models share a name"),
+        (
+            json!([model("two words", Value::Null, Value::Null)]),
+            "Orchard cannot read its answer",
+        ),
+        (json!(vec![&some[1]; 101]), "Orchard cannot read its answer"),
+        (json!([]), "It says: The Workshop is dark."),
+    ] {
+        let told = look_again(&offers(wrong, true));
+        assert_eq!(told["models"], json!([]));
+        let said = text(&told["why"]);
+        assert!(
+            said.starts_with("The plugin workshop did not say which models it has."),
+            "{said}"
+        );
+        assert!(said.contains(why), "{said}");
+    }
+    shop.host.stop();
+
+    let older = Workshop::new("yes", WORKS);
+    let told = older
+        .host
+        .get(&format!("/api/accounts/{}/models", older.account));
+    let why = "Its plugin does not tell Orchard which models it has.";
+    assert_eq!(told, json!({ "models": [], "why": why }));
+    older.host.stop();
+}
+
+/// Only the owner who looks at the choice waits for it. Work starts and stops as ever.
+#[test]
+fn a_plugin_that_hangs_or_dies_over_its_models_holds_up_no_run() {
+    let some = |name: &str| json!([{ "name": name, "title": null, "efforts": null }]);
+    let product =
+        |models: Value, takes: u32| json!({ "proves": "yes", "models": models, "takes": takes });
+    let shop = Workshop::like(&product(json!("dies"), 0), "call get_brief {}\nhang\n");
+    let path = format!("/api/accounts/{}/models", shop.account);
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    let listed = || fs::read_to_string(shop.place.path("listed")).unwrap_or_default();
+    let until_asked = |times: usize| {
+        let began = Instant::now();
+        while listed().lines().count() < times {
+            assert!(began.elapsed().as_secs() < 20, "nobody asked it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let why = |told: &Value| {
+        assert_eq!(told["models"], json!([]));
+        text(&told["why"]).to_owned()
+    };
+    let died = why(&shop.host.get(&path));
+    assert!(
+        died.contains("did not say which models it has. It ended with exit status: 3"),
+        "{died}"
+    );
+
+    // The owner asks the plugin about itself while it still thinks. What it says then is old.
+    behaves(&shop.place, &product(some("old"), 3));
+    shop.host.tap(&ask, &json!({}));
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| shop.host.get(&path));
+        until_asked(2);
+        behaves(&shop.place, &product(some("new"), 0));
+        shop.host.tap(&ask, &json!({}));
+        assert!(!old.is_finished(), "it came too soon to show anything");
+        assert_eq!(old.join().unwrap()["models"][0]["name"], "old");
+    });
+    assert_eq!(shop.host.get(&path)["models"][0]["name"], "new");
+
+    behaves(&shop.place, &product(some("never"), 600));
+    shop.host.tap(&ask, &json!({}));
+    std::thread::scope(|scope| {
+        let hangs = scope.spawn(|| shop.host.get(&path));
+        until_asked(4);
+        let task = shop.begin();
+        shop.until_said(&task, "get_brief");
+        let (stop, body) = shop.stop_tap(&task);
+        shop.host.tap(&stop, &body);
+        shop.host.until_status(&task, "Implement", "stopped");
+        shop.until_clean();
+        assert!(!hangs.is_finished(), "the run waited for the list");
+        let hung = why(&hangs.join().unwrap());
+        assert!(hung.contains("It took too long."), "{hung}");
+    });
+    assert!(!lives(listed().lines().last().unwrap()), "it still runs");
     shop.host.stop();
 }
 

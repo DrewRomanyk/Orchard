@@ -7,10 +7,10 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Error, Exit, Failure, Kind,
+    Adapter, Answered, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind,
     Launch, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const TOKEN: &str = "a-secret-token";
@@ -48,7 +48,7 @@ fn assignment(dir: &TempDir) -> Assignment {
         },
         token: None,
         model: Some("some-model".into()),
-        effort: Some(Effort::Low),
+        effort: Some("low".into()),
         path: "/usr/bin:/bin".into(),
         env: vec![("OPENSSL_CONF".into(), "/dev/null".into())],
     }
@@ -1263,6 +1263,79 @@ fn claude_output() {
     assert_eq!(lines.len(), 2);
 }
 
+/// What each line of the tool says about the model, as the page is told.
+fn models(tool: &dyn Adapter, lines: &[Value]) -> Vec<(String, Option<String>)> {
+    let mut reader = tool.reader();
+    let mut found = Vec::new();
+    for line in lines {
+        reader.line(Stream::Out, line.to_string().as_bytes());
+        found.extend(reader.answered());
+    }
+    found
+        .into_iter()
+        .map(|Answered { model, instead_of }| (model, instead_of))
+        .collect()
+}
+
+#[test]
+fn claude_names_the_model_of_each_answer() {
+    let claude = Claude::installed("");
+    let start = |model: &str| json!({ "type": "system", "subtype": "init", "model": model });
+    let answer = |model: &str| json!({ "type": "assistant", "message": { "model": model } });
+    let said = |asked: &str, answers: &[&str]| {
+        let answers = answers.iter().map(|model| answer(model));
+        let lines: Vec<_> = [start(asked)].into_iter().chain(answers).collect();
+        models(&claude, &lines)
+    };
+    let one = |model: &str| (model.to_owned(), None);
+    // Once, however many answers there are. It writes a word about an error itself.
+    let opus = "claude-opus-5-6";
+    assert_eq!(said(opus, &[opus, "<synthetic>", opus]), [one(opus)]);
+    assert_eq!(said(opus, &["<synthetic>"]), []);
+    // The same one, by a longer name.
+    assert_eq!(said("claude-opus-5-6[1m]", &[opus]), [one(opus)]);
+    let dated = "claude-opus-5-6-20261101";
+    assert_eq!(said(opus, &[dated]), [one(dated)]);
+    let other = |model: &str| (model.to_owned(), Some(opus.to_owned()));
+    let small = "claude-haiku-5-5";
+    assert_eq!(said(opus, &[small]), [other(small)]);
+    // Once the right one answered, another one works beside it. Also if it has a longer name.
+    assert_eq!(said(opus, &[opus, small]), [one(opus), one(small)]);
+    let long = "claude-opus-5-6[1m]";
+    assert_eq!(
+        said(long, &[opus, small, opus]),
+        [opus, small, opus].map(one)
+    );
+    assert_eq!(said(opus, &[dated, small]), [dated, small].map(one));
+    let near = "claude-opus-5-6-fast";
+    assert_eq!(said(opus, &[near]), [other(near)]);
+    // No name at all, and none that a page could show.
+    let long = "x".repeat(201);
+    assert_eq!(said(opus, &["", "two words", &long]), []);
+    assert_eq!(said("", &[small]), [one(small)]);
+}
+
+#[test]
+fn codex_names_a_model_only_if_it_is_another_one() {
+    let codex = Codex::installed("");
+    let line = |kind: &str, field: &str, text: &str| json!({ "type": "item.completed", "item": { "type": kind, field: text } });
+    let other = |said: &str| models(&codex, &[line("error", "message", said)]);
+    let small = [("gpt-small".to_owned(), Some("gpt-large".to_owned()))];
+    assert_eq!(other("model rerouted: gpt-large -> gpt-small"), small);
+    assert_eq!(
+        other("model rerouted: gpt-large -> gpt-small (busy)"),
+        small
+    );
+    assert_eq!(other("Another warning"), []);
+    // An agent can say the same words.
+    let said = line(
+        "agent_message",
+        "text",
+        "model rerouted: gpt-large -> gpt-small",
+    );
+    assert_eq!(models(&codex, &[said]), []);
+}
+
 #[test]
 fn antigravity_output() {
     let tool = antigravity();
@@ -1474,6 +1547,65 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
         codex("echo API key configured", &by_key),
         Some((why, false))
     );
+}
+
+/// Each tool is asked in its own way, and no task and no model has a part in it.
+#[test]
+fn a_tool_says_which_models_it_offers() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = |rest: &str| {
+        let asked = dir.path().join("asked").display().to_string();
+        bare_program(&dir, &format!("echo \"$*\" > '{asked}'\n{rest}"))
+    };
+    let asked = || fs::read_to_string(dir.path().join("asked")).unwrap();
+    let names = |tool: &dyn Adapter| {
+        let models = tool.models()?;
+        let short = |model: orchard_runner::Model| format!("{} {:?}", model.name, model.efforts);
+        Some(models.into_iter().map(short).collect::<Vec<_>>())
+    };
+    let codex = |rest: &str| {
+        let program = note(rest);
+        names(&Codex {
+            program,
+            by_use: None,
+        })
+    };
+    // The real catalog is as long as this.
+    let long = "head -c 1000000 /dev/zero | tr '\\0' x";
+    let model =
+        r#""slug":"six","visibility":"list","supported_reasoning_levels":[{"effort":"max"}]"#;
+    let catalog = format!("printf '{{\"models\":[{{{model},\"told\":\"'; {long}; printf '\"}}]}}'");
+    assert_eq!(codex(&catalog), Some(vec!["six [\"max\"]".into()]));
+    assert_eq!(asked(), "debug models\n");
+    assert_eq!(codex("echo unknown command >&2; exit 2"), None);
+
+    let claude = |rest: &str| {
+        let program = note(rest);
+        names(&Claude {
+            program,
+            by_use: None,
+        })
+    };
+    let answer = r#"{"type":"control_response","response":{"response":{"models":[
+        {"value":"big","supportedEffortLevels":["low"]}]}}}"#
+        .replace('\n', "");
+    // It ends once nobody can write to it any more.
+    let answers = format!("read -r line; case $line in *initialize*) echo '{answer}' ;; esac; cat");
+    assert_eq!(claude(&answers), Some(vec!["big [\"low\"]".into()]));
+    let args = asked();
+    for closed in [
+        "--restricted",
+        "--strict-mcp-config",
+        "\"disableAllHooks\":true",
+    ] {
+        assert!(args.contains(closed), "{args}");
+    }
+    assert_eq!(claude("cat"), None);
+    let antigravity = Antigravity {
+        program: note("exit 1"),
+        home: dir.path().into(),
+    };
+    assert_eq!(names(&antigravity), None);
 }
 
 /// What the owner's terminal sets for a tool, a run does not get. And looking at the report of Codex

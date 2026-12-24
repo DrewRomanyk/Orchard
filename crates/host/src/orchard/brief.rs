@@ -1,12 +1,14 @@
 //! What a worker reads first.
 
-use orchard_core::AccountKind;
+use orchard_core::{AccountKind, delivery::NOTE};
 use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
-use orchard_store::{AccountView, PhaseSummary, PhaseView, ResultView, TaskView, Worker};
+use orchard_store::{
+    AccountView, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, Worker,
+};
 
-use super::{Orchard, Reply, SPACE, blocking, nothing_here, show};
+use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
 use crate::{
     desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
     secret::hash,
@@ -24,6 +26,27 @@ const LEAD_PURPOSE: &str = "Workers' questions reach you before the owner. Settl
     Answer the owner when they write to you.";
 const LEAD_PROOF: &str = "Every question you took is answered with its basis, or passed up. \
     Every message of the owner has your answer.";
+
+/// What a worker has to know before everything else: this phase had a result, and the owner wants
+/// it changed. Nothing is said if a new approval or the reopening of earlier work overtook that.
+fn returned(phase: &PhaseView) -> Option<String> {
+    let did = match phase.returned? {
+        Returned::SentBack => "The owner sent the last result of this phase back.",
+        Returned::Reopened => {
+            "The owner had accepted the last result of this phase, and opened the phase again."
+        }
+    };
+    let order = if phase.waiting.iter().any(|one| one.kind == NOTE) {
+        "Their note is in take_messages and is the order for this run, within the approved design. \
+         Read it before you do anything else. If it goes against the design, ask."
+    } else if (phase.taken_up.iter()).any(|one| one.kind == NOTE && !one.outdated) {
+        "Their note is in `takenUp`, because an earlier worker or you marked it as handled. This \
+         run is still about it: check that your result meets it."
+    } else {
+        return None;
+    };
+    Some(format!("{did} {order}"))
+}
 
 /// The headings of a Markdown text with the lines below each, up to the next heading.
 fn sections(text: &str) -> Vec<(&str, Vec<&str>)> {
@@ -165,8 +188,9 @@ fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
     )
 }
 
-/// No tool reports the model that it used.
-fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
+/// Not every tool says which model worked.
+fn made_by(run: Option<&RunView>, accounts: &[AccountView]) -> MadeBy {
+    let id = run.map_or("unknown", |run| &run.account);
     let account = accounts.iter().find(|account| account.id == id);
     let (tool, model) = match account.map(|account| account.kind) {
         Some(AccountKind::StandIn) => ("Stand-in", "None. It follows a script."),
@@ -178,8 +202,26 @@ fn made_by(id: &str, accounts: &[AccountView]) -> MadeBy {
     MadeBy {
         account: account.map_or(id, |account| &account.name).into(),
         tool: tool.into(),
-        model: model.into(),
+        model: run
+            .and_then(|run| model_of(run.models.as_deref(), run.asks.model.as_deref()))
+            .unwrap_or_else(|| model.into()),
     }
+}
+
+/// What the tool or a plugin named, or else what the owner chose.
+fn model_of(named: Option<&[Named]>, chosen: Option<&str>) -> Option<String> {
+    let models = named.unwrap_or_default();
+    let of = |answered: bool| {
+        let models = models.iter().filter(|one| one.answered == answered);
+        let names: Vec<_> = models.map(|one| &*one.model).collect();
+        (!names.is_empty()).then(|| names.join(", then "))
+    };
+    of(true).or_else(|| {
+        let asked = of(false).or_else(|| chosen.map(Into::into))?;
+        Some(format!(
+            "It was asked for {asked}, and did not say which one answered."
+        ))
+    })
 }
 
 const UNKNOWN_MODEL: &str = "Unknown. The tool did not say.";
@@ -225,7 +267,7 @@ fn earlier(
         });
         EarlierResult {
             phase: line.name.clone(),
-            by: made_by(run.map_or("unknown", |run| &run.account), accounts),
+            by: made_by(run, accounts),
             base_commit: full.base.clone(),
             commit: result.commit.clone(),
             summary: result.summary.clone(),
@@ -322,6 +364,7 @@ impl Orchard {
             let skill = own.lead_skill().map(|skill| to_read(skill, OWN_PACK));
             let files = self.places.readable(worker);
             return Ok(Brief {
+                returned: None,
                 project: project.name,
                 task: None,
                 phase: "Lead".into(),
@@ -331,7 +374,9 @@ impl Orchard {
                 design: None,
                 last_save,
                 base_commit: None,
+                newer_base: None,
                 earlier: vec![],
+                taken_up: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
                 skills: skill.into_iter().collect(),
@@ -351,6 +396,7 @@ impl Orchard {
         let skills = (own.map(|skill| to_read(skill, OWN_PACK)))
             .chain(others.map(|skill| to_read(skill, &snapshot.pack)));
         Ok(Brief {
+            returned: returned(phase),
             project: project.name,
             task: Some(BriefTask {
                 title: view.summary.title.clone(),
@@ -363,7 +409,11 @@ impl Orchard {
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
+            newer_base: (phase.joined.as_ref())
+                .filter(|joined| !joined.settled)
+                .map(newer::told),
             earlier: earlier(&view, position, &snapshot, &accounts),
+            taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
             project_files: None,
             skills: skills.collect(),
@@ -378,6 +428,23 @@ mod tests {
     const DESIGN: &str = "# Quiet hours\n\nIntro.\n\n## Acceptance\n\n- At night nothing \
         rings,\n  not even once.\n- In the morning it does.\n1. Even on Sunday.\n\n```sh\n# Not a \
         heading\n```\n\n## Out of **scope**\n\n- The weekend.\n";
+
+    #[test]
+    fn a_model_that_was_only_asked_for_is_never_said_to_have_worked() {
+        let one = |model: &str, answered| Named {
+            model: model.into(),
+            answered,
+        };
+        let (asked, other) = (one("large", false), one("small", true));
+        assert_eq!(model_of(None, None), None);
+        assert_eq!(model_of(Some(&[]), None), None);
+        let nobody = "It was asked for large, and did not say which one answered.";
+        assert_eq!(model_of(None, Some("large")).unwrap(), nobody);
+        let asked_only = std::slice::from_ref(&asked);
+        assert_eq!(model_of(Some(asked_only), Some("short")).unwrap(), nobody);
+        let both = [asked, other];
+        assert_eq!(model_of(Some(&both), Some("large")).unwrap(), "small");
+    }
 
     #[test]
     fn the_acceptance_cases_are_read_from_their_section_only() {

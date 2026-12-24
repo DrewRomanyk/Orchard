@@ -81,6 +81,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
 - If several agents share a computer, only one heavy job runs at a time, and short ones may run beside it. The full check is a heavy job. `--changed` is a short one, unless its first line says otherwise. Then stop it and run it as a heavy one.
+- What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 

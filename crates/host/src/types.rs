@@ -200,6 +200,20 @@ sent! {
         /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
+        /// The names of the checks that never passed or failed, neither for a task nor when the
+        /// owner tried them. Orchard forgets what was tried when it stops. Absent if there are none.
+        unseen_checks: Vec<String>,
+        /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
+        /// if none runs.
+        running_check: RunningCheck,
+    }
+
+    /// Two tasks can have the same commit. Then it counts for both, and this names the first.
+    struct RunningCheck {
+        name: String,
+        task_id: Id,
+        title: String,
+        started_at: String,
     }
 
     struct OlderChecks {
@@ -288,6 +302,8 @@ sent! {
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
+        /// What its next run asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         run: Run,
         /// Why a question would skip the Lead now, in plain words.
         detail: String,
@@ -418,6 +434,8 @@ sent! {
         /// When the next of them starts, in a sentence.
         says: String,
         ;
+        /// What each of them asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
         stuck: String,
     }
@@ -629,9 +647,17 @@ sent! {
         /// workflow says.
         earlier: Vec<Id>,
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
-        /// because nobody has to do anything about it. The worker still hears of it.
+        /// because nobody has to do anything about it. The worker still hears of it. What somebody
+        /// said comes before the results of checks.
         waiting: Vec<Message>,
+        /// What the owner or the Lead said since the last accepted result and a worker marked as
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
+        taken_up: Vec<Message>,
         ;
+        /// What the owner chose last for a phase of this name in the project, for each account where
+        /// they chose anything.
+        chosen_before: Vec<ChosenBefore>,
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
         /// nobody can tell. Say it beside Start and Continue.
@@ -642,6 +668,10 @@ sent! {
         base_commit: String,
         /// Why nobody knows what it would start from, and what to do.
         base_problem: String,
+        /// The newest commit of the base branch, if Continue can bring it into the work first. Never
+        /// do that without asking. Absent for a phase that builds on another one, that only reads or
+        /// that cannot be continued now.
+        newer_base: String,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -661,6 +691,8 @@ sent! {
         publication: i64,
         revision: i64,
         ;
+        /// Absent if the owner chose nothing.
+        asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
         /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
         /// minute at least. A long command gives no sign, and a tool that tries again after an
@@ -678,7 +710,18 @@ sent! {
         /// True while something of an ended one may still run. Its log can still grow until then, so
         /// nobody has read all of it yet.
         closing: bool,
+        /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
+        /// if Orchard looked after the run itself, and the tool named none.
+        models: Vec<Model>,
     }
+
+    struct Model {
+        name: String,
+        /// It worked. Otherwise the tool was only asked for it.
+        answered: bool,
+    }
+
+    struct ChosenBefore { account_id: Id, asks: Asks, }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
 
@@ -994,6 +1037,29 @@ sent! {
         answered: bool,
     }
 
+    /// What an account's tool says about its models. Orchard keeps no list of its own.
+    struct Models {
+        /// In the tool's order. Empty if nobody knows, and then `why` says so.
+        models: Vec<OfferedModel>,
+        ;
+        why: String,
+        /// Who left some out, if that is not all there are. The owner can write another name.
+        cut_by: String,
+    }
+
+    struct OfferedModel {
+        /// What a run asks for.
+        name: String,
+        ;
+        /// What people call it.
+        title: String,
+        /// The full name that `name` stands for at the moment.
+        stands_for: String,
+        /// How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+        /// and empty if there is nothing to choose.
+        efforts: Vec<String>,
+    }
+
     struct KeptAnswer {
         /// When the tool said last that it can be used.
         at: String,
@@ -1206,6 +1272,19 @@ sent! {
         more: Vec<ChangedName>,
     }
 
+    /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
+    struct WouldBring {
+        /// The branch as the owner knows it.
+        branch: String,
+        /// How many commits the work does not have yet. With 0 there is nothing to bring in.
+        commits: i64,
+        /// The files that would not fit. The next worker would get both sides and solve that.
+        conflicts: Vec<String>,
+        /// Files with work of this task that was merged there and taken out again. The work would
+        /// lose it too.
+        taken_back: Vec<String>,
+    }
+
     /// The same as in a `FileChange`.
     struct ChangedName {
         path: String,
@@ -1245,6 +1324,9 @@ sent! {
         /// Orchard removes none.
         leaves: Vec<LeftBranch>,
         ;
+        /// What one reads now at the pull request that it goes onto. This tap does not change it, so
+        /// say that the owner should look if it still fits.
+        stays: StaysThere,
         /// Why this title cannot be sent as it is.
         title_problem: String,
         /// The one that was sent before: one that did not get to the end and that this one would
@@ -1261,6 +1343,9 @@ sent! {
         /// tell, or not in time: then nobody knows.
         conflicts: Vec<String>,
     }
+
+    /// The words of a pull request at GitHub. Somebody else can have written them.
+    struct StaysThere { title: String, text: String, }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
@@ -1305,6 +1390,10 @@ pub struct Sends {
     /// commit gets the title. Absent if this opens a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onto: Option<i64>,
+    /// The commit of the base branch that came into the work after `parent`. It becomes the second
+    /// parent, so the commit is a merge, and `changes` compares with this one instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1352,6 +1441,19 @@ pub struct HowToTry {
     /// The owner's line beside the link, such as what it does not show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// What the owner chose for a run, in the tool's own words. It takes its own default for what is
+/// absent. This is what it was asked for, and not what answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct Asks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// How hard it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// The flag of a task that exists and that a line of a Lead's list waits for.
@@ -1519,9 +1621,11 @@ received! {
         was: Option<LeadShown>,
         /// The generation of the Lead's run if one was going on.
         working: Option<i64>,
+        /// What it asks its tool for, from its next run on.
+        asks: Option<Asks>,
     }
 
-    struct LeadShown { account_id: Id, starts_itself: bool, }
+    struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
 
     struct NewTask {
         request_id: RequestId,
@@ -1568,6 +1672,7 @@ received! {
         signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
+        asks: Option<Asks>,
     }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
@@ -1584,6 +1689,7 @@ received! {
         newest: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
+        asks: Option<Asks>,
     }
 
     /// Nothing of the task starts by itself any more.
@@ -1617,6 +1723,7 @@ received! {
         /// What the next worker gets, as shown.
         earlier: Vec<Id>,
         waiting: Vec<Id>,
+        asks: Option<Asks>,
     }
 
     struct Continue {
@@ -1639,6 +1746,11 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
+        asks: Option<Asks>,
+        /// `Phase.newerBase` on screen, if the owner wants it in the work before the worker starts.
+        /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
+        /// `baseCommit` is this one.
+        newer_base: Option<String>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }
@@ -1664,6 +1776,7 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
     }
 
@@ -1884,6 +1997,7 @@ received! {
         /// `Account.kind` and `Account.signedIn` on screen.
         kind: AccountKind,
         signed_in: Option<String>,
+        asks: Option<Asks>,
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }

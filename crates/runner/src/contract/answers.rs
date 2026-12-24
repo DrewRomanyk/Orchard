@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     requests::{Pays, Reach},
-    words::{Argument, Count, Few, Format1, FullPath, Id, Name, Server, Set, Why, Words},
+    words::{
+        Argument, Count, Few, Format1, FullPath, Id, ModelName, Name, Server, Set, Why, Words,
+    },
 };
-use crate::adapter::LineKind;
+use crate::adapter::{Effort, LineKind};
 
 /// What a runner says. All of it is a report, and all text in it is untrusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +23,7 @@ pub enum Answer {
     Decide(Settled),
     Answer(Settled),
     Room(Planned),
+    Models(Listed),
 }
 
 impl End {
@@ -215,6 +218,9 @@ pub enum Resets {
 pub struct Facts {
     /// The one that answered, not the one that was asked for. The same holds for `effort`.
     pub model: Option<Id>,
+    /// The one that was asked for. A runner that cannot always name `model` says at least this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Id>,
     pub effort: Option<Id>,
     pub tokens: Option<Count>,
     pub context: Option<Context>,
@@ -302,4 +308,29 @@ pub struct RoomPlan {
     pub readable: Set<FullPath, 0, 20>,
     /// Nothing else can be reached.
     pub servers: Set<Server, 0, 20>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Listed {
+    Models(ModelList),
+    Unknown { why: Why },
+}
+
+/// A help for the owner and never a limit. They can ask for a model that is not in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelList {
+    /// In the product's own order. No name is there twice.
+    pub models: Few<ListedModel, 1, 100>,
+    /// The runner is sure that there are no others.
+    pub all: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedModel {
+    pub name: ModelName,
+    /// What people call it.
+    pub title: Option<Id>,
+    /// Those that [`Prepare`](super::Prepare) can ask of it. Empty if there is no choice.
+    pub efforts: Option<Set<Effort, 0, 3>>,
 }

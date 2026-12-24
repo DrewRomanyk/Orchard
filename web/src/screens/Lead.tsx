@@ -3,10 +3,11 @@ import * as paths from "../api/paths.ts";
 import type { Account, Lead, Project, SetLead } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { accountName, count, runWord } from "../ui/words.ts";
+import { accountName, count, modelWord, runWord } from "../ui/words.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
+import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -46,6 +47,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
       <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design, give permission or accept a result.</p>
       <Facts rows={[
         ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
+        ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
         ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
         ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you write to it, or tap “Ask the Lead” on a question"],
         ["Before it needs you", lead.left > 0
@@ -53,6 +55,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           : "It has used its questions. The next ones come to you."],
         ...(run ? [["Last run", <>
           {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
+          {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
           {run.detail && <>. <Inert text={run.detail} /></>}
         </>] as [string, ReactNode]] : []),
       ]} />
@@ -98,14 +101,16 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   const now = project.lead;
   const [chosen, setChosen] = useState(now?.accountId ?? "");
   const [itself, setItself] = useState(now?.startsItself ?? false);
+  const choosing = useAsks(`lead ${project.id}`, (id) => (now?.accountId === id ? now.asks : undefined));
   const shown = useShown({
-    lead: now && { accountId: now.accountId, startsItself: now.startsItself },
+    lead: now && { accountId: now.accountId, startsItself: now.startsItself, ...(now.asks && { asks: now.asks }) },
     working: now?.status === "working" ? now.run?.generation : undefined,
     accounts: accounts.map(terms),
   }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   const never = account?.starts === "ask";
   const startsItself = Boolean(account) && !never && itself;
+  const asking = choosing.of(account?.id);
   return (
     <div className="panel">
       <h3>Who sees questions first?</h3>
@@ -157,19 +162,23 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {now?.status === "working" && chosen !== now.accountId && (
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
+      {account && <ChooseAsks group={`lead ${project.id}`} alone={startsItself} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {account && now?.status === "working" && chosen === now.accountId && !same(asking.asks, now.asks ?? {}) && (
+        <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
+      )}
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
+        <Act look="go" change={change} shown={shown} off={account && (notReady(account) ?? notNamed(asking))} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
-            ...(next ? { accountId: next.id } : {}), startsItself, ...(was.lead ? { was: was.lead } : {}),
+            ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(choosing.of(next.id))), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", done: close });
+          }, { say: next ? "Lead saved" : "Lead turned off", sent: choosing.draft, done: close });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>
-        <button type="button" className="btn plain" onClick={close}>Cancel</button>
+        <button type="button" className="btn plain" onClick={() => { choosing.drop(); close(); }}>Cancel</button>
       </div>
     </div>
   );

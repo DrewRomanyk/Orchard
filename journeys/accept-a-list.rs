@@ -19,9 +19,9 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Aim, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Proposed,
-    Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, Worker, Workflow,
-    WorkflowPhase,
+    Accept, Aim, Asks, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Order,
+    Proposed, Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, Worker,
+    Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -113,6 +113,7 @@ type Accepted = std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepte
 /// What the owner's page shows beside the list, and what they choose.
 struct Screen {
     starts: Starts,
+    asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
     base: String,
     flags: BTreeMap<String, Option<String>>,
@@ -125,6 +126,7 @@ impl Screen {
         let (base, flags) = view.map(|view| (view.base, view.flags)).unwrap_or_default();
         Ok(Self {
             starts: starts(),
+            asks: BTreeMap::new(),
             kind: AccountKind::Codex,
             base,
             flags,
@@ -141,6 +143,7 @@ impl Screen {
         let accept = Accept {
             number,
             starts: &self.starts,
+            asks: &self.asks,
             accounts: &accounts.collect(),
             base: &self.base,
             flags: &self.flags,
@@ -326,6 +329,41 @@ async fn the_owner_chooses_the_account() -> Result<()> {
     Ok(())
 }
 
+/// They also choose what the workers of a line ask their tool for. Nothing else can start then.
+#[tokio::test]
+async fn the_owner_chooses_the_model_of_a_line() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let number = desk.sends(&desk.lead().await?, "c1", &example()).await?;
+    let asks = Asks {
+        model: Some("six".into()),
+        effort: Some("ultra".into()),
+    };
+    let mut screen = Screen::of(store, number).await?;
+    screen.asks.insert("format", asks.clone());
+    let accept = async |screen: &Screen| screen.accept(store, named("yes"), number).await;
+    let tasks = done(accept(&screen).await?.unwrap());
+    assert!(matches!(accept(&screen).await?, Ok(Tapped::Repeat(_))));
+    let without = desk.accepts(named("yes"), number).await?;
+    assert_eq!(without, Ok(Tapped::Refused(Refusal::Conflict)));
+
+    let one = store.to_start("home").await?.remove(0);
+    assert_eq!((&one.task, &one.asks), (&tasks["format"], &asks));
+    let order = Order {
+        plan: desk.plan(&one.task).await?.version,
+        ..order()
+    };
+    let start =
+        async |order| (store.start_approved("home", &one.phase, "base", order, Some("drew"))).await;
+    let other = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(start(order).await?.unwrap_err(), other);
+    let asks = &one.asks;
+    let handed = start(Order { asks, ..order }).await?.unwrap();
+    let standing = store.standing(&handed.worker).await?.unwrap();
+    assert_eq!(&standing.asks, asks);
+    Ok(())
+}
+
 #[tokio::test]
 async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let desk = Desk::open().await?;
@@ -346,6 +384,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let accept = Accept {
         number: newer,
         starts: &BTreeMap::new(),
+        asks: &BTreeMap::new(),
         accounts: &BTreeMap::new(),
         base: &screen.base,
         flags: &screen.flags,

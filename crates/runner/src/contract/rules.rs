@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     NoAnswer,
     answers::{
-        Answer, Description, End, Left, Looked, Missing, Prepared, Seen, Settled, Started, State,
-        Wish,
+        Answer, Description, End, Left, Listed, Looked, Missing, Prepared, Seen, Settled, Started,
+        State, Wish,
     },
     requests::{Local, Look, Pays, Place, Prepare, Reach, Request},
     words::{FullPath, Id, RunId, Words},
@@ -103,6 +103,13 @@ impl Talk {
             }
             // `RoomPlan::check` knows the folders that it has to keep away from.
             (None, Answer::Room(_)) if matches!(request, Request::Room(_)) => {}
+            (None, Answer::Models(told)) if matches!(request, Request::Models(_)) => {
+                if let Listed::Models(list) = told {
+                    let names: BTreeSet<_> = list.models.iter().map(|one| &one.name).collect();
+                    let once = names.len() == list.models.len();
+                    ensure(once, "Two models share a name")?;
+                }
+            }
             (None, _) => return Err(ANOTHER_CALL),
             (Some((run, files)), _) => {
                 let Some(told) = self.runs.get_mut(run) else {

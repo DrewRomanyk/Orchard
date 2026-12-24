@@ -155,6 +155,23 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
 
+-- The models that a tool or a plugin named for a run, each once and in that order. `answered` is 0 for
+-- one that was only asked for.
+CREATE TABLE IF NOT EXISTS run_models (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    model TEXT NOT NULL CHECK (model <> ''),
+    answered INTEGER NOT NULL CHECK (answered IN (0, 1)),
+    PRIMARY KEY (space, phase, generation, model, answered),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS run_models_insert AFTER INSERT ON run_models BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
 -- A program that starts agents, as the owner attached it. The ID belongs to the folder and the name
 -- together, so another plugin never gets the sign-in that is kept under it. `agreed` is what the
 -- owner saw that it is, runs and gets, as JSON. It is never started as anything else.

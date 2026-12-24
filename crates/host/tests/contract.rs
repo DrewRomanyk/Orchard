@@ -69,6 +69,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let previews = all(PreviewState::ALL, |state| json(&preview(state)));
     add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
+    add("RunningCheck", vec![json(&running_check())]);
     let unread = Upstream {
         read_at: None,
         problem: None,
@@ -95,6 +96,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         holds: false,
         says: s("It does not start by itself any more, because its design changed."),
         stuck: None,
+        asks: None,
         ..full_task().starts_itself.unwrap()
     };
     add("StartsItself", vec![json(&over), json(&starts)]);
@@ -127,6 +129,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Phase", vec![json(&phase()), json(&full_phase())]);
     let runs = all(Ending::ALL, |ending| json(&ended(ending)));
     add("Run", [vec![json(&run())], runs].concat());
+    let plain = json(&Asks::default());
+    add("Asks", vec![json(&asks()), plain]);
+    add("ChosenBefore", vec![json(&chosen_before())]);
     add("Save", vec![json(&full_phase().save)]);
     add("WithoutMerge", vec![json(&full_phase().starts_without)]);
     add("Check", checks().iter().map(json).collect());
@@ -208,6 +213,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     });
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
+    let unknown = Models {
+        models: vec![],
+        why: Some("Codex does not say which models it has.".into()),
+        cut_by: None,
+    };
+    let cut = Models {
+        cut_by: Some("Example".into()),
+        ..models()
+    };
+    add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
+    add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {
         accepted_at: None,
@@ -272,12 +288,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&name(None)), json(&name(Some(FileKind::Link)))],
     );
     add("Changes", vec![json(&changes()), json(&all_listed)]);
+    add("WouldBring", vec![json(&would_bring())]);
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,
         merged_unsure: None,
         conflicts: None,
         instead: None,
+        stays: None,
         ..pull_request()
     };
     add(
@@ -360,7 +378,9 @@ const PARTS: &[&str] = &[
     "NotPassed",
     "Sends",
     "SendingShown",
+    "StaysThere",
     "LeftBranch",
+    "Model",
     "Original",
     "PhaseLine",
     "RevisionLine",

@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
@@ -70,7 +70,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
 
@@ -118,6 +118,25 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
 type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; programsUnsure: boolean; mergedUnsure: boolean };
 const factsOf = ({ sends, instead, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
+/** Where one reads it, if that is at the host that Orchard sent it to. */
+const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
+
+/** What stands at GitHub and that a later commit does not change. It was written for what was sent before. */
+function Stays({ number, says, address }: { number: number; says: { title: string; text: string }; address: string | undefined }) {
+  const there = `#${number} on GitHub`;
+  return (
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3" aria-labelledby="stays-there">
+      <h4 id="stays-there" className="font-semibold">Title and text of #{number}</h4>
+      <p>
+        <b>They stay as they are. Look if they still fit what you send now.</b> You can change them
+        at {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{there}</a> : there}.
+      </p>
+      <Said by="Title now"><p><Inert text={says.title} /></p></Said>
+      {says.text.trim() ? <Said by="Text now"><Doc text={says.text} top={5} /></Said> : <p className="text-muted-foreground">It has no text.</p>}
+    </section>
+  );
+}
+
 function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullRequest; shown: Shown<Read>; again: boolean; leave: () => void }) {
   const { sends, changes, leaves, instead } = of;
   const { onto } = sends;
@@ -143,10 +162,11 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
-      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? `The title and text of #${onto} stay as they are. You can change them on GitHub.` : "It is also the first line of the commit."}>
+      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}>
         {(ids) => <input {...ids} value={title} readOnly={change.busy} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
+      {onto && of.stays && <Stays number={onto} says={of.stays} address={addressOf(task.pullRequest)} />}
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
       {!onto && <Field label="Text" hint={again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
         {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
@@ -158,6 +178,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           ["Author", <><Inert text={sends.author} /> <span className="text-muted-foreground">as your git says{sends.public ? ", for everybody to read" : ""}</span></>],
           ["Last line", <Inert text={sends.credit} />],
           [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+          ...(sends.joined ? [["Brings in", <><Name of={sends.base} /> up to <code>{short(sends.joined)}</code>. The files below are all that this task changes on top of that.</>] as [string, ReactNode]] : []),
         ]} />
         <Files changes={changes} closed />
       </section>
@@ -194,7 +215,9 @@ const MOST = 5;
 
 /** What GitHub would say only after the tap. It holds nothing back, so it is none of the facts that the tap compares. */
 function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }) {
-  if (conflicts?.length === 0) return null;
+  if (conflicts?.length === 0) {
+    return <p className="text-sm text-muted-foreground">No file conflicts with <Name of={sends.base} />, which Orchard read last: <When at={baseReadAt} />. That does not prove that both work together.</p>;
+  }
   const one = conflicts?.length === 1;
   return (
     <div className="note">
@@ -231,7 +254,7 @@ function Unseen({ title, text, clear }: { title: string; text: string; clear: ()
 
 function Sent({ task, project, sent, result, may, looking, look }: Looking & { task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
-  const address = sent.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined;
+  const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
   const own = result === sent.resultId;
   // An open one has what was accepted then. A closed one can be followed by another one for the same result.
@@ -278,6 +301,29 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
     </>
+  );
+}
+
+/** What reopening leaves at GitHub, for the owner to read before that tap. */
+export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {
+  const address = addressOf(sent);
+  const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
+  const link = address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named;
+  if (task.plan.merged.includes(sent.resultId) || sent.stands === "merged") {
+    return <p className="note"><b>What was merged with {link} stays in <Name of={sent.base} />.</b> What you accept next needs another pull request.</p>;
+  }
+  if (sent.state === "sending") {
+    return <p className="note"><b>Orchard is sending what you accepted to <Name of={sent.repository} /> right now.</b> Reopening does not stop that. What you accept next can be sent after it.</p>;
+  }
+  if (sent.state === "half") {
+    return <p className="note"><b>The pull request did not get to the end, and “Finish” ends with this.</b> What is at GitHub already stays there. What you accept next can be sent in its place.</p>;
+  }
+  if (sent.stands === "closed") return <p className="note"><b>The pull request {link} stays closed.</b> What you accept next can go into another one.</p>;
+  return (
+    <p className="note">
+      <b>The pull request {link} stays open with what you sent.</b> Somebody can still merge it.{" "}
+      {sent.changed ? "What you accept next cannot go onto it, because somebody changed it. Close it on GitHub first. Then Orchard can open another one." : "What you accept next can go onto it."}
+    </p>
   );
 }
 

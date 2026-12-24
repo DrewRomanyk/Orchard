@@ -18,7 +18,10 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked};
+use super::{
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    upstream::Asked,
+};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -32,6 +35,8 @@ pub struct Around {
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
     pub given: BTreeMap<String, String>,
+    /// What the owner chose before for phases of these names.
+    pub chosen: Vec<store::ChosenBefore>,
     /// The check that runs in the project now.
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
@@ -379,6 +384,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             number: one.number,
             account_id: one.account.clone(),
             phase_ids: one.phases.clone(),
+            asks: asks::shown(&one.asks),
             by: one.by.clone(),
             at: moment(one.at),
             holds: one.ended.is_none(),
@@ -565,6 +571,15 @@ fn phase(
     });
     let base_commit = base(view, position, around);
     let commit = full.save.as_ref().map(|save| &save.commit);
+    let chosen: Vec<_> = (around.chosen.iter())
+        .filter(|before| before.phase == line.name)
+        .filter_map(|before| {
+            Some(ChosenBefore {
+                account_id: before.account.clone(),
+                asks: asks::shown(&before.asks)?,
+            })
+        })
+        .collect();
     Phase {
         id: line.id.clone(),
         task_id: view.summary.id.clone(),
@@ -600,6 +615,9 @@ fn phase(
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
+        newer_base: (around.starts_at())
+            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .cloned(),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -651,10 +669,12 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
+        chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
             .map(message)
             .collect(),
+        taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -700,12 +720,20 @@ pub fn run(run: &store::RunView) -> Run {
         detail: some(&run.detail),
         publication: run.publication,
         revision: run.revision,
+        asks: asks::shown(&run.asks),
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
         }),
         kept: None,
         closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
+        models: run.models.as_ref().map(|models| {
+            let models = models.iter().map(|one| Model {
+                name: one.model.clone(),
+                answered: one.answered,
+            });
+            models.collect()
+        }),
     }
 }
 
@@ -743,6 +771,9 @@ pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
     shown.iter().map(number).collect()
 }
 
+const OUTDATED: &str = "Said before the current approval, or before earlier work was reopened. \
+    Where it differs, the approved design counts.";
+
 pub fn message(message: &store::MessageView) -> Message {
     let mut text = message.text.clone();
     // Two options may have the same label.
@@ -768,6 +799,7 @@ pub fn message(message: &store::MessageView) -> Message {
             format!("The owner approved the design again. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
+        _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
@@ -1011,6 +1043,8 @@ pub fn project(
     needs_review: bool,
     asked: &Asked,
     prepared: &Path,
+    unseen: Vec<String>,
+    running: Option<Now>,
 ) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
@@ -1031,9 +1065,17 @@ pub fn project(
         prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
+        unseen_checks: Some(unseen).filter(|unseen| !unseen.is_empty()),
+        running_check: running.map(|now| RunningCheck {
+            name: now.name,
+            task_id: now.task.0,
+            title: now.task.1,
+            started_at: now.since,
+        }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
+            asks: asks::shown(&lead.asks),
             status: match lead.status {
                 store::LeadStatus::Idle => LeadStatus::Idle,
                 store::LeadStatus::Working => LeadStatus::Working,
@@ -1045,6 +1087,16 @@ pub fn project(
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
         }),
+    }
+}
+
+pub fn model(model: orchard_runner::Model) -> OfferedModel {
+    let title = Some(model.title).filter(|title| !title.is_empty() && *title != model.name);
+    OfferedModel {
+        name: model.name,
+        title,
+        stands_for: model.stands_for,
+        efforts: Some(model.efforts),
     }
 }
 
@@ -1413,6 +1465,28 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_note_says_what_counts_where_it_differs() {
+        let note = |outdated| {
+            message(&store::MessageView {
+                id: 1,
+                kind: "note".into(),
+                about: String::new(),
+                text: "Ring twice.".into(),
+                consequence: String::new(),
+                commit: String::new(),
+                output: String::new(),
+                outdated,
+                author: "Drew".into(),
+                at: String::new(),
+            })
+            .text
+        };
+        assert_eq!(note(false), "Ring twice.");
+        assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
+        assert!(note(true).ends_with("the approved design counts."));
+    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {

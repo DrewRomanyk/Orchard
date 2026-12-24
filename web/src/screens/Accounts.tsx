@@ -9,6 +9,7 @@ import { budgetWord } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { ModelsOf } from "./Models.tsx";
 import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
 
 export function AccountsPage() {
@@ -66,6 +67,7 @@ function Row({ account }: { account: Account }) {
       ]} />}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <RiskOf account={account} />
+      {(account.available || account.limit) && account.kind !== "stand_in" && <ModelsOf account={account} />}
       {account.pays !== "" && account.budget === "not_set" && account.plugin === undefined && (
         <>
           <p className="quiet">

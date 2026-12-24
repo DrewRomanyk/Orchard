@@ -20,6 +20,7 @@ pub fn run() -> Run {
         started_at: s(AT),
         publication: 3,
         revision: 1,
+        asks: Some(asks()),
         last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
@@ -27,17 +28,37 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        models: None,
+    }
+}
+
+pub fn asks() -> Asks {
+    Asks {
+        model: Some(s("big")),
+        effort: Some(s("high")),
+    }
+}
+
+pub fn chosen_before() -> ChosenBefore {
+    ChosenBefore {
+        account_id: s("codex"),
+        asks: asks(),
     }
 }
 
 pub fn ended(ending: Ending) -> Run {
     Run {
+        asks: None,
         last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        models: Some(vec![Model {
+            name: s("gpt-6.3-astra"),
+            answered: false,
+        }]),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
@@ -136,11 +157,14 @@ pub fn phase() -> Phase {
         evidence: vec![],
         earlier: vec![],
         waiting: vec![],
+        chosen_before: None,
+        taken_up: vec![],
         blocked_by: None,
         starts_without: None,
         branch: None,
         base_commit: None,
         base_problem: None,
+        newer_base: None,
         run: None,
         save: None,
         result: None,
@@ -189,6 +213,12 @@ pub fn full_phase() -> Phase {
             text: s("Keep it."),
             at: s(AT),
         }),
+        taken_up: vec![Message {
+            id: s("m-0"),
+            kind: MessageKind::Note,
+            text: s("Keep the old name too."),
+            at: s(AT),
+        }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
@@ -200,6 +230,7 @@ pub fn full_phase() -> Phase {
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
+        newer_base: Some(s("c9")),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -215,6 +246,7 @@ pub fn full_phase() -> Phase {
             other_name: Some(s("orchard-task-build-r1")),
         }),
         handoff_blocked: Some(s("The last worker may still run.")),
+        chosen_before: Some(vec![chosen_before()]),
         ..phase()
     }
 }
@@ -490,6 +522,8 @@ pub fn project(lead: Option<Lead>) -> Project {
         }],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
+        unseen_checks: lead.as_ref().map(|_| vec![s("test")]),
+        running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
@@ -513,6 +547,15 @@ pub fn upstream() -> Upstream {
         read_at: Some(s(AT)),
         problem: Some(s("The branch could not be read.")),
         problem_since: Some(s(AT)),
+    }
+}
+
+pub fn running_check() -> RunningCheck {
+    RunningCheck {
+        name: s("test"),
+        task_id: s("t-1"),
+        title: s("Bells"),
+        started_at: s(AT),
     }
 }
 
@@ -577,6 +620,7 @@ pub fn lead(status: LeadStatus) -> Lead {
     Lead {
         account_id: s("codex"),
         starts_itself: true,
+        asks: working.then(asks),
         status,
         left: 9,
         needs_review: status == LeadStatus::Stopped,
@@ -642,6 +686,32 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         needs_restart: None,
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
+    }
+}
+
+pub fn models() -> Models {
+    Models {
+        models: vec![model(), only_a_name()],
+        why: None,
+        cut_by: None,
+    }
+}
+
+pub fn model() -> OfferedModel {
+    OfferedModel {
+        name: s("big"),
+        title: Some(s("Big")),
+        stands_for: Some(s("maker-big-2")),
+        efforts: Some(vec![s("low"), s("high"), s("max")]),
+    }
+}
+
+pub fn only_a_name() -> OfferedModel {
+    OfferedModel {
+        name: s("gateway-model"),
+        title: None,
+        stands_for: None,
+        efforts: None,
     }
 }
 
@@ -834,7 +904,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetLead",
             json!({"requestId": "1", "accountId": "a", "startsItself": true,
-            "was": {"accountId": "codex", "startsItself": true}, "working": 2}),
+            "was": {"accountId": "codex", "startsItself": true, "asks": asks()}, "working": 2,
+            "asks": asks()}),
         ),
         (
             "NewTask",
@@ -849,7 +920,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
-            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false}}}),
+            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -918,7 +990,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
             "ByItself",
-            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false}}),
+            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false},
+            "asks": asks()}),
         ),
         (
             "AwaitedFlag",
@@ -928,7 +1001,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks()}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -937,12 +1010,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
-            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"]}),
+            "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"],
+            "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x"}),
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
@@ -989,11 +1064,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}]}),
+            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
         ),
         (
             "LineStart",
-            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}),
+            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
         ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
@@ -1127,6 +1202,15 @@ pub fn changes() -> Changes {
     }
 }
 
+pub fn would_bring() -> WouldBring {
+    WouldBring {
+        branch: s("next"),
+        commits: 3,
+        conflicts: vec![s("src/lib.rs")],
+        taken_back: vec![s("src/bell.rs")],
+    }
+}
+
 pub fn pull_request() -> PullRequest {
     PullRequest {
         sends: Sends {
@@ -1146,6 +1230,7 @@ pub fn pull_request() -> PullRequest {
                 state: CheckState::Fail,
             }],
             onto: None,
+            joined: None,
         },
         base_commit: s("c0"),
         base_read_at: s(AT),
@@ -1153,6 +1238,10 @@ pub fn pull_request() -> PullRequest {
         changes: changes(),
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),
+        stays: Some(StaysThere {
+            title: s("Alarms"),
+            text: s("They ring at eight."),
+        }),
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
         merged_unsure: Some(true),
@@ -1211,6 +1300,7 @@ pub fn full_task() -> Task {
             number: 3,
             account_id: s("codex"),
             phase_ids: vec![s("p-1")],
+            asks: Some(asks()),
             by: s("Drew"),
             at: s(AT),
             holds: true,

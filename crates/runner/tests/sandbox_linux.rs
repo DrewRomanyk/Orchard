@@ -420,16 +420,7 @@ fn there_is_no_terminal_and_no_session_of_the_owner() {
 #[test]
 fn the_script_for_a_real_computer_tells_the_truth() {
     let script = the_script();
-    let run = |script: &str| {
-        let output = Command::new("/bin/sh")
-            .args(["-c", script])
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&output.stdout).into_owned();
-        let error = String::from_utf8_lossy(&output.stderr);
-        (output.status.code(), said + &error)
-    };
-    let (code, said) = run(&script);
+    let (code, said) = try_it(&script);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("Everything was kept"), "{said}");
     for (protection, without, broken) in [
@@ -455,9 +446,63 @@ fn the_script_for_a_real_computer_tells_the_truth() {
         ),
     ] {
         assert!(script.contains(protection), "{protection}");
-        let (code, said) = run(&script.replace(protection, without));
+        let (code, said) = try_it(&script.replace(protection, without));
         assert_eq!(code, Some(1), "{said}");
         assert!(said.contains(&format!("BROKEN  {broken}")), "{said}");
+    }
+}
+
+/// How busy the computer is changes nothing: it only says what it saw.
+#[test]
+fn the_script_for_a_real_computer_looks_before_it_says_that_nothing_is_left() {
+    let script = the_script();
+    let changed = |changes: &[(&str, &str)]| {
+        changes.iter().fold(script.clone(), |script, (from, to)| {
+            assert_eq!(script.matches(from).count(), 1, "{from}");
+            script.replace(from, to)
+        })
+    };
+    let both = [
+        "Nothing is left when a check ends",
+        "Nothing is left when its leash is ended by force",
+    ];
+    let look = "        seen = running(left)\n";
+
+    // It gets to look late.
+    let late = format!("        time.sleep(1.5)\n{look}");
+    let (code, said) = try_it(&changed(&[(look, &late)]));
+    assert_eq!(code, Some(0), "{said}");
+    for what in both {
+        assert!(said.contains(&format!("kept    {what}\n")), "{said}");
+    }
+
+    // What should end is over before the look.
+    let (code, said) = try_it(&changed(&[(
+        "subprocess.Popen([\"sleep\", sys.argv[1]], start_new_session=True)",
+        "subprocess.run([\"sleep\", \"0\"])",
+    )]));
+    assert_eq!(code, Some(3), "{said}");
+    for what in both {
+        assert!(said.contains(&format!("UNKNOWN {what}: ")), "{said}");
+    }
+    assert!(
+        !said.contains("BROKEN") && !said.contains("Everything was kept"),
+        "{said}"
+    );
+
+    // Without process numbers of its own, the room ends nothing, and something really stays.
+    let (code, said) = try_it(&changed(&[
+        (
+            // The room of a check, not the one for an agent.
+            "--unshare-all --cap-drop ALL --die-with-parent",
+            "--unshare-net --unshare-ipc --unshare-uts --unshare-cgroup-try --cap-drop ALL --die-with-parent",
+        ),
+        (", \"--as-pid-1\"]", "]"),
+        ("time.monotonic() + 30", "time.monotonic() + 2"),
+    ]));
+    assert_eq!(code, Some(1), "{said}");
+    for what in both {
+        assert!(said.contains(&format!("BROKEN  {what}\n")), "{said}");
     }
 }
 
@@ -637,6 +682,17 @@ fn the_script_for_a_real_computer_leaves_nothing_when_it_is_stopped() {
         assert_eq!(left(), 0, "{signal}");
         assert_eq!(fs::read_dir(place.path()).unwrap().count(), 0, "{signal}");
     }
+}
+
+/// Its exit code, and all that it said.
+fn try_it(script: &str) -> (Option<i32>, String) {
+    let output = Command::new("/bin/sh")
+        .args(["-c", script])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let error = String::from_utf8_lossy(&output.stderr);
+    (output.status.code(), said + &error)
 }
 
 fn the_script() -> String {

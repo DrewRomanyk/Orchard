@@ -284,7 +284,7 @@ fn a_guard_that_an_agent_stops_goes_on() {
         let began = Instant::now();
         let ended = loop {
             match events.recv_timeout(40 * SECOND).expect("No ending arrived") {
-                Event::Line(_) | Event::Sign => {}
+                Event::Line(_) | Event::Sign | Event::Answered(_) => {}
                 Event::Ended(ended) => break ended,
             }
         };
@@ -330,7 +330,7 @@ fn a_guard_that_stands_still_is_noticed_and_goes_on() {
     let ended = loop {
         match events.recv_timeout(40 * SECOND).expect("No ending arrived") {
             Event::Line(line) => lines.push(line.text),
-            Event::Sign => {}
+            Event::Sign | Event::Answered(_) => {}
             Event::Ended(ended) => break ended,
         }
     };

@@ -160,6 +160,40 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
 });
 
+test("a list of a plugin that leaves models out helps, and another name still goes through", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  account.risk!.acceptedAt = "2026-12-23T10:00:00Z";
+  orchard.mock.offers.set(account.id, [
+    { name: "gpt-large", title: "<b>Large</b>", efforts: ["low", "high"] }, { name: "gpt-plain", efforts: [] },
+  ]);
+  orchard.mock.cutBy.set(account.id, "T3 Code");
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  expect(orchard.mock.askedForModels, "nobody asks a plugin before the list is opened").toBe(0);
+  const chosen = card.getByRole("region", { name: "Model and effort" });
+  await chosen.getByText("Choose the model and the effort").click();
+  await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
+  await chosen.getByRole("radio", { name: "<b>Large</b> gpt-large" }).check();
+  const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
+  await efforts.getByRole("radio", { name: "high" }).check();
+  await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
+  await expect(chosen).toContainText("It asks for gpt-large with high effort.");
+  await audit(page);
+  await chosen.getByRole("radio", { name: /Another one/ }).check();
+  await chosen.getByLabel("Its name").fill("gpt-older");
+  // Nobody knows what this one has, so the list of the others does not limit it.
+  await efforts.getByRole("radio", { name: "medium" }).check();
+  await expect(chosen).toContainText("Nobody told Orchard which of these this model has.");
+  await card.getByRole("button", { name: "Start with Codex through t3-code" }).click();
+  await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-older", effort: "medium" });
+
+  await orchard.open("accounts");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", exact: true }) });
+  await row.getByText("Models").click();
+  await expect(page.getByRole("main")).toContainText("T3 Code does not list all models. You can write another name there.");
+});
+
 test("a start notices that the owner took a risk back", async ({ page, orchard }) => {
   const { account } = confirmed(orchard);
   Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
@@ -207,4 +241,41 @@ test("the log of a run that is still being closed does not count as read", async
   await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeDisabled();
   await readWorkerLog(page);
   await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
+});
+
+test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [review, task] = mock.phase("t-pays-review");
+  const main = page.getByRole("main");
+  await orchard.open("tasks/t-pays");
+  const worker = page.getByRole("region", { name: "Worker of Review" });
+  await expect(worker).toBeVisible();
+  // Nobody chose or named one.
+  await expect(worker).not.toContainText(/model/i);
+  const models = (...named: [string, boolean][]) => {
+    review.run!.models = named.map(([name, answered]) => ({ name, answered }));
+    mock.changed([task.id]);
+  };
+  models();
+  await expect(worker).toContainText("Model not known.");
+  models(["gpt-one", false]);
+  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
+  await expect(worker).toContainText("Model: gpt-one, then gpt-two.");
+  models(["gpt-one", false], ["<b>gpt-two</b>", true]);
+  await expect(worker).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered.");
+  await audit(page);
+  // A tool of Orchard's own that does not say it.
+  delete review.run!.models;
+  review.run!.asks = { model: "gpt-one" };
+  mock.changed([task.id]);
+  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+
+  const [build] = mock.phase("t-late-build");
+  build.run!.models = [{ name: "gpt-one", answered: true }];
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await expect(page.getByRole("article", { name: "Result of Build" })).toContainText("Model: gpt-one");
+  await main.getByText("2 workers so far").click();
+  await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
+  await audit(page);
 });

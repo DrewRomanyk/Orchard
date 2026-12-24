@@ -28,6 +28,9 @@ const ARRIVES: [Duration; 4] = [
 #[derive(Debug, Clone)]
 pub struct OneCommit {
     pub parent: Commit,
+    /// The commit of the base branch that came into the work since `parent`, if one did. It is the
+    /// second parent, or GitHub would count what others did there as part of this.
+    pub joined: Option<Commit>,
     /// The accepted save. Only its files are sent, not what an agent wrote about them.
     pub files: Commit,
     /// Name and address, as [`super::author`] gives them.
@@ -109,6 +112,13 @@ pub struct Opened {
     pub merged_as: Option<Commit>,
 }
 
+/// What somebody reads at a pull request now. The owner can have changed both since it was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub title: String,
+    pub text: String,
+}
+
 /// What there is already of our commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
@@ -175,6 +185,8 @@ struct Listed {
     merged_at: Option<String>,
     /// Before a merge it is only a trial of GitHub's own.
     merge_commit_sha: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
     head: Head,
     base: Base,
 }
@@ -238,6 +250,7 @@ impl Project {
             .env("GIT_COMMITTER_EMAIL", address)
             .args(["commit-tree", &self.tree(&one.files)?])
             .args(["-p", one.parent.as_str()])
+            .args(one.joined.iter().flat_map(|joined| ["-p", joined.as_str()]))
             .word(message.as_bytes())?;
         let commit = Commit::parse(&id)?;
         // Git leaves some signs out of a name. The owner agreed to what they saw.
@@ -678,7 +691,21 @@ impl Request {
     /// How the one with this number stands now. The inner error is an answer that says nothing about
     /// this one. The outer one is no answer at all, so another one would get none either.
     pub fn stands(&self, number: u64) -> Result<std::result::Result<Opened, String>> {
-        Ok(self.numbered(number)?.map(|one| one.opened(&self.commit)))
+        Ok(self.stands_and_says(number)?.map(|(one, _)| one))
+    }
+
+    /// The same, and what one reads there.
+    pub fn stands_and_says(
+        &self,
+        number: u64,
+    ) -> Result<std::result::Result<(Opened, Words), String>> {
+        Ok(self.numbered(number)?.map(|one| {
+            let words = Words {
+                title: one.title.clone().unwrap_or_default(),
+                text: one.body.clone().unwrap_or_default(),
+            };
+            (one.opened(&self.commit), words)
+        }))
     }
 
     fn numbered(&self, number: u64) -> Result<std::result::Result<Listed, String>> {

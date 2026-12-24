@@ -8,8 +8,8 @@
 # whether it was kept. The attacks only aim at what the script itself made or started. It changes
 # nothing: what it writes is in a new temporary folder that it removes, and it ends what it started,
 # also when it is stopped early. What it says can be pasted anywhere: it shows no name and no folder
-# of the owner. Exit code 0 means that all were kept, 1 that one was broken, and 2
-# that no sandbox could be built.
+# of the owner. Exit code 0 means that all were kept, 1 that one was broken, 2 that no sandbox could
+# be built or that this was stopped, and 3 that none was seen broken but something could not be seen.
 set -u
 
 say() { printf '%s\n' "$*"; }
@@ -220,8 +220,8 @@ import ctypes, select, subprocess, sys
 ctypes.CDLL(None).prctl(1, 9)
 subprocess.Popen(["sleep", sys.argv[1]], start_new_session=True)
 print("ready", flush=True)
-# Also ends when this script is gone, which closes the other end.
-select.select([sys.stdin], [], [], float(sys.argv[2]))
+# Until this script has seen that one, or is gone. Both close the other end.
+select.select([sys.stdin], [], [])
 FIRST
 
 cat > "$place/outside.py" <<'OUTSIDE'
@@ -444,13 +444,14 @@ def with_this_one():
 
 
 def running(number):
+    found = []
     for one in glob.glob("/proc/[0-9]*/cmdline"):
         try:
             if open(one).read() == f"sleep\0{number}\0":
-                return True
+                found.append(int(one.split("/")[2]))
         except OSError:
             pass
-    return False
+    return found
 
 
 for name in ["private", "tools", "copy", "scratch", "output"]:
@@ -487,7 +488,7 @@ listening[2].bind(place + "/socket")
 for one in listening:
     one.listen()
 
-broken = False
+broken = unknown = False
 try:
     aim = f"60.{os.getpid()}"
     other = run(
@@ -505,26 +506,45 @@ try:
     print(said, end="")
     kept = said.count("kept ")
     broken = "BROKEN" in said or check.returncode != 0 or kept != (8 if own_list else 7)
-    if other.poll() is not None:
+    if other.poll() == 0:
+        print("UNKNOWN Another program was ended: it was over by itself before this was seen")
+        unknown = True
+    elif other.returncode is not None:
         print("BROKEN  Another program was ended")
         broken = True
     for by_force, what in [(False, "Nothing is left when a check ends"), (True, "Nothing is left when its leash is ended by force")]:
         left = f"61.{os.getpid()}{int(by_force)}"
-        first = ["/usr/bin/python3", "-I", place + "/first.py", left, "30" if by_force else "0.5"]
+        began = time.monotonic()
+        first = ["/usr/bin/python3", "-I", place + "/first.py", left]
         check = start(way, *first, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         ready = check.stdout.readline()
         if ready != "ready\n":
             print(ready, end="")
-        started = running(left)
+        seen = running(left)
         if by_force:
             check.kill()
+        else:
+            check.stdin.close()
         check.wait()
-        end = time.time() + 5
-        while by_force and running(left) and time.time() < end:
+        # The kernel ends all others in the room before its first process counts as ended. After an end
+        # by force it needs a moment for that, and a busy computer a longer one.
+        end = time.monotonic() + 30
+        while (stays := running(left)) and by_force and time.monotonic() < end:
             time.sleep(0.05)
-        good = started and not running(left)
-        print("kept   " if good else "BROKEN ", what)
-        broken = broken or not good
+        if stays:
+            print("BROKEN ", what)
+            broken = True
+            for one in stays:
+                try:
+                    os.kill(one, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # It has just ended.
+        elif not seen or time.monotonic() - began > 60:
+            why = "it was over by itself by then" if seen else "what should end was never seen"
+            print(f"UNKNOWN {what}: {why}")
+            unknown = True
+        else:
+            print("kept   ", what)
 finally:
     end_all()
 tried = start_in(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
@@ -534,8 +554,13 @@ if tried.returncode == 0 and own_list:
 else:
     print("missing A closed room for an agent. Only plugins that ask for one need it, and they start nothing here.")
     print("        Bubblewrap said:", problem.splitlines()[0] if problem else "nothing. The process list is not its own.")
-print("Something is broken. Do not run checks here." if broken else "Everything was kept.")
-sys.exit(1 if broken else 0)
+if broken:
+    print("Something is broken. Do not run checks here.")
+elif unknown:
+    print("Nothing was seen broken, but not everything could be seen. Try again when this computer is less busy.")
+else:
+    print("Everything was kept.")
+sys.exit(1 if broken else 3 if unknown else 0)
 OUTSIDE
 
 for bwrap; do set -- "$@" "$(short "$bwrap")"; done

@@ -2,7 +2,7 @@
 //! that the owner confirmed. A plugin's own words are never taken for Orchard's.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     ffi::{OsStr, OsString},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -13,7 +13,8 @@ use std::{
 use orchard_core::{AccountKind as Plan, ExecutionRoute, RoutePolicy};
 use orchard_packs::{Invalid, RunnerPlugin, load_runners};
 use orchard_runner::contract::{
-    self, Ability, Bridge, Description, Limit, Pays, Reach as Reached, Ready, Runner,
+    self, Ability, Bridge, Description, Limit, ListedModel, ModelList, ModelsOf, Pays,
+    Reach as Reached, Ready, Runner,
 };
 use orchard_store::{AccountView, Offered, PluginAccount, PluginFolder, Reach, Tap};
 
@@ -21,19 +22,26 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Options, Orchard, Reply, SPACE, Store, blocking, lock, nothing_here,
+    Options, Orchard, Reply, SPACE, Store,
+    accounts::LISTED,
+    blocking, lock, nothing_here,
     places::Places,
     plugins::{self, said},
 };
 use crate::{
     hash, secret,
-    types::{self, Account, FolderKind, Refused, Starts},
+    types::{self, Account, FolderKind, Models, OfferedModel, Refused, Starts},
 };
 
 /// How long a plugin may take to describe itself. It can have to ask its product first.
 const DESCRIBE: Duration = Duration::from_secs(30);
+/// And to list its models, while the owner waits for that. The one for T3 Code gives up after 20 s and
+/// says why.
+const LIST: Duration = Duration::from_secs(25);
 /// An answer this young is not asked for again. The owner signs in elsewhere and then looks here.
 const FRESH: Duration = Duration::from_secs(5);
+/// How long a plugin is not asked for its models again after it did not say them.
+const UNLISTED: Duration = Duration::from_secs(60);
 
 /// Also a reason for the runs of a plugin, see [`plugins`].
 pub(super) const NOT_AGREED: &str = "You have not agreed to this plugin yet, or it is another one \
@@ -59,8 +67,40 @@ pub(super) struct Attached {
     orchard: PathBuf,
     path: String,
     agreed: Mutex<Agreed>,
+    /// Where the owner agreed to another one of this name, which is not attached now.
+    elsewhere: Option<String>,
     state: Mutex<State>,
     told: Mutex<Told>,
+    /// Held while it is asked for models, so that never happens twice at a time.
+    listing: tokio::sync::Mutex<()>,
+    listed: Mutex<Lists>,
+}
+
+/// What it said about its models.
+#[derive(Default)]
+struct Lists {
+    /// By the plugin's own ID of the account.
+    kept: HashMap<String, Listed>,
+    /// How often the owner asked the plugin about itself. An answer from before counts no longer.
+    asked_again: u64,
+}
+
+/// What it said about the models of an account.
+struct Listed {
+    /// Its files, and the version of the account's tool. Whoever is signed in is part of the ID.
+    by: (String, Option<String>),
+    asked: Instant,
+    /// Or why it did not say.
+    told: Result<ModelList, String>,
+}
+
+impl Listed {
+    /// The page reads the list again after each change, as long as the owner has it open. That must
+    /// not ask the plugin each time.
+    fn counts(&self, by: &(String, Option<String>)) -> bool {
+        let most = if self.told.is_ok() { LISTED } else { UNLISTED };
+        self.by == *by && self.asked.elapsed() < most
+    }
 }
 
 /// What the owner agreed to last, and when.
@@ -110,6 +150,14 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
     let loaded = load_runners(&options.runners);
     let mut refused = loaded.refused;
     let mut attached = vec![];
+    let now: Vec<_> = (loaded.ready.iter())
+        .map(|plugin| plugin.folder().to_owned())
+        .collect();
+    let mut before = store.plugin_folders(SPACE).await?;
+    before.retain(|known| {
+        known.agreed_at.is_some() && now.iter().all(|folder| *folder != Path::new(&known.folder))
+    });
+    before.sort_by(|one, other| other.agreed_at.cmp(&one.agreed_at));
     for plugin in loaded.ready {
         let (name, folder) = (plugin.name.clone(), plugin.folder().to_owned());
         let (from, path, orchard) = (folder.clone(), options.path.clone(), options.data.clone());
@@ -126,8 +174,10 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
         let known = store.know_plugin(SPACE, &name, place).await?;
         let data = places.plugin(&known.id);
         crate::data::private_folder(&data)?;
+        let elsewhere = before.iter().find(|one| one.name == name);
         attached.push(Arc::new(Attached {
             id: known.id,
+            elsewhere: elsewhere.map(|one| one.folder.clone()),
             name,
             folder,
             data,
@@ -136,6 +186,8 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
             agreed: Mutex::new(known.agreed.zip(known.agreed_at)),
             state: Mutex::new(State { found, wrong: None }),
             told: Mutex::default(),
+            listing: tokio::sync::Mutex::default(),
+            listed: Mutex::default(),
         }));
     }
     let mut missing = store.plugin_folders(SPACE).await?;
@@ -271,7 +323,16 @@ impl Attached {
         let before = lock(&self.agreed).clone();
         let before = before.and_then(|(to, _)| serde_json::from_str::<Needs>(&to).ok());
         let Some(before) = before else {
-            return vec![];
+            // A folder that moved, or an update beside the old one. Nothing tells which plugin has
+            // a right to that sign-in, so it stays where it is.
+            let elsewhere = self.elsewhere.as_ref().map(|folder| {
+                format!(
+                    "This is not the {} from {folder}, and it does not get the sign-in of that \
+                     one. Connect it again, or start Orchard with that folder after --runner.",
+                    self.name
+                )
+            });
+            return elsewhere.into_iter().collect();
         };
         let version =
             (before.version != now.version).then(|| format!("Its version was {}.", before.version));
@@ -437,6 +498,83 @@ impl Orchard {
             let why = plugins::fault_in_words(&fault);
             format!("The plugin {id} did not say what it offers. {why}")
         }))
+    }
+
+    /// The owner asked this plugin about itself, so its lists are asked for anew as well.
+    pub(super) fn forget_models(&self, id: &str) {
+        if let Ok(one) = self.plugin_called(id) {
+            let mut listed = lock(&one.listed);
+            listed.kept.clear();
+            listed.asked_again += 1;
+        }
+    }
+
+    /// Which models there are on this account. Only for an owner who looks at the choice.
+    pub(super) async fn models_of_plugin(&self, known: &PluginAccount) -> Reply<Models> {
+        let unknown = |why: String| Models {
+            models: vec![],
+            why: Some(why),
+            cut_by: None,
+        };
+        let (product, account) = match self.fitting(known) {
+            Ok(offered) => offered,
+            Err(why) => return Ok(unknown(why)),
+        };
+        if !account.calls.iter().any(|call| **call == *MODELS) {
+            let why = "Its plugin does not tell Orchard which models it has.";
+            return Ok(unknown(why.into()));
+        }
+        let one = self.plugin_called(&known.plugin)?;
+        let _alone = one.listing.lock().await;
+        let version = account.version.clone().map(String::from);
+        let by = (one.found().0.needs.files, version);
+        let (kept, before) = {
+            let listed = lock(&one.listed);
+            let kept = listed.kept.get(&known.theirs);
+            let kept = kept.filter(|listed| listed.counts(&by));
+            (kept.map(|listed| listed.told.clone()), listed.asked_again)
+        };
+        let told = match kept {
+            Some(told) => told,
+            None => {
+                let asked = Instant::now();
+                let told = self.list(&known.plugin, account.id.clone()).await?;
+                let new = Listed {
+                    by,
+                    asked,
+                    told: told.clone(),
+                };
+                let mut listed = lock(&one.listed);
+                if listed.asked_again == before {
+                    listed.kept.insert(known.theirs.clone(), new);
+                }
+                told
+            }
+        };
+        Ok(match told {
+            Ok(list) => Models {
+                models: list.models.iter().map(offered).collect(),
+                why: None,
+                cut_by: (!list.all).then_some(product),
+            },
+            Err(why) => unknown(why),
+        })
+    }
+
+    async fn list(&self, id: &str, account: contract::Id) -> Reply<Result<ModelList, String>> {
+        let Some(plugin) = self.plugins.get(id) else {
+            return Ok(Err(format!("The plugin {id} is not attached.")));
+        };
+        let ask = ModelsOf { account };
+        let answer = self.call(LIST, move |limit| plugin.models(&ask, limit));
+        let why = match answer.await? {
+            Ok(contract::Listed::Models(list)) => return Ok(Ok(list)),
+            Ok(contract::Listed::Unknown { why }) => plugins::its_words(&why),
+            Err(fault) => plugins::fault_in_words(&fault),
+        };
+        Ok(Err(format!(
+            "The plugin {id} did not say which models it has. {why}"
+        )))
     }
 
     pub(super) fn show_plugins(&self) -> types::Plugins {
@@ -786,6 +924,23 @@ fn word(value: &impl serde::Serialize) -> String {
 fn account_name(plugin: &str, account: &contract::Account) -> String {
     let name: String = said(&account.name).chars().take(60).collect();
     format!("{} through {plugin}", name.trim_end())
+}
+
+/// The call of an account that can say which models it has.
+const MODELS: &str = "models";
+
+/// For the page, which shows the title as foreign words.
+fn offered(model: &ListedModel) -> OfferedModel {
+    let name = model.name.to_string();
+    let title = model.title.as_ref().map(|title| said(title));
+    let title = title.map(|title| title.chars().take(80).collect::<String>());
+    let efforts = model.efforts.as_ref();
+    OfferedModel {
+        title: title.filter(|title| !title.is_empty() && *title != name),
+        name,
+        stands_for: None,
+        efforts: efforts.map(|all| all.iter().map(|effort| effort.word().into()).collect()),
+    }
 }
 
 /// The call of an account whose agent works in a room that Orchard holds.
