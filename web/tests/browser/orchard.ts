@@ -39,18 +39,26 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/** What a button says that took no tap because the page had just moved it. */
+export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
+
 /**
- * Playwright taps faster than anybody can. A person sees where a button went before they tap it, so
- * a click waits until the page takes one there again. `page.mouse` does not wait.
+ * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
+ * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
 function tapsLikeAPerson(page: Page): void {
-  const its = Object.getPrototypeOf(page.locator("html")) as Locator & { waits?: true };
-  if (its.waits) return;
-  const { click } = its;
-  its.waits = true;
-  its.click = function (this: Locator, options) {
-    return click.call(this.and(this.page().locator(":not([data-moved])")), options);
-  };
+  const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
+  if (its.again) return;
+  its.again = true;
+  for (const kind of ["click", "dblclick"] as const) {
+    const tap = its[kind];
+    its[kind] = async function (this: Locator, options) {
+      const told = () => this.page().getByText(NOTHING_SENT).count();
+      const before = await told();
+      await tap.call(this, options);
+      while (await told() > before) await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+    };
+  }
 }
 
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */

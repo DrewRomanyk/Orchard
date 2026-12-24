@@ -31,7 +31,6 @@ const own = () => {
   owns = true;
   setTimeout(() => (owns = false));
 };
-for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
 
 /**
  * Says whether the page moved this button by itself a moment ago, so that a tap may have been aimed
@@ -53,6 +52,8 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
     rest.current = setTimeout(() => delete el.dataset.moved, SETTLES);
   });
   useEffect(() => {
+    // One listener for all buttons: adding the same one again does nothing.
+    for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
     let frame = 0;
     const leave = host.subscribe(() => {
       if (owns || before.current || !button.current) return;
