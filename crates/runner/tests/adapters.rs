@@ -82,13 +82,20 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
     Antigravity { program, home }
 }
 
+/// Any program will do, but it has to be there.
+fn claude() -> Claude {
+    Claude {
+        program: "/usr/bin/true".into(),
+    }
+}
+
 fn tools() -> [Box<dyn Adapter>; 4] {
     let program = || PathBuf::from("/tool");
     [
         Box::new(Codex {
             program: "/usr/bin/true".into(),
         }),
-        Box::new(Claude { program: program() }),
+        Box::new(claude()),
         Box::new(antigravity()),
         Box::new(StandIn {
             program: program(),
@@ -157,9 +164,7 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let claude = Claude {
-        program: "/tool".into(),
-    };
+    let claude = claude();
     let expected = include_str!("samples/claude-arguments.txt").trim_end();
     assert_eq!(shown(&dir, &claude), expected);
     let run = dir.path().join("private/run-1");
@@ -183,21 +188,26 @@ fn the_claude_command_line_and_settings() {
     let files = &settings["sandbox"]["filesystem"];
     let closed = files["denyRead"].to_string();
     let home = std::env::home_dir().unwrap();
+    for path in [home.to_str().unwrap(), private.to_str().unwrap()] {
+        assert!(closed.contains(&format!("{path:?}")), "{path} in {closed}");
+    }
+    #[cfg(not(target_os = "linux"))]
     for path in [
-        home.to_str().unwrap(),
         "/Users",
         "/Volumes",
         "/opt/homebrew/etc",
         "/opt/homebrew/var",
         "/usr/local/etc",
         "/usr/local/var",
-        private.to_str().unwrap(),
     ] {
         assert!(closed.contains(&format!("{path:?}")), "{path} in {closed}");
     }
     let root = dir.path().canonicalize().unwrap();
-    let open: Vec<_> = ["work", "scratch", "tools"].map(|n| root.join(n)).into();
-    assert_eq!(files["allowRead"], serde_json::json!(open));
+    let own: Vec<_> = ["work", "scratch", "tools"].map(|n| root.join(n)).into();
+    let open = files["allowRead"].as_array().unwrap();
+    assert_eq!(serde_json::json!(open[..3]), serde_json::json!(own));
+    // The programs and settings of the system. On a Mac they were never closed.
+    assert_eq!(open.len() > 3, cfg!(target_os = "linux"));
     // Each tool by name, so one that Orchard did not offer is not allowed either.
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
@@ -209,6 +219,66 @@ fn the_claude_command_line_and_settings() {
     assert!(launch.env.contains(&off));
     let rule = format!("Read(/{}/**)", private.display());
     assert_eq!(settings["permissions"]["deny"][0], rule);
+}
+
+/// Its sandbox starts it again. Where that cannot work, every command would fail and say nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_code_that_cannot_start_itself_in_its_sandbox_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let make = |name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let real = |name: &str| {
+        let path = make(name, "");
+        fs::copy("/usr/bin/true", &path).unwrap();
+        path
+    };
+    let pnpm = |name: &str, target: &Path| {
+        let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", target.display());
+        make(name, &text)
+    };
+    let prepare = |program: PathBuf| Claude { program }.prepare(&assignment(&dir));
+
+    let script = make("script", "#!/bin/sh\nexec claude \"$@\"\n");
+    let mise = real("tools/mise");
+    symlink(&mise, root.join("shim")).unwrap();
+    let cases = [
+        (root.join("nowhere"), "is not installed"),
+        (real("a,b/claude"), "special characters"),
+        (
+            pnpm("pnpm-comma", &real("c,d/claude")),
+            "special characters",
+        ),
+        (pnpm("pnpm-script", &script), "only starts Claude Code"),
+        (script, "only starts Claude Code"),
+        (root.join("shim"), "only starts Claude Code"),
+        (make("empty", ""), "only starts Claude Code"),
+    ];
+    for (program, says) in cases {
+        let shown = program.display().to_string();
+        match prepare(program) {
+            Err(Error::Refused(why)) => assert!(why.contains(says), "{shown}: {why}"),
+            other => panic!("{shown}: {other:?}"),
+        }
+    }
+
+    // A link, as from Anthropic and npm, and the script of pnpm. Their program is opened.
+    let program = real("versions/1.2.3");
+    symlink(&program, root.join("link")).unwrap();
+    for start in [root.join("link"), pnpm("pnpm", &program)] {
+        prepare(start).unwrap();
+        let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        let open = &settings["sandbox"]["filesystem"]["allowRead"];
+        let open = open.as_array().unwrap();
+        assert!(open.contains(&Value::from(program.to_str().unwrap())));
+    }
 }
 
 #[test]
@@ -398,7 +468,7 @@ fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
         fs::create_dir_all(folder.join(path)).unwrap();
     }
     fs::write(folder.join("AGENTS.md"), "plain").unwrap();
-    let claude = Claude::installed("");
+    let claude = claude();
     let agy = antigravity();
     let refuses = |tool: &dyn Adapter| match tool.prepare(&assignment) {
         Ok(_) => false,
@@ -931,7 +1001,7 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut assignment = assignment(&dir);
     let root = dir.path().canonicalize().unwrap();
-    let claude = Claude::installed("");
+    let claude = claude();
     let launch = claude.prepare(&assignment).unwrap();
     let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
     let written = String::from_utf8_lossy(&settings).into_owned();
@@ -958,6 +1028,7 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
             "{name}"
         );
     }
+    #[cfg(not(target_os = "linux"))]
     for path in [
         "/private/tmp",
         "/private/var/tmp",
@@ -966,6 +1037,12 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
     ] {
         let closed = &settings["sandbox"]["filesystem"]["denyRead"];
         assert!(has(closed, path.into()), "{path}");
+    }
+    // Its sandbox would open this again for writing.
+    #[cfg(target_os = "linux")]
+    {
+        let closed = &settings["sandbox"]["filesystem"]["denyWrite"];
+        assert!(has(closed, "/tmp/claude".into()));
     }
     let temporary = assignment.scratch.to_str().unwrap().to_owned();
     assert!(

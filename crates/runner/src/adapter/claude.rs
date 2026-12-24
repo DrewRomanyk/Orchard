@@ -21,6 +21,7 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 const TOOLS: &str = "Bash,Read,Edit,Write";
 
 /// Files of people and of other programs, and terminals, where the owner may type a password.
+#[cfg(not(target_os = "linux"))]
 const CLOSED: &[&str] = &[
     "/Users",
     "/Volumes",
@@ -57,7 +58,94 @@ impl Claude {
         Self { program }
     }
 
-    fn settings(assignment: &Assignment) -> Value {
+    /// What its commands cannot read, and what they can after all.
+    #[cfg(not(target_os = "linux"))]
+    fn reading(&self) -> Result<(Vec<String>, Vec<String>)> {
+        Ok((
+            CLOSED.iter().map(|path| (*path).to_owned()).collect(),
+            Vec::new(),
+        ))
+    }
+
+    /// The program that it starts again in its sandbox, to keep commands from the sockets of
+    /// others. If they cannot read it, each of them ends with 127 and says nothing.
+    #[cfg(target_os = "linux")]
+    fn itself(&self) -> Result<PathBuf> {
+        use super::{started_by, unusual};
+        use crate::error::refused;
+        use std::{fs, io::Read};
+
+        let Ok(program) = fs::canonicalize(&self.program) else {
+            return refused("Claude Code is not installed");
+        };
+        let program = started_by(&program).unwrap_or(program);
+        if program
+            .to_str()
+            .is_none_or(|path| path.chars().any(unusual))
+        {
+            return refused(format!(
+                "Orchard cannot open {} to Claude Code's sandbox, because its name holds special \
+                 characters",
+                program.display()
+            ));
+        }
+        let mut start = [0; 4];
+        let read = fs::File::open(&program).and_then(|mut file| file.read_exact(&mut start));
+        // A shim of mise is a link to mise itself, which then starts another program.
+        if read.is_err() || start != *b"\x7fELF" || program.ends_with("mise") {
+            return refused(format!(
+                "{} only starts Claude Code, and Orchard cannot tell from where. No command would \
+                 work in its sandbox. Install Claude Code itself, or put its own folder first in \
+                 PATH",
+                program.display()
+            ));
+        }
+        Ok(program)
+    }
+
+    /// What its commands cannot read, and what they can after all. Everything is closed that is
+    /// not opened by name, because the same disk can be mounted a second time in any place, as in
+    /// WSL below `/mnt/wslg/distro`. `/` also closes what appears there later. Claude Code does not
+    /// say what it makes of `/`, so each folder that is there now is named too. `/proc` and `/dev`
+    /// are the sandbox's own.
+    #[cfg(target_os = "linux")]
+    fn reading(&self) -> Result<(Vec<String>, Vec<String>)> {
+        use super::unusual;
+        use crate::{
+            error::refused,
+            sandbox::{SERVERS, SETTINGS, SYSTEM},
+        };
+        use std::{fs, path::Path};
+
+        let plain = |path: &Path| !text(path).chars().any(unusual);
+        let mut closed: Vec<String> = SERVERS.map(Into::into).into();
+        closed.push("/".into());
+        for entry in fs::read_dir("/")? {
+            let entry = entry?;
+            let path = entry.path();
+            let ours = |own: &[&str]| own.iter().any(|own| path == Path::new(own));
+            // What a link leads to is closed or open by its own name.
+            if entry.file_type()?.is_symlink() || ours(&SYSTEM) || ours(&["/proc", "/dev"]) {
+                continue;
+            }
+            if path.to_str().is_none() || !plain(&path) {
+                return refused(format!(
+                    "Orchard cannot close {} to Claude Code, because its name holds special \
+                     characters",
+                    path.display()
+                ));
+            }
+            closed.push(text(&path));
+        }
+        closed.sort();
+        // The last is how tests find `localhost`.
+        let open = SYSTEM.iter().chain(&SETTINGS).chain(&["/etc/hosts"]);
+        let mut open: Vec<String> = open.map(|path| (*path).to_owned()).collect();
+        open.push(text(&self.itself()?));
+        Ok((closed, open))
+    }
+
+    fn settings(&self, assignment: &Assignment) -> Result<Value> {
         // Two slashes start an absolute path in a permission rule.
         let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
         let private = &assignment.private;
@@ -73,6 +161,9 @@ impl Claude {
         // Whoever can write into the private folder can sign in as the owner.
         let mut deny_write = vec![text(private)];
         deny_write.extend(assignment.readable.iter().map(|p| text(p)));
+        // Its sandbox opens this again if it is there, whatever else is closed.
+        #[cfg(target_os = "linux")]
+        deny_write.push("/tmp/claude".into());
         // What steers the next run. The disk takes many spellings for each.
         for name in [".claude", ".mcp.json"]
             .iter()
@@ -83,8 +174,10 @@ impl Claude {
             deny_write.push(format!("{folder}/{name}"));
         }
         let mut closed = vec![text(&home), text(private)];
-        closed.extend(CLOSED.iter().map(|path| (*path).to_owned()));
-        json!({
+        let (more_closed, more_open) = self.reading()?;
+        closed.extend(more_closed);
+        open.extend(more_open);
+        Ok(json!({
             "disableAllHooks": true,
             "autoMemoryEnabled": false,
             "permissions": {
@@ -107,7 +200,7 @@ impl Claude {
                 },
                 "network": { "allowedDomains": [], "strictAllowlist": true },
             },
-        })
+        }))
     }
 }
 
@@ -171,7 +264,7 @@ impl Adapter for Claude {
             "args": assignment.mcp.args,
         }}});
         let mcp = run.write("claude-mcp.json", mcp.to_string().as_bytes())?;
-        let settings = Self::settings(assignment).to_string();
+        let settings = self.settings(assignment)?.to_string();
         let settings = run.write("claude-settings.json", settings.as_bytes())?;
         let mut args: Vec<String> = [
             "--print",

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    beforehand::Ended,
+    beforehand::{Ended, runs_as},
     point::{self, News, Point, Reading, Source, Stage, Word},
     wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
@@ -653,11 +653,7 @@ impl<'a> Look<'a> {
                 let title = |id: &String| self.title(id);
                 let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
                 if one.signed_in.is_none() {
-                    says += &format!(
-                        " Orchard cannot tell who is signed in to {}, so it runs as whoever that \
-                         is then.",
-                        one.name
-                    );
+                    says += &format!(" {}", runs_as(&one.name));
                 }
                 match one.may_spend {
                     true => says,

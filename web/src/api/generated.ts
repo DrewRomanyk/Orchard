@@ -39,6 +39,11 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /**
+   * Present if the tool never says who is signed in. The owner has to read it before they
+   * approve that something starts by itself on it.
+   */
+  runsAs?: string,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -232,7 +237,9 @@ export type CheckCommand = {
   command: Array<string>,
   /**
    * It may use this computer's own network. Then it can reach every program that listens
-   * there. If it listens on all addresses itself, other computers can reach it on a Mac.
+   * there. If it listens on all addresses itself, other computers can reach it on a Mac. On Linux
+   * it changes nothing: a check reaches only servers that it starts itself, and a result that is
+   * no pass says so.
    */
   loopback?: boolean,
 };
