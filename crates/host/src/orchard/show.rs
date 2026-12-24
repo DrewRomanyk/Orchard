@@ -375,8 +375,8 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
-                    "Somebody changed {} there before Orchard saw #{number}. So it has something \
-                     else than what you sent.",
+                    "Somebody went on with {} there before Orchard saw #{number}. So it has your \
+                     commit and something else too.",
                     what.branch
                 )
             });

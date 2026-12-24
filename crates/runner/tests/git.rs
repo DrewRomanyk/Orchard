@@ -1946,7 +1946,7 @@ impl There {
     fn send_after(&self, got: Got) -> Result<Opened, orchard_runner::Half> {
         match self.desk.project.bring(&self.one, got)? {
             Some(opened) => Ok(opened),
-            None => self.one.open(got),
+            None => self.desk.project.ask_for(&self.one, got),
         }
     }
 
@@ -2234,21 +2234,44 @@ fn one_from_a_copy_of_the_repository_or_behind_a_full_list_is_never_taken_for_ou
 
 #[test]
 fn what_somebody_changed_in_between_is_said() {
-    // They change the branch between the push and the pull request.
+    // They change the branch between the last look and the pull request.
     let there = There::new();
     let ours_there = there.one.commit.as_str();
     let script = fs::read_to_string(there.path("gh")).unwrap();
-    fs::write(
-        there.path("gh"),
-        script.replace(ours_there, &"3".repeat(40)),
-    )
-    .unwrap();
+    let other = "3".repeat(40);
+    fs::write(there.path("gh"), script.replace(ours_there, &other)).unwrap();
+    let has = |commits: &[&str]| {
+        let parts = commits.iter().map(|sha| serde_json::json!({ "sha": sha }));
+        let parts: Vec<_> = parts.collect();
+        fs::write(there.path("parts-7"), serde_json::json!(parts).to_string()).unwrap();
+        fs::write(there.path("all"), "[]").unwrap();
+        there.send()
+    };
     let opened = Opened {
         number: 7,
         stood: Stood::Open,
         as_sent: false,
     };
-    assert_eq!(there.send(), Ok(opened));
+    assert_eq!(has(&[ours_there, &other]), Ok(opened));
+    let without = has(&[&other]).unwrap_err();
+    assert_eq!(without.got, got(Known::Yes, Known::No));
+    let says = "#7 at tide/timer was opened from it";
+    assert!(without.why.contains(says), "{without:?}");
+    // GitHub gives no more than 100, so ours can be behind them.
+    let unknown = has(&[&*other; 100]).unwrap_err();
+    assert_eq!(unknown.got, got(Known::Yes, Known::Maybe));
+    assert!(unknown.why.contains("too many commits"), "{unknown:?}");
+
+    // They change it before that look, so nothing is opened.
+    let there = There::new();
+    let project = &there.desk.project;
+    assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
+    let now_main = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
+    git(&there.git, &now_main);
+    let half = project.ask_for(&there.one, Got::NOTHING).unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::No));
+    assert!(half.why.contains("something else"), "{half:?}");
+    assert_eq!(there.posts(), 0);
 
     // The only one with our commit is for another branch.
     let there = There::new();

@@ -720,8 +720,8 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        let (asked, got) = (request.clone(), before(one.there));
-        match runner(move || Ok(copy.bring(&asked, got))).await? {
+        let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
+        match runner(move || Ok(there.bring(&asked, got))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
             Err(left) => return Ok((half(left.why), stored(left.got))),
             Ok(None) => {}
@@ -735,7 +735,7 @@ impl Orchard {
             return Ok((SendingState::Sending, there));
         }
         let got = before(there);
-        let opening = runner(move || Ok(request.open(got))).await;
+        let opening = runner(move || Ok(copy.ask_for(&request, got))).await;
         Ok(match opening {
             Ok(Ok(one)) => (opened(one), ALL),
             Ok(Err(left)) => (half(left.why), stored(left.got)),
