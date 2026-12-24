@@ -560,7 +560,7 @@ test("a message goes to a Lead at work whatever a start would cost, and its butt
   codex.pays = "Your ChatGPT plan, which has changed.";
   mock.changed();
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await expect.poll(() => page.evaluate(() => fetch("/api/accounts").then((answer) => answer.text()))).toContain("which has changed");
+  await expect.poll(() => page.evaluate(() => fetch("/api/accounts", { headers: { "x-orchard-page-key": localStorage.getItem("orchard.page-key")! } }).then((answer) => answer.text()))).toContain("which has changed");
   await send.click();
   await expect(field).toHaveValue("");
   mock.leadReplies("prj-orchard", "Done.");
