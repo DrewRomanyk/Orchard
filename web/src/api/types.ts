@@ -27,11 +27,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/upstream SetUpstream → Project
- * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing. No page sends it yet
+ * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
- * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project. No page asks for it yet
+ * GET    /api/previews                     Preview[]  The result that the owner tries, or the last one. One at most. The event stream names its project
  * POST   /api/phases/:id/preview StartPreview → Preview[]  Starts the project's program from this result, and answers before its page is there
  * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project

@@ -310,10 +310,15 @@ finish
             hold.on();
             shown.tap();
             hold.until_there();
+            let told = shown.orchard.events();
             match stops {
                 true => shown.stop(),
                 false => shown.accept(),
             }
+            // Other pages hear of a stop at once, and not only when its program is gone.
+            let project = text(&shown.task["projectId"]);
+            let is_told = |line: &str| line.starts_with("data:") && line.contains(project);
+            while !is_told(&told.recv_timeout(Duration::from_secs(10)).unwrap()) {}
             hold.go_on();
             let why = shown.why_no_link();
             let known = if stops {

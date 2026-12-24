@@ -579,3 +579,124 @@ test("a message goes to a Lead at work whatever a start would cost, and its butt
   await expect(page.getByText("This starts an agent, the Lead, on the account Codex. Who pays: Your ChatGPT plan, which has changed.")).toBeVisible();
   await expect(page.getByRole("log").getByRole("group", { name: "You" }).last()).toContainText("Answered.");
 });
+
+test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {
+  const had = structuredClone(project(orchard).howToTry!);
+  delete project(orchard).howToTry;
+  await orchard.open("projects/prj-orchard/settings");
+  const part = page.getByRole("region", { name: "Trying a result" });
+  const save = part.getByRole("button", { name: "Save how to try it" });
+  const command = part.getByLabel("Command that serves the page");
+  const opens = part.getByLabel("Address to open");
+  const line = part.getByLabel("A line beside the link");
+  await expect(save).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(opens).toHaveValue("/");
+  await expect(part.getByRole("button", { name: "Remove this command" })).toHaveCount(0);
+  await opens.fill("needs");
+  await expect(save).toHaveAccessibleDescription("Enter the command first.");
+  // The table of what cannot work is in try-draft.test.ts.
+  await command.fill("vite --port $PORT");
+  await expect(part.getByText("Only a shell puts the port in place of $PORT. Write sh -c '…' around the whole command")).toBeVisible();
+  await expect(save).toHaveAccessibleDescription("First change the command, above.");
+  await command.fill("  sh -c 'vite --port $PORT'  ");
+  await expect(part.getByText("Runs sh -c vite --port $PORT")).toBeVisible();
+  for (const wrong of ["needs", "//other.example", "/a b", "/\\other.example", ""]) {
+    await opens.fill(wrong);
+    await expect(save).toHaveAccessibleDescription("The address to open starts with one /, such as /needs, and has no spaces.");
+  }
+  await opens.fill("/needs");
+  await line.fill("x".repeat(201));
+  await expect(save).toHaveAccessibleDescription("The line beside the link has at most 200 characters.");
+  await line.fill("");
+  await audit(page);
+  // It is no part of the other settings, and those do not wait for it.
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await save.click();
+  await expect(save).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(part.getByRole("heading")).toBeFocused();
+  const first = { command: ["sh", "-c", "vite --port $PORT"], opens: "/needs" };
+  const path = "/api/projects/prj-orchard/how-to-try";
+  expect(orchard.sent()).toMatchObject([{ path, body: { howToTry: first } }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("was");
+
+  await command.fill("sh -c 'npm start'");
+  await line.fill("Sample data.");
+  await expect(part.getByRole("button", { name: "Remove this command" })).toHaveCount(0);
+  await save.click();
+  const second = { command: ["sh", "-c", "npm start"], opens: "/needs", note: "Sample data." };
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path, body: { howToTry: second, was: first } });
+
+  // Another window changes it while the owner is about to remove it.
+  const remove = part.getByRole("button", { name: "Remove this command" });
+  await expect(remove).toHaveAttribute("aria-disabled", "false");
+  project(orchard).howToTry = had;
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(part.getByText("Changed while you were here: the command, its address or its line")).toBeVisible();
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  // Whoever empties the field to take it away finds the button, and nothing that they wrote is left.
+  await line.fill("Mine");
+  await expect(remove).toHaveCount(0);
+  await command.fill("");
+  await expect(save).toHaveAccessibleDescription("Enter the command, or remove it below.");
+  await remove.click();
+  await expect(line).toHaveValue("");
+  await expect(opens).toHaveValue("/");
+  await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+  expect(project(orchard).howToTry).toBeUndefined();
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: had });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("howToTry");
+});
+
+test("a command to try a result that changed elsewhere is not written over unseen, and a refusal keeps the words", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const had = structuredClone(project(orchard).howToTry!);
+  await orchard.open("projects/prj-orchard/settings");
+  const part = page.getByRole("region", { name: "Trying a result" });
+  const save = part.getByRole("button", { name: "Save how to try it" });
+  const line = part.getByLabel("A line beside the link");
+  const newer = part.getByRole("group", { name: "Changed since you began" });
+  await line.fill("Mine");
+  await page.goto(`${orchard.url}#/settings`);
+  await page.goBack();
+  await expect(line).toHaveValue("Mine");
+  const theirs = { command: ["npm", "start"], opens: "/theirs" };
+  project(orchard).howToTry = theirs;
+  mock.changed([], ["prj-orchard"]);
+  await expect(newer).toContainText("Commandnpm start");
+  await expect(newer).toContainText("Opens/theirs");
+  await expect(newer).toContainText("Beside itNothing");
+  await expect(save).toHaveAccessibleDescription("First decide what counts, above.");
+  await audit(page);
+  await newer.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await save.click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ howToTry: { ...had, note: "Mine" }, was: theirs });
+
+  await line.fill("Mine again");
+  delete project(orchard).howToTry;
+  mock.changed([], ["prj-orchard"]);
+  await expect(newer).toContainText("The command was removed.");
+  await newer.getByRole("button", { name: "Leave it removed" }).click();
+  await expect(part.getByLabel("Command that serves the page")).toHaveValue("");
+
+  // The Host counts bytes, and the page leaves that to it.
+  await part.getByLabel("Command that serves the page").fill("npm start");
+  await part.getByLabel("Address to open").fill(`/${"é".repeat(300)}`);
+  await save.click();
+  await expect(part.getByRole("alert")).toContainText('The address to open starts with one "/", such as /needs, and has no spaces. Orchard puts the name and the port before it.');
+  await expect(part.getByLabel("Command that serves the page")).toHaveValue("npm start");
+});
+
+test("a command to try a result that was saved without an answer is not sent twice", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/settings");
+  const part = page.getByRole("region", { name: "Trying a result" });
+  await part.getByLabel("A line beside the link").fill("Three");
+  mock.loseAnswers = true;
+  await part.getByRole("button", { name: "Save how to try it" }).click();
+  await expect.poll(() => project(orchard).howToTry?.note).toBe("Three");
+  mock.loseAnswers = false;
+  await expect(part.getByRole("button", { name: "Save how to try it" })).toHaveAccessibleDescription("Nothing is changed.", { timeout: 15_000 });
+  await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
+});
