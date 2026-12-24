@@ -721,7 +721,7 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     // An update of the tool behind it means nothing here.
     // Nor does one more call.
     let update = r#"{"product": "77", "version": "9",
-        "calls": ["hint", "decide", "answer", "compact"]}"#;
+        "calls": ["hint", "decide", "answer", "models", "compact"]}"#;
     fs::write(&says, update).unwrap();
     let updated = plugin_when(&host, "updated", |plugin| {
         plugin["accounts"][0]["tool"] == "9"
@@ -765,7 +765,7 @@ fn an_account_that_says_something_else_is_confirmed_again() {
 
     // Its agent would need a room, and this Orchard has none. So nobody can confirm that, and
     // nothing starts with the yes from before.
-    let room = r#"{"calls": ["hint", "decide", "answer", "room"]}"#;
+    let room = r#"{"calls": ["hint", "decide", "answer", "models", "room"]}"#;
     fs::write(&says, room).unwrap();
     let changed = plugin_when(&host, "changed", |plugin| {
         let changed = plugin["accounts"][0]["changed"].as_str();
