@@ -1,6 +1,8 @@
 //! What a run can do. A change writes the commit first, then everything about it in one
 //! transaction of the store, then moves the branch.
 
+use std::collections::BTreeMap;
+
 use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
@@ -595,7 +597,9 @@ impl WorkerDesk for Orchard {
     async fn read_plan(&self, worker: &Worker) -> Reply<ProjectPlan> {
         let project = self.standing(&holder(worker)).await?.project;
         let tasks = self.store.task_lines(SPACE, Some(&project)).await?;
-        let flags = tasks.iter().filter_map(|task| Some((&*task.id, task.flag.clone()?)));
+        let flags = tasks
+            .iter()
+            .filter_map(|task| Some((&*task.id, task.flag.clone()?)));
         let mut flags: BTreeMap<_, _> = flags.collect();
         let (mut finished, mut open): (Vec<_>, Vec<_>) = (tasks.iter().map(show::summary))
             .partition(|task| matches!(task.stage, TaskStage::Done | TaskStage::Dropped));
