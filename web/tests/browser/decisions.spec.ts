@@ -370,6 +370,30 @@ test("reading what changed counts only for what was on screen", async ({ page, o
   await expect(read).toHaveCount(0);
 });
 
+for (const how of ["mouse", "keyboard"] as const) {
+  test(`reading what changed while Orchard is away counts for nothing that came after the press began, by ${how}`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    await orchard.open("tasks/t-logs");
+    await page.getByRole("radio", { name: /Codex/ }).check();
+    approveAgain(orchard, "t-logs");
+    mock.changed();
+    const read = page.getByRole("button", { name: "I read what changed" });
+    await expect(read).toBeVisible();
+    mock.stop();
+    await expect(read).toHaveAccessibleDescription("Off until Orchard answers again.");
+    await press[how](page, read, async () => {
+      mock.world.accounts[0]!.pays = "Your own card.";
+      mock.up = true;
+      await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
+      await expect(read).toHaveAttribute("aria-disabled", "false");
+    });
+    await page.waitForTimeout(60);
+    await expect(read).toBeVisible();
+    await read.click();
+    await expect(read).toHaveCount(0);
+  });
+}
+
 test("a Lead whose last run needs a look is asked only after the owner says they looked", async ({ page, orchard }) => {
   leadNeedsALook(orchard);
   await orchard.open("tasks/t-council");

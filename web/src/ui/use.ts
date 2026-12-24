@@ -156,9 +156,16 @@ export function useUnsure(path: string): boolean {
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
-/** Moves the focus once the page has caught up with a change. */
+/** Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. */
 export function focusOn(id: string): void {
-  setTimeout(() => document.getElementById(id)?.focus({ preventScroll: false }), 60);
+  let before: Element | null | undefined;
+  const tap = () => { before = document.activeElement; };
+  addEventListener("pointerdown", tap, { capture: true, once: true });
+  setTimeout(() => {
+    removeEventListener("pointerdown", tap, true);
+    const now = document.activeElement;
+    if (before === undefined || now === before || now === document.body) document.getElementById(id)?.focus({ preventScroll: false });
+  }, 60);
 }
 
 export function useWide(query = "(min-width: 1000px)"): boolean {
