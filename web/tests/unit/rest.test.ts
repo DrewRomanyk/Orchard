@@ -5,7 +5,7 @@ import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
 import { compare, condense } from "../../src/ui/lines.ts";
 import { href, parse } from "../../src/ui/route.ts";
-import { joinCommand, silence, splitCommand, sureSilence } from "../../src/ui/words.ts";
+import { joinCommand, modelWord, silence, splitCommand, sureSilence } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
   const stream = ': hello\r\n\r\nid: 1\r\ndata: {"a":1}\r\n\r\nevent: x\nid: 2\ndata: one\ndata: two\n\nid: 3\ndata: cut off';
@@ -112,4 +112,14 @@ test("silence of a tool gets a word after five sure minutes", () => {
   assert.deepEqual([364, 365, 425, 3664, 3665, 10_864, 10_865].map(after), [undefined, "5 minutes", "6 minutes", "59 minutes", "1 hour", "2 hours", "3 hours"]);
   assert.equal(after(-180), undefined);
   assert.equal(silence(sureSilence("no time", Date.now())), undefined);
+});
+
+test("a model that was only asked for is never said to have worked", () => {
+  const word = (...models: { name: string; answered: boolean }[]) =>
+    modelWord({ generation: 1, accountId: "a", startedAt: "", publication: 1, revision: 1, models });
+  const [asked, one, two] = [{ name: "one", answered: false }, { name: "one", answered: true }, { name: "two", answered: true }];
+  assert.equal(word(), "Model not known");
+  assert.equal(word(asked), "Asked for the model one. Nobody said which one answered");
+  assert.equal(word(asked, one, two), "Model: one, then two");
+  assert.equal(modelWord({ generation: 1, accountId: "a", startedAt: "", publication: 1, revision: 1 }), undefined);
 });

@@ -781,6 +781,12 @@ export type MissingPlugin = {
   folder: string,
 };
 
+export type Model = {
+  name: string,
+  /** It worked. Otherwise the tool was only asked for it, and did not say which one worked. */
+  answered: boolean,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,
@@ -1277,6 +1283,11 @@ export type PullRequest = {
    * Orchard removes none.
    */
   leaves: Array<LeftBranch>,
+  /**
+   * What one reads now at the pull request that it goes onto. This tap does not change it, so
+   * say that the owner should look if it still fits.
+   */
+  stays?: StaysThere,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
   /**
@@ -1430,6 +1441,11 @@ export type Run = {
    * nobody has read all of it yet.
    */
   closing?: boolean,
+  /**
+   * Those that a plugin named, in that order. None if it named none. Absent for a run that
+   * Orchard looked after itself.
+   */
+  models?: Array<Model>,
 };
 
 export type RunChecks = {
@@ -1772,6 +1788,12 @@ export type StartsItself = {
 export type StartsShown = {
   number: number,
   holds: boolean,
+};
+
+/** The words of a pull request at GitHub. Somebody else can have written them. */
+export type StaysThere = {
+  title: string,
+  text: string,
 };
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */

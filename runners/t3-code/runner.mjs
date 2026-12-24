@@ -500,7 +500,7 @@ class Runner {
     };
     return {
       is: "seen", thread: notes.thread ?? null, state,
-      facts: { model: label(now?.last?.executedModel), ...facts },
+      facts: { model: label(now?.last?.executedModel), asked: label(now?.last?.model), ...facts },
       lines: [], missing: "nothing", next: "-1", last: false, ...told,
     };
   }

@@ -278,6 +278,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         merged_unsure: None,
         conflicts: None,
         instead: None,
+        stays: None,
         ..pull_request()
     };
     add(
@@ -360,7 +361,9 @@ const PARTS: &[&str] = &[
     "NotPassed",
     "Sends",
     "SendingShown",
+    "StaysThere",
     "LeftBranch",
+    "Model",
     "Original",
     "PhaseLine",
     "RevisionLine",
