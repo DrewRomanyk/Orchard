@@ -15,10 +15,10 @@ impl Project {
     }
 
     /// The same for a worker that reviews what somebody else wrote. A file `.gitattributes` in there
-    /// can call their code binary, and then `git diff` says only that something differs. Here it
-    /// always shows what.
+    /// can call their code binary, and git does that itself with one that has a zero byte. Then
+    /// `git diff` says only that something differs. Here it always shows what.
     pub fn copy_to_review(&self, commit: &Commit, folder: &Path) -> Result<()> {
-        self.lay_out(commit, folder, Some("* !diff\n"))
+        self.lay_out(commit, folder, Some("* diff\n"))
     }
 
     fn lay_out(&self, commit: &Commit, folder: &Path, attributes: Option<&str>) -> Result<()> {

@@ -17,7 +17,7 @@ use std::{
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
-    TokenCommand, Waiting, park, stop_guarded,
+    TokenCommand, Waiting, mise_ignores, park, stop_guarded,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -520,7 +520,10 @@ impl Orchard {
             let tools = orchard
                 .programs
                 .of(&orchard.options.path, &orchard.places, &folder);
-            let mut read = tools.readable;
+            let (mut read, mut env) = (tools.readable, tools.env);
+            if start.before.is_some() {
+                env.extend(mise_ignores(&folder));
+            }
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
                 read.push(readable);
@@ -539,7 +542,7 @@ impl Orchard {
                 model,
                 effort,
                 path: tools.path,
-                env: tools.env,
+                env,
             })
         })
         .await

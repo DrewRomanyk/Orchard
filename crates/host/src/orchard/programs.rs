@@ -109,7 +109,7 @@ impl Orchard {
             // They can name any command, or a script that is somebody else's now.
             true => {
                 "This project has settings for mise, and somebody else can have changed what they \
-                     start. So mise does not trust your folder. Leave it like that."
+                     start. So mise reads none of them for you. Leave it like that."
                     .into()
             }
             false => first(&set),
