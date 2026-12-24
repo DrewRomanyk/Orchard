@@ -33,6 +33,10 @@ const NOBODY_KNOWS: &str = "This check has no result. Something it started may s
 const NO_NETWORK: &str = "It has no network. If your computer stays busy, restart it.";
 const HAS_LOOPBACK: &str = "But this check may use this computer's own network, so it can still \
     reach programs that listen there, and others may reach it. Restart your computer to end it.";
+/// For a check that did not pass, because a server that it could not reach may be why.
+const LOOPBACK_IS_SHUT: &str = "If this check needed a server that it did not start itself: on \
+    Linux it cannot reach one, although it may use this computer's own network. Let its command \
+    start the server.";
 
 const BY_OWNER: &str = "You stopped it.";
 
@@ -290,21 +294,26 @@ impl Orchard {
             Ok::<_, orchard_runner::Error>((ran?, gone, notice))
         });
         let ((ran, printed), gone, notice) = ran.await??;
-        let told = |said: String| match notice {
-            Some(notice) => format!("{said}\n\n{notice}"),
-            None => said,
+        let opens = loopback && CheckRoom::LOOPBACK_OPENS;
+        let told = |state, said: String| {
+            let shut =
+                loopback && !opens && matches!(state, CheckState::Fail | CheckState::Unknown);
+            let more = [shut.then_some(LOOPBACK_IS_SHUT), notice];
+            let more = more.into_iter().flatten();
+            more.fold(said, |said, more| format!("{said}\n\n{more}"))
         };
         if !gone && !self.is_closing() {
             let log = match &ran {
                 Ok(seen) => &seen.log,
                 Err(problem) => &problem.log,
             };
-            let reach = match loopback {
+            let reach = match opens {
                 true => HAS_LOOPBACK,
                 false => NO_NETWORK,
             };
             let said = format!("{NOBODY_KNOWS} {reach}\n{log}");
-            return Ok(Outcome::Ended(CheckState::Unknown, told(said)));
+            let state = CheckState::Unknown;
+            return Ok(Outcome::Ended(state, told(state, said)));
         }
         let outcome = match ran {
             Ok(seen) => outcome(&seen),
@@ -320,7 +329,7 @@ impl Orchard {
             }
         };
         Ok(match outcome {
-            Outcome::Ended(state, said) => Outcome::Ended(state, told(said)),
+            Outcome::Ended(state, said) => Outcome::Ended(state, told(state, said)),
             left => left,
         })
     }

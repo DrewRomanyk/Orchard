@@ -98,7 +98,7 @@ Four of these are compared by the Host and not by the store: `git` and the first
 
 Left open:
 
-- Checks have no network, so a test that opens a port fails there unless the owner [lets that check use this computer's own](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
+- Checks have no network. On a Mac a test that opens a port fails there unless the owner [lets that check use this computer's own](011-changing-checks.md#this-computers-own-network). On Linux it can open one, because each check has a network of its own. A project's checks should be separate commands. Then one that cannot run here is visible and does not hide the others.
 - Downloads that a check needs have to be put into `prepared/<project ID>` in the data folder by hand, laid out like `~/.cache`. [First tasks](../first-tasks/README.md) shows how for Orchard itself.
 - That a slow repository keeps no other tap waiting follows from the code. No test has a slow repository.
 - If a Lead was running when the Host died, the owner has its questions after the next start. A question whose Lead had not started yet stays with the Lead until its time is up, because a start of the Host starts nothing. The owner can answer it or ask the Lead meanwhile.

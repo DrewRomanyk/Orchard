@@ -29,7 +29,8 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
   await page.getByLabel("Command of check 2").fill("dotnet test 'My App'");
   await page.getByRole("checkbox").nth(1).check();
-  await expect(page.getByText("It can then reach every program that listens on this computer")).toBeVisible();
+  await expect(page.getByText("If Orchard runs on a Mac, the check can then reach every program that listens on that Mac")).toBeVisible();
+  await expect(page.getByText("If Orchard runs on Linux, this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
   await expect(page.getByText("The new checks count for")).toBeVisible();
   await audit(page);
 
