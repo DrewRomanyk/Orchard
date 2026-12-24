@@ -8,6 +8,7 @@
       "files": [
         {
           "added": 1,
+          "becomes": "program",
           "path": "src/lib.rs",
           "removed": 0
         },
@@ -20,6 +21,7 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },
@@ -35,6 +37,7 @@
     "programs": [
       ".github/workflows/test.yml"
     ],
+    "programsUnsure": true,
     "public": false,
     "repository": "tide/timer",
     "resultId": "r1",
@@ -51,6 +54,7 @@
       "files": [
         {
           "added": 1,
+          "becomes": "program",
           "path": "src/lib.rs",
           "removed": 0
         },
@@ -63,6 +67,7 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },

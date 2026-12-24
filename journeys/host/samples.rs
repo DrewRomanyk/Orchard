@@ -950,6 +950,7 @@ pub fn file(patch: Option<String>) -> FileChange {
         path: s("src/lib.rs"),
         added: 1,
         removed: 0,
+        becomes: patch.is_none().then_some(FileKind::Program),
         patch,
     }
 }
@@ -961,6 +962,7 @@ pub fn changes() -> Changes {
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
         more: 3,
+        more_become: Some(1),
     }
 }
 
@@ -985,6 +987,7 @@ pub fn pull_request() -> PullRequest {
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),
         title_problem: Some(s("The title says \"fixes #12\".")),
+        programs_unsure: Some(true),
     }
 }
 

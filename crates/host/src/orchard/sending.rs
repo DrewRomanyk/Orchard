@@ -161,7 +161,7 @@ impl Orchard {
             ));
         };
         let (gh, of) = (sign_in.clone(), place.clone());
-        let public = runner(move || gh.look_at(&of)).await?.public;
+        let there = runner(move || gh.look_at(&of)).await?;
         let base = self.newest(&project, upstream).await?;
 
         let copy = self.copy_of(&project.id).await?;
@@ -196,6 +196,15 @@ impl Orchard {
         let (from, to) = (finished.parent.clone(), finished.files.clone());
         let looked = copy.clone();
         let programs = runner(move || looked.programs(&from, &to)).await?;
+        if !programs.is_empty() && there.takes_workflows == Some(false) {
+            return Err(blocked(format!(
+                "This task changed {}, and GitHub takes such files only from a sign-in that may \
+                 change workflows. Yours in gh may not. To allow it, run gh auth refresh \
+                 --hostname {} --scopes workflow in a terminal.",
+                programs.join(", "),
+                upstream.host
+            )));
+        }
         let to = finished.files.clone();
         let changes = self.compare(
             copy,
@@ -213,13 +222,15 @@ impl Orchard {
             result_id: finished.last.id.clone(),
             host: upstream.host.clone(),
             repository: upstream.repository.clone(),
-            public,
+            public: there.public,
             base: upstream.branch.clone(),
             base_commit: base.as_str().into(),
             branch,
             parent: finished.parent.as_str().into(),
             author,
             changes,
+            programs_unsure: (!programs.is_empty() && there.takes_workflows.is_none())
+                .then_some(true),
             programs,
             not_passed: (checks.iter())
                 .filter(|check| check.state != CheckState::Pass)

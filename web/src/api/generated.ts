@@ -233,6 +233,8 @@ export type Changes = {
   files: Array<FileChange>,
   /** Files changed beyond the ones listed. */
   more: number,
+  /** How many of those can be run from now on, or not any more, or are links. */
+  moreBecome?: number,
 };
 
 export type Check = {
@@ -431,7 +433,12 @@ export type FileChange = {
   removed: number,
   /** Unified diff. Absent when the file is binary or too large. */
   patch?: string,
+  /** What kind of file it is from now on, if that is news. */
+  becomes?: FileKind,
 };
+
+/** `program` can be run, and `ordinary` cannot be run any more. */
+export type FileKind = "program" | "ordinary" | "link";
 
 export type FolderKind = "bundle" | "pack" | "runner";
 
@@ -1029,6 +1036,11 @@ export type PullRequest = {
   text: string,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
+  /**
+   * GitHub takes the files in `programs` only from some sign-ins, and did not say whether
+   * from this one. If not, sending fails.
+   */
+  programsUnsure?: boolean,
 };
 
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */

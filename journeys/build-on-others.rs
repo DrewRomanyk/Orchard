@@ -298,8 +298,14 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         });
         let other = other.as_object().unwrap().clone();
         all.as_object_mut().unwrap().extend(other);
-        gh(&format!("echo '{all}'"));
+        let scopes = place.path("scopes");
+        gh(&format!(
+            "echo HTTP/2.0 200 OK; cat '{}'; echo; echo '{all}'",
+            scopes.display()
+        ));
     };
+    let scopes = |line: &str| std::fs::write(place.path("scopes"), line).unwrap();
+    scopes("X-Oauth-Scopes: gist, repo\r\n");
     gh("echo 'To get started, run: gh auth login' >&2; exit 4");
     refused("Run gh auth login --hostname github.com");
     gh("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
@@ -314,6 +320,8 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     refused("Set user.name");
     let settings = "[user]\nname = Kim\nemail = kim@example.com\n";
     std::fs::write(home.join(".gitconfig"), settings).unwrap();
+    refused("--scopes workflow");
+    scopes("X-Oauth-Scopes: gist, repo, workflow\r\n");
 
     let before = git(Path::new(there), &["for-each-ref"]);
     let (code, sent) = shown();
@@ -341,7 +349,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         "{about}"
     );
     let asked = std::fs::read_to_string(&asked).unwrap();
-    let only = "api --hostname github.com repos/tide/timer";
+    let only = "api --hostname github.com --include repos/tide/timer";
     assert!(asked.lines().all(|line| line == only), "{asked}");
     assert_eq!(
         git(Path::new(there), &["for-each-ref"]),
@@ -349,8 +357,12 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
         "nothing is sent"
     );
 
+    assert!(sent["programsUnsure"].is_null(), "{sent}");
     says(json!({}));
-    assert_eq!(shown().1["public"], false);
+    scopes("");
+    let (_, sent) = shown();
+    assert_eq!(sent["public"], false);
+    assert_eq!(sent["programsUnsure"], true);
 
     // A task that changed nothing, and one that was dropped.
     let ask = |task: &str| {
