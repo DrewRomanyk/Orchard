@@ -374,7 +374,7 @@ fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
 }
 
 /// What the owner writes when they send a result back is the next worker's order. It gets all of it
-/// before it can finish.
+/// before it can finish, and before the results of checks.
 #[test]
 fn a_note_on_a_returned_result_reaches_the_next_worker_whole() {
     let script = r#"
@@ -417,9 +417,9 @@ hang
     )
     .unwrap();
     let told = told["messages"].as_array().unwrap();
-    let notes: Vec<_> = told.iter().filter(|m| m["kind"] == "note").collect();
-    assert_eq!(notes.len(), 1, "{told:#?}");
-    assert_eq!(notes[0]["text"], *note);
+    let kinds: Vec<_> = told.iter().map(|m| text(&m["kind"])).collect();
+    assert_eq!(kinds, ["note", "check", "check"], "checks are older");
+    assert_eq!(told[0]["text"], *note);
     shop.host.stop();
 }
 
