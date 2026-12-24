@@ -485,45 +485,6 @@ fn a_run_that_was_never_told_to_go_waits_for_no_answer() {
     });
 }
 
-/// The contract's fake as the owner would attach it, with a sign-in of its own.
-fn attach_the_fake(place: &Place) {
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
-    let folder = place.path("runners/fake");
-    fs::create_dir_all(&folder).unwrap();
-    fs::create_dir_all(place.path("product")).unwrap();
-    for script in ["runner.py", "product.py"] {
-        fs::copy(fake.join(script), folder.join(script)).unwrap();
-    }
-    let product = place.path("product");
-    let starts = format!(
-        "import runpy, sys\nsys.argv.append({product:?})\n\
-         runpy.run_path('runner.py', run_name='__main__')\n"
-    );
-    fs::write(folder.join("fake.py"), starts).unwrap();
-    let sign_in = "import os, pathlib\n\
-        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
-    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
-    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
-    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
-    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
-    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
-}
-
-/// The one plugin, once it is like this.
-fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
-    let began = Instant::now();
-    loop {
-        let plugins = host.get("/api/plugins");
-        let plugin = &plugins["attached"][0];
-        if is(plugin) {
-            return plugin.clone();
-        }
-        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 fn account_of(host: &Orchard, id: &str) -> Value {
     let accounts = host.get("/api/accounts");
     let mut accounts = accounts.as_array().unwrap().iter();
