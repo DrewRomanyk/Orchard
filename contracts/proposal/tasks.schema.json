@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard: a list of new tasks as the Lead proposes it, format 1 (proposal)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["why", "tasks"],
+  "properties": {
+    "why": { "$ref": "#/$defs/reason", "description": "What this list does for the owner, in one or two sentences." },
+    "tasks": {
+      "description": "Each task once, in the order in which the owner reads them.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "title", "outcome", "workflow", "flag", "waits", "design"],
+        "properties": {
+          "key": { "$ref": "#/$defs/ref", "description": "Its name inside this list only." },
+          "title": { "type": "string", "pattern": "\\S", "maxLength": 200 },
+          "outcome": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+          "workflow": {
+            "description": "The workflow, as the project's settings name it.",
+            "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$", "maxLength": 128
+          },
+          "initiative": { "$ref": "#/$defs/ref", "description": "An open initiative of this project. Left out, the task is in none." },
+          "flag": {
+            "description": "The feature flag that the change ships behind, or null if there is none.",
+            "oneOf": [
+              { "type": "null" },
+              { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$" }
+            ]
+          },
+          "waits": {
+            "description": "The whole list of what it waits for.",
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/wait" }
+          },
+          "design": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "accept"],
+            "properties": {
+              "text": { "type": "string", "pattern": "\\S", "maxLength": 100000 },
+              "accept": {
+                "description": "True for a small task: the owner's tap approves this text too. False: it is a draft, and approving it is a tap of its own.",
+                "type": "boolean"
+              }
+            }
+          },
+          "starts": {
+            "description": "Which phases should start by themselves, and on which account. Left out, the owner starts each. Only for a design that this tap approves.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["account", "phases"],
+            "properties": {
+              "account": { "$ref": "#/$defs/ref" },
+              "phases": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": "\\S", "maxLength": 80 }
+              }
+            }
+          }
+        },
+        "if": { "required": ["starts"] },
+        "then": { "properties": { "design": { "properties": { "accept": { "const": true } } } } }
+      }
+    }
+  },
+  "$defs": {
+    "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "reason": { "type": "string", "pattern": "\\S", "maxLength": 300 },
+    "wait": {
+      "description": "As in a plan. The other task is one that exists, or another one of this list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["why"],
+      "oneOf": [{ "required": ["on"] }, { "required": ["onNew"] }],
+      "properties": {
+        "on": { "$ref": "#/$defs/ref", "description": "The ID of a task that exists." },
+        "onNew": { "$ref": "#/$defs/ref", "description": "The key of another task of this list." },
+        "step": { "enum": ["designing", "phase", "merging"] },
+        "phase": { "type": "string", "pattern": "\\S", "maxLength": 80 },
+        "until": { "enum": ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"] },
+        "why": { "$ref": "#/$defs/reason" }
+      },
+      "if": { "required": ["step"], "properties": { "step": { "const": "phase" } } },
+      "then": { "required": ["phase"] },
+      "else": { "not": { "required": ["phase"] } }
+    }
+  }
+}

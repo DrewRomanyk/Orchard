@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LogLine, NewsLine, Pack, Plugins, Project, Repository, SkillText, Task, TaskSummary,
+  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LogLine, NewsLine, Pack, Plugins, Project, Repository, SkillText, Task, TaskSummary, Trial,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -30,6 +30,8 @@ export const read = {
   task: (id: Id) => task(id) as Read<Task>,
   initiatives: "/api/initiatives" as Read<InitiativeSummary[]>,
   initiative: (id: Id) => `/api/initiatives/${segment(id)}` as Read<Initiative>,
+  /** Commands the owner tried before saving them, newest first. */
+  trials: (id: Id) => `${project(id)}/trials` as Read<Trial[]>,
   /** The newest ones, oldest first. */
   news: "/api/news" as Read<NewsLine[]>,
   revision: (id: Id, n: number) => `${task(id)}/design/${n}` as Read<DesignRevision>,

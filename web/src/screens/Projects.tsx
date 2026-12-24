@@ -9,6 +9,7 @@ import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from ".
 import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { CommandLine } from "./ProjectSettings.tsx";
 
 export function ProjectsPage() {
   return (
@@ -68,10 +69,11 @@ export function ProjectPage({ id }: { id: string }) {
                 ["Work starts from", <Inert text={project.base} />],
                 ["Checks", project.checks.length ? (
                   <ul className="plain">
-                    {project.checks.map((c) => <li key={c.name}><Inert text={c.name} />: <code><Inert text={c.command.join(" ")} /></code></li>)}
+                    {project.checks.map((c) => <li key={c.name}><CommandLine check={c} /></li>)}
                   </ul>
                 ) : "None. Results will have no checks to back them up."],
               ]} />
+              <a className="btn plain" href={href(["projects", id, "settings"])}>Change the settings</a>
             </section>
             {/* A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */}
             <section aria-labelledby="own">

@@ -11,7 +11,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use orchard_runner::{
@@ -30,11 +30,14 @@ use crate::{
     RunFile, Tool,
     desk::Role,
     hash, secret,
-    types::{Problem, Refusal},
+    types::{Changed, Problem, Refusal},
 };
 
 /// How long an agent may take to end after it was asked to.
 const GRACE: Duration = Duration::from_secs(5);
+/// How often the pages hear that an agent still gives signs if its log says nothing new. It has to
+/// be shorter than what a page calls silence.
+const TELL_SIGNS: Duration = Duration::from_secs(60);
 /// How long an agent may go on talking after its run ended with a question or a result.
 pub(super) const LAST_WORDS: Duration = Duration::from_secs(30);
 
@@ -105,6 +108,10 @@ struct Watched {
     calls: watch::Sender<Calls>,
     /// Its agent asked which tools Orchard has.
     knows_tools: bool,
+    /// When its tool last wrote anything, in Unix milliseconds.
+    last_sign: Option<i64>,
+    /// When the pages last heard of it.
+    told: Option<Instant>,
 }
 
 /// What its agent asks Orchard to do.
@@ -139,6 +146,8 @@ impl Live {
             tell,
             calls,
             knows_tools: false,
+            last_sign: None,
+            told: None,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -165,6 +174,29 @@ impl Live {
             calls.send_modify(|calls| calls.are_last = true);
             let _ = calls.subscribe().wait_for(|calls| calls.open == 0).await;
         }
+    }
+
+    /// Whether the pages should hear of this sign. A line in the log tells them anyway.
+    fn gave_sign(&self, worker: &Worker, now: i64, with_line: bool) -> bool {
+        let mut live = lock(&self.0);
+        let Some(one) = live.get_mut(&key(worker)) else {
+            return false;
+        };
+        one.last_sign = Some(now);
+        let is_due = one.told.is_none_or(|at| at.elapsed() >= TELL_SIGNS);
+        if with_line || is_due {
+            one.told = Some(Instant::now());
+        }
+        is_due && !with_line
+    }
+
+    /// By phase and generation, for those that run now.
+    pub fn last_signs(&self) -> BTreeMap<Key, i64> {
+        let live = lock(&self.0);
+        let signs = live.iter();
+        signs
+            .filter_map(|(key, one)| Some((key.clone(), one.last_sign?)))
+            .collect()
     }
 
     pub fn asked_for_tools(&self, worker: &Worker) {
@@ -520,15 +552,33 @@ impl Orchard {
     async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
         let mut ended = None;
         let mut lines = Vec::new();
+        let mut gave_sign = false;
         for event in batch.drain(..) {
             match event {
                 Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                Event::Sign => gave_sign = true,
                 Event::Ended(end) => ended = Some(end),
             }
         }
         let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {
+            self.tell_of(worker).await;
+        }
         self.write_down(worker, &lines).await;
         ended
+    }
+
+    /// Nothing was stored, so the store has no news of it.
+    async fn tell_of(&self, worker: &Worker) {
+        let Ok(standing) = self.standing(worker).await else {
+            return;
+        };
+        if let (Some(task), Some(outside)) = (standing.task, self.outside.get()) {
+            outside.feed.changed(Changed {
+                tasks: vec![task],
+                projects: vec![],
+            });
+        }
     }
 
     /// Adds lines to the phase's log. Losing one must not change anything else.
@@ -828,6 +878,7 @@ impl Orchard {
             .await?;
         }
         self.note_kept(worker).await?;
+        self.keep_tool_log(worker).await?;
         let used: [PathBuf; 4] = [
             self.places.scratch(worker),
             self.places.readable(worker),
@@ -866,6 +917,11 @@ impl Orchard {
         });
         Ok((task.title.clone(), phase.name.clone(), answer))
     }
+}
+
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0))
 }
 
 #[derive(Default)]
@@ -951,6 +1007,32 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
 mod older_store;
+
+#[test]
+fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
+    let (live, worker) = (Live::default(), run_of("p1"));
+    assert!(!live.gave_sign(&worker, 1, false), "it does not run");
+    let _told = live.add(&worker);
+    assert!(live.last_signs().is_empty());
+    assert!(!live.gave_sign(&worker, 2, true), "the line tells them");
+    assert!(
+        !live.gave_sign(&worker, 3, false),
+        "they heard a moment ago"
+    );
+    assert_eq!(live.last_signs()[&key(&worker)], 3);
+    lock(&live.0).get_mut(&key(&worker)).unwrap().told = Instant::now().checked_sub(TELL_SIGNS);
+    assert!(live.gave_sign(&worker, 4, false));
+    assert!(!live.gave_sign(&worker, 5, false));
+}
+
+#[cfg(test)]
+fn run_of(phase: &str) -> Worker {
+    Worker {
+        space: SPACE.into(),
+        phase: phase.into(),
+        generation: 1,
+    }
+}
 
 #[test]
 fn what_may_be_left_is_said_when_it_changes_and_ever_more_rarely() {
