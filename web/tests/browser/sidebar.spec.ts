@@ -22,8 +22,10 @@ test("what needs you is listed, and everything quiet is folded under its state",
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
     "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
-    "Replay an approval after a restart, question", "Keep unfinished edits when a worker stops, question",
-    "Refuse late saves from a stopped worker, result ready", "Package skills without their drafts, stopped",
+    "Replay an approval after a restart, question",
+    "Package skills without their drafts, stopped",
+    // Its initiatives come after what belongs to none.
+    "Nothing is lost when a worker stops1 of 3 accepted", "Keep unfinished edits when a worker stops, question", "Refuse late saves from a stopped worker, result ready",
   ]);
   for (const name of ["Working, 1", "Waiting, 1", "Done, 1"]) await expect(project.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
 });
@@ -88,7 +90,8 @@ test("a task that is open moves with its state, and can be folded away", async (
   await expect(nav.getByRole("list", { name: "Accepted, on its way" }).getByRole("link")).toHaveCount(1);
   orchard.mock.merged("t-pays");
   await expect(row).toHaveAccessibleName(/, done$/);
-  await expect(nav.getByRole("list", { name: "Done" }).getByRole("link")).toHaveCount(2);
+  // The other one that is done belongs to an initiative, with a fold of its own.
+  await expect(nav.getByRole("list", { name: "Done" }).getByRole("link")).toHaveCount(1);
 });
 
 test("thirty projects with forty tasks each stay usable, with long names and in other scripts", async ({ page, orchard }) => {
@@ -209,6 +212,108 @@ test("without a project there is no button for a task", async ({ page, orchard }
   await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
   await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New project", "Settings"]);
   await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
+});
+
+test("each initiative stands under its project with its tasks, and leaves the sidebar once it is complete", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [one] = mock.initiatives;
+  let go = () => {};
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  await orchard.open("tasks/t-index");
+  const nav = await sidebar(page);
+  // What needs the owner is listed already, under its project. A quiet one waits until it is known where, or it would jump.
+  await expect(nav.getByRole("link", { name: /^Refuse late saves from a stopped worker ?, result ready$/ })).toBeVisible();
+  await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: /^(Working|Waiting|Done), / })).toHaveCount(0);
+  go();
+  const row = nav.getByRole("link", { name: /^Nothing is lost when a worker stops/ });
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 accepted");
+  const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
+  // The fold of a state opens there, and not at the project.
+  await expect(its.getByRole("list", { name: "Done" }).getByRole("link")).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("list", { name: "Done" })).toHaveCount(1);
+  await audit(page);
+  await row.click();
+  await expect(title(page)).toHaveText("Nothing is lost when a worker stops");
+  await expect((await sidebar(page)).locator("[aria-current=page]")).toHaveAttribute("href", "#/initiatives/i-handoff");
+  // What is on its way is accepted too.
+  mock.task("t-late").stage = "on_its_way";
+  mock.changed();
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 2 of 3 accepted");
+  // Dropped tasks count for nothing, and nothing is open any more.
+  for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";
+  one!.state = "asks";
+  mock.changed();
+  await expect(row).toHaveAccessibleName(/^Nothing is lost when a worker stops ?, ready to complete$/);
+  one!.state = "completed";
+  one!.confirmedAt = new Date().toISOString();
+  mock.changed();
+  await expect(row).toHaveCount(0);
+  await expect(nav.locator("a[href^='#/tasks/t-index']")).toHaveCount(0);
+  // Its page is still open, so the project it belongs to is marked.
+  await expect(nav.locator("[aria-current]")).toHaveText("Orchard");
+  if (phone()) await page.keyboard.press("Escape");
+  await page.getByRole("main").getByRole("link", { name: /^List every journey/ }).click();
+  await expect((await sidebar(page)).locator("[aria-current]")).toHaveText("Orchard");
+});
+
+test("many initiatives stay usable, and without their list each task stands under its project", async ({ page, orchard }) => {
+  many(orchard.mock, 30, 40, 3);
+  await orchard.open("tasks/p2-22");
+  const nav = await sidebar(page);
+  await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(90);
+  const row = nav.locator("[aria-current]");
+  await expect(row).toHaveAttribute("href", "#/tasks/p2-22");
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await audit(page);
+  await page.route("**/api/initiatives", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "No." } }));
+  await page.reload();
+  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p2-22");
+  await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+});
+
+test("a new task goes to the project of the initiative one is in", async ({ page, orchard }) => {
+  many(orchard.mock, 3, 40, 1);
+  await orchard.open("initiatives/p2-i1");
+  await expect((await sidebar(page)).getByRole("link", { name: "New task" })).toHaveAttribute("href", "#/projects/p2/new");
+});
+
+test("what needs the owner is listed without the initiatives, and what is open stays in sight when they arrive", async ({ page, orchard }) => {
+  many(orchard.mock, 12, 40, 3);
+  await orchard.open();
+  let go = () => {};
+  let free = Promise.resolve();
+  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  for (const address of ["projects/new", "tasks/p9-22"]) {
+    free = new Promise((done) => (go = done));
+    await page.goto(`${orchard.url}#/${address}`);
+    await page.reload();
+    const nav = await sidebar(page);
+    await expect(nav.locator("a[href='#/tasks/p9-0']")).toHaveCount(1);
+    await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: /^Done, / })).toHaveCount(0);
+    go();
+    await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(36);
+    const row = nav.locator("[aria-current]");
+    await expect(row).toHaveAttribute("href", `#/${address}`);
+    await expect(row).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("no fold opens for a task whose initiative is not known yet", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const made = { ...structuredClone(mock.initiatives[0]!), id: "i-made", name: "Made a moment ago", tasks: ["t-index"] };
+  mock.task("t-index").initiativeId = made.id;
+  await orchard.open("tasks/t-index");
+  const nav = await sidebar(page);
+  const done = nav.getByRole("button", { name: /^Done, / });
+  await expect(done).toHaveAttribute("aria-current", "true");
+  await expect(done).toHaveAttribute("aria-expanded", "false");
+  mock.world.initiatives.push(made);
+  mock.changed();
+  await expect(nav.locator("li:has(> a[href='#/initiatives/i-made'])").getByRole("list", { name: "Done" }).getByRole("link")).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("list", { name: "Done" })).toHaveCount(1);
 });
 
 test("on a phone the sidebar is a drawer", async ({ page, orchard }) => {
