@@ -8,7 +8,9 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Files, Host, Limits, RunFile, Settings, bridge, by_use,
+    Door, Files, Host, Limits, RunFile, Settings,
+    bridge::{self, Speaks},
+    by_use,
     data::DataFolder,
     link,
     orchard::{Demo, Options, Orchard, PREVIEW_PORTS},
@@ -44,6 +46,10 @@ Usage:
 
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.
+
+  orchard mcp --reader <file>
+      Let a tool read over MCP what needs the owner and how each project stands. Orchard's page
+      gives the whole line for a tool. It changes nothing.
 
   orchard token --run <file>
       Print a fresh token for one run, if its account is paid by use. Agent tools start this.
@@ -482,11 +488,22 @@ fn token(args: impl Iterator<Item = String>) -> Result<(), Stop> {
 }
 
 fn mcp(args: impl Iterator<Item = String>) -> Result<(), Stop> {
-    let run = run_file("mcp", args)?;
+    let mut args = args.peekable();
+    let speaks = match args.next_if(|word| word == "--reader") {
+        Some(_) => match (args.next(), args.next()) {
+            // The file is read with every call, so its model can hear what is wrong with it.
+            (Some(file), None) => Speaks::Reader(file.into()),
+            _ => {
+                let why = "`orchard mcp --reader` needs one file, as Orchard's page shows it.";
+                return Err(Stop::Usage(why.into()));
+            }
+        },
+        None => Speaks::Run(run_file("mcp", args)?),
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let outcome = runtime.block_on(bridge::run(run));
+    let outcome = runtime.block_on(bridge::run(speaks));
     // Reading standard input cannot be interrupted, so do not wait for it.
     runtime.shutdown_background();
     Ok(outcome?)
