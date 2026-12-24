@@ -73,6 +73,7 @@ test("a command is tried as it is typed, and its end is never shown under anothe
   await page.getByLabel("Branch new work starts from").fill("next");
   await expect(first).toContainText("Tried on");
   await page.getByRole("checkbox").first().check();
+  await expect(page.getByText("On Linux this changes nothing: a check reaches only servers that it starts itself.")).toBeVisible();
   await expect(first).not.toContainText("Tried on");
   await page.getByLabel("Branch new work starts from").fill("main");
   await first.getByRole("button", { name: "Try Tests" }).click();

@@ -184,8 +184,9 @@ function CheckFields({ n, check, project, base, trials, edit, remove }: {
         <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
         {check.loopback && (
           <p className="pl-7.5 text-sm text-muted-foreground">
-            For tests that open a port. It can then reach every program that listens on this computer, such as a database. On a Mac,
-            other computers can reach the check too if it listens on all addresses.
+            For tests that open a port. On a Mac, the check can then reach every program that listens on this computer, such as a
+            database, and other computers can reach the check if it listens on all addresses. On Linux this changes nothing: a check
+            reaches only servers that it starts itself.
           </p>
         )}
       </div>
