@@ -50,6 +50,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
+        // A key that is still held down was meant for whatever had the focus before.
+        onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
         // The second tap of a double tap was aimed at whatever was here before.
         onClick={(event) => { if (!disabled && facts && event.detail < 2) onAct(facts); }}
       >
