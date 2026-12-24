@@ -54,6 +54,7 @@ pub fn order() -> Order<'static> {
         account: "codex",
         publication: 1,
         plan: 0,
+        pause: 0,
         policy: RoutePolicy {
             route: AccountKind::Codex.route(),
             source_allowed: true,
@@ -268,7 +269,10 @@ impl Desk {
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let projects = self.store.projects("home").await?;
+        let project = projects.iter().find(|one| one.id == self.project);
         let order = Order {
+            pause: project.map_or(0, |one| one.pause.open()),
             plan: self.plan(task).await?.version,
             ..order()
         };
@@ -299,6 +303,10 @@ impl Desk {
 
     pub async fn ask_in(&self, task: &str, position: usize) -> Result<String> {
         let worker = done(self.start(task, position).await?).worker;
+        self.asks(&worker).await
+    }
+
+    pub async fn asks(&self, worker: &Worker) -> Result<String> {
         let asking = Asking {
             kind: Kind::Clarification,
             blocking: true,
@@ -316,11 +324,11 @@ impl Desk {
             note: "",
             handled: &[],
         };
-        let asked = self.store.ask(&worker, saving, &asking, order().policy);
+        let asked = self.store.ask(worker, saving, &asking, order().policy);
         let Asked::New(question) = asked.await? else {
             panic!("no question")
         };
-        self.store.confirm_stopped(&worker).await?;
+        self.store.confirm_stopped(worker).await?;
         Ok(question)
     }
 

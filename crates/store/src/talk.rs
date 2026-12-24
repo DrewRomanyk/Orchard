@@ -12,6 +12,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Lead, allow_time, end_overdue, may_act},
+    pauses::For,
     projects::dispatch,
     values::json,
     workers::{Handed, Order, Worker, review},
@@ -166,7 +167,15 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
-        let answer = dispatch(&mut tx, space, &lead.account, order.policy, owner).await?;
+        let answer = dispatch(
+            &mut tx,
+            space,
+            &lead.account,
+            order.policy,
+            owner,
+            For::Lead(project),
+        )
+        .await?;
         let answer = answer.unwrap_or(Disposition::Block);
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());

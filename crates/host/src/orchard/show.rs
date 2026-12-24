@@ -1139,6 +1139,7 @@ pub fn blocked(why: Blocked) -> &'static str {
              has ended, you can accept that once for its account, on the Accounts page."
         }
         Blocked::AskOwner => "This needs your tap.",
+        Blocked::Paused => "The project is paused.",
     }
 }
 

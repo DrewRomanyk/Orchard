@@ -17,6 +17,7 @@ use crate::{
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
+    pauses::{For, goes_on},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -48,6 +49,9 @@ pub struct Order<'a> {
     /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
+    /// The project's pause that was on screen, or 0. Only the owner's start or Continue of a task
+    /// carries one, and then the task goes on. See [`crate::PauseView::open`].
+    pub pause: i64,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -170,6 +174,7 @@ impl Store {
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
+        let what = with_pause(what, order.pause);
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -183,7 +188,8 @@ impl Store {
             Err(refusal) => return Ok(refusal.into()),
         };
         let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
-            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?
+            && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         if !seen {
             return Ok(Refusal::Outdated.into());
         }
@@ -219,6 +225,7 @@ impl Store {
                 (&earlier, &waiting),
             ),
         ));
+        let what = with_pause(what, order.pause);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -245,7 +252,8 @@ impl Store {
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
-            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?
+            && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
@@ -585,6 +593,28 @@ async fn sees_waiting(
     Ok(named == messages)
 }
 
+/// The owner starts a phase, so its task goes on while the rest of the project stays paused. False if
+/// they did not know of that pause. The caller then gives up its changes.
+async fn knew_the_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    shown: i64,
+) -> Result<bool> {
+    let facts = PhaseFacts::read(tx, space, phase).await?;
+    let facts = facts.expect("it was read in the same transaction");
+    let task = facts.task.expect("a Lead has its own way to start");
+    goes_on(tx, space, &facts.project, &task, shown).await
+}
+
+/// Without a pause a tap says what it always said, so that one from before an update is known again.
+fn with_pause(what: String, pause: i64) -> String {
+    match (pause, what.strip_suffix(']')) {
+        (0, _) | (_, None) => what,
+        (pause, Some(open)) => format!("{open},{pause}]"),
+    }
+}
+
 /// Whether each of these is still the accepted result of a phase before this one.
 async fn still_stand(
     tx: &mut SqliteConnection,
@@ -628,7 +658,8 @@ pub(crate) async fn first_worker(
     if facts.status != Status::Ready || expected != base {
         return Ok(Err(Refusal::Outdated));
     }
-    match dispatch(tx, space, order.account, order.policy, trigger).await? {
+    let start = For::Phase(phase);
+    match dispatch(tx, space, order.account, order.policy, trigger, start).await? {
         None => return Ok(Err(Refusal::Missing)),
         Some(Disposition::EligibleForDispatch) => {}
         Some(_) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
@@ -707,7 +738,15 @@ async fn hand_over(
         Asker::Owner => (true, Trigger::OwnerRequest),
         Asker::Host => (false, Trigger::Replacement),
     };
-    let policy = dispatch(tx, &old.space, order.account, order.policy, trigger).await?;
+    let policy = dispatch(
+        tx,
+        &old.space,
+        order.account,
+        order.policy,
+        trigger,
+        For::Phase(&old.phase),
+    )
+    .await?;
     let Some(policy) = policy else {
         return Ok(Next::Refused(Refusal::Missing));
     };

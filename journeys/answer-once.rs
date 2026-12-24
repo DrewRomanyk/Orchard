@@ -86,6 +86,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         account,
         publication,
         plan: 0,
+        pause: 0,
         policy: OPEN,
         reach: Reach::HostOnly,
     }

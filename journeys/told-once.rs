@@ -137,6 +137,7 @@ impl Desk {
             account: "codex",
             publication,
             plan: 0,
+            pause: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
         }

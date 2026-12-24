@@ -140,6 +140,7 @@ impl Desk {
             account: "codex",
             publication: newest.fetch_one(&self.raw).await?,
             plan: 0,
+            pause: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
         };

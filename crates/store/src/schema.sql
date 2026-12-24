@@ -1166,6 +1166,56 @@ CREATE TRIGGER IF NOT EXISTS beforehand_update AFTER UPDATE ON beforehand BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
+-- The owner paused a project. It is paused as long as its newest one has no end. `at` is a time of the
+-- one clock.
+CREATE TABLE IF NOT EXISTS pauses (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
+
+-- The tasks that go on during one pause.
+CREATE TABLE IF NOT EXISTS going_on (
+    pause INTEGER NOT NULL,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    PRIMARY KEY (pause, task),
+    FOREIGN KEY (pause) REFERENCES pauses (number),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+-- The tasks for which a pause counts now.
+CREATE VIEW IF NOT EXISTS held_tasks AS
+SELECT t.space, t.project, t.id AS task FROM tasks t
+JOIN pauses p ON p.space = t.space AND p.project = t.project AND p.ended_at IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM going_on g WHERE g.pause = p.number AND g.task = t.id);
+
+CREATE TRIGGER IF NOT EXISTS pauses_insert AFTER INSERT ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS pauses_update AFTER UPDATE ON pauses BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS going_on_insert AFTER INSERT ON going_on BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+CREATE TRIGGER IF NOT EXISTS going_on_delete AFTER DELETE ON going_on BEGIN
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = old.pause;
+END;
+
 -- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The
 -- newest one of a project is open until the owner decides. `list` is what the Lead sent. `workflows`
 -- has each workflow that it names, and `checks` the project's checks, both as they were then.

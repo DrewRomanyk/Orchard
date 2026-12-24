@@ -3,7 +3,7 @@
 //! A Lead runs once for each batch of questions, so its next run is ordinary. That makes this a
 //! different rule from [`crate::handoff`], which replaces a worker that did not finish.
 
-use crate::{Disposition, handoff::Blocked};
+use crate::{Disposition, Pace, handoff::Blocked};
 
 /// Questions a Lead may get before the owner does something in the project.
 pub const QUESTIONS: i64 = 10;
@@ -33,6 +33,8 @@ pub enum LastRun {
 /// Why the owner has a question instead of the Lead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
+    /// The owner paused the project, and the question is from no task that goes on.
+    Paused,
     /// The owner did not allow it, on this project or this account, or the plan does not.
     NotAllowed,
     /// Policy forbids any run on this account.
@@ -56,6 +58,7 @@ impl Skip {
     /// Shown to the owner beside the question.
     pub fn words(self) -> &'static str {
         match self {
+            Self::Paused => "The project is paused.",
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
             Self::NotTheirRun => "You did not start the run that asked.",
@@ -80,7 +83,7 @@ impl Skip {
 
 /// Whether a question may go to the Lead, or start it. `policy` is dispatch policy's answer for
 /// [`crate::Trigger::LeadQuestion`]. `questions` counts the ones it already got. `at_limit` is about
-/// its account.
+/// its account. `pace` is about the task that asks.
 ///
 /// A busy Lead still gets the question, for its next run.
 pub fn may_take(
@@ -89,8 +92,11 @@ pub fn may_take(
     questions: i64,
     last: LastRun,
     at_limit: bool,
+    pace: Pace,
 ) -> Result<(), Skip> {
-    if policy == Disposition::Block {
+    if pace == Pace::Paused {
+        Err(Skip::Paused)
+    } else if policy == Disposition::Block {
         Err(Skip::Denied)
     } else if !allowed_by_owner || policy == Disposition::Inbox {
         Err(Skip::NotAllowed)
@@ -147,15 +153,21 @@ mod tests {
             (FAILED, Err(Skip::Failed)),
             (UNREVIEWED, Err(Skip::Failed)),
         ] {
-            assert_eq!(may_take(true, Allowed, 9, last, false), expected);
+            assert_eq!(
+                may_take(true, Allowed, 9, last, false, Pace::Runs),
+                expected
+            );
             // One that works goes on, and nothing starts one.
             let at_limit = match expected {
                 Ok(()) if last != LastRun::Working => Err(Skip::AtLimit),
                 expected => expected,
             };
-            assert_eq!(may_take(true, Allowed, 9, last, true), at_limit);
+            assert_eq!(may_take(true, Allowed, 9, last, true, Pace::Runs), at_limit);
             for limit in [false, true] {
-                let take = |owner, policy, had| may_take(owner, policy, had, last, limit);
+                let take =
+                    |owner, policy, had| may_take(owner, policy, had, last, limit, Pace::Runs);
+                let paused = may_take(true, Allowed, 0, last, limit, Pace::Paused);
+                assert_eq!(paused, Err(Skip::Paused), "{last:?}");
                 assert_eq!(take(true, Allowed, 10), Err(Skip::TooMany), "{last:?}");
                 assert_eq!(take(false, Allowed, 0), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Inbox, 0), Err(Skip::NotAllowed));

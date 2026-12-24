@@ -15,6 +15,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    pauses::{For, pace},
     projects::dispatch,
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
@@ -112,8 +113,24 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
+        // Nothing starts for a question of a paused task, also not for one that the owner gave to
+        // the Lead before. So the owner has them all.
+        hand_up_held(&mut tx, space, project, true).await?;
+        let asks: Option<String> = sqlx::query_scalar(
+            "SELECT r.phase FROM lead_queue q JOIN requests r ON r.space=q.space AND r.id=q.request
+            WHERE q.space=? AND q.project=? AND q.taken=0 LIMIT 1",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(asks) = asks else {
+            tx.commit().await?;
+            return Ok(LeadStarted::Skipped(Skip::Paused));
+        };
         // These questions were counted when they arrived.
-        if let Err(why) = lead.may_take(&mut tx, policy, 0).await? {
+        let start = For::Phase(&asks);
+        if let Err(why) = lead.may_take(&mut tx, policy, 0, start).await? {
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
             return Ok(LeadStarted::Skipped(why));
@@ -182,7 +199,15 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let owner = Trigger::OwnerRequest;
-        let answer = dispatch(&mut tx, tap.space, &lead.account, order.policy, owner).await?;
+        let answer = dispatch(
+            &mut tx,
+            tap.space,
+            &lead.account,
+            order.policy,
+            owner,
+            For::Lead(&found.project),
+        )
+        .await?;
         let answer = answer.unwrap_or(Disposition::Block);
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
@@ -593,10 +618,12 @@ impl Lead {
         tx: &mut SqliteConnection,
         policy: RoutePolicy,
         questions: i64,
+        start: For<'_>,
     ) -> Result<std::result::Result<(), Skip>> {
         let trigger = Trigger::LeadQuestion;
-        let answer = dispatch(tx, &self.space, &self.account, policy, trigger).await?;
+        let answer = dispatch(tx, &self.space, &self.account, policy, trigger, start).await?;
         let answer = answer.unwrap_or(Disposition::Block);
+        let pace = pace(tx, &self.space, start).await?;
         let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
         Ok(may_take(
             self.allowed,
@@ -604,6 +631,7 @@ impl Lead {
             questions,
             self.last,
             at_limit,
+            pace,
         ))
     }
 
@@ -632,6 +660,7 @@ impl Lead {
             account: &self.account,
             publication: 0,
             plan: 0,
+            pause: 0,
             policy,
             reach,
         };
@@ -680,7 +709,10 @@ pub(crate) async fn route_question(
     .await?;
     let may_take = match automatic {
         true => Err(Skip::NotTheirRun),
-        false => lead.may_take(tx, policy, lead.questions).await?,
+        false => {
+            let start = For::Phase(&worker.phase);
+            lead.may_take(tx, policy, lead.questions, start).await?
+        }
     };
     if let Err(why) = may_take {
         sqlx::query("UPDATE requests SET owner_because=? WHERE space=? AND id=?")
@@ -761,6 +793,29 @@ pub(crate) async fn hand_up(
     Ok(handed.rows_affected())
 }
 
+/// Give the owner each question of a paused task that no Lead took yet. One that the owner gave to a
+/// Lead at work stays there. `also_theirs` is for when none is at work, because no start is left for it.
+pub(crate) async fn hand_up_held(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    also_theirs: bool,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
+        WHERE space=?2 AND (lead_by_owner=0 OR ?4)
+        AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3 AND taken=0)
+        AND task IN (SELECT task FROM held_tasks WHERE space=?2)",
+    )
+    .bind(Skip::Paused.words())
+    .bind(space)
+    .bind(project)
+    .bind(also_theirs)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Give the owner what this Lead may not have any more, before it reads or answers. The owner or
 /// the Host can have changed what its account may do. A question that the owner gave it needs only
 /// what the owner's own request needs.
@@ -779,9 +834,19 @@ pub(crate) async fn withdraw_refused(
     let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
         return Ok(());
     };
-    // They were counted when they arrived.
-    let by_itself = lead.may_take(tx, policy, 0).await?.err();
-    let answer = dispatch(tx, space, &lead.account, policy, Trigger::OwnerRequest).await?;
+    hand_up_held(tx, space, &facts.project, false).await?;
+    // They were counted when they arrived. It runs, so nothing starts for them, and what it took
+    // before a pause it may finish.
+    let by_itself = lead.may_take(tx, policy, 0, For::Nothing).await?.err();
+    let answer = dispatch(
+        tx,
+        space,
+        &lead.account,
+        policy,
+        Trigger::OwnerRequest,
+        For::Nothing,
+    )
+    .await?;
     let by_owner = (answer != Some(Disposition::EligibleForDispatch)).then_some(Skip::Denied);
     sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=

@@ -35,10 +35,10 @@ export interface World {
 /** The newest commit of every base branch, where new work starts. */
 export const NEWEST = "a4576e12c3d4";
 
-/** A task that waits for no other one. The story has none that do yet. */
 /** Where the Host keeps the downloads for the checks of a project. */
 export const preparedAt = (project: string) => `/Users/drew/Library/Application Support/Orchard/prepared/${project}`;
 
+/** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
   stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;

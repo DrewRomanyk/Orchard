@@ -7,6 +7,7 @@ use crate::{
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
+    runs::cut_off,
     tasks::project_of,
     values::json,
 };
@@ -155,29 +156,5 @@ pub(crate) async fn cancel(
         .bind(initiative)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "UPDATE runs SET owner_stopped=1 WHERE space=?1 AND (phase, generation) IN (
-            SELECT w.phase, w.generation FROM workers w JOIN phases p
-            ON p.space=w.space AND p.id=w.phase
-            WHERE w.space=?1 AND p.task=?2 AND w.state='active')",
-    )
-    .bind(tap.space)
-    .bind(task)
-    .execute(&mut *tx)
-    .await?;
-    let cut_off: Vec<(String, i64)> = sqlx::query_as(
-        "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
-        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
-        RETURNING phase, generation",
-    )
-    .bind(tap.space)
-    .bind(task)
-    .fetch_all(tx)
-    .await?;
-    let cut_off = cut_off.into_iter().map(|(phase, generation)| Worker {
-        space: tap.space.into(),
-        phase,
-        generation,
-    });
-    Ok(cut_off.collect())
+    cut_off(tx, tap.space, Some(task), None).await
 }

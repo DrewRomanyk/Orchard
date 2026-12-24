@@ -354,6 +354,7 @@ impl Orchard {
             account: &account.id,
             publication,
             plan,
+            pause: 0,
             policy: self.policy(account),
             reach: self.reach(account),
         }

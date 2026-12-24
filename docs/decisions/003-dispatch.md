@@ -90,6 +90,24 @@ This is a third thing that may start by itself. It needs all of the following. D
 - **A usage limit that comes after the tap** is not looked for again right before the agent starts. The provider tells the agent then, and the owner may start one at a limit anyway.
 - **Not built yet:** a list of tasks that the Lead proposes and the owner approves with one tap.
 
+### A paused project
+
+**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). `core` and the store have the rule. The Host's routes and the page come next, so nobody can pause yet.**
+
+The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored.
+
+- **One place decides.** `RoutePolicy::evaluate` answers whether something may start now, and nobody can ask it without saying how that stands with a pause. The store reads the pause in the transaction that makes the worker. Two answers leave it out on purpose, because nothing starts with them: saving an approval for later, and what a Lead at work may keep.
+- **The owner's taps work as always.** Approving, accepting, answering and writing to the Lead need no word about the pause. An approval to start by itself is saved and waits.
+- **Workers that run finish, or stop with the same tap.** The owner chooses. Only workers that were on screen are stopped. A Lead at work keeps what it took before. Every question that no Lead took goes to the owner.
+- **The end of a pause is no approval.** What got ready meanwhile starts because the owner approved exactly that before, and every condition [above](#what-the-owner-approved-beforehand) is looked at again. This matters most on a Claude subscription. The owner reads the list before the tap, and the tap carries it. If the list changed, nothing happens and they see the new one. Whatever has no such approval asks, and so does a worker that was stopped.
+- **A tap names the pause that was on screen** when it pauses, goes on, chooses or holds a task, or starts one. Its number only goes up, so an old page starts nothing in a project that was paused since.
+
+Three choices, with their reason:
+
+1. **What asked before the pause is quiet too.** It is not gone: one line counts it and leads to the project. A pause that still asks is none.
+2. **A chosen task goes on until it is held again** or until the next pause, with its questions and its approved phases. The owner's start or Continue chooses it. If each phase needed its own tap, choosing a task would be no more than a start.
+3. **Checks go on,** and so do reading GitHub and handing out accepted work. They belong to work that was started before and use no plan. Each check can still be stopped.
+
 ### What the providers say
 
 Checked 2026-12-21 against the public pages. This is our reading, not legal advice.
