@@ -15,11 +15,13 @@ use std::{
 };
 
 use orchard_runner::{
-    Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind, LeftOut,
-    LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, TokenCommand,
-    Waiting, park, stop_guarded,
+    Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
+    LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
+    TokenCommand, Waiting, park, stop_guarded,
 };
-use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
+use orchard_store::{
+    Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
+};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -617,7 +619,11 @@ impl Orchard {
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
             // A gateway could repeat a token here.
             let model = self.tokens.hide(&model);
-            match self.store.name_model(worker, &Named { model, answered }).await {
+            match self
+                .store
+                .name_model(worker, &Named { model, answered })
+                .await
+            {
                 Ok(true) => self.changed(),
                 Ok(false) => {}
                 Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),

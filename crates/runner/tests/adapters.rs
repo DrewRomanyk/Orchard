@@ -7,10 +7,10 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind, Launch,
-    LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
+    Adapter, Answered, Antigravity, Assignment, Claude, Codex, Ending, Error, Exit, Failure, Kind,
+    Launch, LineKind, LogLine, McpCommand, Name, Reset, RunFolder, StandIn, Stream,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const TOKEN: &str = "a-secret-token";
@@ -1261,6 +1261,72 @@ fn claude_output() {
     let lines = reader.line(Stream::Out, init);
     assert!(lines[0].text.contains("mail"));
     assert_eq!(lines.len(), 2);
+}
+
+/// What each line of the tool says about the model, as the page is told.
+fn models(tool: &dyn Adapter, lines: &[Value]) -> Vec<(String, Option<String>)> {
+    let mut reader = tool.reader();
+    let mut found = Vec::new();
+    for line in lines {
+        reader.line(Stream::Out, line.to_string().as_bytes());
+        found.extend(reader.answered());
+    }
+    found
+        .into_iter()
+        .map(|Answered { model, instead_of }| (model, instead_of))
+        .collect()
+}
+
+#[test]
+fn claude_names_the_model_of_each_answer() {
+    let claude = Claude::installed("");
+    let start = |model: &str| json!({ "type": "system", "subtype": "init", "model": model });
+    let answer = |model: &str| json!({ "type": "assistant", "message": { "model": model } });
+    let said = |asked: &str, answers: &[&str]| {
+        let answers = answers.iter().map(|model| answer(model));
+        let lines: Vec<_> = [start(asked)].into_iter().chain(answers).collect();
+        models(&claude, &lines)
+    };
+    let one = |model: &str| (model.to_owned(), None);
+    // Once, however many answers there are. It writes a word about an error itself.
+    let opus = "claude-opus-5-6";
+    assert_eq!(said(opus, &[opus, "<synthetic>", opus]), [one(opus)]);
+    assert_eq!(said(opus, &["<synthetic>"]), []);
+    // The same one, by a longer name.
+    assert_eq!(said("claude-opus-5-6[1m]", &[opus]), [one(opus)]);
+    let dated = "claude-opus-5-6-20261101";
+    assert_eq!(said(opus, &[dated]), [one(dated)]);
+    let other = |model: &str| (model.to_owned(), Some(opus.to_owned()));
+    let small = "claude-haiku-5-5";
+    assert_eq!(said(opus, &[small]), [other(small)]);
+    assert_eq!(said(opus, &[opus, small]), [one(opus), other(small)]);
+    let near = "claude-opus-5-6-fast";
+    assert_eq!(said(opus, &[near]), [other(near)]);
+    // No name at all, and none that a page could show.
+    let long = "x".repeat(201);
+    assert_eq!(said(opus, &["", "two words", &long]), []);
+    assert_eq!(said("", &[small]), [one(small)]);
+}
+
+#[test]
+fn codex_names_a_model_only_if_it_is_another_one() {
+    let codex = Codex::installed("");
+    let line = |kind: &str, field: &str, text: &str| json!({ "type": "item.completed", "item": { "type": kind, field: text } });
+    let other = |said: &str| models(&codex, &[line("error", "message", said)]);
+    let small = [("gpt-small".to_owned(), Some("gpt-large".to_owned()))];
+    assert_eq!(other("model rerouted: gpt-large -> gpt-small"), small);
+    assert_eq!(
+        other("model rerouted: gpt-large -> gpt-small (busy)"),
+        small
+    );
+    assert_eq!(other("Another warning"), []);
+    // An agent can say the same words.
+    let said = line(
+        "agent_message",
+        "text",
+        "model rerouted: gpt-large -> gpt-small",
+    );
+    assert_eq!(models(&codex, &[said]), []);
 }
 
 #[test]

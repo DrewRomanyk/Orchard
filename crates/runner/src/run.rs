@@ -22,7 +22,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    adapter::{Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
+    adapter::{Answered, Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,

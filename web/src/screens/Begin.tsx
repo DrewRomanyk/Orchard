@@ -259,6 +259,7 @@ export function Stop({ phase, view }: { phase: Phase; view: TaskView }) {
   const { task, accounts } = view;
   const run = phase.run!;
   const account = accounts?.find((a) => a.id === run.accountId);
+  const model = modelWord(run);
   return (
     <section className={cardVariants()} aria-label={`Worker of ${phase.name}`}>
       <h4 className="text-lg font-semibold"><span className="text-working">Working:</span> <Inert text={accountName(accounts, run.accountId)} />, since <When at={run.startedAt} /></h4>

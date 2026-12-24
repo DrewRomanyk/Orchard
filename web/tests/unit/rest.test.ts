@@ -121,5 +121,11 @@ test("a model that was only asked for is never said to have worked", () => {
   assert.equal(word(), "Model not known");
   assert.equal(word(asked), "Asked for the model one. Nobody said which one answered");
   assert.equal(word(asked, one, two), "Model: one, then two");
-  assert.equal(modelWord({ generation: 1, accountId: "a", startedAt: "", publication: 1, revision: 1 }), undefined);
+  assert.equal(word(asked, two), "Asked for the model one, but two answered");
+  const own = { generation: 1, accountId: "a", startedAt: "", publication: 1, revision: 1 };
+  assert.equal(modelWord(own), undefined);
+  assert.equal(modelWord({ ...own, asks: { effort: "high" } }), undefined);
+  assert.equal(modelWord({ ...own, asks: { model: "large" } }), "Asked for the model large. Nobody said which one answered");
+  // A short name stands for this one.
+  assert.equal(modelWord({ ...own, asks: { model: "large" }, models: [two] }), "Model: two");
 });

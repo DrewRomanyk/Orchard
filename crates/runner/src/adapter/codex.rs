@@ -7,9 +7,10 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
-    gateway, installed, instructions_stay_inside, models, probe, ran, started_by, text,
+    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL,
+    LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure,
+    for_commands, gateway, installed, instructions_stay_inside, models, probe, ran, started_by,
+    text,
 };
 use crate::{
     error::{Result, refused},
