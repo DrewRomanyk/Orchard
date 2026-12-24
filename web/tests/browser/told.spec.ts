@@ -44,8 +44,9 @@ test("something in the way of the branch can stay, and the commit gets another n
   await orchard.open("tasks/t-late?phase=t-late-build");
   await page.getByRole("button", { name: /^Accept commit/ }).click();
   const card = page.getByRole("article", { name: "Result of Build" });
-  const { otherName } = phase.delivery!;
+  // The mock has it once the tap arrived there.
   await expect(card).toContainText(why);
+  const { otherName } = phase.delivery!;
   await expect(card).toContainText(otherName!);
   await card.getByRole("button", { name: "Add it under this name" }).click();
   await expect(card).toContainText(`Orchard added it to your repository as the branch ${otherName}`);

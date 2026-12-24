@@ -180,7 +180,7 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   await expect(form).toContainText("so the Lead cannot loosen it. Saving starts nothing.");
   await audit(page);
   await form.getByRole("button", SAVE).click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/waits", body: { version: 0, waits: [{ on: "t-late", step: "phase", phase: "Build", until: "accepted", why: "Both change the log." }] } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/waits", body: { version: 0, waits: [{ on: "t-late", step: "phase", phase: "Build", until: "accepted", why: "Both change the log." }] } });
 
   const says = "Build waits until “Refuse late saves from a stopped worker” is accepted.";
   await expect(page.getByRole("region", { name: "What it waits for" }).getByRole("listitem")).toHaveText(`${says} Why: “Both change the log.” This counts as yours, so the Lead cannot loosen it.`);
@@ -318,7 +318,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   await merged.getByLabel("Note (optional)").fill("Squashed as 4711");
   await audit(page);
   await say.click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
   await expect(merged).toContainText(/Drew: merged, .+“Squashed as 4711”/);
   await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
   expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
