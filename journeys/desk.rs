@@ -290,6 +290,8 @@ impl Desk {
             reviewed: false,
             earlier: &[],
             waiting: &waiting,
+            newer: None,
+            joins: None,
         };
         self.store.resume(tap(), phase, shown, order).await
     }

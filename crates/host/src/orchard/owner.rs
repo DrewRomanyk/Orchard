@@ -23,7 +23,10 @@ use super::{
     beforehand::may_spend,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
-    lists, lock, nothing_here, places, plans,
+    lists, lock,
+    merges::Attempt,
+    newer::Together,
+    nothing_here, places, plans,
     projects::{check_how_to_try, check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -329,13 +332,13 @@ impl Orchard {
 
     /// What a start needs to know anew. Each can take as long as an owner waits, so they go on side
     /// by side, and before any lock.
-    async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<()> {
+    async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<Attempt> {
         let attempt = self.attempt(view, StartedBy::Tap);
         let (looked, asked) = tokio::join!(
             self.look_before_start(view, &attempt),
             self.ask_before_start(account)
         );
-        looked.and(asked)
+        looked.and(asked).map(|()| attempt)
     }
 
     /// Why this account cannot start anything, before anything else is tried.
@@ -530,6 +533,10 @@ impl OwnerDesk for Orchard {
             }
         })
         .await
+    }
+
+    async fn newer_base(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
+        self.would_bring(phase, of, save).await
     }
 
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
@@ -1186,12 +1193,16 @@ impl OwnerDesk for Orchard {
     async fn resume(&self, owner: &str, phase: &str, resume: Continue) -> Reply<Task> {
         let tap = tap(owner, &resume.request_id);
         let asks = asks::asked(resume.asks.as_ref());
-        if !self.store.was_made(tap).await? {
-            let (view, _) = self.phase_in_task(phase).await?;
-            self.look_and_ask(&view, &resume.account_id).await?;
+        let together = if self.store.was_made(tap).await? {
+            None
+        } else {
+            let (view, position) = self.phase_in_task(phase).await?;
+            let attempt = self.look_and_ask(&view, &resume.account_id).await?;
             let account = self.account(&resume.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
-        }
+            self.bring_together(&view, position, &resume, &attempt)
+                .await?
+        };
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let account = if self.store.was_made(tap).await? {
@@ -1211,9 +1222,15 @@ impl OwnerDesk for Orchard {
             reviewed: resume.reviewed,
             earlier: &resume.earlier,
             waiting: &waiting,
+            newer: resume.newer_base.as_deref(),
+            joins: together.as_ref().map(Together::joins),
         };
         let order = self.order(&account, resume.publication, resume.plan, &asks);
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
+            if let Some(together) = &together {
+                self.after_bringing(&handed.worker, together, &view.summary.project)
+                    .await;
+            }
             self.launch(handed.worker, account.id, resume.signed_in);
         }
         self.full_task(&view.summary.id).await
