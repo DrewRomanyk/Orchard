@@ -135,6 +135,10 @@ impl Store {
         if (generation, working, newest) != (shown.generation, shown.working, shown.newest) {
             return Ok(Refusal::Outdated.into());
         }
+        // The agent at work gets the words, so the owner has to have named its account.
+        if working && run.ran_on.as_deref() != Some(order.account) {
+            return Ok(Refusal::Outdated.into());
+        }
         if says.is_none() && (working || !waits) {
             return Ok(Refusal::NoteNeeded.into());
         }

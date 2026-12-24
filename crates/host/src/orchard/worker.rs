@@ -785,6 +785,7 @@ impl WorkerDesk for Orchard {
         match self.store.keep_feedback(&worker, call, &content).await? {
             Reported::Kept(_) => {}
             Reported::Fenced => return Err(over()),
+            Reported::WrongRole => return Err(not_saved(&Progress::WrongRole)),
             Reported::TooMany => {
                 let why =
                     "This run has sent as much feedback as one run may. Go on with your work.";
