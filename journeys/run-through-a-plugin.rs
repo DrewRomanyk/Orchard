@@ -8,6 +8,8 @@ mod program;
 
 use std::{
     fs,
+    path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -310,6 +312,63 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    shop.host.stop();
+}
+
+/// An update is a new build beside the old one, or a folder with another name.
+#[test]
+fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
+    let mut shop = Workshop::new("yes", WORKS);
+    let before = shop.place.path("runners/workshop");
+    let before = before.canonicalize().unwrap();
+    shop.host.stop();
+    fs::rename(&before, shop.place.path("runners/newer")).unwrap();
+
+    let moved = shop.place.path("moved");
+    let program = moved.join("target/debug/orchard");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::copy(own(env!("CARGO_BIN_EXE_orchard")), &program).unwrap();
+    for part in ["packs", "extensions"] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(part);
+        let copied = Command::new("cp").arg("-R").args([&from, &moved]).status();
+        assert!(copied.unwrap().success());
+    }
+    let pack = moved.join("packs/engineering/pack.json");
+    let mut words: Value = serde_json::from_slice(&fs::read(&pack).unwrap()).unwrap();
+    words["description"] = "The pack of the build that moved.".into();
+    fs::write(&pack, words.to_string()).unwrap();
+
+    shop.host = Orchard::start_build(&program, &shop.place, None);
+    let packs = shop.host.get("/api/packs").to_string();
+    assert!(
+        packs.contains("The pack of the build that moved."),
+        "{packs}"
+    );
+    // Its checks run with the extension beside it.
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.start_phase(&task, "Implement");
+    let done = shop.host.until_checked(&task, "Implement");
+    assert_eq!(phase(&done, "Implement")["status"], "result");
+
+    // The plugin is another one now. It has no sign-in and no yes, and the page says why.
+    let plugin = plugin_when(&shop.host, "attached", |plugin| !plugin.is_null());
+    assert_eq!(plugin["id"], "workshop-2");
+    assert!(plugin["agreedAt"].is_null());
+    let why = format!(
+        "This is not the workshop from {}, and it does not get the sign-in of that one. Connect it \
+         again, or start Orchard with that folder after --runner.",
+        before.display()
+    );
+    assert_eq!(plugin["changed"], json!([why]));
+    shop.host.tap(
+        "/api/plugins/workshop-2/agree",
+        &json!({ "needs": plugin["needs"] }),
+    );
+    let plugin = plugin_when(&shop.host, "agreed", |one| one["agreedAt"].is_string());
+    assert_eq!(plugin["changed"], json!([]));
     shop.host.stop();
 }
 

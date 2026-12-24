@@ -43,6 +43,7 @@ pub struct PluginFolder {
     pub id: String,
     pub name: String,
     pub folder: String,
+    pub agreed_at: Option<String>,
 }
 
 /// An account as a plugin offers it and as the owner saw it.
@@ -122,14 +123,20 @@ impl Store {
 
     /// Every plugin that was ever attached.
     pub async fn plugin_folders(&self, space: &str) -> Result<Vec<PluginFolder>> {
-        let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT id,name,folder FROM plugins WHERE space=? ORDER BY id")
-                .bind(space)
-                .fetch_all(&self.0)
-                .await?;
+        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT id,name,folder,agreed_at FROM plugins WHERE space=? ORDER BY id",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
         let all = rows.into_iter();
         Ok(all
-            .map(|(id, name, folder)| PluginFolder { id, name, folder })
+            .map(|(id, name, folder, agreed_at)| PluginFolder {
+                id,
+                name,
+                folder,
+                agreed_at,
+            })
             .collect())
     }
 
