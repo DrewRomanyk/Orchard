@@ -447,10 +447,13 @@ fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
     shop.place.script("implement", "hang\n");
     let next = shop.on_it(start(&shop.host.task(&task), "Verify"));
     let brief = call(&shop.place, phase(&next, "Verify"), "get_brief", &json!({})).unwrap();
+    let by = &brief["earlier"][0]["by"];
     assert_eq!(
-        brief["earlier"][0]["by"]["model"],
+        by["model"],
         "It was asked for gpt-one, and did not say which one answered."
     );
+    // Who pays says nothing about the tool.
+    assert_eq!(by["tool"], "Unknown. A plugin ran it.");
     shop.host.stop();
 }
 
@@ -780,6 +783,60 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     assert_eq!(view["run"]["setAside"]["files"], 1, "{view:#}");
     shop.until_clean();
     assert_eq!(shop.log(&task).matches("It waits for").count(), 1);
+    shop.host.stop();
+}
+
+/// Another tab still shows the account as it was confirmed before. Nothing starts from there.
+#[test]
+fn a_screen_from_before_the_account_was_confirmed_again_starts_nothing() {
+    let shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.begin_in(&project);
+    shop.until_said(&task, "Written.");
+    let (path, stop) = shop.stop_tap(&task);
+    shop.host.tap(&path, &stop);
+    let stopped = shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    let next = shop.host.add_task(&project, "Alarms");
+    let lead = json!({ "accountId": shop.account, "startsItself": false });
+    shop.host
+        .tap(&format!("/api/projects/{project}/lead"), &lead);
+    let message = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
+        "reviewed": false });
+    let taps = [
+        resume(&stopped, "Implement"),
+        start(&shop.host.task(&next), "Implement"),
+        (format!("/api/projects/{project}/lead/messages"), message),
+    ];
+    let taps = taps.map(|(path, mut body)| {
+        shop.host.choose(&mut body, &shop.account);
+        (path, body)
+    });
+
+    behaves(
+        &shop.place,
+        &json!({ "proves": "yes", "about": "Mallory pays." }),
+    );
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    shop.host.tap(&ask, &json!({}));
+    let is_other = |plugin: &Value| !plugin["accounts"][0]["changed"].is_null();
+    let other = plugin_when(&shop.host, "another one", is_other)["accounts"][0].clone();
+    let confirm = json!({ "theirs": other["theirs"], "shown": other["shown"] });
+    shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+    for (path, body) in &taps {
+        let (status, why) = shop.host.refused(path, body);
+        assert_eq!(status, 409, "{path}: {why}");
+        assert!(why.starts_with("You confirmed this account again"), "{why}");
+    }
+    assert_eq!(shop.starts(), 1, "only the first one");
+
+    let [_, (path, mut body), _] = taps;
+    shop.host.choose(&mut body, &shop.account);
+    shop.host.tap(&path, &body);
+    shop.until_said(&next, "Written.");
+    let (path, stop) = shop.stop_tap(&next);
+    shop.host.tap(&path, &stop);
+    shop.until_clean();
     shop.host.stop();
 }
 

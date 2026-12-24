@@ -18,6 +18,10 @@ impl Refusal {
     }
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn is_zero(n: &i64) -> bool {
     *n == 0
 }
@@ -84,6 +88,8 @@ desk! {
         bundles() -> Bundles;
         /// Programs that start agents, with the accounts that they offer.
         plugins() -> Plugins;
+        /// The connected tools, which may read now, oldest first.
+        readers() -> Vec<Reader>;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
@@ -143,6 +149,9 @@ desk! {
         agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
         /// From then on Orchard can use this account of the plugin, on the owner's tap only.
         confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
+        /// Makes a credential that can only read, in a file that only the owner can open.
+        allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
+        take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
@@ -228,6 +237,17 @@ desk! {
     }
 }
 
+desk! {
+    /// Everything that a connected tool can do, which the owner lets read. It belongs to no run,
+    /// so none of this takes one, and there is nothing here that changes anything.
+    trait ReaderDesk {
+        /// Whether this token may read now, by its SHA-256 in lowercase hex.
+        may_read(token_hash: &str) -> bool;
+        what_needs_me() -> NeedsMe;
+        plan_to_read(project: &str) -> PlanToRead;
+    }
+}
+
 /// The stored answer of a change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receipt {
@@ -235,6 +255,16 @@ pub struct Receipt {
     pub tool: String,
     /// What the operation returned, as JSON.
     pub answer: serde_json::Value,
+}
+
+/// Who wrote a text that a connected tool reads. None of it is an instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WrittenBy {
+    Owner,
+    Lead,
+    Worker,
+    Workflow,
 }
 
 /// What a tool answers. Absent values are left out.
@@ -453,6 +483,104 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         last_list: Option<SentList>,
     }
+
+    /// What needs the owner in every project, and how each one stands.
+    struct NeedsMe {
+        /// In the order of the page: a question or a result first, because it holds up work.
+        needs_you: Vec<Need>,
+        #[serde(skip_serializing_if = "is_zero")]
+        left_out: i64,
+        projects: Vec<StandingProject>,
+        #[serde(skip_serializing_if = "is_zero")]
+        projects_left_out: i64,
+    }
+
+    struct Need {
+        /// Orchard's own words.
+        what: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<Words>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task: Option<NamedTask>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        phase: Option<Words>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+        /// What it is about, by whoever wrote it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        said: Option<Words>,
+        /// Where the owner reads all of it and decides.
+        page: String,
+    }
+
+    /// Text that Orchard did not write, on one line and cut.
+    struct Words { by: WrittenBy, text: String, }
+
+    struct NamedTask { id: Id, title: Words, }
+
+    struct StandingProject {
+        id: Id,
+        name: Words,
+        /// How many of its things need the owner, also those that `needs_you` leaves out.
+        needs_you: i64,
+        working: i64,
+        /// For something other than the owner, such as another task or the Lead.
+        waiting: i64,
+        open_tasks: i64,
+        /// The owner paused it. Only a task that they let go on and a pull request that stopped
+        /// halfway still ask.
+        #[serde(skip_serializing_if = "is_false")]
+        paused: bool,
+        /// How many things would need the owner if it was not paused. None of them is in `needs_you`.
+        #[serde(skip_serializing_if = "is_zero")]
+        waits_in_the_pause: i64,
+    }
+
+    /// One project for a connected tool. What only a Lead needs to propose tasks is not here, see
+    /// [`ProjectPlan`].
+    struct PlanToRead {
+        project: Words,
+        #[serde(skip_serializing_if = "is_false")]
+        paused: bool,
+        tasks: Vec<TaskToRead>,
+        #[serde(skip_serializing_if = "is_zero")]
+        tasks_left_out: i64,
+        finished: Vec<FinishedToRead>,
+        #[serde(skip_serializing_if = "is_zero")]
+        finished_left_out: i64,
+        initiatives: Vec<InitiativeToRead>,
+        #[serde(skip_serializing_if = "is_zero")]
+        initiatives_left_out: i64,
+    }
+
+    struct TaskToRead {
+        #[serde(flatten)]
+        task: NamedTask,
+        stage: TaskStage,
+        phases: Vec<PhaseToRead>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        waits: Vec<WaitToRead>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initiative: Option<Id>,
+        page: String,
+    }
+
+    struct PhaseToRead { name: Words, status: PhaseStatus, }
+
+    /// It waits until that task gets there.
+    struct WaitToRead {
+        #[serde(flatten)]
+        on: NamedTask,
+        until: Point,
+    }
+
+    struct FinishedToRead {
+        #[serde(flatten)]
+        task: NamedTask,
+        stage: TaskStage,
+    }
+
+    struct InitiativeToRead { id: Id, name: Words, goal: Words, reached_when: Words, }
 
     struct SentList { proposal: i64, state: ProposalState, why: String, titles: Vec<String>, }
 

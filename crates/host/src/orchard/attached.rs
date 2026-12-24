@@ -848,6 +848,15 @@ impl Orchard {
         })
     }
 
+    /// What a tap that starts something on this account was made for: the person whom its tool named,
+    /// or for an account of a plugin what the owner confirmed. Each confirmation has another mark.
+    pub(super) fn mark_of(&self, account: &str) -> Option<String> {
+        match self.of_plugin(account) {
+            Some(known) => Some(hash(&format!("{} {}", known.confirmed_at, known.shown))),
+            None => self.tools.who(account),
+        }
+    }
+
     pub(super) fn show_account(&self, account: &AccountView) -> Account {
         let Some(known) = self.of_plugin(&account.id) else {
             return self.tools.show(account);
@@ -865,6 +874,7 @@ impl Orchard {
         shown.plugin = Some(known.plugin.clone());
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.
         shown.runs_as = None;
+        shown.signed_in = self.mark_of(&account.id);
         let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());

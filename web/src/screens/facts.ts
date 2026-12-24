@@ -74,19 +74,19 @@ export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
 /** What an account costs and may do, as shown before a start. */
-export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs"> & {
+export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs" | "plugin"> & {
   /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
   /** What nobody can prove about the end of a run, and whether the owner accepts that now. */
   risk?: { says: string; accepted: boolean };
-  /** A mark of who is signed in, which the page never shows. */
+  /** A mark of who is signed in, or of what the owner confirmed about an account of a plugin. The page never shows it. */
   signedIn?: string;
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, asking, limit, risk }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
+export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, plugin, asking, limit, risk }: Account): Terms =>
+  ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(plugin !== undefined && { plugin }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
 
-/** The account of a tap, for whoever was signed in on screen. */
+/** The account of a tap, for whoever was signed in, or whatever was confirmed, on screen. */
 export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });
 
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
@@ -104,8 +104,9 @@ export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): st
   const changed = all.flatMap(({ id, name }) => {
     const [before, after] = [was, now].map((terms) => terms.find((a) => a.id === id));
     if (!termsChanged(before, after)) return [];
-    return [{ name, onlyWho: before && after && same(withoutWho(before), withoutWho(after)) }];
+    const onlyMark = before && after && same(withoutWho(before), withoutWho(after));
+    return [{ name, what: !onlyMark ? "costs" : after.plugin !== undefined ? "confirmed" : "who" }];
   });
-  const [costs, people] = [changed.filter((a) => !a.onlyWho), changed.filter((a) => a.onlyWho)].map((all) => list(all.map((a) => a.name)));
-  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`].filter(Boolean).join(" and ") || undefined;
+  const [costs, people, confirmed] = ["costs", "who", "confirmed"].map((what) => list(changed.filter((a) => a.what === what).map((a) => a.name)));
+  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`, confirmed && `what you confirmed about ${confirmed}`].filter(Boolean).join(" and ") || undefined;
 }

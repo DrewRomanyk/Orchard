@@ -192,7 +192,9 @@ fn handed_on(evidence: Vec<Claim>) -> (Vec<Claim>, Option<String>) {
 fn made_by(run: Option<&RunView>, accounts: &[AccountView]) -> MadeBy {
     let id = run.map_or("unknown", |run| &run.account);
     let account = accounts.iter().find(|account| account.id == id);
+    let through_a_plugin = account.is_some_and(|account| account.plugin.is_some());
     let (tool, model) = match account.map(|account| account.kind) {
+        _ if through_a_plugin => ("Unknown. A plugin ran it.", UNKNOWN_MODEL),
         Some(AccountKind::StandIn) => ("Stand-in", "None. It follows a script."),
         Some(AccountKind::Codex) => ("Codex", UNKNOWN_MODEL),
         Some(AccountKind::Antigravity) => ("Antigravity", UNKNOWN_MODEL),
