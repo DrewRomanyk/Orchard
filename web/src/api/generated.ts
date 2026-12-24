@@ -237,7 +237,9 @@ export type CheckCommand = {
   command: Array<string>,
   /**
    * It may use this computer's own network. Then it can reach every program that listens
-   * there. If it listens on all addresses itself, other computers can reach it on a Mac.
+   * there. If it listens on all addresses itself, other computers can reach it on a Mac. On Linux
+   * it changes nothing: a check reaches only servers that it starts itself, and a result that is
+   * no pass says so.
    */
   loopback?: boolean,
 };
@@ -901,8 +903,11 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
  */
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
-/** `outdated` means that what was on screen is no longer current. */
-export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "failed";
+/**
+ * `outdated` means that what was on screen is no longer current.
+ * `busy` means that the same can work in a moment.
+ */
+export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "outdated" | "blocked" | "busy" | "failed";
 
 export type Project = {
   id: string,

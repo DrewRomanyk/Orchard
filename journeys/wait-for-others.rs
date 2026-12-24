@@ -1747,17 +1747,21 @@ impl Desk {
 
     /// The statements that this version added, in the order in which they ran.
     async fn added(&self) -> Result<Vec<String>> {
-        let names = ADDED.map(|one| one.split(' ').nth(1).unwrap());
-        sqlx::query_scalar(
-            "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL
+        added_at(&mut *self.raw.acquire().await?).await
+    }
+}
+
+async fn added_at(raw: &mut sqlx::SqliteConnection) -> Result<Vec<String>> {
+    let names = ADDED.map(|one| one.split(' ').nth(1).unwrap());
+    sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL
             AND (name IN (SELECT value FROM json_each(?1))
                 OR (type='index' AND tbl_name IN (SELECT value FROM json_each(?1))))
             ORDER BY rowid",
-        )
-        .bind(serde_json::to_string(&names).unwrap())
-        .fetch_all(&self.raw)
-        .await
-    }
+    )
+    .bind(serde_json::to_string(&names).unwrap())
+    .fetch_all(raw)
+    .await
 }
 
 #[tokio::test]
@@ -1785,8 +1789,11 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
             .await
             .transpose()?;
         // The upgrade is there as a whole or not at all.
-        let there = desk.added().await?;
-        let number: i64 = sqlx::query_scalar(version).fetch_one(&desk.raw).await?;
+        // Both from one moment, because the upgrade can still end after its caller went away.
+        let mut look = desk.raw.begin().await?;
+        let there = added_at(&mut look).await?;
+        let number: i64 = sqlx::query_scalar(version).fetch_one(&mut *look).await?;
+        drop(look);
         let whole = number == now;
         assert!(whole || number == 0, "{number} after {pauses} pauses");
         assert_eq!(

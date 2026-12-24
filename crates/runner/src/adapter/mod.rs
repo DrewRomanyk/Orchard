@@ -6,6 +6,7 @@ mod stand_in;
 
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -92,6 +93,11 @@ impl WhyNot {
         Self::passing(format!("{name} is too slow at the moment"))
     }
 }
+
+/// For how many seconds an agent waits for the answer to one call. `orchard mcp` has to answer
+/// earlier in every case, also with "not yet". Otherwise the agent takes a call for lost that still
+/// happens. By itself Codex waits for 1 minute, Antigravity for 3 and Claude Code for hours.
+pub const LONGEST_CALL: u64 = 15 * 60;
 
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
 /// Its arguments can be read by other programs, so the token itself must not be in them.
@@ -509,6 +515,15 @@ fn installed(name: &str, path: &str) -> PathBuf {
         .map(|dir| dir.join(name))
         .find(|program| program.is_file())
         .unwrap_or_else(|| name.into())
+}
+
+/// pnpm makes no link but a small script, and its last line names what it starts.
+fn started_by(program: &Path) -> Option<PathBuf> {
+    let mut text = String::new();
+    let file = fs::File::open(program).ok()?;
+    file.take(64 * 1024).read_to_string(&mut text).ok()?;
+    let target = text.lines().last()?.strip_prefix("# cmd-shim-target=")?;
+    fs::canonicalize(target).ok()
 }
 
 /// Text at a path inside a JSON value, or nothing.

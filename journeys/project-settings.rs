@@ -292,7 +292,8 @@ fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
     assert!(first.contains(&set), "{first}");
 }
 
-/// The port belongs to this test, so the trial only has to reach it.
+/// The port belongs to this test, so the trial only has to reach it. On Linux none does, and the
+/// result says why.
 #[test]
 fn only_a_check_that_may_use_this_computers_network_does() {
     let settings = Settings::new(&json!([]));
@@ -301,10 +302,27 @@ fn only_a_check_that_may_use_this_computers_network_does() {
     let reach = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port} && echo Reached");
     let closed = settings.try_command(&reach);
     assert_eq!(closed["state"], "fail", "{closed:#}");
+    const WHY: &str =
+        "If this check needed a server that it did not start itself: on Linux it cannot reach one";
+    let says_why = |check: &Value| {
+        check["output"]
+            .as_str()
+            .is_some_and(|said| said.contains(WHY))
+    };
+    assert!(!says_why(&closed), "{closed:#}");
+    let linux = cfg!(target_os = "linux");
+    let state = if linux { "fail" } else { "pass" };
     let mut check = check("Trial", &reach);
     check["loopback"] = true.into();
     let reached = settings.try_on("main", check.clone());
-    assert_eq!(reached["state"], "pass", "{reached:#}");
+    assert_eq!(reached["state"], state, "{reached:#}");
+    assert_eq!(says_why(&reached), linux, "{reached:#}");
+    // A check that passes has nothing to explain.
+    let mut own = check.clone();
+    own["command"] = json!(["true"]);
+    let passed = settings.try_on("main", own);
+    assert_eq!(passed["state"], "pass", "{passed:#}");
+    assert!(!says_why(&passed), "{passed:#}");
 
     // The same as a real check.
     let project = settings.save(&json!([check]));
@@ -314,7 +332,10 @@ fn only_a_check_that_may_use_this_computers_network_does() {
     settings.orchard.start_phase(&task, BUILD);
     settings.orchard.until_status(&task, BUILD, "result");
     let task = settings.orchard.until_checked(&task, BUILD);
-    assert_eq!(states(&task), [("Trial", "pass")]);
+    assert_eq!(states(&task), [("Trial", state)]);
+    assert_eq!(says_why(&phase(&task, BUILD)["checks"][0]), linux);
+    open.set_nonblocking(true).unwrap();
+    assert_eq!(open.accept().is_err(), linux);
 }
 
 #[test]

@@ -489,7 +489,10 @@ impl WorkerDesk for Orchard {
     }
 
     async fn reach(&self, worker: &Worker) -> Reply<()> {
-        self.store.reach(&holder(worker)).await?;
+        let worker = holder(worker);
+        // Also if the database does not take it, because then the call is refused and not missing.
+        self.live.called(&worker);
+        self.store.reach(&worker).await?;
         Ok(())
     }
 
@@ -628,8 +631,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("asked");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &standing.project);
+        let made = self.just_made(&worker, call).await?;
         asked(&made)
     }
 
@@ -703,8 +707,9 @@ impl WorkerDesk for Orchard {
         }
         fault::point("finished");
         self.after_save(&worker, &written).await;
-        let made = self.just_made(&worker, call).await?;
+        // Before anything else can fail, because the run is over in any case.
         self.over(&worker, &written.standing.project);
+        let made = self.just_made(&worker, call).await?;
         proposed(&made)
     }
 
