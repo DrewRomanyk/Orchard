@@ -52,6 +52,24 @@ fn until(what: &str, is: impl Fn() -> bool) {
     }
 }
 
+/// Taps Start with what is on screen each time, until it is accepted. If it never is, this says why
+/// the last tap was refused.
+fn until_it_starts(orchard: &Orchard, what: &str, task: &str) {
+    let began = Instant::now();
+    loop {
+        let (path, body) = start(&orchard.task(task), "Implement");
+        let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
+        if status == 200 {
+            return;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "{what}: refused with {status} {answer}"
+        );
+        sleep(Duration::from_millis(40));
+    }
+}
+
 fn texts(news: &Value) -> Vec<&str> {
     news.as_array()
         .unwrap()
@@ -1223,10 +1241,7 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     );
     assert!(began.elapsed() < Duration::from_secs(20));
     let began = Instant::now();
-    until("Chimes starts", || {
-        let (path, body) = start(&orchard.task(&chimes), "Implement");
-        orchard.try_tap(&path, &body).unwrap().0 == 200
-    });
+    until_it_starts(&orchard, "Chimes starts", &chimes);
     assert!(
         began.elapsed() < Duration::from_secs(9),
         "{:?}",
@@ -1236,10 +1251,7 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     std::fs::remove_file(marker).unwrap();
     let branch = branch_of(&orchard, &place, &alarms);
     place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
-    until("Doors starts", || {
-        let (path, body) = start(&orchard.task(&doors), "Implement");
-        orchard.try_tap(&path, &body).unwrap().0 == 200
-    });
+    until_it_starts(&orchard, "Doors starts", &doors);
 }
 
 /// The merge comes while the tap is on its way. A worker must not start without that code.
@@ -1278,10 +1290,7 @@ fn a_merge_during_a_start_makes_its_commit_an_older_one() {
         "{why}"
     );
     assert!(phase(&orchard.task(&bells), "Implement")["run"].is_null());
-    until("it starts with the merge", || {
-        let (path, body) = start(&orchard.task(&bells), "Implement");
-        orchard.try_tap(&path, &body).unwrap().0 == 200
-    });
+    until_it_starts(&orchard, "it starts with the merge", &bells);
 }
 
 /// The owner approves once, for exactly what is on screen. Everything up to their next decision
