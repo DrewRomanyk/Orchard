@@ -60,6 +60,8 @@ impl Server {
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
+            // Node ends at once if this is a file that the sandbox closes, as in a log of this test.
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let mut said = String::new();
