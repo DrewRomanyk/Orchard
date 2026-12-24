@@ -20,11 +20,11 @@ A runner starts agents for Orchard and says what it sees of them. Omnigent, T3 C
 | `answer`, optional | Answers one question that the product itself asked | `taken`, `outdated`, `unknown` | `unknown`. Look. |
 | `room`, optional | Says what has to be in the [closed room](#a-room-that-orchard-holds) around the agent | `room`, `refused` | No start |
 
-An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing is added to a call that exists. What comes later is a new optional call, so an old plugin stays valid.
+An account lists the optional calls it takes, and Orchard sends no others. Within format 1 nothing new is required of a call that exists, so an old plugin stays valid. What comes later is a new optional call, or an optional field in an answer, such as `asked`. An Orchard that does not know the field refuses the answer, so a plugin that sends it needs an Orchard that knows it.
 
 **No answer is not `unknown`.** The program died, its time ran out, its line cannot be read, or the line contradicts an earlier one. Then the runner is at fault or too slow, and Orchard shows that. About the run it means only what the table says.
 
-**One line** has at most 16 MiB and is UTF-8. Each key is there once, none is missing and none is added. Numbers are whole and written without a point or an exponent.
+**One line** has at most 16 MiB and is UTF-8. Each key is there once, none that is required is missing and none is there that this format does not name. Numbers are whole and written without a point or an exponent.
 
 ## What a runner promises
 

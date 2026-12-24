@@ -118,7 +118,7 @@ Nowhere does this undo what a tool started on another computer.
 
 Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part, and the bridge ends all that a call started. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds) through the optional call `room`, and the Host will build it and hold the guard. This widens what a plugin may ask for, so the list of what is refused comes first and the Host's part later.
 
-It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing is added to a call that exists.
+It is asked for each account and not for each run, because the owner confirms accounts. `describe` cannot carry it, since nothing new is required of a call that exists.
 
 **The mark comes before the room.** A run without the mark of `go` is settled without any proof, because no agent can have started. In a room, something runs before `go` is sent. So the Host sets the same mark before it starts the room, and [the table above](#when-the-host-dies) stays true. That needs nothing new in the store.
 
@@ -247,7 +247,7 @@ This costs something. The contract is first proven by a fake and by T3 Code, and
 ## Room for later
 
 - **Another computer.** `place` says what kind it is, and only `local` exists. A new kind describes how the folder and the tools get there. Only a plugin that said it takes that kind may get it, so an old one never sees it. The notes already stay with Orchard.
-- **More calls.** Interrupting, changing model or effort, and listing or stopping inner agents and commands become optional calls. An old plugin does not list them and stays valid. Names that Orchard does not know stay plain words and are passed over.
+- **More calls.** Interrupting, changing model or effort, and listing or stopping inner agents and commands become optional calls. An old plugin does not list them and stays valid. An answer may also get an optional field. Then a plugin that sends it needs an Orchard that knows it. Names that Orchard does not know stay plain words and are passed over.
 - **Several turns.** The run, the product's `thread` and the present `turn` have names of their own. Today a run has one turn, and `over` ends it. Going on needs a new turn that the Host allowed first, and only then may this rule change.
 
 ## Settled for now
