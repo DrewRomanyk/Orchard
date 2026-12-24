@@ -298,3 +298,41 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
         "{why}"
     );
 }
+
+/// Dropping a task ends no check that runs, and none of its others begins before it is taken up.
+#[test]
+fn the_checks_of_a_dropped_task_go_on_once_it_is_taken_up() {
+    let checks = json!([
+        { "name": "Hangs", "command": ["sh", "-c", "touch printed; sleep 600"] },
+        { "name": "Quick", "command": ["true"] },
+    ]);
+    let story = Checked::new(&checks);
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    let printed = |folder: &PathBuf| folder.join("copy/printed").exists();
+    wait_for("it hangs", || story.attempts().iter().any(printed));
+    let look = || phase(&host.get(&format!("/api/tasks/{}", story.task)), BUILD).clone();
+    let shown = host.get(&format!("/api/tasks/{}", story.task));
+    host.tap(
+        &format!("/api/tasks/{}/drop", story.task),
+        &dropping(&shown),
+    );
+    let hangs = look()["checks"][0].clone();
+    assert_eq!(hangs["state"], "running");
+
+    // The owner can still stop it.
+    let stop = json!({
+        "requestId": new_id(), "commit": hangs["commit"], "name": "Hangs", "attempt": hangs["attempt"],
+    });
+    let id = look()["id"].as_str().unwrap().to_owned();
+    host.tap(&format!("/api/phases/{id}/checks/stop"), &stop);
+    wait_for("it ended", || look()["checks"][0]["state"] == "cancelled");
+    sleep(Duration::from_secs(2));
+    assert_eq!(look()["checks"][1]["state"], "waiting");
+
+    let up = json!({ "requestId": new_id(), "publication": 1 });
+    host.tap(&format!("/api/tasks/{}/take-up", story.task), &up);
+    wait_for("the other one goes on", || {
+        look()["checks"][1]["state"] == "pass"
+    });
+}
