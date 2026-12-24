@@ -96,12 +96,13 @@ mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/ans
 mise exec -- node --disable-warning=ExperimentalWarning --test runners/t3-code/trial/log.test.mjs
 ```
 
-The full check of this repository runs the last two, and so does `--changed` after a change here. The others need T3 Code. Five cases of the contract are skipped:
+The full check of this repository runs the last two, and so does `--changed` after a change here. The others need T3 Code. Nine cases of the contract are skipped:
 
 | Case | Why |
 |---|---|
 | `waiting_is_not_the_end…`, `a_yes_to_one_of_two…` | With full access T3 Code asks for no permission, and its tools cannot decide one. `decide` is not offered. |
 | `a_hint_only_reaches…`, `a_hint_answers_no_question` | A message in T3 Code is not bound to a turn and starts one if none runs. `hint` is not offered. |
+| `a_room_holds_only…`, `an_orchard_that_has_no_rooms…`, `a_go_waits_until_its_room…`, `a_stop_gets_past_a_go…` | T3 Code runs beside Orchard and not in a room. `room` is not offered. |
 | `a_lost_line_about_what_was_sent…` | The plugin cannot see what leaves the computer, and says so in `seesSent`. |
 
 Not tried: Linux, a real Antigravity or Claude through this plugin, and a limit that T3 Code itself resumes. A message from another client stands for that one.
