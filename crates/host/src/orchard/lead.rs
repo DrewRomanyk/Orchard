@@ -4,7 +4,7 @@
 use orchard_core::{AccountKind, Budget, RoutePolicy};
 use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
 
-use super::{Orchard, Reply, SPACE, fault, runner, runs::Why};
+use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
 
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
@@ -53,9 +53,10 @@ impl Orchard {
                 return Ok(());
             };
             // If it may not start by itself, the store says no in any case.
-            let ready = !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok();
-            let asks = self.has_what_is_asked(&asked.account, &asked.asks);
-            let offered = !asked.starts_itself || !ready || asks.await.is_ok();
+            let (ready, offered) = match asked.starts_itself {
+                true => self.is_ready(&asked).await?,
+                false => (true, true),
+            };
             let turn = self.owner_turn.lock().await;
             let Some(lead) = self.project_view(project).await?.lead else {
                 return Ok(());
@@ -83,10 +84,28 @@ impl Orchard {
         Ok(())
     }
 
+    /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by
+    /// itself.
+    async fn is_ready(&self, lead: &LeadView) -> Reply<(bool, bool)> {
+        let account = self.account(&lead.account).await?;
+        // Before the tool, so that it is not asked for nothing again and again.
+        if self.is_known_to_have(&account, &lead.asks).await.is_err() {
+            return Ok((true, false));
+        }
+        if self.ask_before_start(&account.id).await.is_err() {
+            return Ok((false, true));
+        }
+        let can = self.can_ask(&account, &lead.asks, For::Start).await;
+        Ok((true, can.is_ok()))
+    }
+
     /// Before a tap that starts the Lead.
     pub(super) async fn lead_can_ask(&self, project: &str) -> Reply<()> {
         match self.project_view(project).await?.lead {
-            Some(lead) => self.can_ask(&lead.account, &lead.asks).await,
+            Some(lead) => {
+                let account = self.account(&lead.account).await?;
+                self.can_ask(&account, &lead.asks, For::Tap).await
+            }
             None => Ok(()),
         }
     }

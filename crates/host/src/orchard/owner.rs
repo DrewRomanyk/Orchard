@@ -821,9 +821,10 @@ impl OwnerDesk for Orchard {
             asks: &asks,
         });
         match new {
-            Some(new) if new.starts_itself => self.can_ask_alone(tap, new.account, &asks).await?,
+            Some(new) if new.starts_itself => self.can_ask_later(tap, new.account, &asks).await?,
             Some(new) if !self.store.was_made(tap).await? => {
-                self.can_ask(new.account, &asks).await?;
+                let account = self.account(new.account).await?;
+                self.can_ask(&account, &asks, For::Tap).await?;
             }
             _ => {}
         }
