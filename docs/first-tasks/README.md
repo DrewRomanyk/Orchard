@@ -61,6 +61,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 | `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
 
+- A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
