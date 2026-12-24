@@ -56,8 +56,8 @@ export type Account = {
    */
   needsRestart?: boolean,
   /**
-   * Present if the tool never says who is signed in. The owner has to read it before they
-   * approve that something starts by itself on it.
+   * Present if the tool does not say who is signed in. The owner has to read it before
+   * anything starts on it, by a tap or by itself.
    */
   runsAs?: string,
 };

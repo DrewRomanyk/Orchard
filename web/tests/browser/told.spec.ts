@@ -248,7 +248,7 @@ test("every tap that starts an agent says if nobody can tell who is signed in", 
   await expect(start).not.toContainText("cannot tell who is signed in");
   await start.getByRole("radio", { name: "Codex" }).check();
   await expect(start).toContainText(whoever);
-  // A tool can stop saying it while the owner reads.
+  // A tool that names the person can stop doing so while the owner reads.
   await start.getByRole("radio", { name: "Claude Code" }).check();
   mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");
   mock.changed();
@@ -267,4 +267,26 @@ test("every tap that starts an agent says if nobody can tell who is signed in", 
   await page.goto(`${orchard.url}#/projects/prj-pack/lead`);
   await expect(main.getByText(whoever)).toBeVisible();
   await audit(page);
+
+  // Saving this lets questions start the Lead without another tap.
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await main.getByRole("button", { name: "Change the Lead" }).click();
+  const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await settings.getByRole("radio", { name: "Codex" }).check();
+  await expect(settings).toContainText(whoever);
+});
+
+test("what a start costs holds back no question to a Lead that is at work", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { lead } = mock.project("prj-pack");
+  Object.assign(lead!, { status: "working", run: { generation: 1, accountId: lead!.accountId, startedAt: new Date().toISOString(), publication: 0, revision: 0 } });
+  await orchard.open("tasks/t-council");
+  const card = page.getByRole("article", { name: /Is a change to a public contract/ });
+  const ask = card.getByRole("button", { name: "Ask the Lead" });
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
+  mock.world.accounts.find((one) => one.id === lead!.accountId)!.pays = "Your Claude plan, which has changed.";
+  mock.changed();
+  await expect(card).toContainText("Your Claude plan, which has changed.");
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
+  await expect(card).not.toContainText("Changed while you were here");
 });

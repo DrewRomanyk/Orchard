@@ -280,7 +280,8 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     run: ranAs(run),
   }, {
     question: questionChanged,
-    lead: leadChanged,
+    // If it is at work, asking starts nothing, so what a start costs changes nothing here. Another account is another reader.
+    lead: (was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now)),
     needsReview: "whether you have to look at the Lead’s log",
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
