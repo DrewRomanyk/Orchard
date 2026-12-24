@@ -1221,6 +1221,11 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+  /**
+   * The one check that runs in the project now. Those of its other tasks wait for it. Absent
+   * if none runs.
+   */
+  runningCheck?: RunningCheck,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -1515,6 +1520,14 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** Two tasks can have the same commit. Then it counts for both, and this names the first. */
+export type RunningCheck = {
+  name: string,
+  taskId: string,
+  title: string,
+  startedAt: string,
 };
 
 export type RunningWorker = {
