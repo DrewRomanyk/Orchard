@@ -1,6 +1,18 @@
+import type { Page } from "@playwright/test";
+
+import type { Mock } from "../../mock/server.ts";
 import { audit, expect, test } from "./orchard.ts";
 
 const asksFor = "It asks for";
+
+/** Something that the owner began would keep the page from loading itself again after an update. */
+async function loadsANewerPage(page: Page, { mock }: { mock: Mock }) {
+  mock.build = (html) => html.replace("<html", '<html data-build="newer"');
+  mock.endSessions();
+  await page.getByLabel("One-time code").fill(mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("html[data-build=newer]")).toHaveCount(1);
+}
 
 test("the owner chooses the model and the effort of a start, and the page always says what is chosen", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
@@ -32,12 +44,36 @@ test("the owner chooses the model and the effort of a start, and the page always
   expect(orchard.sent()[0]!.body.asks).toEqual({ model: "gpt-small", effort: "low" });
   await expect(page.getByRole("region", { name: "Worker of Build" })).toContainText("gpt-small with low effort");
 
-  // Nothing of it is left behind that would keep the page from loading itself again after an update.
-  orchard.mock.build = (html) => html.replace("<html", '<html data-build="newer"');
-  orchard.mock.endSessions();
-  await page.getByLabel("One-time code").fill(orchard.mock.code);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.locator("html[data-build=newer]")).toHaveCount(1);
+  await loadsANewerPage(page, orchard);
+});
+
+test("a choice that the owner takes back is no unfinished work", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await card.getByRole("radio", { name: /Codex/ }).check();
+  const chosen = card.getByRole("region", { name: "Model and effort" });
+  await chosen.getByText("Choose the model and the effort").click();
+  await chosen.getByRole("radio", { name: /GPT Large/ }).check();
+  await chosen.getByRole("radio", { name: /takes by itself/ }).check();
+  await expect(chosen).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+  await loadsANewerPage(page, orchard);
+});
+
+test("an effort that the model does not have any more can be taken away", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.needsReview = false;
+  phase.run!.asks = { model: "gpt-large", effort: "high" };
+  orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: [] }]);
+  await orchard.open("tasks/t-drafts");
+  const panel = page.getByRole("region", { name: "Continue Build" });
+  await panel.getByText("Choose the model and the effort").click();
+  await expect(panel).toContainText("This model has no choice of effort.");
+  await panel.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "As it is" }).click();
+  await expect(panel).toContainText(`${asksFor} gpt-large, with the effort that Codex takes by itself.`);
+  await expect(panel.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Continue with Codex" }).click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent()[0]!.body.asks).toEqual({ model: "gpt-large" });
 });
 
 test("a model that is in no list goes to the tool as the owner writes it", async ({ page, orchard }) => {
@@ -75,6 +111,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   await start.getByRole("button", { name: "As before: the model that Codex takes by itself, with low effort" }).click();
   await expect(start).toContainText(`${asksFor} the model that Codex takes by itself, with low effort.`);
   await expect(start.getByRole("button", { name: /As before/ })).toHaveCount(0);
+  await expect(start.getByText(asksFor)).toBeFocused();
 
   await orchard.open("tasks/t-drafts");
   const panel = page.getByRole("region", { name: "Continue Build" });

@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 import * as paths from "../api/paths.ts";
 import type { Account, Asks, OfferedModel, Phase } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -6,7 +8,7 @@ import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Field, More, Wait } from "../ui/parts.tsx";
 import { same } from "../ui/shown.ts";
-import { useDraft, useRead } from "../ui/use.ts";
+import { focusOn, useDraft, useRead } from "../ui/use.ts";
 import { Name } from "./Models.tsx";
 
 /** What the owner asks a tool for. An empty name of a model is one that they still have to write. */
@@ -24,15 +26,20 @@ export interface Choosing {
   draft: string;
 }
 
+/** The same choice has to look the same, whatever the owner tapped first. */
+const inOrder = ({ asks: { model, effort }, other }: Asking): Asking =>
+  ({ asks: { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }, other });
+
 /** `first` is what an account is asked for until the owner chooses. */
 export function useAsks(about: string, first: (account: string) => Asks | undefined = () => undefined): Choosing {
   const draft = `asks ${about}`;
   const [kept = {}, keep] = useDraft<Record<string, Asking>>(draft);
-  const before = (account: string): Asking => ({ asks: first(account) ?? {}, other: false });
+  const before = (account: string): Asking => inOrder({ asks: first(account) ?? {}, other: false });
   return {
     draft,
     of: (account) => (account === undefined ? { asks: {}, other: false } : kept[account] ?? before(account)),
-    ask: (account, next) => {
+    ask: (account, asked) => {
+      const next = inOrder(asked);
       const others = Object.entries(kept).filter(([id]) => id !== account);
       const all = same(next, before(account)) ? others : [...others, [account, next] as const];
       // The page loads itself again after an update only once nothing is left that the owner began.
@@ -60,13 +67,14 @@ export function InWords({ asks: { model, effort }, account }: { asks: Asks; acco
 
 /** What is chosen, always in sight, and behind a tap everything that could be. */
 export function ChooseAsks({ phase, account, asking, onAsk }: { phase: Phase; account: Account; asking: Asking; onAsk: (next: Asking) => void }) {
+  const says = useId();
   if (account.kind === "stand_in") return null;
   const before = phase.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
   return (
     <section aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
-      <p>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
+      <p id={says} tabIndex={-1}>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
       {before && !same(before, asking.asks) && (
-        <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => onAsk({ asks: before, other: false })}>
+        <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => { onAsk({ asks: before, other: false }); focusOn(says); }}>
           <span>As before: <InWords asks={before} account={account.name} /></span>
         </Button>
       )}
@@ -123,7 +131,9 @@ function Pick({ group, account, asking: { asks, other }, onAsk, models, why }: {
       )}
       <fieldset className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
         <legend className="font-semibold">How much effort?</legend>
-        {efforts.length === 0 ? <p className="text-muted-foreground">This model has no choice of effort.</p> : (
+        {efforts.length === 0 && <p className="text-muted-foreground">This model has no choice of effort.</p>}
+        {/* One that the model has no more can still be taken away. */}
+        {(efforts.length > 0 || asks.effort !== undefined) && (
           <Segmented
             aria-label="Effort"
             // The first one is no word of a tool, because those have no space.
