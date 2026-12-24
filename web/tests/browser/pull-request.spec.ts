@@ -340,5 +340,5 @@ test("the card says what is true of a pull request once the task went on", async
   await expect(part.getByRole("button")).toHaveText(["Send it anew…"]);
   await says("Orchard sends nothing more of it.", () => { task.stage = "dropped"; });
   await expect(part.getByRole("button")).toHaveCount(0);
-  await says("close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
+  await says("was open when Orchard looked last. Close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
 });
