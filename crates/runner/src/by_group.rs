@@ -17,12 +17,12 @@ use rustix::process::Signal;
 
 use crate::{
     group::Tree,
-    guard::{GRACE, start},
+    guard::{GRACE, command, spawned},
     run::Launch,
 };
 
 pub(crate) fn run(launch: &Launch, mut stdin: impl Read + Send + 'static) -> io::Result<ExitCode> {
-    let mut child = start(launch)?;
+    let mut child = spawned(&mut command(launch)?, launch)?;
 
     let stopping = Arc::new(Mutex::new(false));
     let ended = Arc::new(AtomicBool::new(false));

@@ -76,6 +76,48 @@ fn a_program_that_hides_ends_with_its_run() {
     assert!(!alive(&nap));
 }
 
+/// Only the guard's own disk is slow here, once the agent runs.
+#[test]
+fn a_slow_disk_does_not_hold_up_the_end() {
+    let stage = Stage::new();
+    let (slow, shim) = (stage.path("slow"), stage.path("shim.so"));
+    let code = format!(
+        "#include <unistd.h>\nint fsync(int file) {{ if (!access(\"{}\", F_OK)) sleep(20); return 0; }}",
+        slow.display()
+    );
+    fs::write(stage.path("shim.c"), code).unwrap();
+    let made = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .args([&shim, &stage.path("shim.c")])
+        .status();
+    assert!(made.unwrap().success());
+    let real = guard().program;
+    let program = stage.path("guard.sh");
+    let script = format!(
+        "#!/bin/sh\nLD_PRELOAD='{}' exec '{}' \"$@\"\n",
+        shim.display(),
+        real.display()
+    );
+    fs::write(&program, script).unwrap();
+    let all = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&program, all).unwrap();
+    let slow_guard = GuardCommand {
+        program,
+        args: vec![],
+    };
+    let nap = nap(7731);
+    let script = format!("{}; {READY}; sleep 0.5; {FINISHED}", hide(&nap));
+    let (adapter, launch) = stage.shell(&script);
+    let waiting = Waiting::start(&slow_guard, &stage.path("guard")).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    until(&events, "ready");
+    fs::write(&slow, "").unwrap();
+    let began = Instant::now();
+    let (_, ended) = rest(&events);
+    assert!(ended.stopped.confirmed, "{ended:?}");
+    assert!(began.elapsed() < 8 * SECOND && !alive(&nap));
+}
+
 /// Programs that do nothing. The more there are, the longer a look at all of them takes.
 struct Crowd(Vec<Child>);
 

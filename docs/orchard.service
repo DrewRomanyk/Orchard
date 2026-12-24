@@ -13,9 +13,13 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/env mise exec -- target/release/orchard serve
 Restart=on-failure
 SyslogIdentifier=orchard
-# Orchard ends its workers and checks itself and in order. What is left after it, also after a
-# crash, systemd ends at once.
-KillMode=mixed
+# Asked to stop, Orchard ends its workers and checks itself and in order.
+ExecStop=/bin/sh -c 'kill -TERM "$MAINPID" && while kill -0 "$MAINPID" 2>/dev/null; do sleep 0.1; done'
+# What is left after that, or after a crash, is asked to end. The guards beside the workers then
+# still end what each worker left, so Orchard knows that the next one can start. What has not
+# ended after this time, systemd ends by force.
+KillMode=control-group
+TimeoutStopSec=40
 # systemd does not stop Orchard because one worker or check needed too much memory. The
 # kernel can still pick Orchard itself, then it starts again.
 OOMPolicy=continue

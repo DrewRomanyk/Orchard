@@ -198,17 +198,26 @@ fn a_room_holds_only_what_is_really_there() {
     let mut line = load("refused-rooms.json")["room"].clone();
     line["program"] = json!(at("tool/host"));
     line["readable"] = json!([at("tool"), at("sign-in")]);
-    assert_eq!(plan(&line).unwrap().check_disk(), Ok(()));
+    // A hard link stands in for a second mount, which needs rights.
+    for (name, other) in [("home", "the-home"), ("closed", "the-closed")] {
+        fs::write(at(name), "").unwrap();
+        fs::hard_link(at(name), at(other)).unwrap();
+    }
+    let (home, closed) = (at("home"), at("closed"));
+    let look = |plan: RoomPlan| plan.check_disk(Path::new(&home), &[Path::new(&closed)]);
+    assert_eq!(look(plan(&line).unwrap()), Ok(()));
     for (key, value) in [
         ("readable", json!([at("link")])),
         ("program", json!(at("link/host"))),
         ("readable", json!([at("gone")])),
         ("readable", json!([at("socket")])),
         ("program", json!(at("tool"))),
+        ("readable", json!([at("the-home")])),
+        ("readable", json!([at("the-closed")])),
     ] {
         let mut changed = line.clone();
         changed[key] = value.clone();
-        let told = plan(&changed).unwrap().check_disk();
+        let told = look(plan(&changed).unwrap());
         assert!(is_contradiction(told), "{key}: {value}");
     }
 }
