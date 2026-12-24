@@ -85,7 +85,7 @@ pub(super) struct Attempt {
 
 /// How long a start or a page waits for git to compare a few commits. It takes some milliseconds,
 /// and not a second with many thousands of commits in between.
-const COMPARING: Duration = Duration::from_secs(5);
+pub(super) const COMPARING: Duration = Duration::from_secs(5);
 
 /// The commits that were looked for in one commit of the base branch, each with its result. The
 /// answer about them cannot change until the branch does.

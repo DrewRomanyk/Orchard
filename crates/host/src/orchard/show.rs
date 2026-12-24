@@ -199,7 +199,7 @@ fn point(point: Reached) -> Point {
 }
 
 /// Unix milliseconds as the contract writes a time.
-fn moment(at: i64) -> String {
+pub(super) fn moment(at: i64) -> String {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let (days, rest) = (at.div_euclid(DAY), at.rem_euclid(DAY));
     // Counted from a March 1, so the leap day is the last one of its year.

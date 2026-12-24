@@ -349,7 +349,7 @@ impl Project {
 }
 
 /// What `Project::scratch` is asked for.
-const SCRATCH: [&str; 3] = ["index", "stage", "window"];
+const SCRATCH: [&str; 4] = ["index", "stage", "window", "merge"];
 
 const SAVES_PER_HOUR: usize = 200;
 

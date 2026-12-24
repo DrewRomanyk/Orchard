@@ -661,6 +661,78 @@ fn finished_task(orchard: &Orchard, place: &Place) -> (String, String) {
     (project, task)
 }
 
+/// Before the owner sends, they learn what GitHub would say after it. That refuses nothing, and an
+/// agent cannot make it start a program of the owner's.
+#[test]
+fn files_that_conflict_with_the_base_branch_are_named_before_the_send() {
+    let place = Place::new();
+    let (there, _) = made_up_github(&place);
+    let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
+    let edits = "append notes.txt Mine\nwrite .gitattributes * merge=evil";
+    let script = format!("call take_messages {{}}\n{edits}\n{done}\nfinish\n");
+    place.script("implement", &script);
+    let (home, ran) = (place.path("home"), place.path("ran"));
+    std::fs::create_dir_all(&home).unwrap();
+    let evil = format!(
+        "[merge]\ndefault = evil\n[merge \"evil\"]\ndriver = touch '{}'\n",
+        ran.display()
+    );
+    std::fs::write(home.join(".gitconfig"), evil).unwrap();
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let (project, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    let fits = orchard.get(&path);
+    assert_eq!(fits["conflicts"], json!([]), "{fits}");
+
+    let mine = place.path("mine");
+    let from = there.to_str().unwrap();
+    place.git(&["clone", "--quiet", from, mine.to_str().unwrap()]);
+    let somebody_writes = |text: &str| {
+        std::fs::write(mine.join("notes.txt"), text).unwrap();
+        git(&mine, &["add", "-A"]);
+        git(&mine, &["commit", "--quiet", "-m", "Theirs"]);
+        git(&mine, &["push", "--quiet", "origin", "main"]);
+        git(&mine, &["rev-parse", "HEAD"])
+    };
+    let theirs = somebody_writes("Theirs\n");
+    // Orchard reads the branch again only after a moment.
+    until("the conflict is named", || {
+        let would = orchard.get(&path);
+        assert!(would["baseReadAt"].is_string(), "{would}");
+        would["baseCommit"] == *theirs && would["conflicts"] == json!(["notes.txt"])
+    });
+    assert!(!ran.exists(), "a program of the owner's ran");
+    // An ordinary git with these settings does run it.
+    let copy = place
+        .data()
+        .join("private/projects")
+        .join(format!("{project}.git"));
+    let accepted = text(&phase(&orchard.task(&task), "Implement")["result"]["commit"]).to_owned();
+    let ordinary = std::process::Command::new("git")
+        .args(["merge-tree", "--write-tree", &theirs, &accepted])
+        .env("GIT_DIR", &copy)
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(ran.exists(), "the trap does not work: {ordinary:?}");
+    orchard.stop();
+
+    // Git is too slow for the answer about a newer commit.
+    place.before_git("case \"$1\" in merge-tree) sleep 5;; esac");
+    let limit = place.path("limit");
+    std::fs::write(&limit, "300").unwrap();
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(&place, limited);
+    let unknown = orchard.get(&path);
+    assert_eq!(unknown.get("conflicts"), None, "{unknown}");
+    assert_eq!(unknown["baseCommit"], *theirs);
+
+    // Neither of the two holds the owner up.
+    let send = json!({ "sends": unknown["sends"], "title": "Alarms", "text": "Mine" });
+    orchard.tap(&path, &send);
+    assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
+}
+
 /// Only what the owner said lets it count as accepted, and everybody who reads of it learns what
 /// is not done.
 #[test]

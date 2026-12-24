@@ -1,6 +1,7 @@
 [
   {
     "baseCommit": "c0",
+    "baseReadAt": "2026-12-21T22:20:00Z",
     "changes": {
       "files": [
         {
@@ -28,6 +29,9 @@
       "of": "c1",
       "to": "c1"
     },
+    "conflicts": [
+      "src/lib.rs"
+    ],
     "instead": {
       "id": "s1",
       "tries": 1
@@ -67,6 +71,7 @@
   },
   {
     "baseCommit": "c0",
+    "baseReadAt": "2026-12-21T22:20:00Z",
     "changes": {
       "files": [
         {

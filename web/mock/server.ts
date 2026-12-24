@@ -68,6 +68,8 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<PullRequest> | string = {};
+  /** Then nobody knows whether the work fits together with the base branch. */
+  gitIsSlow = false;
   /** What GitHub says to one that is sent. `lost` is an answer that never came. */
   github: "takes" | "lost" | "refuses" = "takes";
   /** Whether ten minutes went by since an answer was lost. Until then nothing asks the owner. */
@@ -638,7 +640,7 @@ export class Mock {
         resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: earlier ? `${own}-2` : own, parent: found(task.phaseDetails[0]?.baseCommit),
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
       },
-      baseCommit: NEWEST,
+      baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: task.title, text: `${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,

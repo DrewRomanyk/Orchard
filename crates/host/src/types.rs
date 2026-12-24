@@ -1214,6 +1214,8 @@ sent! {
         /// The newest commit of the branch that it is for. A newer one refuses nothing, because the
         /// same would be sent.
         base_commit: String,
+        /// When Orchard read that commit.
+        base_read_at: String,
         changes: Changes,
         /// What the owner can change before it is sent. In the text Orchard broke words apart that
         /// would do something on GitHub.
@@ -1230,6 +1232,10 @@ sent! {
         /// GitHub takes the files in `programs` only from some sign-ins, and did not say whether
         /// from this one. If not, sending fails.
         programs_unsure: bool,
+        /// The files in which this does not fit together with `base_commit`, so that somebody has to
+        /// decide what they say before a merge. It refuses nothing. Absent if git did not say it in
+        /// time: then nobody knows.
+        conflicts: Vec<String>,
     }
 
     /// Any refusal. Nothing changed. Show `message`, then load the state again.

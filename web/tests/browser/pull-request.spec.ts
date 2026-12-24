@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import type { PullRequest } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
@@ -89,6 +90,34 @@ function sends() {
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
   };
 }
+
+test("files that conflict with the base branch are named before the send, and hold nothing back", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  const part = await look(page, orchard);
+  await expect(part).toContainText("With this tap it leaves your computer.");
+  await expect(part).not.toContainText("fit");
+
+  const shows = async (would: Partial<PullRequest>) => {
+    mock.wouldSend = would;
+    await part.getByRole("button", { name: "Not now" }).click();
+    await page.reload();
+    await look(page, orchard);
+  };
+  mock.gitIsSlow = true;
+  await shows({});
+  await expect(part).toContainText("Nobody knows whether this fits together with next, because git did not say it in time.");
+  await audit(page);
+  await shows({ conflicts: ["a", "b", "c", "d", "e", "f"], baseReadAt: "2026-12-21T09:00:00Z" });
+  await expect(part).toContainText("in these files:abcdeAnd in 1 more file.");
+  await shows({ conflicts: ["web/src/screens/Needs\u202E.tsx"], baseReadAt: "2026-12-21T09:00:00Z" });
+  await expect(part).toContainText("Since this task started, next got other changes that do not fit together with it, in this file:web/src/screens/Needs[U+202E].tsx");
+  await expect(part).toContainText("You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what this file should say.");
+  await expect(part.locator("time[datetime='2026-12-21T09:00:00Z']")).toBeVisible();
+  await audit(page);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("Orchard is sending it to tide/timer.");
+});
 
 test("one that did not get to the end is finished with a tap, or sent anew", async ({ page, orchard }) => {
   const task = accepted(orchard);
