@@ -2853,7 +2853,10 @@ fn a_waiting_task_says_what_for_in_every_place() {
         tasks.find(|task| task["id"] == *id).unwrap().clone()
     };
     let waiting = line(&update);
-    assert_eq!(waiting["waits"], json!([{ "on": older, "says": says }]));
+    assert_eq!(
+        waiting["waits"],
+        json!([{ "on": older, "until": "accepted", "says": says }])
+    );
     assert_eq!(waiting["stage"], "open");
     assert_eq!(waiting["initiativeId"], json!(initiative));
     assert_eq!(line(&older)["waitedForBy"], json!([update]));

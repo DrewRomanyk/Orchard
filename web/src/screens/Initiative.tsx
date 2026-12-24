@@ -12,7 +12,7 @@ import { Act, Facts, More, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { count, dayOf, initiativeWord } from "../ui/words.ts";
+import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
 import { WorkRow } from "./Work.tsx";
 
 export const initiativeSign: Record<InitiativeState, State | "complete"> = {
@@ -94,12 +94,16 @@ function Page({ initiative, project, tasks, all, states, inbox }: {
 
 function Delivered({ tasks }: { tasks: TaskSummary[] }) {
   const [done, dropped] = [tasks.filter((t) => t.stage === "done"), tasks.filter((t) => t.stage === "dropped")];
-  const names = (all: TaskSummary[]) => <ul className="grid list-none gap-1">{all.map((t) => <li key={t.id}><a className="text-primary" href={href(["tasks", t.id])}><Inert text={t.title} /></a></li>)}</ul>;
+  const names = (all: TaskSummary[]) => <ul className="grid list-none gap-1">{all.map((t) => <li key={t.id}><a className="text-primary" href={href(["tasks", t.id])}><Inert text={t.title} /></a><Inert text={withoutOf(t.phases)} /></li>)}</ul>;
   return <Facts rows={[["Done", done.length ? names(done) : "Nothing."], ...(dropped.length ? [["Dropped", names(dropped)] as [string, ReactNode]] : [])]} />;
 }
 
 const seen = (tasks: WarnedTask[]): SeenTask[] => tasks.map(({ taskId, state }) => ({ taskId, state }));
-const Says = ({ tasks }: { tasks: WarnedTask[] }) => <ul className="grid gap-1 pl-4.5">{tasks.map((t) => <li key={t.taskId}><Inert text={t.says} /></li>)}</ul>;
+/** Also which phases of an accepted one the owner went on without. */
+function Says({ tasks, all }: { tasks: WarnedTask[]; all: TaskSummary[] }) {
+  const without = (id: Id) => withoutOf(all.find((task) => task.id === id)?.phases ?? []);
+  return <ul className="grid gap-1 pl-4.5">{tasks.map((t) => <li key={t.taskId}><Inert text={t.says} />{without(t.taskId) && <> You accepted it<Inert text={without(t.taskId)} />.</>}</li>)}</ul>;
+}
 
 /** Completes it with exactly what is on screen. Open work is dropped, so it is named and confirmed first. */
 function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSummary[] }) {
@@ -119,10 +123,10 @@ function CompleteIt({ initiative, all }: { initiative: Initiative; all: TaskSumm
   ].join(", and ");
   return (
     <>
-      {open > 0 && <div className="note"><p><b>{still[0]?.toUpperCase()}{still.slice(1)}:</b></p><Says tasks={warning.open} /></div>}
+      {open > 0 && <div className="note"><p><b>{still[0]?.toUpperCase()}{still.slice(1)}:</b></p><Says tasks={warning.open} all={all} /></div>}
       {working.length > 0 && <div className="note"><p><b>This stops the work at:</b></p><ul className="pl-4.5">{working.map((t) => <li key={t.id}><Inert text={t.title} /></li>)}</ul></div>}
       {warning.waitedForBy.length > 0 && <div className="note"><p><b>Elsewhere, these would wait in vain:</b></p><ul className="pl-4.5">{warning.waitedForBy.map((one) => <li key={one}><Inert text={title(one)} /></li>)}</ul></div>}
-      {warning.unchecked.length > 0 && <div className="note"><p><b>Orchard cannot check this now:</b></p><Says tasks={warning.unchecked} /></div>}
+      {warning.unchecked.length > 0 && <div className="note"><p><b>Orchard cannot check this now:</b></p><Says tasks={warning.unchecked} all={all} /></div>}
       {open > 0 && <Tick checked={confirmed} disabled={shown.changed.length > 0} onTick={confirm}>Drop {open === 1 ? "this task" : `these ${open} tasks`}</Tick>}
       <Act look={open ? "stop" : state === "asks" ? "go" : "plain"} change={change} shown={shown} off={open > 0 && !confirmed && "First confirm that the open work is dropped."} onAct={(was) =>
         void change.send<Initiative, Complete>(paths.initiative(id) + "/complete", {

@@ -8,7 +8,7 @@ use orchard_core::{
     handoff::{Blocked, Fenced, may_replace},
     lead::{LastRun, QUESTIONS, Skip},
     phase::{Status, status},
-    point::Stage,
+    point::{Point, Stage},
     question::{Kind, State},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -187,7 +187,7 @@ pub struct TaskLine {
     pub phases: Vec<PhaseLine>,
     pub stage: Stage,
     /// The other task and a sentence for each point that is not reached.
-    pub waits: Vec<(String, String)>,
+    pub waits: Vec<(String, Point, String)>,
     pub waited_for_by: Vec<String>,
     /// Behind which its change ships.
     pub flag: Option<String>,
@@ -1033,7 +1033,8 @@ impl TaskSummary {
             status: phase.status,
         });
         let waits = self.plan.waits.iter();
-        let waits = waits.filter_map(|one| Some((one.wait.on.clone(), one.says.clone()?)));
+        let waits =
+            waits.filter_map(|one| Some((one.wait.on.clone(), one.wait.until, one.says.clone()?)));
         TaskLine {
             id: self.id.clone(),
             project: self.project.clone(),

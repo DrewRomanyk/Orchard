@@ -615,15 +615,15 @@ impl<'a> Look<'a> {
         })
     }
 
-    /// The other task and the sentence of each wait whose point is not reached.
-    pub fn missing(&self, known: &Known) -> Vec<(String, String)> {
+    /// The other task, the point and the sentence of each wait whose point is not reached.
+    pub fn missing(&self, known: &Known) -> Vec<(String, Point, String)> {
         let Some(at) = self.step(known).filter(|_| !known.waits.is_empty()) else {
             return Vec::new();
         };
         let waits = known.waits.iter().map(|(listed, _)| &listed.wait);
         let says = waits.filter_map(|wait| {
             let says = self.says_of(known, at, wait, self.reads(&wait.on, wait.until))?;
-            Some((wait.on.clone(), says))
+            Some((wait.on.clone(), wait.until, says))
         });
         says.collect()
     }
