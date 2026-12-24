@@ -1,0 +1,205 @@
+//! The branch outside of this computer that a project's work goes to. Orchard reads it with the
+//! owner's own sign-in, so it sees a merge there without the owner's `git pull`. The owner's
+//! folder stays as it is. See decision 014.
+
+use std::{
+    env,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use orchard_runner::{Commit, Newer, SignIn, Upstream};
+use orchard_store::{ProjectView, UpstreamView};
+use tokio::time::timeout;
+
+use super::{Orchard, Reply, lock, runner, runs::now};
+use crate::types::{Problem, Refusal};
+
+/// How long a start waits for it. It is asked on, and what was read last counts until then.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// Two steps of one start ask once.
+const JUST_NOW: Duration = Duration::from_secs(5);
+/// Asked once a minute, and less and less often while it fails.
+const LONGEST_PAUSE: Duration = Duration::from_secs(600);
+
+/// What `gh` needs to find the sign-in, and git to find the way out.
+const PASSED_ON: [&str; 14] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GH_CONFIG_DIR",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// How reading it went since the Host started.
+#[derive(Clone, Default)]
+pub struct Asked {
+    /// Which one this is about.
+    of: Option<UpstreamView>,
+    began: Option<Instant>,
+    pub read_at: Option<i64>,
+    failed: u32,
+    /// Since when it cannot be read, and why.
+    pub problem: Option<(i64, String)>,
+}
+
+impl Asked {
+    fn is_due(&self, now: bool) -> bool {
+        let pause = match (now, self.failed) {
+            (true, _) => JUST_NOW,
+            (false, 0) => return true,
+            (false, times) => LONGEST_PAUSE.min(Duration::from_secs(60) * 2_u32.pow(times.min(4))),
+        };
+        self.began.is_none_or(|began| began.elapsed() >= pause)
+    }
+}
+
+fn branch(of: &UpstreamView) -> orchard_runner::Result<Upstream> {
+    Upstream::at(&of.host, &of.repository, &of.branch)
+}
+
+impl Orchard {
+    /// Asks right before a start, and goes on without an answer after a while.
+    pub(super) async fn ask_upstream_now(&self, project: &ProjectView) {
+        if project.upstream.is_some() {
+            let project = project.clone();
+            let ask = |orchard: Self| async move { orchard.ask_upstream(&project, true).await };
+            let _ = timeout(PATIENCE, self.spawn(ask)).await;
+        }
+    }
+
+    pub(super) async fn ask_upstream(&self, project: &ProjectView, now_please: bool) {
+        let Some(upstream) = &project.upstream else {
+            return;
+        };
+        let turn = self.reading(&format!("{} upstream", project.id));
+        let _turn = turn.lock().await;
+        let mut asked = self.asked(project);
+        if !asked.is_due(now_please) {
+            return;
+        }
+        asked.began = Some(Instant::now());
+        lock(&self.upstreams).insert(project.id.clone(), asked.clone());
+        let before = self.known_upstream(project, upstream).await.ok().flatten();
+        let read = self.read_upstream(&project.id, upstream).await;
+        let was_fine = asked.read_at.is_some() && asked.problem.is_none();
+        let news = match read {
+            Ok(commit) => {
+                asked.read_at = Some(now());
+                asked.failed = 0;
+                asked.problem = None;
+                !was_fine || before != Some(commit)
+            }
+            Err(refusal) => {
+                asked.failed += 1;
+                let since = asked.problem.as_ref().map_or_else(now, |(since, _)| *since);
+                asked.problem = Some((since, refusal.message));
+                asked.failed == 1
+            }
+        };
+        lock(&self.upstreams).insert(project.id.clone(), asked);
+        // A page hears of a failure once, however long it lasts.
+        if news {
+            self.forget_head(&project.id);
+            self.changed();
+        }
+    }
+
+    /// What is known about the project's upstream of now. Nothing yet if the owner changed it.
+    pub(super) fn asked(&self, project: &ProjectView) -> Asked {
+        let known = lock(&self.upstreams).get(&project.id).cloned();
+        let same = known.filter(|asked| asked.of == project.upstream);
+        same.unwrap_or_else(|| Asked {
+            of: project.upstream.clone(),
+            ..Asked::default()
+        })
+    }
+
+    pub(super) async fn read_upstream(&self, project: &str, of: &UpstreamView) -> Reply<Commit> {
+        let copy = self.copy_of(project).await?;
+        let mut from = branch(of)?;
+        // With a stand-in, nothing leaves this computer.
+        let stand_in = self.options.stand_in.as_deref();
+        if let Some(scripts) = stand_in {
+            from = from.stand_in(&scripts.join("upstreams"));
+        }
+        let sign_in = env::split_paths(&self.options.path)
+            .map(|folder| folder.join("gh"))
+            .find(|program| program.is_file())
+            .filter(|program| program.is_absolute() && stand_in.is_none())
+            .map(sign_in);
+        let no_gh = sign_in.is_none() && stand_in.is_none();
+        let read = runner(move || copy.read_upstream(&from, sign_in.as_ref())).await;
+        read.map_err(|refusal| match no_gh {
+            true => Refusal::new(
+                refusal.problem,
+                format!(
+                    "{} GitHub's program gh is not installed, so Orchard has no sign-in for it.",
+                    refusal.message
+                ),
+            ),
+            false => refusal,
+        })
+    }
+
+    async fn known_upstream(
+        &self,
+        project: &ProjectView,
+        of: &UpstreamView,
+    ) -> Reply<Option<Commit>> {
+        let copy = self.copy_of(&project.id).await?;
+        let from = branch(of)?;
+        runner(move || copy.known_upstream(&from)).await
+    }
+
+    /// The newer one of `own`, the commit in the owner's folder, and what was read last from the
+    /// upstream.
+    pub(super) async fn or_newer(&self, project: &ProjectView, own: String) -> Reply<String> {
+        let Some(upstream) = &project.upstream else {
+            return Ok(own);
+        };
+        let Some(theirs) = self.known_upstream(project, upstream).await? else {
+            return Ok(own);
+        };
+        let copy = self.copy_of(&project.id).await?;
+        let (first, second) = (Commit::parse(&own)?, theirs.clone());
+        match runner(move || copy.newer(&first, &second)).await? {
+            Newer::First => Ok(own),
+            Newer::Second => Ok(theirs.as_str().into()),
+            Newer::Neither => Err(apart(project, upstream, &own, theirs.as_str())),
+        }
+    }
+}
+
+fn sign_in(program: PathBuf) -> SignIn {
+    let env = PASSED_ON.iter();
+    let env = env.filter_map(|name| Some(((*name).to_owned(), env::var(name).ok()?)));
+    SignIn {
+        program,
+        env: env.collect(),
+    }
+}
+
+fn apart(project: &ProjectView, upstream: &UpstreamView, own: &str, theirs: &str) -> Refusal {
+    let why = format!(
+        "{} in your folder is at {}, and {} at {}/{} is at {}. Each has commits that the other \
+         has not, so Orchard does not know where to start. Bring them together in your folder, \
+         for example with git pull.",
+        project.base,
+        &own[..12],
+        upstream.branch,
+        upstream.host,
+        upstream.repository,
+        &theirs[..12],
+    );
+    Refusal::new(Problem::Blocked, why)
+}

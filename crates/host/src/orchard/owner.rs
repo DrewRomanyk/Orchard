@@ -241,7 +241,7 @@ impl Orchard {
     async fn full_project(&self, project: &str) -> Reply<Project> {
         let view = self.project_view(project).await?;
         let needs_review = self.store.lead_needs_review(SPACE, project).await?;
-        Ok(show::project(&view, needs_review))
+        Ok(show::project(&view, needs_review, &self.asked(&view)))
     }
 
     /// The task of a phase. A Lead's phase has none, and nothing here is about one.
@@ -373,7 +373,7 @@ impl OwnerDesk for Orchard {
         let mut projects = Vec::new();
         for view in self.store.projects(SPACE).await? {
             let needs_review = self.store.lead_needs_review(SPACE, &view.id).await?;
-            projects.push(show::project(&view, needs_review));
+            projects.push(show::project(&view, needs_review, &self.asked(&view)));
         }
         Ok(projects)
     }
@@ -609,6 +609,31 @@ impl OwnerDesk for Orchard {
         did(self.store.change_project(tap, project, new, was).await?)?;
         self.forget_head(project);
         self.changed();
+        self.full_project(project).await
+    }
+
+    async fn set_upstream(&self, owner: &str, project: &str, set: SetUpstream) -> Reply<Project> {
+        let tap = tap(owner, &set.request_id);
+        let stored = |at: UpstreamAt| store::UpstreamView {
+            host: at.host.trim().to_lowercase(),
+            repository: at.repository.trim().into(),
+            branch: at.branch.trim().into(),
+        };
+        let (new, was) = (set.upstream.map(stored), set.was.map(stored));
+        if let Some(new) = &new
+            && !self.store.was_made(tap).await?
+        {
+            self.project_view(project).await?;
+            // This can take long, so no other tap waits for it.
+            let read = self.read_upstream(project, new).await;
+            read.map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let set = self.store.set_upstream(tap, project, new.as_ref(), was.as_ref());
+        did(set.await?)?;
+        self.forget_head(project);
+        self.changed();
+        self.ask_upstream_now(&self.project_view(project).await?).await;
         self.full_project(project).await
     }
 

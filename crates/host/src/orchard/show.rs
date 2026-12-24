@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{brief, checks::Now};
+use super::{brief, checks::Now, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -745,7 +745,18 @@ pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
     checks.into_iter().map(stored_check).collect()
 }
 
-pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
+fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
+    Upstream {
+        host: of.host.clone(),
+        repository: of.repository.clone(),
+        branch: of.branch.clone(),
+        read_at: asked.read_at.map(moment),
+        problem: asked.problem.as_ref().map(|(_, why)| why.clone()),
+        problem_since: asked.problem.as_ref().map(|(since, _)| moment(*since)),
+    }
+}
+
+pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) -> Project {
     let checks = |checks: &[store::ProjectCheck]| checks.iter().map(check_command).collect();
     let older = project.older.iter().map(|older| OlderChecks {
         task_id: older.task.clone(),
@@ -759,6 +770,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool) -> Project {
         repo: project.repo.clone(),
         git: project.git.clone(),
         base: project.base.clone(),
+        upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),

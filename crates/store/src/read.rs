@@ -57,12 +57,23 @@ pub struct ProjectView {
     /// The repository the owner connected. Not used if the folder leads to another one now.
     pub git: String,
     pub base: String,
+    /// Where its work goes outside of this computer.
+    pub upstream: Option<UpstreamView>,
     pub checks: Vec<ProjectCheck>,
     /// Tasks under way that keep the checks from before the owner changed them, oldest first.
     pub older: Vec<OlderChecks>,
     /// Tasks with a phase that is not done, without those that were dropped.
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
+}
+
+/// A branch on GitHub, or on a GitHub of a company.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamView {
+    pub host: String,
+    /// The owner and the name, such as `tide/timer`.
+    pub repository: String,
+    pub branch: String,
 }
 
 /// The checks that count for a task while the project has others.
@@ -452,6 +463,25 @@ pub(crate) async fn limits(
         .collect())
 }
 
+pub(crate) async fn upstream(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Option<UpstreamView>> {
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT host,repository,branch FROM upstreams WHERE space=? AND project=?",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(|(host, repository, branch)| UpstreamView {
+        host,
+        repository,
+        branch,
+    }))
+}
+
 impl Store {
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
         type Row = (String, String, String, String, bool);
@@ -497,6 +527,7 @@ impl Store {
             let older = older_checks(&mut tx, space, &id).await?;
             projects.push(ProjectView {
                 older,
+                upstream: upstream(&mut tx, space, &id).await?,
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
                 git: row.try_get("git")?,

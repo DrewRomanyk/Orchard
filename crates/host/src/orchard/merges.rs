@@ -29,7 +29,10 @@ impl Orchard {
     pub(super) async fn look_everywhere(&self) {
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
-            self.spawn(|orchard| async move { orchard.look_for_merges(&project).await })
+            self.spawn(|orchard| async move {
+                orchard.ask_upstream(&project, false).await;
+                orchard.look_for_merges(&project).await;
+            })
         });
         for one in looks.collect::<Vec<_>>() {
             let _ = one.await;
@@ -51,7 +54,10 @@ impl Orchard {
         let projects = projects.into_iter().filter(|one| of.contains(&one.id));
         let looks = projects.map(|project| {
             let name = project.name.clone();
-            let look = |orchard: Self| async move { orchard.look_for_merges(&project).await };
+            let look = |orchard: Self| async move {
+                orchard.ask_upstream_now(&project).await;
+                orchard.look_for_merges(&project).await;
+            };
             (name, self.spawn(look))
         });
         let until = Instant::now() + PATIENCE;

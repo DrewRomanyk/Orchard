@@ -128,6 +128,12 @@ impl Git {
         self
     }
 
+    /// Stronger than what Orchard sets for every call.
+    pub fn set(mut self, key: &str, value: &str) -> Self {
+        self.settings.push((key.into(), value.into()));
+        self
+    }
+
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
         self.command.arg(arg);
         self

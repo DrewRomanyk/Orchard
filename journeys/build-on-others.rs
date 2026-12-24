@@ -209,6 +209,77 @@ fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
     orchard.until_status(&bells, "Implement", "result");
 }
 
+/// The owner merges on GitHub and never pulls. A folder stands in for GitHub.
+#[test]
+fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
+    let place = Place::new();
+    scripts(&place);
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let there = there.to_str().unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there]);
+    let mine = place.path("mine");
+    place.git(&["clone", "--quiet", there, mine.to_str().unwrap()]);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells, chimes] =
+        ["Alarms", "Bells", "Chimes"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+
+    let at = format!("/api/projects/{project}/upstream");
+    let named = |branch| json!({ "host": "github.com", "repository": "tide/timer", "branch": branch });
+    let (code, why) = orchard.refused(&at, &json!({ "upstream": named("mian") }));
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("mian at github.com/tide/timer"), "{why}");
+    assert!(orchard.get("/api/projects")[0]["upstream"].is_null());
+    let set = orchard.tap(&at, &json!({ "upstream": named("main") }));
+    assert!(set["upstream"]["readAt"].is_string(), "{set:#}");
+    // Another page still shows none.
+    assert_eq!(orchard.refused(&at, &json!({})).0, 409);
+
+    let own = place.git(&["rev-parse", "main"]);
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    place.git(&["push", "--quiet", there, &branch]);
+    let theirs = format!("origin/{branch}");
+    git(&mine, &["fetch", "--quiet"]);
+    git(&mine, &["merge", "--quiet", "--no-ff", "-m", "Alarms", &theirs]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    let merged = git(&mine, &["rev-parse", "main"]);
+    let try_start = |task: &str| {
+        let (path, body) = start(&orchard.task(task), "Implement");
+        orchard.try_tap(&path, &body).unwrap()
+    };
+    until("it starts", || try_start(&bells).0 == 200);
+    assert_eq!(orchard.task(&alarms)["stage"], "done");
+    let view = orchard.until_status(&bells, "Implement", "result");
+    assert_eq!(phase(&view, "Implement")["baseCommit"], merged.trim());
+    assert_eq!(place.git(&["rev-parse", "main"]), own, "the owner's branch stays");
+
+    // GitHub is away. What was read last counts, and the project says why it is old.
+    let away = place.path("away");
+    std::fs::rename(there, &away).unwrap();
+    let project = || orchard.get("/api/projects")[0]["upstream"].clone();
+    until("it says so", || {
+        let (path, mut body) = start(&orchard.task(&chimes), "Implement");
+        body["baseCommit"] = "0".repeat(40).into();
+        orchard.refused(&path, &body);
+        project()["problem"].is_string()
+    });
+    assert!(project()["problemSince"].is_string());
+    let shown = orchard.task(&chimes);
+    assert_eq!(phase(&shown, "Implement")["baseCommit"], merged.trim());
+    std::fs::rename(&away, there).unwrap();
+
+    // Both have something of their own now, and Orchard does not choose.
+    place.add_to_main("own.txt", "Mine");
+    until("a start names both", || {
+        let (path, mut body) = start(&orchard.task(&chimes), "Implement");
+        body["baseCommit"] = "0".repeat(40).into();
+        orchard.refused(&path, &body).1.contains("Each has commits")
+    });
+}
+
 /// Two projects. While the first repository is gone, nobody can tell whether the merge still holds.
 #[test]
 fn a_start_waits_while_the_repository_of_the_other_project_is_gone() {

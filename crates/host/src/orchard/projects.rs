@@ -158,7 +158,8 @@ impl Orchard {
         .map_err(|refusal| Refusal::new(Problem::Invalid, refusal.message))
     }
 
-    /// Reads the newest commit of the base branch from the owner's repository, now.
+    /// Reads the newest commit of the base branch from the owner's repository, now. If what is known
+    /// of the project's upstream is newer, it is that one.
     pub(super) async fn read_head(&self, project: &ProjectView) -> Reply<String> {
         let wanted = Instant::now();
         let reading = self.reading(&project.id);
@@ -173,7 +174,7 @@ impl Orchard {
     }
 
     /// Git refuses to read a branch twice at once. Other projects never wait for this one.
-    fn reading(&self, project: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn reading(&self, project: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut reading = lock(&self.reading_head);
         reading.entry(project.into()).or_default().clone()
     }
@@ -199,7 +200,10 @@ impl Orchard {
 
     async fn read_head_now(&self, project: &ProjectView) -> Reply<String> {
         let began = Instant::now();
-        let commit = self.read_branch(project, project.base.clone()).await;
+        let commit = match self.read_branch(project, project.base.clone()).await {
+            Ok(own) => self.or_newer(project, own).await,
+            Err(refusal) => Err(refusal),
+        };
         let head = Head {
             began,
             read: Instant::now(),

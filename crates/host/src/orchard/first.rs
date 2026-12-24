@@ -73,6 +73,7 @@ impl Orchard {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
+        self.ask_upstream_now(&project).await;
         let (orchard, name) = (self.clone(), project.name.clone());
         // It goes on without us if it takes long, and the next try may find it done.
         let read = tokio::spawn(async move { orchard.read_head(&project).await });
