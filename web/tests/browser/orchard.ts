@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -64,6 +64,16 @@ export async function sidebar(page: Page): Promise<Locator> {
   if (test.info().project.name === "phone" && !await nav.isVisible()) await page.getByRole("button", { name: /^Open the sidebar/ }).click();
   await expect(nav).toBeVisible();
   return nav;
+}
+
+/**
+ * Answers a read as it was when the page first asked, until the returned function is called. Holding back only what the page
+ * asks for from now on is not enough: a read that is on its way already would bring the news early. Call it before opening.
+ */
+export async function asBefore(page: Page, path: string): Promise<() => Promise<void>> {
+  let first: ReturnType<Route["fetch"]> | undefined;
+  await page.route(path, async (route) => route.fulfill({ response: await (first ??= route.fetch()) }));
+  return () => page.unroute(path);
 }
 
 /** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
