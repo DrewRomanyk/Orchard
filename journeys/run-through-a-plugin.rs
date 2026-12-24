@@ -269,6 +269,15 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     let task = shop.begin();
     let done = shop.host.until_checked(&task, "Implement");
     assert_eq!(phase(&done, "Implement")["status"], "result");
+    // The next phase needs a tap of its own, whatever the account may spend.
+    let ask = json!({
+        "accountId": shop.account, "phaseIds": [phase(&done, "Verify")["id"]], "publication": 1,
+        "newest": 1, "plan": done["plan"]["version"], "before": { "number": 0, "holds": false },
+    });
+    let path = format!("/api/tasks/{task}/start-by-itself");
+    let (status, why) = shop.host.refused(&path, &ask);
+    assert_eq!(status, 422);
+    assert!(why.contains("each start on it needs your tap"), "{why}");
     let log = shop.log(&task);
     assert!(log.contains("I read the brief."), "{log}");
     has_no_token(&log);
@@ -292,6 +301,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     let held = shop.host.task(&task);
     let held = phase(&held, "Implement");
     assert_eq!(held["status"], "result", "{held:#}");
+    assert_eq!(held["run"]["closing"], true, "its log can still grow");
     assert!(!shop.is_clean());
 
     // The yes counts for the one that waits, and at once.
@@ -301,6 +311,8 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     shop.until_said(&task, "You accepted that for this account on ");
     assert!(began.elapsed().as_secs() < 10, "the yes did not wake it");
     shop.host.until_checked(&task, "Implement");
+    let done = shop.host.task(&task);
+    assert!(phase(&done, "Implement")["run"]["closing"].is_null());
     shop.host.accept(&task, "Implement", false);
     shop.until_clean();
     let ends = shop.place.rows("SELECT why FROM unproven_ends");

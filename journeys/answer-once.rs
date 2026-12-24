@@ -367,6 +367,7 @@ impl Team {
             closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            starts: None,
         };
         self.one.approve(tap, task, shown).await
     }
@@ -826,6 +827,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             closes: &closes,
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         let answer = team
             .one
@@ -984,6 +986,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         closes: &[],
         stops: &[(review.clone(), 1)],
         outdates: &[],
+        starts: None,
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -1984,6 +1987,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 closes: &[],
                 stops: &[(phase.into(), 1)],
                 outdates: &[],
+                starts: None,
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -2733,8 +2737,15 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         "it would get the first one's sign-in"
     );
     assert_eq!(other.agreed, None);
-    let at = done(team.one.agree_to_plugin(tap(), "t3-code", "needs").await?);
-    let nobody = team.one.agree_to_plugin(tap(), "nobody", "needs").await?;
+    let at = done(
+        team.one
+            .agree_to_plugin(tap(), "t3-code", "needs", "n")
+            .await?,
+    );
+    let nobody = team
+        .one
+        .agree_to_plugin(tap(), "nobody", "needs", "n")
+        .await?;
     assert_eq!(nobody, Tapped::Refused(Refusal::Missing));
     let again = team.two.know_plugin("home", "t3-code", "/a").await?;
     assert_eq!(
@@ -2752,12 +2763,24 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         pays: "chatgpt_plan",
         reach: "own_logins",
         shown: "as it was",
+        sent: "1",
     };
     let first = tap();
     let id = done(team.one.confirm_account(first, offered).await?);
     assert_eq!(id, "plugin-t3-code");
     let again = team.two.confirm_account(first, offered).await?;
     assert_eq!(again, Tapped::Repeat(id.clone()));
+    // The same request for something else is another tap, and nobody may hear that it worked.
+    let before = |sent| {
+        team.two
+            .confirmed_before(first, "t3-code", "codex-abc", sent)
+    };
+    assert_eq!(before("1").await?, Some(Tapped::Repeat(id.clone())));
+    let conflict = Some(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(before("2").await?, conflict);
+    let agreed = team.two.agreed_before(first, "t3-code", "1").await?;
+    assert_eq!(agreed, conflict);
+    assert_eq!(team.two.agreed_before(tap(), "t3-code", "1").await?, None);
     let twice = team.two.confirm_account(tap(), offered).await?;
     assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
     let someone_else = Offered {
@@ -2767,7 +2790,20 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let next = done(team.one.confirm_account(tap(), someone_else).await?);
     assert_eq!(next, "plugin-t3-code-2");
 
-    // The plugin says something else about the first one, and the owner confirms that too.
+    // The plugin says something else about the first one, and the owner confirms that too. Their
+    // budget stays as long as the same one pays.
+    set_budget(&team.one, &id, Budget::NoLimit).await?;
+    let changed = Offered {
+        shown: "a bit different",
+        ..offered
+    };
+    let same = done(team.one.confirm_account(tap(), changed).await?);
+    assert_eq!(same, id);
+    let budget = async || -> Result<Budget> {
+        let all = team.two.accounts("home").await?;
+        Ok(all.iter().find(|account| account.id == id).unwrap().budget)
+    };
+    assert_eq!(budget().await?, Budget::NoLimit);
     let changed = Offered {
         kind: AccountKind::Claude,
         pays: "claude_plan",
@@ -2776,6 +2812,7 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     };
     let same = done(team.one.confirm_account(tap(), changed).await?);
     assert_eq!(same, id);
+    assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
 
     let known = team.two.plugin_accounts("home").await?;
     assert_eq!(
@@ -4058,6 +4095,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             closes: &screen.closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
+            starts: None,
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -4098,6 +4136,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

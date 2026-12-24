@@ -363,6 +363,64 @@ fn a_phase_can_only_wait_for_results_that_come_before_it() {
 }
 
 #[test]
+fn a_workflow_can_suggest_who_decides() {
+    let phase = |name: &str, read_only: bool, more: Value| {
+        let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": read_only,
+            "skills": [], "proof": "It is done."});
+        let more = more.as_object().unwrap().clone();
+        phase.as_object_mut().unwrap().extend(more);
+        phase
+    };
+    let write = |name| phase(name, false, json!({}));
+    let asks = json!({"decides": "lead", "needs": ["independent_review"]});
+    let review = || phase("Review", true, json!({"review": true, "accept": asks}));
+    let read = || phase("Read", true, json!({"accept": asks}));
+
+    // Nobody could ever meet these.
+    for (phases, expected) in [
+        (json!([review(), write("Write")]), "review of phase 1"),
+        (
+            json!([write("Write"), read()]),
+            "accept of phase 2 needs independent_review",
+        ),
+        (
+            json!([write("Write"), review(), write("Repair"), read()]),
+            "accept of phase 4 needs independent_review",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{why}");
+    }
+
+    let alone = json!({"accept": {"decides": "lead", "needs": []}});
+    for (design, phases) in [
+        // A later phase can lean on the review before it.
+        (
+            json!({"decides": "lead_when_sure"}),
+            json!([write("Write"), review(), read()]),
+        ),
+        (
+            json!({"decides": "lead"}),
+            json!([phase("Write", false, alone)]),
+        ),
+        (json!({"decides": "owner"}), json!([write("Write")])),
+    ] {
+        let folder = example();
+        let pack = folder.path().join("pack");
+        change(&pack, RECIPE, &json!({"design": design, "phases": phases}));
+        let loaded = Pack::load(&pack).unwrap();
+        let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+        let saved = serde_json::to_value(&snapshot).unwrap();
+        // The task keeps it as it was written, and nothing said stays nothing said.
+        assert_eq!(saved["workflow"]["design"], design);
+        assert_eq!(saved["workflow"]["phases"], phases);
+        assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+    }
+}
+
+#[test]
 fn a_design_has_each_protected_section_written_one_way() {
     const GOOD: &str = "## Outcome\n## Acceptance\n## Scope\n## Anything else\n";
     for (text, expected) in [
@@ -1006,9 +1064,18 @@ fn a_runner_says_how_it_is_started_and_nothing_more() {
         fs::create_dir_all(copied.join(kept)).unwrap();
         fs::write(copied.join(kept).join("part.py"), "").unwrap();
     }
+    // Whoever opens the folder in the Finder gets one of these.
+    fs::write(copied.join("parts/.DS_Store"), "").unwrap();
     let files = RunnerPlugin::load(&copied).unwrap().files().unwrap();
     let has = |place: &str| files.iter().any(|(at, _)| at == Path::new(place));
     assert!(has("parts/.git/part.py") && has("runner.py") && !has(".git/part.py"));
+    assert!(!has("parts/.DS_Store"));
+    for n in 0..1001 {
+        fs::write(copied.join("parts").join(n.to_string()), "").unwrap();
+    }
+    let many = RunnerPlugin::load(&copied).unwrap().files().unwrap_err();
+    assert!(many.why.contains("more than 1000 files"), "{}", many.why);
+    fs::remove_dir_all(copied.join("parts")).unwrap();
     let loaded = load_runners(&[fake, copied.clone()]);
     assert_eq!((loaded.ready.len(), loaded.refused.len()), (1, 1));
     fs::remove_file(copied.join("runner.py")).unwrap();

@@ -50,6 +50,8 @@ pub struct Offered<'a> {
     pub reach: &'a str,
     /// All that the plugin says about it. The Host reads it.
     pub shown: &'a str,
+    /// What the page sent for that.
+    pub sent: &'a str,
 }
 
 /// An account of a plugin that the owner confirmed.
@@ -107,15 +109,45 @@ impl Store {
         })
     }
 
-    /// The owner saw what the plugin runs and gets, and lets Orchard start it with that. Returns
-    /// when that was.
+    /// What came of this tap if it was made before, also if that was another one. The Host asks
+    /// before it compares anything itself.
+    pub async fn agreed_before(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        sent: &str,
+    ) -> Result<Option<Tapped<String>>> {
+        self.before(tap, &json(&("agree", plugin, sent))).await
+    }
+
+    /// The same for [`Store::confirm_account`].
+    pub async fn confirmed_before(
+        &self,
+        tap: Tap<'_>,
+        plugin: &str,
+        theirs: &str,
+        sent: &str,
+    ) -> Result<Option<Tapped<String>>> {
+        let what = json(&("confirm", plugin, theirs, sent));
+        self.before(tap, &what).await
+    }
+
+    async fn before(&self, tap: Tap<'_>, what: &str) -> Result<Option<Tapped<String>>> {
+        let mut store = self.0.acquire().await?;
+        let earlier = tap.earlier(&mut store, what, Touches::NoWork).await?;
+        Ok(earlier.map(Into::into))
+    }
+
+    /// The owner saw what the plugin runs and gets, and lets Orchard start it with that. `sent` is
+    /// what the page sent for it. Returns when that was.
     pub async fn agree_to_plugin(
         &self,
         tap: Tap<'_>,
         plugin: &str,
         needs: &str,
+        sent: &str,
     ) -> Result<Tapped<String>> {
-        let what = json(&("agree", plugin, needs));
+        let what = json(&("agree", plugin, sent));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -139,7 +171,7 @@ impl Store {
 
     /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by
     /// itself and has no budget at first. If the plugin says something else about it since, they
-    /// can confirm it again, and the ID stays.
+    /// can confirm it again, and the ID stays. If somebody else pays now, the budget is gone.
     pub async fn confirm_account(
         &self,
         tap: Tap<'_>,
@@ -153,22 +185,23 @@ impl Store {
             pays,
             reach,
             shown,
+            sent,
         } = offered;
         let kind = kind_name(kind);
-        let what = json(&("confirm", plugin, theirs, name, kind, pays, reach, shown));
+        let what = json(&("confirm", plugin, theirs, sent));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let known: Option<(String, String)> = sqlx::query_as(
-            "SELECT account,shown FROM plugin_accounts WHERE space=? AND plugin=? AND theirs=?",
+        let known: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT account,shown,pays FROM plugin_accounts WHERE space=? AND plugin=? AND theirs=?",
         )
         .bind(tap.space)
         .bind(plugin)
         .bind(theirs)
         .fetch_optional(&mut *tx)
         .await?;
-        if known.as_ref().is_some_and(|(_, before)| before == shown) {
+        if known.as_ref().is_some_and(|(_, before, _)| before == shown) {
             return Ok(Refusal::Outdated.into());
         }
         let others: Vec<(String, String)> =
@@ -176,7 +209,9 @@ impl Store {
                 .bind(tap.space)
                 .fetch_all(&mut *tx)
                 .await?;
-        let id = known.map(|(id, _)| id).unwrap_or_else(|| {
+        // A budget is about one bill.
+        let same_bill = known.as_ref().is_none_or(|(_, _, before)| before == pays);
+        let id = known.map(|(id, _, _)| id).unwrap_or_else(|| {
             // So it never takes the ID of a tool that Orchard starts itself.
             free(&format!("plugin-{plugin}"), |id| {
                 others.iter().any(|(taken, _)| taken == id)
@@ -189,12 +224,14 @@ impl Store {
         });
         sqlx::query(
             "INSERT INTO accounts(space,id,name,kind,balanced) VALUES (?,?,?,?,0)
-            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind",
+            ON CONFLICT(space,id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
+                budget=iif(?,budget,'not_set')",
         )
         .bind(tap.space)
         .bind(&id)
         .bind(name)
         .bind(kind)
+        .bind(same_bill)
         .execute(&mut *tx)
         .await?;
         sqlx::query(

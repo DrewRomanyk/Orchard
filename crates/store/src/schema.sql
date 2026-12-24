@@ -863,6 +863,18 @@ CREATE TABLE IF NOT EXISTS news_tasks (
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
 
+-- The last piece of news that a run of a Lead was given. The next run gets what is newer than the last
+-- one of a run that finished.
+CREATE TABLE IF NOT EXISTS lead_news (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (seq) REFERENCES news (seq)
+) STRICT;
+
 -- What a task has reached shows on every task that waits for it too.
 CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits
@@ -942,6 +954,45 @@ CREATE TABLE IF NOT EXISTS drops (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
+
+-- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
+-- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so
+-- only the other two ends are stored. `at` is a time of the one clock.
+CREATE TABLE IF NOT EXISTS beforehand (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    account TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    plan INTEGER NOT NULL,
+    -- Who was signed in to the tool, as a hash. Empty if the tool does not say.
+    signed_in TEXT,
+    ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS beforehand_by_task ON beforehand (space, task, number);
+
+CREATE TABLE IF NOT EXISTS beforehand_phases (
+    number INTEGER NOT NULL,
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    PRIMARY KEY (number, phase),
+    FOREIGN KEY (number) REFERENCES beforehand (number),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS beforehand_insert AFTER INSERT ON beforehand BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS beforehand_update AFTER UPDATE ON beforehand BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
 
 -- A project shows its initiatives.
 CREATE TRIGGER IF NOT EXISTS initiatives_insert AFTER INSERT ON initiatives BEGIN

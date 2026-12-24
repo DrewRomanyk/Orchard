@@ -116,6 +116,17 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await expect(body).toHaveCSS("background-color", light);
 });
 
+test("one sees which tab is open, also with forced colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const lines = () => page.getByRole("tablist").first().getByRole("tab").evaluateAll((all) =>
+    all.map((el) => ({ open: el.getAttribute("aria-selected") === "true", line: getComputedStyle(el).borderBottomColor })));
+  // The colors fade for a moment.
+  await expect(async () => {
+    const [open, ...others] = (await lines()).sort((a, b) => Number(b.open) - Number(a.open));
+    for (const one of others) expect(one.line).not.toBe(open!.line);
+  }).toPass({ timeout: 2000 });
+});
+
 test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   const group = page.getByRole("radiogroup", { name: "Show" });
@@ -139,6 +150,30 @@ test("one sees which of a few choices holds, also with forced colors", async ({ 
       else expect(look.backgroundColor).not.toBe(back);
     }
   }
+});
+
+/** The middle of a radio button or a checkbox, as one sees it. */
+async function middle(page: Page, one: Locator) {
+  await one.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await one.boundingBox())!;
+  return page.screenshot({ clip: { x: Math.round(x + width / 2) - 2, y: Math.round(y + height / 2) - 2, width: 4, height: 4 } });
+}
+const chosen = async (page: Page, one: Locator) => {
+  const before = await middle(page, one);
+  await one.check();
+  return !(await middle(page, one)).equals(before);
+};
+
+test("one sees what is chosen and confirmed in a list, also with forced colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  expect(await chosen(page, page.getByRole("radio", { name: /Claude Code/ }))).toBe(true);
+  expect(await chosen(page, page.getByRole("checkbox", { name: "I looked at what the last worker did" }))).toBe(true);
+});
+
+orchardTest("one sees what is chosen on the present screens too, also with forced colors", async ({ page, orchard }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await orchard.open("tasks/t-aside");
+  expect(await chosen(page, page.getByRole("radio", { name: /For 30 days/ }))).toBe(true);
 });
 
 test("the search keeps the focus in its field and picks with Enter", async ({ page }) => {

@@ -46,6 +46,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
  * POST   /api/tasks/:id/approve  Approval → Task
+ * POST   /api/tasks/:id/start-by-itself StartByItself → Task  Its phases then start without another tap
+ * POST   /api/tasks/:id/ask-first AskFirst → Task  Takes that back
  * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
@@ -69,6 +71,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts                     Account[]
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
  * POST   /api/accounts/:id/budget SetBudget → Account
+ * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused

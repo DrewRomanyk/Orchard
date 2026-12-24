@@ -185,11 +185,14 @@ test("the way to a new project comes into sight below many others", async ({ pag
 });
 
 test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
-  test.skip(!phone(), "Nothing covers the page here.");
   await orchard.open("tasks/t-late?show=design");
-  await expect(page.locator("html")).toHaveClass(/covered/);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Alt+KeyN");
-  await page.getByRole("button", { name: "Back to the task" }).click();
+  // Also in the moment before the focus is inside.
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyN", altKey: true, bubbles: true })));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
   await page.keyboard.press("Alt+KeyN");
   await expect(title(page)).toHaveText("Write a task");

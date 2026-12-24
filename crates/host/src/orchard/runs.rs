@@ -15,8 +15,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, LeftOut, LineKind,
-    McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
+    Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind, LeftOut,
+    LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
     stop_guarded,
 };
 use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
@@ -49,8 +49,8 @@ pub const WORKER: &str = "You are an Orchard worker with one phase of one task. 
 pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server `orchard` offers \
     Orchard's tools. Call get_brief first, and read all of it. If its exact text is gone later, \
     for example after a summary of your conversation, call get_brief again before you go on. \
-    After the brief, call take_messages, which holds the workers' questions. Settle each one with \
-    answer_question or pass_up. This folder holds only your own notes. End with finish, and then \
+    After the brief, call take_messages, which holds the workers' questions and the project's news. \
+    Settle each question with answer_question or pass_up. This folder holds only your own notes. End with finish, and then \
     end your turn.";
 
 /// Why a run ends before the agent ends it.
@@ -63,6 +63,8 @@ pub enum Why {
     LeadChanged,
     Dropped,
     TooLate,
+    /// It began to work without Orchard's tools, and will not find them later.
+    NoTools,
     Closing,
 }
 
@@ -76,6 +78,9 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
+            Self::NoTools => {
+                "Antigravity started without Orchard's tools. Nothing was changed. Try again."
+            }
             Self::Closing => "Stopped because Orchard was closed.",
         }
     }
@@ -90,13 +95,16 @@ pub enum Remains {
     Plugin(PluginRun),
 }
 
-/// The runs this process looks after, each with the way to end it.
+/// The runs this process looks after.
 #[derive(Default)]
 pub struct Live(Mutex<HashMap<Key, Watched>>);
 
 struct Watched {
+    /// The way to end it.
     tell: watch::Sender<Option<Why>>,
     calls: watch::Sender<Calls>,
+    /// Its agent asked which tools Orchard has.
+    knows_tools: bool,
 }
 
 /// What its agent asks Orchard to do.
@@ -127,7 +135,12 @@ impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         let calls = watch::Sender::default();
-        lock(&self.0).insert(key(worker), Watched { tell, calls });
+        let run = Watched {
+            tell,
+            calls,
+            knows_tools: false,
+        };
+        lock(&self.0).insert(key(worker), run);
         told
     }
 
@@ -152,6 +165,17 @@ impl Live {
             calls.send_modify(|calls| calls.are_last = true);
             let _ = calls.subscribe().wait_for(|calls| calls.open == 0).await;
         }
+    }
+
+    pub fn asked_for_tools(&self, worker: &Worker) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.knows_tools = true;
+        }
+    }
+
+    fn knows_tools(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_some_and(|run| run.knows_tools)
     }
 
     /// The first real reason holds. A run that is not here has ended and is being cleaned up, or
@@ -189,6 +213,11 @@ impl Live {
     }
 }
 
+/// Whether the agent said or did something.
+fn is_work(event: &Event) -> bool {
+    matches!(event, Event::Line(line) if line.kind != LineKind::Problem)
+}
+
 /// How a run ended, for the store.
 pub struct End {
     pub ending: Ending,
@@ -207,15 +236,16 @@ impl End {
 }
 
 impl Orchard {
-    /// Runs a worker that the store has just made. Returns at once.
-    pub(super) fn launch(&self, worker: Worker, account: String) {
+    /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
+    /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
+    pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
         fault::point("start recorded");
         let told = self.live.add(&worker);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
         self.changed();
-        self.spawn(|orchard| orchard.look_after_run(worker, account, told));
+        self.spawn(|orchard| orchard.look_after_run(worker, account, who, told));
     }
 
     /// Ends a run that the store has fenced. What is left to do happens in the background.
@@ -234,11 +264,12 @@ impl Orchard {
         self,
         worker: Worker,
         account: String,
+        who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
         let (end, remains) = match self.of_plugin(&account) {
             Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
-            None => self.run_itself(&worker, &account, &mut told).await,
+            None => self.run_itself(&worker, &account, who, &mut told).await,
         };
         if let Err(refusal) = self.settle(&worker, end, remains).await {
             self.not_finished(&worker, &refusal).await;
@@ -253,9 +284,10 @@ impl Orchard {
         &self,
         worker: &Worker,
         account: &str,
+        who: Option<String>,
         told: &mut watch::Receiver<Option<Why>>,
     ) -> (End, Option<Remains>) {
-        let ended = self.run(worker, account, told).await;
+        let ended = self.run(worker, account, who, told).await;
         let why = *told.borrow();
         match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
@@ -276,6 +308,7 @@ impl Orchard {
         &self,
         worker: &Worker,
         account: &str,
+        who: Option<String>,
         told: &mut watch::Receiver<Option<Why>>,
     ) -> Reply<Option<(Ended, Recorded)>> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
@@ -311,7 +344,7 @@ impl Orchard {
             program: self.options.program.clone(),
             args: vec!["guard".into()],
         };
-        let reader = adapter.reader();
+        let (reader, kind) = (adapter.reader(), adapter.kind());
         let record = assignment.run.guard_record();
         let start = move || {
             Ok((
@@ -331,10 +364,36 @@ impl Orchard {
             return Ok(None);
         }
         fault::point("process recorded");
-        let (run, events) = runner(move || waiting.go(&launch, reader)).await?;
+        // Preparing can take minutes, and the owner may be signed in another way by now.
+        tokio::select! {
+            biased;
+            _ = told.wait_for(Option::is_some) => return Ok(None),
+            same = self.is_still_signed_in(account, who) => same?,
+        }
+        fault::point("asked again");
+        let last = told.clone();
+        let go = move || {
+            // A stop can come together with the answer of the tool, or since.
+            let stopped = last.borrow().is_some();
+            (!stopped).then(|| waiting.go(&launch, reader)).transpose()
+        };
+        let Some((run, events)) = runner(go).await? else {
+            return Ok(None);
+        };
         fault::point("agent runs");
-        let ended = self.watch(worker, run, events, told).await?;
+        let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
+    }
+
+    /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
+    async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
+        self.ask_right_now(account).await?;
+        let name = self.usable(account).await?.name;
+        if self.tools.who(account) == who {
+            return Ok(());
+        }
+        let why = format!("Somebody else is signed in to {name} now.");
+        Err(Refusal::new(Problem::Blocked, why))
     }
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where
@@ -398,6 +457,7 @@ impl Orchard {
     async fn watch(
         &self,
         worker: &Worker,
+        kind: Kind,
         run: Run,
         events: std::sync::mpsc::Receiver<Event>,
         told: &mut watch::Receiver<Option<Why>>,
@@ -421,6 +481,15 @@ impl Orchard {
                     if n == 0 {
                         let why = "Orchard lost sight of the agent.";
                         return Err(Refusal::new(Problem::Failed, why));
+                    }
+                    // It asks its servers for tools before its model says anything. While
+                    // Google was failing, agy 1.6.3 asked none of them and started anyway. Codex
+                    // refuses to start without them.
+                    if kind == Kind::Antigravity
+                        && batch.iter().any(is_work)
+                        && !self.live.knows_tools(worker)
+                    {
+                        self.live.end(worker, Why::NoTools);
                     }
                     if let Some(ended) = self.take_down(worker, &mut batch).await {
                         return Ok(ended);
@@ -488,8 +557,10 @@ impl Orchard {
 
     /// What the end of a process says about the run.
     pub(super) async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
-        if let Some(why) = why {
-            return End::new(Ending::Stopped, why.words());
+        match why {
+            Some(Why::NoTools) => return End::new(Ending::Failed, Why::NoTools.words()),
+            Some(why) => return End::new(Ending::Stopped, why.words()),
+            None => {}
         }
         let reached = self.store.has_reached(worker).await.unwrap_or(true);
         match exit {

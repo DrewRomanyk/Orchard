@@ -174,13 +174,13 @@ A plugin's program runs as the owner, without a sandbox. So a yes holds for exac
 
 - the real path of its folder, which must not be a link by now and not overlap with Orchard's data, where workers write,
 - its name and version, the full path of its program, its arguments and the names of its variables,
-- a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top is left out, and a manifest that names a program in there is refused.
+- a digest of every file in the folder, with at most 1,000 files and 10 MB. What Git keeps in `.git` at the top and the `.DS_Store` that the Finder writes are left out, and a manifest that names one of them is refused.
 
-If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it.
+If one of these is different, nothing runs, and the page says what changed. An update costs one tap. Another name in the same folder is another plugin with its own ID and private folder. A run whose agent may still be working then waits for that tap, and goes on at once after it. The same holds for every other reason why Orchard cannot start the plugin, such as a missing program: the page shows it as something that needs the owner.
 
 This does not cover somebody with the owner's rights who changes a file between the look and the start. It also does not cover what lies outside the folder, such as a new version of Node.
 
-For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. The versions of the product and its tool do not count, because they change often and mean nothing here.
+For an account Orchard keeps all that the plugin said about it. If something else is said later under the same ID, nothing starts with it until the owner confirms it again. If somebody else pays, its budget is gone too. The versions of the product and its tool do not count, because they change often and mean nothing here. One more optional call does not count either, but a missing one does.
 
 #### When a start or a look goes wrong
 

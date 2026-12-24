@@ -49,16 +49,46 @@ pub trait Adapter: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Availability {
     pub version: Option<String>,
-    /// Why it cannot be used, in plain words. `None` means it can.
-    pub why_not: Option<String>,
+    /// Why it cannot be used. `None` means it can.
+    pub why_not: Option<WhyNot>,
+    /// Who is signed in, if the tool says so. This is personal: never keep, show or log it.
+    pub who: Option<String>,
 }
 
-impl Availability {
-    fn no(version: Option<String>, why: &str) -> Self {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WhyNot {
+    /// In plain words, without a full stop at the end.
+    pub text: String,
+    /// The tool was slow or failed and said nothing definite, so asking again can help.
+    pub passing: bool,
+}
+
+impl WhyNot {
+    fn definite(text: impl Into<String>) -> Self {
         Self {
-            version,
-            why_not: Some(why.into()),
+            text: text.into(),
+            passing: false,
         }
+    }
+
+    fn passing(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            passing: true,
+        }
+    }
+
+    /// `name` did not tell its version.
+    fn no_version(program: &Path, name: &str) -> Self {
+        if program.is_file() {
+            Self::slow(name)
+        } else {
+            Self::definite(format!("{name} is not installed"))
+        }
+    }
+
+    fn slow(name: &str) -> Self {
+        Self::passing(format!("{name} is too slow at the moment"))
     }
 }
 

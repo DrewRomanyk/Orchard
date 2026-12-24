@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    beforehand::Ended,
     point::{self, News, Point, Reading, Source, Stage, Word},
     wait::{self, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
 };
@@ -11,7 +12,10 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    values::{point_name, point_named, step_name, step_named},
+    beforehand::{self, Beforehand, StartsShown, StartsView},
+    leads::may_act,
+    values::{json, point_name, point_named, step_name, step_named},
+    workers::Worker,
 };
 
 /// What a task waits for and what is known about its own points.
@@ -32,6 +36,10 @@ pub struct PlanView {
     pub dropped: Option<Dropped>,
     /// The tasks that wait for it and are not finished.
     pub waited_for_by: Vec<String>,
+    /// What the owner approved to start by itself, as long as something of it did not start.
+    pub starts: Option<StartsView>,
+    /// The newest such approval, also if all of it has started.
+    pub starts_shown: StartsShown,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -120,19 +128,63 @@ impl Store {
         .bind(limit.max(0))
         .fetch_all(&self.0)
         .await?;
-        let mut news: Vec<NewsView> = Vec::new();
-        for (seq, says, at, task) in rows {
-            match news.last_mut().filter(|last| last.seq == seq) {
-                Some(last) => last.tasks.push(task),
-                None => news.push(NewsView {
-                    seq,
-                    says,
-                    at,
-                    tasks: vec![task],
-                }),
-            }
+        Ok(gather(rows))
+    }
+
+    /// The news about the Lead's project that no finished run of it was given: the last `limit`,
+    /// oldest first, and how many are left out before them. The same run gets them again each time.
+    /// `None` means that it was fenced.
+    pub async fn news_for_lead(
+        &self,
+        lead: &Worker,
+        limit: i64,
+    ) -> Result<Option<(Vec<NewsView>, i64)>> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = lead;
+        let mut tx = self.write().await?;
+        if !may_act(&mut tx, lead).await? {
+            tx.commit().await?;
+            return Ok(None);
         }
-        Ok(news)
+        let new: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT n.seq FROM news_tasks n JOIN tasks t ON t.space=n.space AND t.id=n.task
+            WHERE n.space=?1 AND t.project=(SELECT project FROM phases WHERE space=?1 AND id=?2)
+            AND n.seq>(SELECT coalesce(max(l.seq),0) FROM lead_news l
+                JOIN runs r USING(space,phase,generation)
+                WHERE l.space=?1 AND l.phase=?2 AND r.ending='finished')
+            ORDER BY n.seq DESC",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let given: Vec<_> = new.iter().take(limit.max(0) as usize).collect();
+        let Some(newest) = given.first() else {
+            tx.commit().await?;
+            return Ok(Some((vec![], 0)));
+        };
+        sqlx::query(
+            "INSERT INTO lead_news(space,phase,generation,seq) VALUES (?,?,?,?)
+            ON CONFLICT DO UPDATE SET seq=excluded.seq",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(newest)
+        .execute(&mut *tx)
+        .await?;
+        let rows = sqlx::query_as(
+            "SELECT n.seq, n.says, n.at, t.task FROM news n JOIN news_tasks t USING(seq)
+            WHERE n.seq IN (SELECT value FROM json_each(?)) ORDER BY n.seq, t.rowid",
+        )
+        .bind(json(&given))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some((gather(rows), (new.len() - given.len()) as i64)))
     }
 
     /// The last `limit` news before one of them, or of all, oldest first.
@@ -215,6 +267,7 @@ pub(crate) struct Known {
     /// Each with its reason.
     pub waits: Vec<(Listed<String>, String)>,
     pub heard: Vec<Heard>,
+    beforehand: Option<Beforehand>,
 }
 
 impl Known {
@@ -355,6 +408,7 @@ impl Board {
                 },
                 waits: Vec::new(),
                 heard: Vec::new(),
+                beforehand: None,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -386,6 +440,10 @@ impl Board {
             };
             let listed = Listed { wait, by_owner };
             tasks[place(&task)?].waits.push((listed, why));
+        }
+
+        for (task, one) in beforehand::read(tx, space, None).await? {
+            tasks[place(&task)?].beforehand = Some(one);
         }
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
@@ -565,6 +623,62 @@ impl<'a> Look<'a> {
         says.collect()
     }
 
+    /// What the owner approved to start by itself, for the next phase that it is about.
+    fn starts(&self, known: &Known) -> Option<StartsView> {
+        let one = known.beforehand.as_ref()?;
+        let position = one.phases.first()?.1;
+        let place = position as usize - 1;
+        let says = match one.ended {
+            Some(why) => {
+                let mut says = format!(
+                    "It does not start by itself any more, because {}.",
+                    why.words()
+                );
+                if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
+                    says += &format!(" {phase} has already started. Stop it there.");
+                }
+                says
+            }
+            None => {
+                let list = known.list();
+                let reads = |on: &String, point| self.reads(on, point);
+                let holding = holding(&list, Step::Phase(position), reads);
+                let before = place.checked_sub(1).map(|before| &known.phases[before]);
+                let before = before.filter(|phase| phase.accepted.is_none());
+                let before = before.map(|phase| &*phase.name);
+                let phases = one.phases.iter();
+                let mut steps = phases.map(|at| &*known.phases[at.1 as usize - 1].name);
+                let step = steps.next()?;
+                let later: Vec<_> = steps.collect();
+                let title = |id: &String| self.title(id);
+                let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
+                if one.signed_in.is_none() {
+                    says += &format!(
+                        " Orchard cannot tell who is signed in to {}, so it runs as whoever that \
+                         is then.",
+                        one.name
+                    );
+                }
+                match one.may_spend {
+                    true => says,
+                    false => format!(
+                        "{says} But first decide what {} may spend. Until then nothing starts.",
+                        one.name
+                    ),
+                }
+            }
+        };
+        Some(StartsView {
+            number: one.number,
+            account: one.account.clone(),
+            by: one.by.clone(),
+            at: one.at,
+            phases: one.phases.iter().map(|(id, _)| id.clone()).collect(),
+            ended: one.ended,
+            says,
+        })
+    }
+
     pub fn view(&self, known: &Known) -> PlanView {
         let list = known.list();
         let at = self.step(known);
@@ -597,6 +711,9 @@ impl<'a> Look<'a> {
             says,
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
+            starts: self.starts(known),
+            starts_shown: (known.beforehand.as_ref())
+                .map_or_else(StartsShown::default, Beforehand::shown),
             done: known.said.done,
             dropped: known.dropped.clone(),
             waited_for_by: self
@@ -673,6 +790,23 @@ impl<'a> Look<'a> {
         }
         Some((says, about.into_iter().chain(waiters).collect()))
     }
+}
+
+/// Each row names one task, and the rows of one piece of news stand together.
+fn gather(rows: Vec<(i64, String, i64, String)>) -> Vec<NewsView> {
+    let mut news: Vec<NewsView> = Vec::new();
+    for (seq, says, at, task) in rows {
+        match news.last_mut().filter(|last| last.seq == seq) {
+            Some(last) => last.tasks.push(task),
+            None => news.push(NewsView {
+                seq,
+                says,
+                at,
+                tasks: vec![task],
+            }),
+        }
+    }
+    news
 }
 
 /// What a change did besides what the task has reached.

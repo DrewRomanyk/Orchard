@@ -5,10 +5,6 @@ import { expect } from "@playwright/test";
 import { test } from "./real.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
-  const phone = test.info().project.name === "phone";
-  const back = async () => {
-    if (phone) await page.getByRole("button", { name: "Back to the task" }).click();
-  };
   await page.goto(real.link);
   await expect(page.locator("#main")).toBeVisible();
   // The small script that sets the look before anything is drawn.
@@ -30,11 +26,11 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Acceptance/);
   await page.getByRole("button", { name: "Create task" }).click();
   await page.getByRole("button", { name: "Approve r1" }).click();
-  await back();
+  await page.getByRole("tab", { name: "Overview" }).click();
 
   const start = page.getByRole("region", { name: "Start Implement" });
   await start.getByRole("radio", { name: /Stand-in/ }).check();
-  await start.getByRole("button", { name: "Start on Stand-in" }).click();
+  await start.getByRole("button", { name: "Start with Stand-in" }).click();
 
   const card = page.getByRole("article", { name: "Which clock counts?" });
   await card.getByRole("radio", { name: /The phone/ }).check();
@@ -42,7 +38,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await expect(card).toContainText("Your decision for r1");
 
   const next = page.getByRole("region", { name: "Continue Implement" });
-  await next.getByRole("button", { name: "Continue on Stand-in" }).click();
+  await next.getByRole("button", { name: "Continue with Stand-in" }).click();
 
   const accept = page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ });
   await expect(page.getByRole("listitem").filter({ hasText: "Says something" }).first()).toContainText(/passed/i);
@@ -69,7 +65,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   // What the task is for is part of what the owner agreed to.
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${real.url}#${task}?show=design`);
-  const design = page.getByRole("complementary");
+  const design = page.getByRole("tabpanel");
   await design.getByRole("button", { name: "Edit the design" }).click();
   const words = design.getByRole("textbox", { name: "Design" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));

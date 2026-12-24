@@ -25,17 +25,32 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   }
 });
 
-test("with text twice as large, the bar does not cover what stands beside a task", async ({ page, orchard }) => {
+test("with text twice as large, nothing covers the tab of a task", async ({ page, orchard }) => {
   only("desktop");
   await twice(page);
   await page.setViewportSize({ width: 1024, height: 800 });
-  await orchard.open("tasks/t-late?show=changes");
+  await orchard.open("tasks/t-late");
+  // There is no room for two things side by side, so a link opens a tab.
+  await page.getByRole("button", { name: "See changed files" }).click();
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+  const tab = page.getByRole("tab", { name: "Changes", selected: true });
+  const covered = () => tab.evaluate((el) => {
+    const { x, y } = el.getBoundingClientRect();
+    return !el.contains(document.elementFromPoint(x + 5, y + 5));
+  });
+  await expect(tab).toBeInViewport({ ratio: 1 });
+  await expect.poll(covered).toBe(false);
+});
+
+test("what stands beside a task fills the window, also below the message that Orchard is gone", async ({ page, orchard }) => {
+  only("desktop");
+  await orchard.open("tasks/t-late?beside=changes");
   const beside = page.getByRole("complementary");
-  await expect(beside).toBeVisible();
+  await expect(beside).toContainText("crates/store/src/saves.rs");
   const covered = () => beside.evaluate((el) => {
     const { top, bottom } = el.getBoundingClientRect();
-    const tab = el.querySelector("a, button")!.getBoundingClientRect();
-    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), under: Math.max(0, document.querySelector("header[data-frame]")!.getBoundingClientRect().bottom - top), over: Math.max(0, bottom - innerHeight) };
+    const tab = el.querySelector("button")!.getBoundingClientRect();
+    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top };
   });
   for (const offline of [false, true]) {
     if (offline) {
@@ -44,6 +59,6 @@ test("with text twice as large, the bar does not cover what stands beside a task
     }
     await page.evaluate(() => scrollTo(0, 400));
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
-    await expect.poll(covered).toEqual({ tab: false, under: 0, over: 0 });
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 64 : 0 });
   }
 });

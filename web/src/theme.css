@@ -40,6 +40,7 @@
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
+  --color-done-soft: light-dark(#e9f5ee, #1b3529);
 
   --font-sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;

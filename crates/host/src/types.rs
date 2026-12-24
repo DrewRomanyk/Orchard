@@ -245,6 +245,31 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         plan: TaskPlan,
+        ;
+        /// What the owner approved to start by itself. Absent once all of it has started.
+        starts_itself: StartsItself,
+        /// The newest such approval, also once all of it has started. Send it back as `before` when
+        /// the owner approves another one. Absent if there never was one.
+        starts_before: StartsShown,
+    }
+
+    /// Phases that start without another tap, once each. It ends if the design, the flag, the
+    /// waits or the account change, or if the task is dropped.
+    struct StartsItself {
+        /// Send it back with Ask me first.
+        number: i64,
+        account_id: Id,
+        /// Those that had no worker yet.
+        phase_ids: Vec<Id>,
+        by: String,
+        at: String,
+        /// False once it ended. `says` then has the reason.
+        holds: bool,
+        /// When the next of them starts, in a sentence.
+        says: String,
+        ;
+        /// It should have started and could not, in a sentence. Orchard tries again.
+        stuck: String,
     }
 
     /// What the plan says beside the design, and what is known about the task's own points.
@@ -470,6 +495,9 @@ sent! {
         set_aside: SetAside,
         /// A folder on this computer with everything it left, because no save could take all of it.
         kept: String,
+        /// True while something of an ended one may still run. Its log can still grow until then, so
+        /// nobody has read all of it yet.
+        closing: bool,
     }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
@@ -626,21 +654,33 @@ sent! {
         name: String,
         kind: AccountKind,
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
-        /// Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+        /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
-        /// "ask" means this account never starts by itself, not even as a Lead.
+        /// "ask" means that only what the owner approved beforehand starts by itself on this account.
+        /// No Lead does. On an account of a plugin nothing does.
         starts: Starts,
         ;
         why: String,
-/// Present if only its usage limit is in the way, so the owner may try anyway.
+        /// True while the tool has not said anything definite yet. Until then nothing is known about it.
+        asking: bool,
+        /// Present if the tool was slow or failed when Orchard asked it again. `available` is then
+        /// from an older answer, and a start asks the tool once more.
+        kept: KeptAnswer,
+        /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// The plugin that starts its agents. `reach` is then to be read before each start, and not
+        /// as a small note. Nothing starts by itself.
+        plugin: Id,
         /// Present if a run on it can end without a proof that all of it has ended.
         risk: Risk,
+        /// True if asking the tool again cannot help before Orchard was started again. `why` says
+        /// what to do.
+        needs_restart: bool,
     }
 
     /// Without a yes to this, a run like that keeps its place and no other worker starts there.
@@ -649,6 +689,21 @@ sent! {
         ;
         /// Since when the owner accepts it for this account. They can take it back.
         accepted_at: String,
+    }
+
+    /// What came of asking a tool now.
+    struct ToolAnswer {
+        account: Account,
+        at: String,
+        /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
+        answered: bool,
+    }
+
+    struct KeptAnswer {
+        /// When the tool said last that it can be used.
+        at: String,
+        /// What went wrong since then.
+        why: String,
     }
 
     struct UsageLimit {
@@ -733,8 +788,8 @@ sent! {
         needs: String,
         /// What is different from what the owner agreed to before, one sentence each.
         changed: Vec<String>,
-        /// Only it can end an agent that may still be working, and it does not run before the owner
-        /// agrees. Show it under "Needs you".
+        /// Only it can end an agent that may still be working, and Orchard cannot start it. The
+        /// owner has to agree to it, or to do what `why` says. Show it under "Needs you".
         holds_agent: bool,
         accounts: Vec<PluginAccount>,
         ;
@@ -875,6 +930,15 @@ pub struct CheckCommand {
     pub loopback: Option<bool>,
 }
 
+/// The newest approval of a task to start by itself: its number, and whether it still held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct StartsShown {
+    pub number: i64,
+    pub holds: bool,
+}
+
 /// Made by the client for one tap, or by the bridge for one tool call.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -991,6 +1055,37 @@ received! {
         /// The workers this stops, and the undecided results it makes outdated.
         stops: Vec<SeenWorker>,
         outdates: Vec<Id>,
+        /// With the same tap: these phases start by themselves from now on.
+        starts_itself: Option<ByItself>,
+    }
+
+    /// Phases without a worker so far, and the account that they start on.
+    struct ByItself {
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+    }
+
+    /// The same for a design that is approved already. It takes the place of an earlier one.
+    struct StartByItself {
+        request_id: RequestId,
+        account_id: Id,
+        phase_ids: Vec<Id>,
+        /// `Task.startsBefore`, or 0 and false if it is absent.
+        before: StartsShown,
+        publication: i64,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
+    }
+
+    /// Nothing of the task starts by itself any more.
+    struct AskFirst {
+        request_id: RequestId,
+        /// `StartsItself.number` on screen.
+        number: i64,
     }
 
     /// A question exactly as it was on screen.
@@ -1224,6 +1319,9 @@ received! {
     }
 
     struct Take { request_id: RequestId, version: i64, }
+
+    /// Changes nothing, so there is nothing to compare.
+    struct AskTool { request_id: RequestId, }
 
     struct AskLead {
         request_id: RequestId,

@@ -77,6 +77,8 @@ A point **stands** if somebody said yes to it and nobody a no that counts, also 
 - What was said about a flag of this name before counts for this only once it is read again. That stays so also if the task is dropped before that.
 - A step that this frees or holds back is news, also without news about the task itself: “Implement of “Update now” waits again.”
 
+**Who hears it.** The owner reads all of it at `GET /api/news`. A Lead gets the news that names a task of its project, with `take_messages`: what is newer than the last that a finished run of it was given, at most 30, and how many are left out before them. A run that dies was given nothing, so the next one gets the same again. News never starts a Lead.
+
 **Dropping a task is news for whoever waits in vain.** If a step of an unfinished task waits for a point that the dropped one will not reach any more, the news names it: “Choose what Implement of “Update now” waits for instead.” That is so also if nothing was announced about the dropped task, or if it is merged and the step waits for more than that.
 
 **A dropped task is not done.** If its merge is confirmed later, that frees others, and the task stays dropped until the owner takes it up.
@@ -101,12 +103,13 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 
 `open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `unchecked` lists each task that is done and cannot be read now, with when it was last read. `newest` is the highest number of a word on screen, because another answer always gets a higher one. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
 
-Four taps that exist compare more:
+Five taps that exist compare more:
 
 | Tap | Also compared |
 |---|---|
 | Approve a design | `plan`, the version of the flag and the waits, because the owner approves the whole plan |
 | Start, Continue | `plan`. What the step waits for is read again right before it starts. |
+| Start by itself | `plan`. A later change of the flag or the waits [ends it](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand). |
 | Reopen a phase | `opens` |
 
 When the owner agrees to a looser list, all the checks above run again, also the one for circles. Another task can have got a wait since the Lead asked.

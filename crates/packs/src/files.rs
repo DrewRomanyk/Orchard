@@ -19,6 +19,11 @@ const LONGEST: usize = 64 * 1024;
 
 pub(crate) const MISSING: &str = "is missing";
 
+/// What Git keeps for itself.
+pub(crate) const GIT: &str = ".git";
+/// Where the Finder of macOS writes how it shows a folder, whenever somebody opens one.
+pub(crate) const FINDER: &str = ".DS_Store";
+
 /// The folder itself may be reached through a link, because the caller chose it. Nothing
 /// read inside it may be one. It stays open, so everything comes from the same folder.
 #[derive(Clone, Debug)]
@@ -79,33 +84,36 @@ impl Folder {
     }
 
     /// Every file with its place in here, in one order, as long as they are not too many or too
-    /// large. A link is refused. Only what Git keeps in `.git` at the top is left out.
+    /// large. A link is refused. Only [`GIT`] at the top and files called [`FINDER`] are left out.
     pub fn all(&self, most: usize, mut bytes: usize) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {
         let mut files = vec![];
         let mut folders = vec![(PathBuf::new(), self.root.clone())];
         while let Some((inside, folder)) = folders.pop() {
             let wrong =
                 |place: &Path, error: io::Error| invalid(&self.path.join(place), told(&error));
-            let names = open::names(&folder).map_err(|error| wrong(&inside, error))?;
+            let mut names = open::names(&folder).map_err(|error| wrong(&inside, error))?;
+            names.retain(|name| !inside.as_os_str().is_empty() || name != GIT);
+            // Opening one looks through all names beside it, so too many would take long.
+            let too_many = |more: usize| files.len() + folders.len() + more > most;
+            if too_many(names.len()) {
+                return Err(self.invalid("", format!("holds more than {most} files")));
+            }
             for name in names {
-                if inside.as_os_str().is_empty() && name == ".git" {
-                    continue;
-                }
                 let place = inside.join(&name);
                 if let Ok(next) = open::folder(&folder, &name) {
                     folders.push((place, Arc::new(next)));
                 } else {
                     let mut found = vec![];
                     let file = open::file(&folder, &name).map_err(|error| wrong(&place, error))?;
+                    if name == FINDER {
+                        continue;
+                    }
                     let read = file.take(bytes as u64 + 1).read_to_end(&mut found);
                     read.map_err(|error| wrong(&place, error))?;
                     let left = bytes.checked_sub(found.len());
                     bytes =
                         left.ok_or_else(|| self.invalid("", "holds too much to look through"))?;
                     files.push((place, found));
-                }
-                if files.len() + folders.len() > most {
-                    return Err(self.invalid("", format!("holds more than {most} files")));
                 }
             }
         }

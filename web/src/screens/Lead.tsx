@@ -6,8 +6,9 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
-import { accountsChanged, terms } from "./facts.ts";
+import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
+import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { href } from "../ui/route.ts";
 
@@ -18,7 +19,7 @@ const STATUS: Record<Lead["status"], string> = {
 };
 
 export function LeadArea({ project }: { project: Project }) {
-  const accounts = useRead(paths.read.accounts).value;
+  const accounts = useAccounts().value;
   const [editing, setEditing] = useState(false);
   const lead = project.lead;
   return (
@@ -42,7 +43,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
       <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design, give permission or accept a result.</p>
       <Facts rows={[
         ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
-        ["Now", <span className={lead.status === "working" ? "live" : ""}>{STATUS[lead.status]}</span>],
+        ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
         ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you tap “Ask the Lead” on a question"],
         ["Before it needs you", lead.left > 0
           ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
@@ -96,7 +97,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
     lead: now && { accountId: now.accountId, startsItself: now.startsItself },
     working: now?.status === "working" ? now.run?.generation : undefined,
     accounts: accounts.map(terms),
-  }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: accountsChanged });
+  }, { lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   const never = account?.starts === "ask";
   const startsItself = Boolean(account) && !never && itself;
@@ -112,7 +113,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           </label></li>
           {accounts.map((a) => (
             <li key={a.id}><label>
-              <input type="radio" name="lead" checked={chosen === a.id} disabled={!a.available} onChange={() => setChosen(a.id)} />
+              <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
               <span>
                 <b><Inert text={a.name} /></b>
                 <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
@@ -121,6 +122,8 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           ))}
         </ul>
       </fieldset>
+      {account && <Limit account={account} />}
+      {account?.limit && !never && <p className="quiet">Until then the Lead does not start by itself, and questions come to you. You can still ask it.</p>}
       {account && never && (
         <p className="note">
           {account.kind === "claude" ? "On a Claude plan the Lead never starts by itself." : "On this account the Lead never starts by itself."}
@@ -147,7 +150,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={account && !account.available && "This account is not available."} onAct={(was) => {
+        <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(was.lead ? { was: was.lead } : {}),

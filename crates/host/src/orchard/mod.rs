@@ -6,11 +6,13 @@
 
 mod accounts;
 mod attached;
+mod beforehand;
 mod brief;
 mod bundles;
 mod checks;
 mod demo;
 mod fault;
+mod first;
 mod lead;
 mod merges;
 mod owner;
@@ -32,7 +34,7 @@ use std::{
     ops::Deref,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use orchard_store::{AccountView, PluginAccount, ProjectView, Store, Worker};
@@ -50,7 +52,7 @@ use crate::{
     desk::Reply,
     types::{Changed, Problem, Refusal},
 };
-use accounts::Tools;
+use accounts::{Ask, Tools};
 use places::Places;
 
 /// One Host works for one owner, who has one space.
@@ -59,6 +61,10 @@ const SPACE: &str = "home";
 /// How often to look for questions a Lead had too long and branches the owner's repository does
 /// not have.
 const TICK: Duration = Duration::from_secs(5);
+
+/// How long an owner waits for a tool to say whether it is ready. The page gives up after 40
+/// seconds without an answer.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub struct Options {
     /// Orchard's data folder, as a real path that this process holds alone.
@@ -112,6 +118,10 @@ pub struct Parts {
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A tap and the sweep take turns, so that one result gets one branch.
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Why a phase that should start by itself does not, by phase, with its task.
+    stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Something changed, so a phase may start by itself now.
+    maybe_free: Notify,
     /// Set once the Host listens.
     outside: OnceLock<Outside>,
     news: Notify,
@@ -199,7 +209,7 @@ impl Orchard {
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         let tools = match stand_in.filter(|_| options.demo.is_some()) {
             Some((program, scripts)) => Tools::of_demo(program, scripts),
-            None => Tools::new(&options.path, stand_in),
+            None => Tools::new(&options.path, &options.data, stand_in),
         };
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
@@ -225,6 +235,8 @@ impl Orchard {
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             giving: Mutex::default(),
+            stuck: Mutex::default(),
+            maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),
             work: watch::Sender::new(()),
@@ -247,7 +259,8 @@ impl Orchard {
         let cursor = self.store.changes(SPACE, None).await?.cursor;
         self.spawn(|orchard| orchard.tell(cursor));
         self.spawn(Self::look_after);
-        self.spawn(|orchard| async move { orchard.ask_tools().await });
+        self.spawn(Self::start_what_is_approved);
+        self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
         }
@@ -304,6 +317,7 @@ impl Orchard {
                 continue;
             }
             cursor = changes.cursor;
+            self.maybe_free.notify_one();
             let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
             // Two empty lists mean everything, so an empty change must not be sent.
             if changes.everything {
@@ -336,6 +350,7 @@ impl Orchard {
         let mut looking: Option<JoinHandle<()>> = None;
         loop {
             self.stop_overdue_leads().await;
+            self.ask_tools(Ask::Due);
             if round.is_multiple_of(12) {
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
@@ -360,13 +375,65 @@ impl Orchard {
         }
     }
 
-    async fn ask_tools(&self) {
-        let orchard = self.clone();
-        // Whether an account can be used is not in the store.
-        if blocking(move || orchard.tools.ask()).await.unwrap_or(false) {
-            self.everything_changed();
+    fn ask_tools(&self, when: Ask) {
+        if when == Ask::Often {
+            self.spawn(|orchard| async move { orchard.ask_plugins().await });
         }
-        self.ask_plugins().await;
+        for id in self.tools.to_ask(when) {
+            self.begin_to_ask(id, when);
+        }
+    }
+
+    /// Pages hear about the answer, whoever still waits for it. Closing does not wait: it changes
+    /// nothing, and the tool ends by itself.
+    fn begin_to_ask(&self, id: &str, when: Ask) -> JoinHandle<()> {
+        let id = id.to_owned();
+        self.spawn(|orchard| async move {
+            let mut closing = orchard.closing.subscribe();
+            tokio::select! {
+                asked = orchard.ask_and_tell(&id, when) => if let Err(refusal) = asked {
+                    eprintln!("{id} could not be asked: {}", refusal.message);
+                },
+                _ = closing.wait_for(|closing| *closing) => {}
+            }
+        })
+    }
+
+    async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
+        let (orchard, id, at) = (self.clone(), id.to_owned(), self.store.now().await?);
+        // Whether an account can be used is not in the store.
+        if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
+            self.everything_changed();
+            // The owner may have signed in again.
+            self.maybe_free.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Asks the tool now and waits for the answer, but not longer than a page does.
+    async fn ask_in_time(&self, id: &str) {
+        let asked = self.begin_to_ask(id, Ask::Now);
+        let _ = tokio::time::timeout(PATIENCE, asked).await;
+    }
+
+    /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
+    /// ago. This can take long, so call it before any lock.
+    async fn ask_before_start(&self, id: &str) -> Reply<()> {
+        // A plugin looks itself who is signed in and who pays, before it starts anything.
+        if self.of_plugin(id).is_some() || self.tools.is_fresh(id) {
+            return Ok(());
+        }
+        self.ask_right_now(id).await
+    }
+
+    /// The same, but an answer from a moment ago is not enough.
+    async fn ask_right_now(&self, id: &str) -> Reply<()> {
+        let called = Instant::now();
+        self.ask_in_time(id).await;
+        match self.tools.why_still_unsure(id, called) {
+            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
+            None => Ok(()),
+        }
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {

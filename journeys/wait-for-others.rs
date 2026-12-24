@@ -8,13 +8,16 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
+    AccountKind, Budget,
+    handoff::Blocked,
     phase::{Blocker, Status},
     point::{NotTheirs, Point, Reading, Source, Stage},
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Impossible, NewWait, Plan, Planned, Refusal, Report, Says, Speaker, Store, Taken, Tapped,
-    TaskSummary, WaitView, Worker,
+    Ending, Impossible, LeadShown, LeadStarted, NO_RESET, NewWait, Order, Plan, Planned, Progress,
+    Refusal, Report, Saving, Says, Speaker, StartsShown, Store, Taken, Tapped, TaskSummary,
+    WaitView, Worker,
 };
 use serde_json::Value;
 use sqlx::Result;
@@ -200,6 +203,191 @@ async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() 
 }
 
 /// Such as a command that only reads, or a second Host that finds the first one and ends.
+/// Two tasks from one list, and nobody taps in between except to accept.
+#[tokio::test]
+async fn what_the_owner_approved_starts_by_itself_and_only_once() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    done(desk.set(&b, None, &[on(&a)]).await?.unwrap());
+    done(desk.by_itself(&a, &[0, 1, 2]).await?);
+    done(desk.by_itself(&b, &[0]).await?);
+    let says = async |task: &str| -> Result<Option<String>> {
+        Ok(desk.plan(task).await?.starts.map(|one| one.says))
+    };
+    let words = "Implement starts by itself with Codex once “A” is merged.";
+    assert_eq!(says(&b).await?.as_deref(), Some(words));
+    for name in PHASES {
+        let mut started = desk.start_approved().await?;
+        let (phase, handed) = started.pop().unwrap();
+        assert_eq!((&*phase, started.len()), (name, 0));
+        assert!(desk.start_approved().await?.is_empty(), "it runs already");
+        desk.finish(&handed).await?;
+    }
+    assert_eq!(says(&a).await?, None, "all of it has started");
+    assert!(
+        desk.start_approved().await?.is_empty(),
+        "nobody saw a merge"
+    );
+    desk.merged(&a, true).await?;
+    let (phase, handed) = desk.start_approved().await?.pop().unwrap();
+    assert_eq!(phase, "Implement");
+
+    // It ended badly. That was the one start.
+    desk.store.fence(&handed.worker).await?;
+    desk.store.confirm_stopped(&handed.worker).await?;
+    assert!(desk.start_approved().await?.is_empty());
+    assert_eq!(
+        desk.by_itself(&b, &[0]).await?,
+        Tapped::Refused(Refusal::Outdated),
+        "a phase that had a worker needs the owner"
+    );
+    Ok(())
+}
+
+/// Most tools do not say when their limit is over. It holds all the same, for an hour.
+#[tokio::test]
+async fn nothing_starts_by_itself_on_an_account_at_its_limit() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (runs, next) = (desk.ready("Runs").await?, desk.ready("Next").await?);
+    done(desk.by_itself(&next, &[0]).await?);
+    let worker = done(desk.start(&runs, 0).await?).worker;
+    desk.store.lease(&worker, order().policy).await?;
+    let before = desk.store.to_start("home").await?;
+    assert!(!before[0].limited);
+    let limit = Some(NO_RESET);
+    desk.store
+        .end_run(&worker, Ending::Failed, "Limit.", limit)
+        .await?;
+    desk.store.confirm_stopped(&worker).await?;
+    let one = desk.store.to_start("home").await?.remove(0);
+    assert_eq!((&one.task, one.limited), (&next, true));
+    // Also for a Host that asked before the limit was known.
+    let late = desk
+        .store
+        .start_approved("home", &one.phase, "base", order(), Some("drew"));
+    let no = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(late.await?.unwrap_err(), no);
+    let hour = "UPDATE runs SET ended_at='2026-01-01T00:00:00Z'";
+    sqlx::query(hour).execute(&desk.raw).await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// Whatever changes, the owner is asked again and reads why.
+#[tokio::test]
+async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "other", "Claude", claude)
+        .await?;
+    let first = desk.ready("First").await?;
+    desk.accept_all(&first).await?;
+    desk.merged(&first, true).await?;
+    let mut tasks = Vec::new();
+    for title in [
+        "Taken back",
+        "Dropped",
+        "Design",
+        "Waits",
+        "Account",
+        "Stays",
+    ] {
+        let task = desk.ready(title).await?;
+        let positions: &[usize] = if title == "Account" { &[0, 1] } else { &[0] };
+        let number = done(desk.by_itself(&task, positions).await?);
+        tasks.push((task, number));
+    }
+    assert_eq!(store.to_start("home").await?.len(), 6);
+
+    let [taken_back, dropped, design, waits, account, stays] = &tasks[..] else {
+        unreachable!()
+    };
+    let old = store
+        .ask_first(tap(), &taken_back.0, taken_back.1 + 100)
+        .await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    done(store.ask_first(tap(), &taken_back.0, taken_back.1).await?);
+    desk.drop(&dropped.0).await?;
+    desk.take_up(&dropped.0).await?;
+    done(store.revise(tap(), &design.0, "Another", 1).await?);
+    // Also a wait that is over already.
+    done(desk.set(&waits.0, None, &[on(&first)]).await?.unwrap());
+    let phase = desk.phases(&account.0).await?.remove(0).0;
+    let elsewhere = Order {
+        account: "other",
+        ..order()
+    };
+    done(
+        store
+            .start(tap(), &phase, "base", &[], &[], elsewhere)
+            .await?,
+    );
+
+    let left = store.to_start("home").await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].task, stays.0);
+    let why = [
+        (taken_back, "you took that back"),
+        (dropped, "it was dropped"),
+        (design, "its design changed"),
+        (waits, "its flag or what it waits for changed"),
+        (account, "a phase started on another account"),
+    ];
+    for ((task, _), why) in why {
+        let starts = desk.plan(task).await?.starts.unwrap();
+        let says = format!("It does not start by itself any more, because {why}.");
+        assert_eq!((starts.ended.is_some(), starts.says), (true, says));
+        // A Host that had asked a moment before gets nothing either.
+        let phase = desk.phases(task).await?.remove(0).0;
+        let plan = desk.plan(task).await?.version;
+        let order = Order { plan, ..order() };
+        let late = store
+            .start_approved("home", &phase, "base", order, Some("drew"))
+            .await?;
+        assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    }
+
+    // Two pages showed that nothing starts by itself. The tap of one comes after the other one
+    // was taken back, and it brings nothing back.
+    let none = StartsShown::default();
+    let held = StartsShown {
+        number: taken_back.1,
+        holds: true,
+    };
+    for before in [none, held] {
+        let late = desk.by_itself_after(&taken_back.0, &[0], before).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{before:?}");
+    }
+    // Nor does a late tap take back a newer one.
+    let newer = done(desk.by_itself(&taken_back.0, &[0]).await?);
+    let late = store.ask_first(tap(), &taken_back.0, taken_back.1).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    done(store.ask_first(tap(), &taken_back.0, newer).await?);
+
+    // Nor does anything start on another account, or on one without a decision about money.
+    let phase = &left[0].phase;
+    let late = store
+        .start_approved("home", phase, "base", elsewhere, Some("drew"))
+        .await?;
+    assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    let mut order = order();
+    order.policy.budget = Budget::NotSet;
+    let late = store
+        .start_approved("home", phase, "base", order, Some("drew"))
+        .await?;
+    assert_eq!(late.unwrap_err(), Refusal::Handoff(Blocked::Denied));
+    assert_eq!(desk.start_approved().await?.len(), 1);
+
+    // The owner says it again, and that counts.
+    let plan = desk.plan(&waits.0).await?.version;
+    assert!(plan > 0);
+    done(desk.by_itself(&waits.0, &[0]).await?);
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     let desk = Desk::open().await?;
@@ -211,6 +399,83 @@ async fn another_program_that_opens_the_data_changes_nothing() -> Result<()> {
     Store::open(&desk.file).await?.close().await;
     assert_eq!(desk.store.plans("home").await?, before);
     assert_eq!(desk.phases(&update).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// A Lead hears what happened since its last finished run. A run that dies heard nothing.
+#[tokio::test]
+async fn news_is_told_to_the_lead_once_and_never_starts_it() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    // The same happens in another project.
+    let own = desk.project;
+    desk.project = new_project(&desk.store).await?;
+    desk.accept_all(&desk.ready("Elsewhere").await?).await?;
+    desk.project = own;
+    let mut read = 0;
+    assert!(!desk.news(&mut read).await?.is_empty());
+
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let asks = desk.ready("Asks").await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    done(desk.set(&b, None, &[on(&a)]).await?.unwrap());
+    desk.accept_all(&a).await?;
+    desk.merged(&a, true).await?;
+    let order = order();
+    let start = || store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+    assert_eq!(start().await?, LeadStarted::NothingWaits);
+
+    let news = async |lead: &Worker, limit| -> Result<(Vec<String>, i64)> {
+        let (news, left_out) = store.news_for_lead(lead, limit).await?.expect("it runs");
+        Ok((news.into_iter().map(|one| one.says).collect(), left_out))
+    };
+    let all = desk.news(&mut read).await?;
+    let last = all.last().unwrap();
+    assert_eq!(last, "“A” is merged. That frees Implement of “B”.");
+    assert!(all.len() > 1);
+    let question = desk.ask(&asks).await?;
+    let LeadStarted::New(first) = start().await? else {
+        panic!("no Lead")
+    };
+    store.lease(&first.worker, order.policy).await?;
+    let older = all.len() as i64 - 1;
+    assert_eq!(news(&first.worker, 1).await?, (vec![last.clone()], older));
+    assert_eq!(news(&first.worker, 30).await?, (all.clone(), 0), "again");
+    store.end_run(&first.worker, Ending::Lost, "", None).await?;
+    store.confirm_stopped(&first.worker).await?;
+    assert_eq!(store.news_for_lead(&first.worker, 30).await?, None);
+
+    // The owner has the question now and asks the Lead again.
+    let ask = async |generation| -> Result<Worker> {
+        let version = store.request("home", &question).await?.unwrap().version;
+        let shown = LeadShown {
+            generation,
+            reviewed: true,
+            ..LeadShown::default()
+        };
+        let asked = store.ask_lead(tap(), &question, version, shown, "base", order);
+        let run = done(asked.await?).expect("a new run").worker;
+        store.lease(&run, order.policy).await?;
+        Ok(run)
+    };
+    let second = ask(1).await?;
+    assert_eq!(news(&second, 30).await?, (all, 0), "the first one died");
+    desk.merged(&a, false).await?;
+    let saving = Saving {
+        after: 0,
+        files: "notes",
+        note: "",
+        handled: &[],
+    };
+    let saved = store.finish_lead(&second, saving).await?;
+    assert_eq!(saved, Progress::Saved(1));
+    store.confirm_stopped(&second).await?;
+
+    // What came after its last look is for the next one.
+    let undone = "“A” is not merged any more. Implement of “B” waits again.";
+    assert_eq!(news(&ask(2).await?, 30).await?, (vec![undone.into()], 0));
     Ok(())
 }
 
@@ -1519,5 +1784,140 @@ async fn asks(desk: &Desk, (task, result, flags): &About, (flag, points): &Answe
         ..repository(task, result, true)
     };
     assert_ne!(desk.store.report(report).await?, Taken::Refused);
+    Ok(())
+}
+
+/// The tool stands for whoever is signed in to it. If that is somebody else, the owner did not
+/// approve that they pay.
+#[tokio::test]
+async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    // Also if the tool does not say it any more.
+    for who in [Some("anna"), None] {
+        let start = store.start_approved("home", &phase, "base", order(), who);
+        let said = start.await?.unwrap_err();
+        assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
+        let starts = desk.plan(&task).await?.starts.unwrap();
+        let why = "its tool does not say that the same person is signed in";
+        assert_eq!(
+            starts.says,
+            format!("It does not start by itself any more, because {why}.")
+        );
+        assert!(store.to_start("home").await?.is_empty());
+        done(desk.by_itself(&task, &[0]).await?);
+    }
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+/// Claude Code can say who is signed in. Without that nobody knows for whom the owner approved it.
+#[tokio::test]
+async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    sqlx::query("UPDATE accounts SET kind='claude'")
+        .execute(&desk.raw)
+        .await?;
+    let nobody = desk.by_itself_as(&task, &[0], None).await?;
+    assert_eq!(nobody, Tapped::Refused(Refusal::NobodyNamed));
+
+    // Nor does one start that says nobody.
+    sqlx::query("UPDATE beforehand SET signed_in=NULL")
+        .execute(&desk.raw)
+        .await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    for who in [None, Some("drew")] {
+        let start = store.start_approved("home", &phase, "base", order(), who);
+        let said = start.await?.unwrap_err();
+        assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
+    }
+    assert!(store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// Whatever the Host says about the account, the store knows that a plugin runs its agent.
+#[tokio::test]
+async fn nothing_starts_by_itself_through_a_plugin() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    store.know_plugin("home", "t3-code", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','')",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let no = Refusal::Handoff(Blocked::AskOwner);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let start = store.start_approved("home", &phase, "base", order(), Some("drew"));
+    assert_eq!(start.await?.unwrap_err(), no);
+    assert_eq!(desk.by_itself(&task, &[0]).await?, Tapped::Refused(no));
+    done(desk.start(&task, 0).await?);
+    Ok(())
+}
+
+/// The page shows nothing about an approval any more once all of it has started. A tap from before
+/// it is old all the same.
+#[tokio::test]
+async fn a_late_approval_does_not_count_once_the_newer_one_has_started() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    for taken_back in [true, false] {
+        let task = desk.ready("Alarms").await?;
+        let first = desk.plan(&task).await?.starts_shown;
+        assert_eq!(first, StartsShown::default());
+        let number = done(desk.by_itself(&task, &[0]).await?);
+        let held = desk.plan(&task).await?.starts_shown;
+        if taken_back {
+            done(store.ask_first(tap(), &task, number).await?);
+        }
+        let phase = desk.phases(&task).await?.remove(0).0;
+        let start = store.start(tap(), &phase, "base", &[], &[], order());
+        done(start.await?);
+        let now = desk.plan(&task).await?;
+        assert_eq!(now.starts, None, "nothing is left to say");
+        let holds = !taken_back;
+        assert_eq!(now.starts_shown, StartsShown { number, holds });
+
+        let old = [Some(first), taken_back.then_some(held)];
+        for before in old.into_iter().flatten() {
+            let late = desk.by_itself_after(&task, &[1], before).await?;
+            assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{before:?}");
+        }
+        done(desk.by_itself(&task, &[1]).await?);
+    }
+    Ok(())
+}
+
+/// Taking it back does not reach a worker that has begun. The owner reads where to stop it.
+#[tokio::test]
+async fn taking_it_back_too_late_names_the_phase_that_works() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let works = "Implement has already started. Stop it there.";
+    for phases in [&[0][..], &[0, 1]] {
+        let task = desk.ready("Alarms").await?;
+        let number = done(desk.by_itself(&task, phases).await?);
+        assert_eq!(desk.start_approved().await?.len(), 1);
+        let said = store.ask_first(tap(), &task, number).await?;
+        if phases.len() == 1 {
+            let phase = "Implement".into();
+            assert_eq!(said, Tapped::Refused(Refusal::HasStarted(phase)));
+        } else {
+            done(said);
+            let says = desk.plan(&task).await?.starts.unwrap().says;
+            assert!(says.contains("you took that back"), "{says}");
+            assert!(says.ends_with(works), "{says}");
+        }
+    }
     Ok(())
 }

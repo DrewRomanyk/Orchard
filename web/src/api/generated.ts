@@ -5,13 +5,19 @@
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 
+export type AcceptRisk = {
+  requestId: string,
+  /** False takes it back. It still counts for the runs that began before. */
+  accept: boolean,
+};
+
 export type Account = {
   id: string,
   name: string,
   kind: AccountKind,
   /**
    * False with `why` when the tool is missing, signed out or at its usage limit. The
-   * Host still takes a start at a limit if the owner taps it. No Lead starts by itself.
+   * Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
    */
   available: boolean,
   /** Plain words shown before Start: what it can reach and who pays. */
@@ -19,11 +25,33 @@ export type Account = {
   pays: string,
   /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: Budget,
-  /** "ask" means this account never starts by itself, not even as a Lead. */
+  /**
+   * "ask" means that only what the owner approved beforehand starts by itself on this account.
+   * No Lead does. On an account of a plugin nothing does.
+   */
   starts: Starts,
   why?: string,
+  /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
+  asking?: boolean,
+  /**
+   * Present if the tool was slow or failed when Orchard asked it again. `available` is then
+   * from an older answer, and a start asks the tool once more.
+   */
+  kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * The plugin that starts its agents. `reach` is then to be read before each start, and not
+   * as a small note. Nothing starts by itself.
+   */
+  plugin?: string,
+  /** Present if a run on it can end without a proof that all of it has ended. */
+  risk?: Risk,
+  /**
+   * True if asking the tool again cannot help before Orchard was started again. `why` says
+   * what to do.
+   */
+  needsRestart?: boolean,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -94,6 +122,15 @@ export type Approval = {
   /** The workers this stops, and the undecided results it makes outdated. */
   stops: Array<SeenWorker>,
   outdates: Array<string>,
+  /** With the same tap: these phases start by themselves from now on. */
+  startsItself?: ByItself,
+};
+
+/** Nothing of the task starts by itself any more. */
+export type AskFirst = {
+  requestId: string,
+  /** `StartsItself.number` on screen. */
+  number: number,
 };
 
 export type AskLead = {
@@ -107,6 +144,11 @@ export type AskLead = {
   waiting: Array<string>,
   /** The owner looked at what the Lead's last run did. */
   reviewed: boolean,
+};
+
+/** Changes nothing, so there is nothing to compare. */
+export type AskTool = {
+  requestId: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -137,6 +179,14 @@ export type Bundles = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
   attached: Array<Bundle>,
+};
+
+/** Phases without a worker so far, and the account that they start on. */
+export type ByItself = {
+  accountId: string,
+  phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
 };
 
 /** All of it replaces what was there. */
@@ -511,6 +561,13 @@ export type InitiativeSummary = {
   confirmedBy?: string,
 };
 
+export type KeptAnswer = {
+  /** When the tool said last that it can be used. */
+  at: string,
+  /** What went wrong since then. */
+  why: string,
+};
+
 /** Questions go to the project's Lead first. It cannot decide a design or give permission. */
 export type Lead = {
   accountId: string,
@@ -777,8 +834,8 @@ export type Plugin = {
   /** What is different from what the owner agreed to before, one sentence each. */
   changed: Array<string>,
   /**
-   * Only it can end an agent that may still be working, and it does not run before the owner
-   * agrees. Show it under "Needs you".
+   * Only it can end an agent that may still be working, and Orchard cannot start it. The
+   * owner has to agree to it, or to do what `why` says. Show it under "Needs you".
    */
   holdsAgent: boolean,
   accounts: Array<PluginAccount>,
@@ -938,6 +995,13 @@ export type RevisionLine = {
   at: string,
 };
 
+/** Without a yes to this, a run like that keeps its place and no other worker starts there. */
+export type Risk = {
+  says: string,
+  /** Since when the owner accepts it for this account. They can take it back. */
+  acceptedAt?: string,
+};
+
 export type Run = {
   /** Goes up with every worker of the phase. Send it back with Start, Continue and Stop. */
   generation: number,
@@ -954,6 +1018,11 @@ export type Run = {
   setAside?: SetAside,
   /** A folder on this computer with everything it left, because no save could take all of it. */
   kept?: string,
+  /**
+   * True while something of an ended one may still run. Its log can still grow until then, so
+   * nobody has read all of it yet.
+   */
+  closing?: boolean,
 };
 
 export type RunChecks = {
@@ -1108,7 +1177,47 @@ export type Start = {
   waiting: Array<string>,
 };
 
+/** The same for a design that is approved already. It takes the place of an earlier one. */
+export type StartByItself = {
+  requestId: string,
+  accountId: string,
+  phaseIds: Array<string>,
+  /** `Task.startsBefore`, or 0 and false if it is absent. */
+  before: StartsShown,
+  publication: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+};
+
 export type Starts = "ask" | "balanced";
+
+/**
+ * Phases that start without another tap, once each. It ends if the design, the flag, the
+ * waits or the account change, or if the task is dropped.
+ */
+export type StartsItself = {
+  /** Send it back with Ask me first. */
+  number: number,
+  accountId: string,
+  /** Those that had no worker yet. */
+  phaseIds: Array<string>,
+  by: string,
+  at: string,
+  /** False once it ended. `says` then has the reason. */
+  holds: boolean,
+  /** When the next of them starts, in a sentence. */
+  says: string,
+  /** It should have started and could not, in a sentence. Orchard tries again. */
+  stuck?: string,
+};
+
+/** The newest approval of a task to start by itself: its number, and whether it still held. */
+export type StartsShown = {
+  number: number,
+  holds: boolean,
+};
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
@@ -1151,6 +1260,13 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   plan: TaskPlan,
+  /** What the owner approved to start by itself. Absent once all of it has started. */
+  startsItself?: StartsItself,
+  /**
+   * The newest such approval, also once all of it has started. Send it back as `before` when
+   * the owner approves another one. Absent if there never was one.
+   */
+  startsBefore?: StartsShown,
   id: string,
   projectId: string,
   title: string,
@@ -1204,6 +1320,14 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** What came of asking a tool now. */
+export type ToolAnswer = {
+  account: Account,
+  at: string,
+  /** If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before. */
+  answered: boolean,
 };
 
 /** A command that the owner tried before making it a check. Orchard forgets it when it stops. */

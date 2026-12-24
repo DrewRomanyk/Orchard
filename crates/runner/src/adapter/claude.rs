@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
-    Reset, Stream, Trouble, at, check, environment, failure, installed, instructions_stay_inside,
-    probe, spellings, text,
+    Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
+    instructions_stay_inside, probe, spellings, text,
 };
 use crate::{error::Result, run::Launch, toolbox::tool_folders};
 
@@ -70,7 +70,9 @@ impl Claude {
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         open.extend(assignment.readable.iter().map(|p| text(p)));
-        let mut deny_write: Vec<String> = assignment.readable.iter().map(|p| text(p)).collect();
+        // Whoever can write into the private folder can sign in as the owner.
+        let mut deny_write = vec![text(private)];
+        deny_write.extend(assignment.readable.iter().map(|p| text(p)));
         // What steers the next run. The disk takes many spellings for each.
         for name in [".claude", ".mcp.json"]
             .iter()
@@ -116,24 +118,36 @@ impl Adapter for Claude {
 
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
-            return Availability::no(None, "Claude Code is not installed");
+            return Availability {
+                version: None,
+                why_not: Some(WhyNot::no_version(&self.program, "Claude Code")),
+                who: None,
+            };
         };
         let limit = Duration::from_secs(10);
         let status = probe::ask(&self.program, &["auth", "status"], OWN, limit)
             .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        // The same person can have a plan of their own and one of a team.
+        let who = status.as_ref().and_then(|s| {
+            let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);
+            Some(format!("{email} {team}"))
+        });
         let why_not = match status {
-            None => Some("Claude Code did not say whether it is signed in"),
-            Some(s) if s["loggedIn"] != true => {
-                Some("Claude Code is signed out. Run claude auth login.")
-            }
-            Some(s) if at(&s, "/authMethod") != "claude.ai" => {
-                Some("Claude Code is not signed in with a Claude plan")
-            }
+            None => Some(WhyNot::passing(
+                "Claude Code did not say whether it is signed in",
+            )),
+            Some(s) if s["loggedIn"] != true => Some(WhyNot::definite(
+                "Claude Code is signed out. Run claude auth login",
+            )),
+            Some(s) if at(&s, "/authMethod") != "claude.ai" => Some(WhyNot::definite(
+                "Claude Code is not signed in with a Claude plan",
+            )),
             Some(_) => None,
         };
         Availability {
             version: Some(version),
-            why_not: why_not.map(Into::into),
+            why_not,
+            who,
         }
     }
 

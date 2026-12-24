@@ -9,16 +9,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
-    handoff::Asker,
+    handoff::{Asker, Blocked},
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
-    question::Kind,
 };
 use orchard_store::{
-    Aim, Answered, Approve, Asked, Asking, Choice, Completing, Dropping, Ending, InitiativeView,
-    LeadShown, LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Saving, Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Wording, Worker,
+    Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
+    LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report, Shown, Store,
+    TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -272,6 +271,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -928,38 +928,10 @@ impl Desk {
         }
         Ok(rows)
     }
-
-    /// The phase's worker asks. The question goes to the Lead.
-    async fn ask(&self, task: &str) -> Result<String> {
-        let worker = done(self.start(task, 0).await?).worker;
-        let asking = Asking {
-            kind: Kind::Clarification,
-            blocking: true,
-            requested_scope: None,
-            section: None,
-            wording: Wording {
-                ask: "Where?".into(),
-                options: vec![("Here".into(), "One file".into())],
-                ..Wording::default()
-            },
-        };
-        let saving = Saving {
-            after: 0,
-            files: "base",
-            note: "",
-            handled: &[],
-        };
-        let asked = self.store.ask(&worker, saving, &asking, order().policy);
-        let Asked::New(question) = asked.await? else {
-            panic!("no question")
-        };
-        self.store.confirm_stopped(&worker).await?;
-        Ok(question)
-    }
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 60] = [
+const STILL: [(&str, &str); 63] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -980,12 +952,15 @@ const STILL: [(&str, &str); 60] = [
     ("save_account", "about an account"),
     ("know_account", "about an account"),
     ("know_plugin", "about an account"),
+    ("agreed_before", "only reads"),
+    ("confirmed_before", "only reads"),
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("accept_risk", "about an account"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
+    ("news_for_lead", "about the Lead's own run"),
     ("act", "needs a worker that is not cut off"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
@@ -1123,6 +1098,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
+        starts: None,
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
@@ -1144,6 +1120,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
+    let said = store
+        .start_approved("home", &of_asks, "base", order, None)
+        .await?;
+    let no = Refusal::Handoff(Blocked::AskOwner);
+    check("start_approved", said.unwrap_err() == no).await?;
+    let said = desk.by_itself(&undecided, &[1]).await?;
+    check("start_by_itself", said == Tapped::Refused(NO)).await?;
+    let said = store.ask_first(tap(), &undecided, 1).await?;
+    check("ask_first", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

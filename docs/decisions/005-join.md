@@ -12,7 +12,7 @@ Decided while joining the MVP Host, not yet accepted by Drew. The [plan](../prop
 | Accept | Decision in the store, then the branch in the owner's repository, then a record that it is there. Orchard tries again every minute until it is. |
 | Check | Attempt in the store, then new folders and a fresh copy, then everything it started is ended and the folders go, then the result. A new start first ends what an unfinished one left, and then runs it again. |
 
-A start of the Host finishes these for the last one and starts no agent. It listens only after that. A lock on the data folder keeps a second Host away. The [journey](../../journeys/killed-host.rs) kills the Host between all of these.
+A start of the Host finishes these for the last one before it starts any agent. It listens only after that. A lock on the data folder keeps a second Host away. The [journey](../../journeys/killed-host.rs) kills the Host between all of these.
 
 **One change of the owner at a time.** The store compares what was on screen in its own transaction. The Host still takes these one after another, so that a worker the store just made is looked after before anyone can stop it.
 
@@ -28,7 +28,9 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself`, which also carries what the page knew about it |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` | `accountId` `phaseIds` |
+| `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
 | `POST /api/phases/:id/start` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
 | `POST /api/phases/:id/continue` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` | `accountId` `reviewed` |
@@ -46,6 +48,7 @@ A start of the Host finishes these for the last one and starts no agent. It list
 | `POST /api/accounts/:id/risk` | `accept` | |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
+| `POST /api/accounts/:id/ask` | | |
 | `POST /api/projects/:id/initiatives` | | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
@@ -70,7 +73,7 @@ Four of these are compared by the Host and not by the store: `git` and the first
 
 **A worker cannot finish past a message it never got.** A note, an answer or a new approval that arrived a moment ago counts before the result. Saving is never refused for this.
 
-**Orchard starts no worker by itself.** A question may start the Lead under the store's rule. After a stop, a failure or a usage limit, the owner decides.
+**Orchard starts no worker by itself, unless the owner approved exactly that.** [Decision 003](003-dispatch.md#what-the-owner-approved-beforehand) says what such an approval covers. A question may start the Lead under the store's rule. After a stop, a failure or a usage limit, the owner decides.
 
 **A brief holds only what the workflow lets its phase know.** `earlierResults` names the earlier phases, no field means all of them, and the task keeps the answer in its snapshot. A snapshot that cannot be read starts nothing, because half of one could show the second reviewer the first review. Each result comes with its account and tool, the commits it goes from and to, the checks and up to 12,000 characters of its worker's evidence, and it says how many claims did not fit. Orchard starts every tool without choosing a model and no tool reports the one it used, so the model is always unknown so far.
 

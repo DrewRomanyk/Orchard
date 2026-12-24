@@ -44,7 +44,9 @@ pub(super) struct Plugin(Box<dyn Fn() -> Result<Bridge, String> + Send + Sync>);
 
 impl Ask for Plugin {
     fn ask(&self, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
-        (self.0)().map_err(NoAnswer::Died)?.ask(request, limit)
+        (self.0)()
+            .map_err(NoAnswer::NotStarted)?
+            .ask(request, limit)
     }
 }
 
@@ -52,7 +54,7 @@ impl Ask for Plugin {
 #[derive(Default)]
 pub(super) struct Plugins {
     all: Mutex<HashMap<String, Arc<Strict<Plugin>>>>,
-    /// Runs that only end once the owner agreed to their plugin, each with its ID.
+    /// Runs that only end once Orchard can start their plugin again, each with its ID.
     held: Mutex<HashSet<(String, Worker)>>,
     /// The owner did something that a run can wait for.
     news: watch::Sender<()>,
@@ -94,7 +96,8 @@ impl Drop for GivesUp {
 /// Why nobody may take the place of a run yet.
 enum NotYet {
     NotAttached,
-    NotAgreed,
+    /// Nobody was asked, and only the owner can change that.
+    NotStarted(String),
     Silent(NoAnswer),
     Left(Left),
     /// It said that nothing is left, and then that the agent works.
@@ -106,7 +109,8 @@ impl NotYet {
     fn kind(&self) -> &'static str {
         match self {
             Self::NotAttached => "not attached",
-            Self::NotAgreed => "not agreed",
+            Self::NotStarted(why) if why == NOT_AGREED => "not agreed",
+            Self::NotStarted(_) => "not started",
             Self::Silent(_) => "silent",
             Self::TakenBack => "taken back",
             Self::Left(Left::Nothing) => "nothing",
@@ -129,11 +133,18 @@ impl NotYet {
                      that nothing does."
                 );
             }
-            Self::NotAgreed => {
+            Self::NotStarted(why) if why == NOT_AGREED => {
                 return format!(
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
                      Accounts page. Before that Orchard does not run it and cannot stop this \
                      agent, which may still be working. No other worker starts here meanwhile."
+                );
+            }
+            Self::NotStarted(why) => {
+                return format!(
+                    "Orchard could not start the plugin {plugin}, so it cannot stop this agent, \
+                     which may still be working. No other worker starts here meanwhile. {}",
+                    super::sentence(&said(why))
                 );
             }
             Self::Silent(fault) => (
@@ -233,7 +244,7 @@ impl Tail {
 pub(super) fn fault_in_words(fault: &NoAnswer) -> String {
     match fault {
         NoAnswer::TimeUp => "It took too long.".into(),
-        NoAnswer::Died(why) => super::sentence(&said(why)),
+        NoAnswer::NotStarted(why) | NoAnswer::Died(why) => super::sentence(&said(why)),
         NoAnswer::Unreadable(why) => format!(
             "Orchard cannot read its answer. {}",
             super::sentence(&said(why))
@@ -302,12 +313,12 @@ impl Orchard {
                     let stop = move |limit: &Limit| plugin.stop(&ask, limit);
                     match self.call(STOP, stop).await? {
                         Ok(left) => NotYet::Left(left),
-                        Err(NoAnswer::Died(why)) if why == NOT_AGREED => NotYet::NotAgreed,
+                        Err(NoAnswer::NotStarted(why)) => NotYet::NotStarted(why),
                         Err(fault) => NotYet::Silent(fault),
                     }
                 }
             };
-            let is_held = run.let_go && matches!(left, NotYet::NotAgreed);
+            let is_held = run.let_go && matches!(left, NotYet::NotStarted(_));
             self.is_held(&run.plugin, worker, is_held);
             let accepted = match &left {
                 NotYet::Left(Left::Unknown {

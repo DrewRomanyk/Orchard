@@ -3,40 +3,76 @@
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "stand_in",
     "name": "Codex",
     "pays": "Your plan",
+    "plugin": "t3-code",
     "reach": "Its worktree",
+    "risk": {
+      "acceptedAt": "2026-07-28T09:12:00Z",
+      "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
+    },
     "starts": "ask"
   },
   {
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "codex",
     "name": "Codex",
     "pays": "Your plan",
+    "plugin": "t3-code",
     "reach": "Its worktree",
+    "risk": {
+      "acceptedAt": "2026-07-28T09:12:00Z",
+      "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
+    },
     "starts": "ask"
   },
   {
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "antigravity",
     "name": "Codex",
     "pays": "Your plan",
+    "plugin": "t3-code",
     "reach": "Its worktree",
+    "risk": {
+      "acceptedAt": "2026-07-28T09:12:00Z",
+      "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
+    },
     "starts": "ask"
   },
   {
     "available": true,
     "budget": "left",
     "id": "codex",
+    "kept": {
+      "at": "2026-12-21T22:20:00Z",
+      "why": "It is too slow."
+    },
     "kind": "claude",
     "name": "Codex",
     "pays": "Your plan",
+    "plugin": "t3-code",
     "reach": "Its worktree",
+    "risk": {
+      "acceptedAt": "2026-07-28T09:12:00Z",
+      "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
+    },
     "starts": "ask"
   },
   {
@@ -98,5 +134,29 @@
     "reach": "Its worktree",
     "starts": "balanced",
     "why": "Usage limit reached until 09:30."
+  },
+  {
+    "asking": true,
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Orchard is still asking this tool whether it is ready."
+  },
+  {
+    "available": false,
+    "budget": "left",
+    "id": "codex",
+    "kind": "codex",
+    "name": "Codex",
+    "needsRestart": true,
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "starts": "ask",
+    "why": "Codex was not found."
   }
 ]

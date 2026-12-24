@@ -292,8 +292,8 @@ impl Orchard {
                 }
                 None => return Err(super::nothing_here("plugin")),
             };
-            let not_agreed = matches!(&looked, Err(NoAnswer::Died(why)) if why == NOT_AGREED);
-            self.is_held(id, worker, not_agreed);
+            let is_held = matches!(looked, Err(NoAnswer::NotStarted(_)));
+            self.is_held(id, worker, is_held);
             let trouble = match looked {
                 Ok(Looked::Seen(seen)) => {
                     blind = 0;
@@ -325,11 +325,26 @@ impl Orchard {
                     None
                 }
                 Ok(Looked::Unseen { why }) => Some(("cannot see this agent now", its_words(&why))),
-                Err(_) if not_agreed => {
-                    if told.insert(NOT_AGREED) {
+                Err(NoAnswer::NotStarted(why)) => {
+                    let (kind, cause) = match why == NOT_AGREED {
+                        true => (
+                            NOT_AGREED,
+                            format!(
+                                "The plugin {id} has changed, so it waits for your agreement on \
+                                 the Accounts page."
+                            ),
+                        ),
+                        false => (
+                            "cannot be started",
+                            format!(
+                                "Orchard cannot start the plugin {id}. {}",
+                                super::sentence(&said(&why))
+                            ),
+                        ),
+                    };
+                    if told.insert(kind) {
                         let line = format!(
-                            "The plugin {id} has changed, so it waits for your agreement on the \
-                             Accounts page. Before that Orchard does not see this agent and \
+                            "{cause} Before that is settled Orchard does not see this agent and \
                              cannot stop it. What it hands in counts."
                         );
                         self.write_down(worker, &[(LogKind::Problem, &line)]).await;
