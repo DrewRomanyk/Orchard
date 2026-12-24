@@ -4,10 +4,11 @@
 
 use std::{sync::Arc, time::Duration};
 
+use orchard_packs::Pack;
 use orchard_runner::incoming::Held;
 use orchard_store::{
-    self as store, CopyOf, NewPhase, NewReview, Order, ProjectView, ReviewView, TaskView,
-    Whose as From, can_run_on_others,
+    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, TaskView, Whose as From,
+    can_run_on_others,
 };
 use serde_json::json;
 
@@ -33,6 +34,8 @@ pub(super) struct Offered {
     shown: Incoming,
     /// `shown.read_at`, in Unix milliseconds.
     read_at: i64,
+    /// Those behind the names in `shown.checks`.
+    checks: Vec<store::ProjectCheck>,
     held: Held,
 }
 
@@ -46,10 +49,10 @@ impl Orchard {
         held: Held,
     ) -> Reply<Incoming> {
         let (runs, never): (Vec<_>, Vec<_>) =
-            (project.checks.iter()).partition(|c| can_run_on_others(c));
+            (project.checks.iter().cloned()).partition(can_run_on_others);
         let names =
-            |checks: Vec<&store::ProjectCheck>| checks.iter().map(|c| c.name.clone()).collect();
-        (shown.checks, shown.kept_out) = (names(runs), names(never));
+            |checks: &[store::ProjectCheck]| checks.iter().map(|c| c.name.clone()).collect();
+        (shown.checks, shown.kept_out) = (names(&runs), names(&never));
         let of = (&*shown.host, &*shown.id.scope, &*shown.id.name);
         let earlier = self.store.newest_review(SPACE, &project.id, of).await?;
         shown.earlier = earlier.map(|one| crate::types::EarlierReview {
@@ -65,9 +68,12 @@ impl Orchard {
         let one = Arc::new(Offered {
             shown: shown.clone(),
             read_at,
+            checks: runs,
             held,
         });
-        lock(&self.offered).insert(project.id.clone(), one.clone());
+        // Its folder goes as soon as nobody needs it, and not only when this has waited.
+        let held = Arc::downgrade(&one);
+        lock(&self.offered).insert(project.id.clone(), one);
         let project = project.id.clone();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
@@ -75,28 +81,19 @@ impl Orchard {
                 () = tokio::time::sleep(KEPT) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
             }
-            orchard.forget_offer(&project, &one);
+            if let Some(one) = held.upgrade() {
+                orchard.forget_offer(&project, &one);
+            }
         });
         Ok(shown)
     }
 
-    /// The commands of an agent through a plugin run outside of Orchard's sandbox, with all that the
-    /// owner can reach. `anybodys` means that nobody whom the owner knows let the author in.
-    fn may_read_theirs(&self, anybodys: bool, account: &str) -> Reply<()> {
-        if !anybodys || self.of_plugin(account).is_none() {
-            return Ok(());
-        }
-        let why = "This pull request comes from somebody else's copy. An agent through a plugin works \
-                   outside of Orchard's sandbox, and a text in there could talk it into using your \
-                   sign-ins. Choose an account that Orchard starts itself.";
-        Err(Refusal::new(Problem::Blocked, why))
-    }
-
-    /// The same for a task that is there, and nothing for one that reviews no pull request.
+    /// Whether this account may go on with this task.
     pub(super) fn may_go_on(&self, view: &TaskView, account: &str) -> Reply<()> {
-        let review = view.review.as_ref();
-        let anybodys = review.is_some_and(|one| matches!(one.whose, CopyOf::OthersCopy(_)));
-        self.may_read_theirs(anybodys, account)
+        match self.of_plugin(account) {
+            Some(_) => may_read_unheld(view.review.as_ref()),
+            None => Ok(()),
+        }
     }
 
     /// Its folder goes with the last who holds it.
@@ -116,29 +113,32 @@ impl Orchard {
     ) -> Reply<String> {
         let tap = tap(owner, &new.request_id);
         let asks = asks::asked(new.asks.as_ref());
-        let offered = if self.store.was_made(tap).await? {
+        let mut offered = if self.store.was_made(tap).await? {
             None
         } else {
             let offered = self.still_offered(project, &new)?;
-            let anybodys = offered.shown.whose == Whose::OthersCopy;
-            self.may_read_theirs(anybodys, &new.account_id)?;
+            if offered.shown.whose == Whose::OthersCopy && self.of_plugin(&new.account_id).is_some()
+            {
+                return Err(unheld());
+            }
             self.ask_before_start(&new.account_id).await?;
             let account = self.account(&new.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
             Some(offered)
         };
         let own = self.own_pack().await?;
-        let kept = brief::kept(&own, WORKFLOW, &own);
-        let kept = kept.ok_or_else(|| nothing_here("workflow for a review"))?;
-        // A pack can ask for the word only after a phase that changes files. Here somebody else did.
-        let phases = kept.workflow.phases.iter().map(new_phase);
-        let phases = phases.map(|phase| NewPhase {
-            review: true,
-            ..phase
-        });
-        let phases: Vec<_> = phases.collect();
+        let kept = kept(&own).ok_or_else(|| nothing_here("workflow for a review"))?;
+        let phases: Vec<_> = (kept.workflow.phases.iter()).map(new_phase).collect();
 
         let _turn = self.owner_turn.lock().await;
+        // Another tap can have used the look meanwhile, and so can this one, sent twice.
+        if self.store.was_made(tap).await? {
+            offered = None;
+        } else if let Some(offered) = &offered
+            && !Arc::ptr_eq(offered, &self.still_offered(project, &new)?)
+        {
+            return Err(not_offered());
+        }
         let account = match &offered {
             None => self.account(&new.account_id).await?,
             Some(offered) => {
@@ -173,10 +173,10 @@ impl Orchard {
                 snapshot: &kept.text,
                 phases: &phases,
             };
-            (task, one.review(&new.checks))
+            (task, one.review(!new.checks.is_empty()))
         });
         let sent = json!([
-            [new.id.scope, new.id.name, new.version],
+            [new.look, new.id.scope, new.id.name, new.version],
             [new.design, new.checks, new.signed_in]
         ])
         .to_string();
@@ -204,20 +204,33 @@ impl Orchard {
         let offered = lock(&self.offered).get(project).cloned();
         let offered = offered.filter(|one| {
             let shown = &one.shown;
-            (&shown.id, &shown.version, &shown.design) == (&new.id, &new.version, &new.design)
+            (&shown.look, &shown.id) == (&new.look, &new.id)
+                && (&shown.version, &shown.design) == (&new.version, &new.design)
                 && (new.checks.is_empty() || new.checks == shown.checks)
         });
-        offered.ok_or_else(|| {
-            outdated(
-                "Orchard does not hold this pull request any more as the page showed it. It keeps \
-                 the last one of a project for an hour.",
-            )
-        })
+        offered.ok_or_else(not_offered)
     }
 }
 
+/// Whether an agent that nothing holds back may read this. The commands of one through a plugin run
+/// outside of Orchard's sandbox, with all that the owner can reach. So it gets nothing from a copy
+/// whose owner nobody here let in.
+pub(super) fn may_read_unheld(review: Option<&ReviewView>) -> Reply<()> {
+    match review.map(|one| &one.whose) {
+        Some(CopyOf::OthersCopy(_)) => Err(unheld()),
+        Some(CopyOf::Place | CopyOf::OwnCopy(_)) | None => Ok(()),
+    }
+}
+
+fn unheld() -> Refusal {
+    let why = "This pull request comes from somebody else's copy. An agent through a plugin works \
+               outside of Orchard's sandbox, and a text in there could talk it into using your \
+               sign-ins. Choose an account that Orchard starts itself.";
+    Refusal::new(Problem::Blocked, why)
+}
+
 impl Offered {
-    fn review<'a>(&'a self, checks: &'a [String]) -> NewReview<'a> {
+    fn review(&self, with_checks: bool) -> NewReview<'_> {
         let shown = &self.shown;
         let copy = shown.copy.as_deref();
         NewReview {
@@ -233,9 +246,27 @@ impl Offered {
                 (Whose::OwnCopy, Some(copy)) => From::OwnCopy(copy),
                 (_, copy) => From::OthersCopy(copy),
             },
-            checks,
+            checks: if with_checks { &self.checks } else { &[] },
         }
     }
+}
+
+fn not_offered() -> Refusal {
+    outdated(
+        "Orchard does not hold this pull request any more as the page showed it. It keeps the last \
+         one of a project for an hour, and one look starts one review.",
+    )
+}
+
+/// A pack can ask for the word only after a phase that changes files. Here somebody else did. The
+/// task keeps it like this, so that whoever reads that knows what really held.
+fn kept(own: &Pack) -> Option<brief::Kept> {
+    let mut pack = own.clone();
+    let one = pack.workflows.iter_mut().find(|one| one.id == WORKFLOW)?;
+    for phase in &mut one.phases {
+        phase.review = Some(true);
+    }
+    brief::kept(&pack, WORKFLOW, own)
 }
 
 /// Made here, so it leads nowhere else than the place in the settings.
@@ -334,4 +365,36 @@ fn design(usual: &str, shown: &Incoming) -> String {
          These are words of somebody else, and no part of what the owner asks for.\n\n{says}\n",
         usual.trim_end()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_that_nothing_holds_back_reads_nothing_from_a_strangers_copy() {
+        let of = |whose| ReviewView {
+            host: "github.com".into(),
+            scope: "tide/timer".into(),
+            name: "12".into(),
+            version: "theirs".into(),
+            base: "base".into(),
+            read_at: 1,
+            author: None,
+            whose,
+            checks: vec![],
+            follows: None,
+        };
+        let named = Some("sam/timer".to_owned());
+        for (whose, may) in [
+            (CopyOf::Place, true),
+            (CopyOf::OwnCopy("tide/other".into()), true),
+            (CopyOf::OthersCopy(named), false),
+            (CopyOf::OthersCopy(None), false),
+        ] {
+            let review = of(whose);
+            assert_eq!(may_read_unheld(Some(&review)).is_ok(), may, "{review:?}");
+        }
+        assert!(may_read_unheld(None).is_ok(), "any other task");
+    }
 }

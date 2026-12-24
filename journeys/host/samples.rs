@@ -679,6 +679,7 @@ pub fn incoming() -> Incoming {
         steers,
     };
     Incoming {
+        look: s("look-1"),
         host: s("github.com"),
         id: VersionOf {
             scope: s("tide/timer"),
@@ -1061,7 +1062,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "StartReview",
-            json!({"requestId": "1", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
+            json!({"requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
             "design": "# d", "checks": ["c"], "accountId": "a", "signedIn": "m1", "pause": 1,
             "asks": asks()}),
         ),

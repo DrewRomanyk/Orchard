@@ -689,6 +689,8 @@ export type InboxKind = "question" | "result" | "stopped" | "continue" | "approv
  * connector will.
  */
 export type Incoming = {
+  /** This very look. Only the last one of a project can start a review, and only one. */
+  look: string,
   /** Such as `github.com`. */
   host: string,
   id: VersionOf,
@@ -2080,6 +2082,7 @@ export type StartPreview = {
  */
 export type StartReview = {
   requestId: string,
+  look: string,
   id: VersionOf,
   version: string,
   design: string,

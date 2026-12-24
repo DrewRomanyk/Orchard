@@ -795,8 +795,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         review: true,
         skills: &[],
     };
-    let start = async |tap, read_only, checks: &[&str]| {
-        let checks: Vec<String> = checks.iter().map(|&name| name.into()).collect();
+    let start = async |tap, read_only, checks: &[ProjectCheck]| {
         let task = NewTask {
             project: &desk.project,
             title: "Review #12",
@@ -815,7 +814,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             read_at: 1,
             author: None,
             whose: Whose::OthersCopy(None),
-            checks: &checks,
+            checks,
         };
         let order = Order {
             account: "codex",
@@ -832,9 +831,11 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         .await
     };
     for (read_only, checks, why) in [
-        (false, &["test"][..], Refusal::Missing),
-        (true, &["test", "page"], Refusal::Outdated),
-        (true, &["page"], Refusal::Outdated),
+        (false, &old[..1], Refusal::Missing),
+        (true, &old, Refusal::Outdated),
+        (true, &old[1..], Refusal::Outdated),
+        // The same name, with another command than the one on screen.
+        (true, &new, Refusal::Outdated),
     ] {
         let refused = start(tap(), read_only, checks).await?;
         assert_eq!(refused, Tapped::Refused(why), "{checks:?}");
@@ -842,9 +843,9 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
     assert_eq!(desk.one.task_lines("home", None).await?, []);
 
     let once = tap();
-    let (task, handed) = done(start(once, true, &["test"]).await?);
+    let (task, handed) = done(start(once, true, &old[..1]).await?);
     assert_eq!(
-        start(once, true, &["test"]).await?,
+        start(once, true, &old[..1]).await?,
         Tapped::Repeat(task.clone())
     );
     assert_eq!(handed.files, "theirs");

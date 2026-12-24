@@ -510,7 +510,11 @@ impl Orchard {
         let orchard_store::Asks { model, effort } = standing.asks.clone();
         let orchard = self.clone();
         runner(move || {
-            copy.copy(&laid_out(&copy, &start)?, &folder)?;
+            let files = laid_out(&copy, &start)?;
+            match &start.before {
+                Some(_) => copy.copy_to_review(&files, &folder)?,
+                None => copy.copy(&files, &folder)?,
+            }
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
             let tools = orchard

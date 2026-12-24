@@ -22,6 +22,7 @@ use super::{
     attached::NOT_AGREED,
     blocking, fault, places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
+    reviews::may_read_unheld,
     runs::{End, LAST_WORDS, LEAD, Remains, WORKER, Why},
 };
 use crate::{
@@ -133,8 +134,8 @@ impl Orchard {
 
         let standing = self.standing(worker).await?;
         if let Some(task) = &standing.task {
-            // Whoever started it, the owner or Orchard itself.
-            self.may_go_on(&self.task_view(task).await?, &known.account)?;
+            // Whoever started it, the owner or Orchard itself. Nothing after this holds it back.
+            may_read_unheld(self.task_view(task).await?.review.as_ref())?;
         }
         let (task, phase, _) = self.names(&standing, worker).await?;
         let title = match &standing.task {

@@ -29,8 +29,8 @@ pub struct NewReview<'a> {
     pub read_at: i64,
     pub author: Option<&'a str>,
     pub whose: Whose<'a>,
-    /// The names of the project's checks that the owner lets run its code. Empty for none.
-    pub checks: &'a [String],
+    /// The project's checks that the owner lets run its code, as they were on screen. Empty for none.
+    pub checks: &'a [ProjectCheck],
 }
 
 /// Which repository its branch was in.
@@ -127,7 +127,7 @@ impl Store {
         checks.retain(can_run_on_others);
         if review.checks.is_empty() {
             checks.clear();
-        } else if !checks.iter().map(|check| &check.name).eq(review.checks) {
+        } else if checks != review.checks {
             return Ok(Refusal::Outdated.into());
         }
         let earlier = newest(

@@ -278,6 +278,8 @@ pub(crate) struct Known {
     beforehand: Option<Beforehand>,
     held: bool,
     pace: i64,
+    /// It reviews a commit of somebody else.
+    only_reads: bool,
 }
 
 impl Known {
@@ -295,6 +297,7 @@ impl Known {
             flag: self.flag.as_deref(),
             new_flag: false,
             dropped: self.dropped.is_some(),
+            only_reads: self.only_reads,
             words,
         }
     }
@@ -386,7 +389,9 @@ impl Board {
             "SELECT t.title, p.*, (SELECT coalesce(max(b.number),0) FROM publications b
                 WHERE b.space=t.space AND b.task=t.id) AS publication, d.at AS dropped, d.by,
             d.note, s.pace, EXISTS (SELECT 1 FROM held_tasks h
-                WHERE h.space=t.space AND h.task=t.id) AS held
+                WHERE h.space=t.space AND h.task=t.id) AS held,
+            EXISTS (SELECT 1 FROM reviews v
+                WHERE v.space=t.space AND v.task=t.id) AS only_reads
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
             JOIN task_paces s ON s.space=t.space AND s.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
@@ -426,6 +431,7 @@ impl Board {
                 beforehand: None,
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
+                only_reads: row.try_get("only_reads")?,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;

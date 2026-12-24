@@ -2,11 +2,15 @@
 //! anything is made of it. It writes nothing down and starts nothing. See decision 016 and
 //! [`super::reviews`].
 
+use orchard_core::loose_words::seen;
 use orchard_runner::incoming::{self, FileKind, How, Source};
 use orchard_store::ProjectView;
 
 use super::{Orchard, Reply, reviews::link, runner, runs::now, sending, show::moment};
-use crate::types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose};
+use crate::{
+    secret,
+    types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose},
+};
 
 /// A page shows no more. Those that steer a tool come first, so none of them hides behind these.
 const SHOWN: usize = 500;
@@ -53,6 +57,7 @@ fn shown(
         Source::OthersCopy(name) => (Whose::OthersCopy, name),
     };
     Incoming {
+        look: secret::random::<16>(),
         host: host.into(),
         id: VersionOf {
             scope: repository.into(),
@@ -62,8 +67,9 @@ fn shown(
         base: read.base.to_string(),
         read_at: moment(read_at),
         link: link(host, repository, &number.to_string()),
-        title: read.title,
-        text: read.text.text,
+        // Whatever nobody can see is not in the design either, which is made of these.
+        title: seen(&read.title),
+        text: seen(&read.text.text),
         text_cut: read.text.cut,
         author: read.author,
         onto: read.onto,

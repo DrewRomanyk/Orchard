@@ -11,13 +11,24 @@ impl Project {
     /// with it. It shares no files with Orchard's copy and has no remote. An existing folder is
     /// left as it is, so repeating this after a crash is harmless.
     pub fn copy(&self, commit: &Commit, folder: &Path) -> Result<()> {
+        self.lay_out(commit, folder, None)
+    }
+
+    /// The same for a worker that reviews what somebody else wrote. A file `.gitattributes` in there
+    /// can call their code binary, and then `git diff` says only that something differs. Here it
+    /// always shows what.
+    pub fn copy_to_review(&self, commit: &Commit, folder: &Path) -> Result<()> {
+        self.lay_out(commit, folder, Some("* !diff\n"))
+    }
+
+    fn lay_out(&self, commit: &Commit, folder: &Path, attributes: Option<&str>) -> Result<()> {
         if fs::symlink_metadata(folder).is_ok() {
             return Ok(());
         }
         let (parent, name) = split(folder)?;
         fs::create_dir_all(parent)?;
         let new = parent.join(format!(".{name}.{}.new", unique()));
-        if let Err(error) = self.fill(commit, &new) {
+        if let Err(error) = self.fill(commit, &new, attributes) {
             let _ = remove(&new);
             return Err(error);
         }
@@ -74,7 +85,7 @@ impl Project {
         remove(folder)
     }
 
-    fn fill(&self, commit: &Commit, new: &Path) -> Result<()> {
+    fn fill(&self, commit: &Commit, new: &Path, attributes: Option<&str>) -> Result<()> {
         let dir = new.join(".git");
         // Safe to run git here: nobody else has seen this folder yet.
         let git = || Git::at(&dir).env("GIT_WORK_TREE", new);
@@ -98,6 +109,11 @@ impl Project {
         git()
             .args(["read-tree", "--reset", "-u", "HEAD"])
             .run(b"")?;
+        if let Some(attributes) = attributes {
+            // These count more than any file of the project.
+            fs::create_dir_all(dir.join("info"))?;
+            fs::write(dir.join("info/attributes"), attributes)?;
+        }
         Ok(())
     }
 }

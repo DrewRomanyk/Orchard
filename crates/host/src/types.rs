@@ -317,6 +317,8 @@ sent! {
     /// theirs, so show them as inert text. The first four fields say what was looked at, as a
     /// connector will.
     struct Incoming {
+        /// This very look. Only the last one of a project can start a review, and only one.
+        look: Id,
         /// Such as `github.com`.
         host: String,
         id: VersionOf,
@@ -1836,6 +1838,7 @@ received! {
     /// `Incoming` as it was on screen.
     struct StartReview {
         request_id: RequestId,
+        look: Id,
         id: VersionOf,
         version: String,
         design: String,
