@@ -1,0 +1,461 @@
+//! What the owner sent to the place of a project, one pull request for each tap. See decision 014.
+
+use sqlx::{Result, Row, SqliteConnection};
+
+use crate::{
+    Store,
+    board::tick,
+    commands::{Refusal, Tap, Tapped, Touches},
+    read::upstream,
+    tasks::project_of,
+    values::json,
+};
+
+/// Everything that is sent, as the owner saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSending {
+    /// The accepted result of the whole task.
+    pub result: String,
+    pub host: String,
+    pub repository: String,
+    /// Everybody could read it when the owner agreed.
+    pub public: bool,
+    pub base: String,
+    pub branch: String,
+    pub parent: String,
+    /// The accepted save. The commit has its files.
+    pub files: String,
+    pub author: String,
+    pub title: String,
+    pub text: String,
+    pub credit: String,
+    /// Seconds since 1970, for the author and the committer.
+    pub at: i64,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendingState {
+    /// Orchard is at it.
+    Sending,
+    /// It did not get to the end. Only the owner lets it go on.
+    Half {
+        why: String,
+        /// What a later look found that somebody else did with it, or empty.
+        seen: String,
+    },
+    /// It was opened. Nobody follows it from there yet.
+    Opened {
+        number: i64,
+        /// `false` if it has something else too, because somebody went on with the branch.
+        as_sent: bool,
+        /// How it was when Orchard saw it.
+        stood: Stood,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stood {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl Stood {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Open, "open"),
+        (Self::Closed, "closed"),
+        (Self::Merged, "merged"),
+    ];
+}
+
+/// Whether something arrived at the place. `None` if nobody knows, for example after a lost answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct There {
+    /// The commit, on its branch. Once it did, that stays so, also if somebody removed it.
+    pub branch: Option<bool>,
+    pub request: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendingView {
+    pub id: String,
+    pub what: NewSending,
+    pub state: SendingState,
+    pub there: There,
+    /// Since when something of `there` is not known, in milliseconds. What was sent can still
+    /// arrive for a while.
+    pub unsure_since: Option<i64>,
+    /// How often the owner tapped to send it.
+    pub tries: i64,
+    /// Branches of earlier ones that this one took the place of. They can still be there.
+    pub left: Vec<LeftBranch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftBranch {
+    pub host: String,
+    pub repository: String,
+    pub branch: String,
+}
+
+impl SendingView {
+    /// What the one that takes its place leaves there, if that one has the branch `new`.
+    pub fn leaves(&self, new: (&str, &str, &str)) -> Vec<LeftBranch> {
+        let own = (self.there.branch != Some(false)).then(|| LeftBranch {
+            host: self.what.host.clone(),
+            repository: self.what.repository.clone(),
+            branch: self.what.branch.clone(),
+        });
+        let all = self.left.iter().cloned().chain(own);
+        all.filter(|one| (&*one.host, &*one.repository, &*one.branch) != new)
+            .collect()
+    }
+}
+
+fn known(word: &str) -> Option<bool> {
+    match word {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn word(known: Option<bool>) -> &'static str {
+    match known {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "maybe",
+    }
+}
+
+const STOPPED: &str = "Orchard was stopped while it sent this.";
+
+/// The one that counts for the task.
+pub(crate) async fn sending(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<SendingView>> {
+    let row = sqlx::query("SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside'")
+        .bind(space)
+        .bind(task)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let left = sqlx::query(
+        "SELECT DISTINCT o.host, o.repository, o.branch FROM sendings o
+        JOIN sendings n ON n.space=o.space AND n.task=o.task AND n.state<>'set_aside'
+        WHERE o.space=? AND o.task=? AND o.state='set_aside' AND o.branch_there<>'no'
+            AND (o.host,o.repository,o.branch)<>(n.host,n.repository,n.branch)
+        ORDER BY o.host, o.repository, o.branch",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let left = left.iter().map(|row| {
+        Ok(LeftBranch {
+            host: row.try_get("host")?,
+            repository: row.try_get("repository")?,
+            branch: row.try_get("branch")?,
+        })
+    });
+    let state: String = row.try_get("state")?;
+    let number: Option<i64> = row.try_get("number")?;
+    Ok(Some(SendingView {
+        id: row.try_get("id")?,
+        what: NewSending {
+            result: row.try_get("result")?,
+            host: row.try_get("host")?,
+            repository: row.try_get("repository")?,
+            public: row.try_get("public")?,
+            base: row.try_get("base")?,
+            branch: row.try_get("branch")?,
+            parent: row.try_get("parent")?,
+            files: row.try_get("files")?,
+            author: row.try_get("author")?,
+            title: row.try_get("title")?,
+            text: row.try_get("text")?,
+            credit: row.try_get("credit")?,
+            at: row.try_get("at")?,
+            commit: row.try_get("commit_id")?,
+        },
+        state: match (number, &*state) {
+            (Some(number), _) => {
+                let word: String = row.try_get("stood")?;
+                let stood = Stood::ALL.iter().find(|(_, name)| *name == word);
+                SendingState::Opened {
+                    number,
+                    as_sent: row.try_get("as_sent")?,
+                    stood: stood.map_or(Stood::Open, |(stood, _)| *stood),
+                }
+            }
+            (None, "sending") => SendingState::Sending,
+            _ => SendingState::Half {
+                why: row.try_get("problem")?,
+                seen: row.try_get("seen")?,
+            },
+        },
+        there: There {
+            branch: known(row.try_get("branch_there")?),
+            request: known(row.try_get("request_there")?),
+        },
+        unsure_since: row.try_get("unsure_since")?,
+        tries: row.try_get("tries")?,
+        left: left.collect::<Result<_>>()?,
+    }))
+}
+
+/// Whether this is about the accepted result of the whole task, and goes where the project's work
+/// goes. Asked in the transaction of every tap that sends.
+async fn still_so(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (project, task): (&str, &str),
+    what: &NewSending,
+) -> Result<bool> {
+    let accepted: Option<String> = sqlx::query_scalar(
+        "SELECT r.files FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            AND r.decision='accepted' AND r.superseded=0
+        WHERE p.space=?1 AND p.task=?2 AND r.id=?3 AND p.position=
+            (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(&what.result)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let place = upstream(tx, space, project).await?;
+    let same_place = place.is_some_and(|place| {
+        (&place.host, &place.repository, &place.branch)
+            == (&what.host, &what.repository, &what.base)
+    });
+    Ok(same_place && accepted.as_ref() == Some(&what.files))
+}
+
+impl Store {
+    /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen
+    /// that did not get to the end, and that this one replaces. That has to be one of which nobody
+    /// opened a pull request for certain, or there could be two. Gives what has to be sent.
+    pub async fn send(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        new: &NewSending,
+        instead: Option<(&str, i64)>,
+    ) -> Result<Tapped<SendingView>> {
+        let space = tap.space;
+        // Without the time and what follows from it, because a repeated tap has a later one.
+        let what = json(&(
+            ("send", task, &new.result, instead),
+            (
+                &new.host,
+                &new.repository,
+                new.public,
+                &new.base,
+                &new.branch,
+            ),
+            (&new.parent, &new.author, &new.credit),
+            (&new.title, &new.text),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Accepted(&new.result))
+            .await?
+        {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let earlier = sending(&mut tx, space, task).await?;
+        let replaced = match (&earlier, instead) {
+            (None, None) => true,
+            (Some(old), Some((id, tries))) => {
+                let half = matches!(old.state, SendingState::Half { .. });
+                let none = old.there.request == Some(false);
+                half && none && (&*old.id, old.tries) == (id, tries)
+            }
+            _ => false,
+        };
+        if !replaced || !still_so(&mut tx, space, (&project, task), new).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        let left = earlier.as_ref().map(|old| {
+            let new = (&*new.host, &*new.repository, &*new.branch);
+            old.leaves(new)
+        });
+        if let Some(old) = earlier {
+            sqlx::query("UPDATE sendings SET state='set_aside' WHERE space=? AND id=?")
+                .bind(space)
+                .bind(&old.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // One tap, one of these.
+        let id = tap.request;
+        sqlx::query(
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(task)
+        .bind(&new.result)
+        .bind(&new.host)
+        .bind(&new.repository)
+        .bind(new.public)
+        .bind(&new.base)
+        .bind(&new.branch)
+        .bind(&new.parent)
+        .bind(&new.files)
+        .bind(&new.author)
+        .bind(&new.title)
+        .bind(&new.text)
+        .bind(&new.credit)
+        .bind(new.at)
+        .bind(tap.owner)
+        .bind(&new.commit)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, id, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(SendingView {
+            id: id.into(),
+            what: new.clone(),
+            state: SendingState::Sending,
+            there: There {
+                branch: Some(false),
+                request: Some(false),
+            },
+            unsure_since: None,
+            tries: 1,
+            left: left.unwrap_or_default(),
+        }))
+    }
+
+    /// The owner lets one go on that did not get to the end, with what was on screen. Gives what
+    /// has to be sent.
+    pub async fn send_on(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: (&str, i64),
+    ) -> Result<Tapped<SendingView>> {
+        let space = tap.space;
+        let what = json(&("send on", task, shown));
+        let mut tx = self.write().await?;
+        // Of a complete initiative too, like the first tap.
+        let old = sending(&mut tx, space, task).await?;
+        let touches = old.as_ref().map_or(Touches::Task(task), |old| {
+            Touches::Accepted(&old.what.result)
+        });
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let on_screen = |old: &SendingView| {
+            let half = matches!(old.state, SendingState::Half { .. });
+            half && (&*old.id, old.tries) == shown
+        };
+        let Some(old) = old.filter(on_screen) else {
+            return Ok(Refusal::Outdated.into());
+        };
+        if !still_so(&mut tx, space, (&project, task), &old.what).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        sqlx::query(
+            "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen=''
+            WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(&old.id)
+        .execute(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, &old.id, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(SendingView {
+            state: SendingState::Sending,
+            tries: old.tries + 1,
+            ..old
+        }))
+    }
+
+    /// How far the owner's try number `tries` came, or what a look found after it. A late answer
+    /// about an earlier try changes nothing, and one that was opened stays so. While Orchard is
+    /// still at it, only what arrived is written down.
+    pub async fn sent(
+        &self,
+        space: &str,
+        (id, tries): (&str, i64),
+        state: &SendingState,
+        there: There,
+    ) -> Result<()> {
+        let (name, number, as_sent, stood, problem, seen) = match state {
+            SendingState::Sending => ("sending", None, true, None, "", ""),
+            SendingState::Half { why, seen } => ("half", None, true, None, &**why, &**seen),
+            SendingState::Opened {
+                number,
+                as_sent,
+                stood,
+            } => ("opened", Some(*number), *as_sent, Some(*stood), "", ""),
+        };
+        let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
+        let mut tx = self.write().await?;
+        let now = tick(&mut tx).await?;
+        let changed = sqlx::query(
+            // A look does not start the time again.
+            "UPDATE sendings SET state=?1, number=?2, as_sent=?3, stood=?4,
+                unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
+                    iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
+                branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9
+            WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
+        )
+        .bind(name)
+        .bind(number)
+        .bind(as_sent)
+        .bind(stood.map(|(_, name)| *name))
+        .bind(word(there.branch))
+        .bind(word(there.request))
+        .bind(now)
+        .bind(problem)
+        .bind(seen)
+        .bind(space)
+        .bind(id)
+        .bind(tries);
+        changed.execute(&mut *tx).await?;
+        tx.commit().await
+    }
+
+    /// The tasks with one that is half there, and of which something is not known.
+    pub async fn unsure_sendings(&self, space: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT task FROM sendings WHERE space=? AND state='half'
+            AND 'maybe' IN (branch_there, request_there) ORDER BY rowid",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await
+    }
+
+    /// Nobody is at them any more. Only for a Host that starts and has the data for itself.
+    pub async fn stopped_sending(&self) -> Result<()> {
+        let mut tx = self.write().await?;
+        let now = tick(&mut tx).await?;
+        sqlx::query(
+            // Nobody asks for a pull request before it is written down that the branch arrived.
+            "UPDATE sendings SET state='half', problem=?, unsure_since=?,
+            request_there=iif(branch_there='yes','maybe',request_there),
+            branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
+        )
+        .bind(STOPPED)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+}

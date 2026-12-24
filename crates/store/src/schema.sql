@@ -987,6 +987,54 @@ CREATE TABLE IF NOT EXISTS members (
     FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project)
 ) STRICT;
 
+-- What the owner sent, or began to send, to the place of the project. It is written down before
+-- anything leaves this computer, with all that goes into the commit, so a second try makes the same
+-- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
+-- `branch_there` and `request_there` say what arrived there, as far as anybody knows, and `yes` stays
+-- also if somebody removed it. `seen` is what a look found that somebody else did with it. `as_sent`
+-- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
+-- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
+CREATE TABLE IF NOT EXISTS sendings (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    result TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind = 'github'),
+    host TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    public INTEGER NOT NULL CHECK (public IN (0, 1)),
+    base TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    parent TEXT NOT NULL,
+    files TEXT NOT NULL,
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    credit TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    sent_by TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('sending', 'half', 'opened', 'set_aside')),
+    tries INTEGER NOT NULL DEFAULT 1,
+    branch_there TEXT NOT NULL DEFAULT 'no' CHECK (branch_there IN ('no', 'yes', 'maybe')),
+    request_there TEXT NOT NULL DEFAULT 'no' CHECK (request_there IN ('no', 'yes', 'maybe')),
+    number INTEGER,
+    as_sent INTEGER NOT NULL DEFAULT 1 CHECK (as_sent IN (0, 1)),
+    stood TEXT CHECK (stood IN ('open', 'closed', 'merged')),
+    unsure_since INTEGER,
+    seen TEXT NOT NULL DEFAULT '',
+    problem TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((state = 'opened') = (number IS NOT NULL)),
+    CHECK ((state = 'opened') = (stood IS NOT NULL)),
+    CHECK ((state = 'opened') = (request_there = 'yes')),
+    CHECK ((unsure_since IS NOT NULL) = ('maybe' IN (branch_there, request_there)))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task) WHERE state <> 'set_aside';
+
 -- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
 -- completed with the same tap, if that dropped it.
 CREATE TABLE IF NOT EXISTS drops (
@@ -1124,6 +1172,14 @@ WHEN old.stopped <> new.stopped BEGIN
     INSERT INTO changes (space, project) SELECT p.space, p.project FROM phases p
         JOIN members m ON m.space = p.space AND m.task = p.task
         WHERE p.space = new.space AND p.id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS sendings_insert AFTER INSERT ON sendings BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS sendings_update AFTER UPDATE ON sendings BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
 CREATE TRIGGER IF NOT EXISTS drops_insert AFTER INSERT ON drops BEGIN

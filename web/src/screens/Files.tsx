@@ -1,11 +1,17 @@
 import { useState } from "react";
-import type { Changes } from "../api/types.ts";
+import type { Changes, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
-export function Files({ changes: { files, more } }: { changes: Changes }) {
+const BECOMES: Record<FileKind, string> = {
+  program: "It can be run now.",
+  ordinary: "It cannot be run any more, and is an ordinary file.",
+  link: "It is a link to another file now.",
+};
+
+export function Files({ changes: { files, more, moreBecome } }: { changes: Changes }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-muted-foreground">{count(files.length + more, "file")} changed</p>
@@ -15,12 +21,13 @@ export function Files({ changes: { files, more } }: { changes: Changes }) {
             <Inert text={file.path} />
             <span className="ml-2.5 text-sm font-normal"><span className="text-done">{file.added} added</span>, <span className="text-destructive">{file.removed} removed</span></span>
           </Summary>
+          {file.becomes && <p className="px-3 pb-2.5">{BECOMES[file.becomes]}</p>}
           {file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
             : <Patch text={file.patch} />}
         </details>
       ))}
-      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.</p>}
+      {more > 0 && <p className="note">{count(more, "more file")} changed and {more === 1 ? "is" : "are"} not listed here. Your repository has all of them.{moreBecome !== undefined && ` ${moreBecome} of them can be run from now on, or not any more, or became a link.`}</p>}
     </div>
   );
 }

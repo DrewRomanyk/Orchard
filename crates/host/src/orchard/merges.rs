@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use orchard_core::point::{Point, Source};
 use orchard_runner::Commit;
-use orchard_store::{ProjectView, Report, Taken, TaskView};
+use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView};
 use tokio::time::{Instant, timeout_at};
 
 use super::{Orchard, Reply, SPACE, lock, runner, upstream::name};
@@ -28,6 +28,7 @@ pub struct Looked {
 impl Orchard {
     /// Looks at every project. One slow repository keeps no other one waiting.
     pub(super) async fn look_everywhere(&self) {
+        let unsure = self.spawn(|orchard| async move { orchard.look_at_unsure_sendings().await });
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
@@ -38,6 +39,7 @@ impl Orchard {
         for one in looks.collect::<Vec<_>>() {
             let _ = one.await;
         }
+        let _ = unsure.await;
     }
 
     /// Looks again at whatever the task waits for in a repository, right before a start asks.
@@ -154,15 +156,24 @@ impl Orchard {
         });
         let has = has.await?;
         let mut said = Vec::new();
+        // What was accepted and what was sent of it are two commits, and one of them is enough.
+        let mut by_result: Vec<(&AcceptedCommit, Vec<_>)> = Vec::new();
         for (at, one) in new.iter().enumerate() {
-            let by_branch = || branches.iter().zip(has.iter().map(|has| has[at]));
-            let holder = by_branch().find(|(_, has)| *has == Some(true));
+            let answers = branches.iter().zip(&has);
+            let answers = answers.map(|(branch, has)| (branch, &one.commit, has[at]));
+            match by_result.iter_mut().find(|(of, _)| of.result == one.result) {
+                Some((_, all)) => all.extend(answers),
+                None => by_result.push((one, answers.collect())),
+            }
+        }
+        for (one, answers) in by_result {
+            let holder = answers.iter().find(|(.., has)| *has == Some(true));
             match holder {
-                Some(((name, at), _)) => {
-                    let proof = format!("{name} at {at} has {}", one.commit);
+                Some(((name, at), commit, _)) => {
+                    let proof = format!("{name} at {at} has {commit}");
                     said.push((one, proof, &[(Point::Merged, true)]));
                 }
-                None if all && by_branch().all(|(_, has)| has == Some(false)) => {
+                None if all && answers.iter().all(|(.., has)| *has == Some(false)) => {
                     let proof = format!("{head} does not have {}", one.commit);
                     said.push((one, proof, &[(Point::Merged, false)]));
                 }

@@ -93,6 +93,9 @@ fn the_page_has_the_types_of_the_host() {
     let mut all = [words(&cfg), sent(&cfg), received(&cfg)].concat();
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<StartsShown>(&cfg));
+    all.push(declared::<Sends>(&cfg));
+    all.push(declared::<NotPassed>(&cfg));
+    all.push(declared::<SendingShown>(&cfg));
     all.sort();
     let all: Vec<_> = all.into_iter().map(|(_, text)| text).collect();
     let limits = [
