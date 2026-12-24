@@ -38,6 +38,7 @@ impl Reading {
             private,
             generation: 1,
             readable: vec![make("tools")],
+            files: Vec::new(),
             task: "Do the whole task".into(),
             mcp: McpCommand {
                 program: root.join("orchard"),
