@@ -1380,6 +1380,7 @@ export type ResultDecision = {
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
+  /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
 };
 

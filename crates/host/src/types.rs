@@ -1668,6 +1668,7 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
     }
 
