@@ -3,7 +3,7 @@ import { together } from "../api/host.ts";
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
-import { useWork } from "../frame/Sidebar.tsx";
+import { useWork, WORK } from "../frame/Sidebar.tsx";
 import { inWords, isQuiet, live, needing, phaseColor, type State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -101,6 +101,7 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       }
       return page.querySelector<HTMLElement>("h1");
     },
+    WORK,
   );
   return (
     <div ref={box} className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
