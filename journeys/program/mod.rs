@@ -464,6 +464,11 @@ impl Orchard {
 
     /// With one more variable.
     pub fn start_as(place: &Place, variable: Option<(&str, &str)>) -> Self {
+        Self::start_build(&own(env!("CARGO_BIN_EXE_orchard")), place, variable)
+    }
+
+    /// Another copy of the program, wherever it is.
+    pub fn start_build(program: &Path, place: &Place, variable: Option<(&str, &str)>) -> Self {
         let (data, scripts) = (place.data(), place.scripts());
         let packs = place.path("packs");
         let mut own = vec![
@@ -492,16 +497,17 @@ impl Orchard {
         // Programs that take the place of real ones.
         let tools = place.path("tools");
         let path = format!("{}:{}", tools.display(), path());
-        Self::serve(&own, variable, &path)
+        Self::serve(program, &own, variable, &path)
     }
 
     /// A made-up project in a folder of its own, for a first look.
     pub fn demo() -> Self {
-        Self::serve(&["--demo".as_ref()], None, &path())
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        Self::serve(&program, &["--demo".as_ref()], None, &path())
     }
 
-    fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
-        let mut command = Command::new(own(env!("CARGO_BIN_EXE_orchard")));
+    fn serve(program: &Path, more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
+        let mut command = Command::new(program);
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
             .args(more)

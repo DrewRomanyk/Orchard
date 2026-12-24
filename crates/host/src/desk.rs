@@ -231,6 +231,10 @@ macro_rules! told {
 
 told! {
     struct Brief {
+        /// Says that the owner sent back or reopened the result of this phase, and where their note
+        /// is. That note is the order for this run, so it stands before everything else.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        returned: Option<String>,
         project: String,
         /// Absent for a Lead, which works for the whole project.
         #[serde(skip_serializing_if = "Option::is_none")]

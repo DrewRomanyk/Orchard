@@ -1507,7 +1507,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let kinds = team.phase(build).await?.waiting;
     let kinds: Vec<_> = kinds.iter().map(|m| (&*m.kind, &*m.text)).collect();
     // Lint failed once and passed since. The end of `unit` that nobody knows replaces no result.
-    assert_eq!(kinds, [results[0], ("note", "Lint"), results[0]]);
+    assert_eq!(kinds, [("note", "Lint"), results[0], results[0]]);
     let held = "SELECT count(*) FROM deliveries WHERE state='held'";
     let held: i64 = sqlx::query_scalar(held).fetch_one(&team.raw).await?;
     assert_eq!(held, 0, "and it is not kept from the worker as one");
@@ -4511,7 +4511,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
     let order = on("codex", 1);
     let unseen = team.one.resume(tap(), build, shown, order).await?;
     assert_eq!(unseen, refused(Refusal::Outdated), "but a note does");
-    let note = team.phase(build).await?.waiting.pop().unwrap().id;
+    let note = team.phase(build).await?.waiting.remove(0).id;
     let shown = Shown {
         waiting: &[note, seen[0]],
         ..shown
