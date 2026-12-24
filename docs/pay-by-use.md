@@ -40,7 +40,7 @@ If Claude Code or Codex already goes through the gateway on this computer, leave
 ## What to know before
 
 - **Orchard does not count what it costs,** and cannot stop at an amount. Your gateway may be able to.
-- **On Linux, a run reaches only the address.** Its tool gets a network of its own with one way out to the gateway and one to Orchard. If it asks for another server, the log names it. This needs bubblewrap, as [checks do](start-on-linux.md). If your computer cannot build it, nothing starts on such an account, and the account says why.
+- **On Linux, a run reaches only the address.** Its tool gets a network of its own with one way out to the gateway and one to Orchard. If it asks for another server, the log names it. This needs bubblewrap, as [checks do](start-on-linux.md). If your computer cannot build it, nothing starts on such an account, and the account says why. One gap is left: the tool can still ask a service on your computer, such as Docker, to send something.
 - **On a Mac this is not enforced,** and the account says so. Tests with the real tools show that every request goes to the address, for Claude Code 2.1.357 and Codex 0.180.0 on Linux. Another version could do something else.
 - **The place counts too.** A gateway that is on the internet at home and in the own network at the office works only where you added it. Elsewhere the run fails, and the log says that the address leads somewhere else.
 - **An account from before this** has no place. Nothing starts on it until you add it once more with the same command.

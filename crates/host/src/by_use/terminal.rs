@@ -347,7 +347,8 @@ fn held_to(account: &ByUse, is_enforced: bool) -> String {
     match is_enforced {
         true => format!(
             "During a run, {name} reaches only {server}, and only at the place above. If it moves to \
-             another kind of place, add the account again."
+             another kind of place, add the account again. One gap is left: {name} can still ask a \
+             service on this computer, such as Docker, to send something."
         ),
         false => format!(
             "Not enforced here: {name} is told to use only {server}, but on this system Orchard \

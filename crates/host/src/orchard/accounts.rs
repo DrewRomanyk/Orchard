@@ -769,7 +769,10 @@ impl Tool {
                 "{sandbox}{name} itself runs as you and sends what it reads to {address}. It gets \
                  a token of this account and not your sign-in. {}",
                 match OnlyGateway::EXISTS {
-                    true => "Orchard keeps it from every other address.",
+                    true => {
+                        "Orchard keeps it from every other address. It can still ask a service on \
+                         this computer, such as Docker."
+                    }
                     false => {
                         "Not enforced here: on this system Orchard cannot keep it from other \
                          addresses."
