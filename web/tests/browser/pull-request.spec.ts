@@ -97,6 +97,7 @@ test("files that conflict with the base branch are named before the send, and ho
   const part = await look(page, orchard);
   await expect(part).toContainText("With this tap it leaves your computer.");
   await expect(part).not.toContainText("fit");
+  await expect(part).toContainText(/No file conflicts with next, which Orchard read last: .+\. That does not prove that both work together\./);
 
   const shows = async (would: Partial<PullRequest>) => {
     mock.wouldSend = would;
@@ -491,4 +492,37 @@ test("the card says what is true of a pull request once the task went on", async
   await says("Orchard sends nothing more of it.", () => { task.stage = "dropped"; });
   await expect(part.getByRole("button")).toHaveCount(0);
   await says("was open when Orchard looked last. Close it on GitHub if nobody should merge it", () => { one.state = "opened"; });
+});
+
+test("reopening says before the tap what becomes of the pull request", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  const send = (await look(page, orchard)).getByRole("button", { name: "Send it to tide/timer" });
+  await send.click();
+  await expect(card(page)).toContainText("is sending it");
+  await orchard.open("tasks/t-index?phase=t-index-review");
+  await page.getByText("Reopen this phase").click();
+  await page.getByLabel("What should change?").fill("Look again.");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Orchard is sending what you accepted to tide/timer right now. Reopening does not stop that.");
+  mock.sent(task);
+  await expect(main).toContainText("The pull request #7 at tide/timer stays open with what you sent. Somebody can still merge it. What you accept next can go onto it.");
+  // The owner reads what became of it before they reopen.
+  await expect(main).toContainText("Changed while you were here: how the pull request stands");
+  const sent = task.pullRequest!;
+  const says = async (change: Partial<typeof sent>, words: string) => {
+    Object.assign(sent, change);
+    mock.changed([task.id], [task.projectId]);
+    await expect(main).toContainText(words);
+  };
+  await says({ changed: true }, "What you accept next cannot go onto it, because somebody changed it. Close it on GitHub first.");
+  await audit(page);
+  await says({ stands: "closed" }, "The pull request #7 at tide/timer stays closed. What you accept next can go into another one.");
+  await says({ stands: "merged" }, "What was merged with #7 at tide/timer stays in next. What you accept next needs another pull request.");
+  delete sent.stands;
+  await says({ state: "half" }, "did not get to the end, and “Finish” ends with this. What is at GitHub already stays there.");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Reopen Review" }).click();
+  await expect(page.getByText("Reopen this phase")).toHaveCount(0);
+  await expect(card(page).getByRole("button", { name: "Finish" })).toHaveCount(0);
 });
