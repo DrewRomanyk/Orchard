@@ -1,7 +1,10 @@
 //! What only the Host needs: receipts of tool calls, where a worker stands, which checks to run
 //! next and which accepted commits the owner's repository does not have yet.
 
-use orchard_core::{AccountKind, RunFor, delivery::QUESTION};
+use orchard_core::{
+    AccountKind, RunFor,
+    delivery::{QUESTION, RESULT},
+};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
@@ -76,7 +79,7 @@ pub struct Standing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handling {
     pub delivery: i64,
-    /// Set if it is a question for a Lead.
+    /// Set if it is a question or a result for a Lead, with its ID.
     pub question: Option<String>,
     pub done: bool,
 }
@@ -416,11 +419,13 @@ impl Store {
     /// Everything this worker was handed, oldest first.
     pub async fn handling(&self, worker: &Worker) -> Result<Vec<Handling>> {
         let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
-            "SELECT d.id, iif(e.kind=?, e.artifact, NULL), d.state='done'
+            "SELECT d.id, iif(e.kind IN (?,?) AND e.connection IS NULL, e.artifact, NULL),
+                d.state='done'
             FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?
             AND d.generation=? AND d.state IN ('leased','done') ORDER BY d.id",
         )
         .bind(QUESTION)
+        .bind(RESULT)
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)

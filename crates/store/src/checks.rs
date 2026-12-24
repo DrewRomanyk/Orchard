@@ -86,7 +86,7 @@ const STATES: [(CheckState, &str); 7] = [
 ];
 
 impl CheckState {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         let found = STATES.iter().find(|(known, _)| *known == self);
         found.expect("every state is listed").1
     }

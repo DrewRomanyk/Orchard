@@ -1954,6 +1954,26 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
     Ok(())
 }
 
+/// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
+/// counts for a while first.
+async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+    let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
+    for table in sqlx::query_scalar::<_, String>(tables)
+        .fetch_all(raw)
+        .await?
+    {
+        for write in ["INSERT", "UPDATE"] {
+            let slow = format!(
+                "CREATE TRIGGER slow_{write}_{table} AFTER {write} ON {table} BEGIN
+                SELECT count(*) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n
+                LIMIT 1000) SELECT i FROM n); END"
+            );
+            sqlx::raw_sql(&slow).execute(raw).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
 /// `work` returns true if this call did it, and false if an earlier one had.
 async fn cuts(
@@ -1962,6 +1982,7 @@ async fn cuts(
     count: &'static str,
 ) -> Result<()> {
     let team = Team::open().await?;
+    writes_take_a_moment(&team.raw).await?;
     for pauses in 0..400 {
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {

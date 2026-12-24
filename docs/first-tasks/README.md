@@ -19,7 +19,7 @@ Give Orchard's own project these checks.
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 29 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project` |
+| Rust tests, 30 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts --test lead-accepts` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -52,6 +52,7 @@ Give Orchard's own project these checks.
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |
 | `private-tools` | The same |
+| `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `real` | A real agent tool. Only started by hand. |
 | `as-a-service` | A systemd that runs for you, where it makes units of its own. Only started by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
