@@ -70,6 +70,12 @@ struct Of {
 }
 
 #[derive(Deserialize)]
+struct Newer {
+    of: String,
+    save: i64,
+}
+
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -101,6 +107,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/accounts", accounts),
+        show!("/api/accounts/{id}/models", models, id),
         show!("/api/packs", packs),
         read(
             "/api/packs/{pack}/skills/{skill}",
@@ -144,6 +151,14 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/phases/{id}/changes",
             async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
                 app.desk.changes(&id, &edits.of).await.map(Json)
+            },
+        ),
+        read(
+            "/api/phases/{id}/newer-base",
+            async |State(app): Host<D>,
+                   Path(id): Given,
+                   Query(Newer { of, save }): Query<Newer>| {
+                app.desk.newer_base(&id, &of, save).await.map(Json)
             },
         ),
         change(

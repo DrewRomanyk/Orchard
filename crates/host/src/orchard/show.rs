@@ -18,7 +18,10 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked};
+use super::{
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    upstream::Asked,
+};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -32,6 +35,8 @@ pub struct Around {
     pub owed: Vec<store::Owed>,
     /// The branches that got the last accepted work of a phase, by phase.
     pub given: BTreeMap<String, String>,
+    /// What the owner chose before for phases of these names.
+    pub chosen: Vec<store::ChosenBefore>,
     /// The check that runs in the project now.
     pub running: Option<Now>,
     /// Folders that were moved aside as they were, by phase and generation.
@@ -379,6 +384,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             number: one.number,
             account_id: one.account.clone(),
             phase_ids: one.phases.clone(),
+            asks: asks::shown(&one.asks),
             by: one.by.clone(),
             at: moment(one.at),
             holds: one.ended.is_none(),
@@ -566,6 +572,15 @@ fn phase(
     });
     let base_commit = base(view, position, around);
     let commit = full.save.as_ref().map(|save| &save.commit);
+    let chosen: Vec<_> = (around.chosen.iter())
+        .filter(|before| before.phase == line.name)
+        .filter_map(|before| {
+            Some(ChosenBefore {
+                account_id: before.account.clone(),
+                asks: asks::shown(&before.asks)?,
+            })
+        })
+        .collect();
     Phase {
         id: line.id.clone(),
         task_id: view.summary.id.clone(),
@@ -601,6 +616,9 @@ fn phase(
         base_problem: (around.head.as_ref())
             .filter(|_| position == 0 && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
+        newer_base: (around.starts_at())
+            .filter(|head| first != Some(head) && newer::can_get(view, position))
+            .cloned(),
         base_commit,
         needs_review: full.needs_review,
         went_ahead: full.went_ahead,
@@ -652,6 +670,7 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
+        chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
             .map(message)
@@ -702,6 +721,7 @@ pub fn run(run: &store::RunView) -> Run {
         detail: some(&run.detail),
         publication: run.publication,
         revision: run.revision,
+        asks: asks::shown(&run.asks),
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
@@ -1053,6 +1073,7 @@ pub fn project(
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
+            asks: asks::shown(&lead.asks),
             status: match lead.status {
                 store::LeadStatus::Idle => LeadStatus::Idle,
                 store::LeadStatus::Working => LeadStatus::Working,
@@ -1103,6 +1124,16 @@ pub fn pausing(
         newest: pause.number,
         running: running.collect(),
         starts: starts.collect(),
+    }
+}
+
+pub fn model(model: orchard_runner::Model) -> OfferedModel {
+    let title = Some(model.title).filter(|title| !title.is_empty() && *title != model.name);
+    OfferedModel {
+        name: model.name,
+        title,
+        stands_for: model.stands_for,
+        efforts: Some(model.efforts),
     }
 }
 

@@ -7,9 +7,10 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhyNot, at, check, environment, failure, for_commands,
-    gateway, installed, instructions_stay_inside, probe, ran, started_by, text,
+    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LONGEST_CALL,
+    LineKind, LogLine, Model, Reader, Stream, Trouble, WhyNot, at, check, environment, failure,
+    for_commands, gateway, installed, instructions_stay_inside, models, probe, ran, started_by,
+    text,
 };
 use crate::{
     error::{Result, refused},
@@ -218,6 +219,15 @@ impl Adapter for Codex {
         }
     }
 
+    /// It has no other command for this, and calls this one a help for finding faults. If it goes one
+    /// day, there is no list. Signed in, it first asks its maker for a newer one.
+    fn models(&self) -> Option<Vec<Model>> {
+        let command = probe::question(&self.program, &["debug", "models"], OWN, &[]);
+        // Each model comes with all that is told to it, which was 1 MB with 0.180.0.
+        let answer = probe::answer_to(command, "", 16 << 20, Duration::from_secs(10))?;
+        models::of_codex(&answer.out)
+    }
+
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
         let names = ["agents.md", "agents.override.md", ".codex", ".agents"];
@@ -242,13 +252,12 @@ impl Adapter for Codex {
         .map(Into::into)
         .into();
         args.push(text(&assignment.folder));
-        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = by_use.or(assignment.model.as_ref()) {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = assignment.model.as_ref().or(first) {
             args.extend(["--model".into(), model.clone()]);
         }
-        let effort = assignment
-            .effort
-            .map(|e| format!("model_reasoning_effort=\"{}\"", e.as_str()));
+        let effort = assignment.effort.as_ref();
+        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
         let settings = SETTINGS.iter().map(|s| (*s).to_owned());
         let own = [
             Self::variables(assignment),
@@ -323,6 +332,7 @@ impl Adapter for Codex {
 struct CodexReader {
     ending: Option<Ending>,
     trouble: Trouble,
+    model: Option<Answered>,
 }
 
 impl Reader for CodexReader {
@@ -335,7 +345,13 @@ impl Reader for CodexReader {
             }
         };
         match at(&event, "/type") {
-            "item.completed" => item(&event["item"]),
+            "item.completed" => {
+                let item = &event["item"];
+                if at(item, "/type") == "error" {
+                    self.model = rerouted(at(item, "/message"));
+                }
+                did(item)
+            }
             "turn.completed" => {
                 self.ending = Some(Ending::Finished);
                 Vec::new()
@@ -359,12 +375,24 @@ impl Reader for CodexReader {
         }
     }
 
+    fn answered(&mut self) -> Option<Answered> {
+        self.model.take()
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }
 }
 
-fn item(item: &Value) -> Vec<LogLine> {
+/// Codex says nothing about the model as long as it is the one it asked for, and nothing if the
+/// service does not name one.
+fn rerouted(said: &str) -> Option<Answered> {
+    let (asked, model) = said.strip_prefix("model rerouted: ")?.split_once(" -> ")?;
+    // A reason can follow.
+    Answered::new(asked, model.split(' ').next()?)
+}
+
+fn did(item: &Value) -> Vec<LogLine> {
     let said = |kind, text: &str| vec![LogLine::new(kind, text)];
     match at(item, "/type") {
         "agent_message" => said(LineKind::Said, at(item, "/text")),

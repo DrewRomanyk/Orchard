@@ -209,14 +209,14 @@ test("the log of a run that is still being closed does not count as read", async
   await expect(page.getByRole("checkbox", { name: "I looked at what the last worker did" })).toBeEnabled();
 });
 
-test("a run through a plugin says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
+test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [review, task] = mock.phase("t-pays-review");
   const main = page.getByRole("main");
   await orchard.open("tasks/t-pays");
   const worker = page.getByRole("region", { name: "Worker of Review" });
   await expect(worker).toBeVisible();
-  // Orchard's own runs never say it, so the page does not either.
+  // Nobody chose or named one.
   await expect(worker).not.toContainText(/model/i);
   const models = (...named: [string, boolean][]) => {
     review.run!.models = named.map(([name, answered]) => ({ name, answered }));
@@ -228,7 +228,14 @@ test("a run through a plugin says which model worked, while it works, at its res
   await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
   models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
   await expect(worker).toContainText("Model: gpt-one, then gpt-two.");
+  models(["gpt-one", false], ["<b>gpt-two</b>", true]);
+  await expect(worker).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered.");
   await audit(page);
+  // A tool of Orchard's own that does not say it.
+  delete review.run!.models;
+  review.run!.asks = { model: "gpt-one" };
+  mock.changed([task.id]);
+  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
 
   const [build] = mock.phase("t-late-build");
   build.run!.models = [{ name: "gpt-one", answered: true }];

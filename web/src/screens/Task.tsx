@@ -24,7 +24,7 @@ import { PausedTask } from "./Pause.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
-import { PullRequestPart } from "./PullRequest.tsx";
+import { PullRequestPart, StaysSent } from "./PullRequest.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
@@ -263,13 +263,13 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
           older.map((r) => <Question key={r.id} request={r} phase={phase} view={view} />)
         )}</More>
       )}
-      {(runs.length > 1 || (!isRunning(phase) && runs[0]?.models)) && (
+      {(runs.length > 1 || (!isRunning(phase) && runs[0] && modelWord(runs[0]))) && (
         <More title={count(runs.length, "worker") + " so far"}>{() => (
           <ol className="grid list-none gap-2">
             {runs.map((run) => (
               <li key={run.generation}>
                 <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
-                {run.models && <> <Inert text={modelWord(run)!} />.</>}
+                {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
                 {run.detail && <> <Inert text={run.detail} /></>}
               </li>
             ))}
@@ -317,11 +317,14 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
   const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
   const { known, opens } = useOpens(task);
   const left = leftOut(task);
+  const { pullRequest: sent } = task;
+  const pull = sent && { state: sent.state, stands: sent.stands, changed: sent.changed, number: sent.number, merged: task.plan.merged.includes(sent.resultId) };
   const shown = useShown(
-    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens, leftOut: left } : undefined,
+    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens, leftOut: left, pull } : undefined,
     {
       design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
       resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS, leftOut: LEFT_OUT,
+      pull: "how the pull request stands",
     },
   );
   return (
@@ -344,6 +347,7 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
       )}
       {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
       {opens && <p className="note">Its initiative <Inert text={opens.name} /> is complete. Reopening this phase opens it again.</p>}
+      {sent && <StaysSent task={task} sent={sent} />}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}

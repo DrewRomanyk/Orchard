@@ -14,3 +14,23 @@ test("the page says how to pay by use, and an account that is gone only says tha
   await expect(page.getByText("Who pays").first()).toBeVisible();
   await audit(page);
 });
+
+test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {
+  await orchard.open("accounts");
+  const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const claude = row("Claude Code");
+  await expect(claude.getByText("Models")).toBeVisible();
+  expect(orchard.mock.askedForModels).toBe(0);
+  await claude.getByText("Models").click();
+  await expect(claude).toContainText("Opus opus, now claude-opus-9");
+  await expect(claude).toContainText("Effort: low, medium, high, max");
+  await expect(claude).toContainText("claude-haiku-9No choice of effort");
+  await audit(page);
+  // A script asks no model, and a tool that is signed out has nothing to say.
+  await expect(row("Stand-in").getByText("Models")).toHaveCount(0);
+  await expect(row("Antigravity").getByText("Models")).toHaveCount(0);
+
+  orchard.mock.offers.delete("acc-codex");
+  await row("Codex").getByText("Models").click();
+  await expect(row("Codex")).toContainText("Codex does not say which models it has.");
+});

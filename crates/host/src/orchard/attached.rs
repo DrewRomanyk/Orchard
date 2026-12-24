@@ -59,6 +59,8 @@ pub(super) struct Attached {
     orchard: PathBuf,
     path: String,
     agreed: Mutex<Agreed>,
+    /// Where the owner agreed to another one of this name, which is not attached now.
+    elsewhere: Option<String>,
     state: Mutex<State>,
     told: Mutex<Told>,
 }
@@ -110,6 +112,14 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
     let loaded = load_runners(&options.runners);
     let mut refused = loaded.refused;
     let mut attached = vec![];
+    let now: Vec<_> = (loaded.ready.iter())
+        .map(|plugin| plugin.folder().to_owned())
+        .collect();
+    let mut before = store.plugin_folders(SPACE).await?;
+    before.retain(|known| {
+        known.agreed_at.is_some() && now.iter().all(|folder| *folder != Path::new(&known.folder))
+    });
+    before.sort_by(|one, other| other.agreed_at.cmp(&one.agreed_at));
     for plugin in loaded.ready {
         let (name, folder) = (plugin.name.clone(), plugin.folder().to_owned());
         let (from, path, orchard) = (folder.clone(), options.path.clone(), options.data.clone());
@@ -126,8 +136,10 @@ pub(super) async fn load(options: &Options, places: &Places, store: &Store) -> R
         let known = store.know_plugin(SPACE, &name, place).await?;
         let data = places.plugin(&known.id);
         crate::data::private_folder(&data)?;
+        let elsewhere = before.iter().find(|one| one.name == name);
         attached.push(Arc::new(Attached {
             id: known.id,
+            elsewhere: elsewhere.map(|one| one.folder.clone()),
             name,
             folder,
             data,
@@ -271,7 +283,16 @@ impl Attached {
         let before = lock(&self.agreed).clone();
         let before = before.and_then(|(to, _)| serde_json::from_str::<Needs>(&to).ok());
         let Some(before) = before else {
-            return vec![];
+            // A folder that moved, or an update beside the old one. Nothing tells which plugin has
+            // a right to that sign-in, so it stays where it is.
+            let elsewhere = self.elsewhere.as_ref().map(|folder| {
+                format!(
+                    "This is not the {} from {folder}, and it does not get the sign-in of that \
+                     one. Connect it again, or start Orchard with that folder after --runner.",
+                    self.name
+                )
+            });
+            return elsewhere.into_iter().collect();
         };
         let version =
             (before.version != now.version).then(|| format!("Its version was {}.", before.version));

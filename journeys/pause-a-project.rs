@@ -8,9 +8,9 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order, PauseShown,
-    PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store, TalkShown, Tap,
-    Tapped, ToStart, Who, Worker,
+    Answered, Asks, ByItself, Change, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
+    PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
+    TalkShown, Tap, Tapped, ToStart, Who, Worker,
 };
 use sqlx::Result;
 
@@ -241,6 +241,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             phases: &phases,
             policy,
             signed_in: Some("drew"),
+            asks: &Asks::NOTHING,
             before: StartsShown::default(),
         },
         publication: 1,
@@ -396,6 +397,8 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
             reviewed: false,
             earlier: &[],
             waiting: &[],
+            newer: None,
+            joins: None,
         };
         let order = Order { pause, ..order() };
         store.resume(tap(), &run.phase, shown, order).await

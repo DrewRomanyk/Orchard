@@ -16,7 +16,7 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, Launch,
+    Adapter, Antigravity, Assignment, Claude, Codex, Ending, Event, GuardCommand, Kind, Launch,
     McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
 };
 use own_program::own;
@@ -144,6 +144,34 @@ fn a_real_tool_can_use_mise() {
     );
 }
 
+/// Claude Code is asked too, because no task and no model has a part in it. A tool that is not on
+/// `PATH` is left out. For a look without anybody's sign-in, give it an empty folder as `HOME`.
+#[test]
+#[ignore = "asks the tools of this computer"]
+fn the_real_tools_say_which_models_they_offer() {
+    let path = env::var("PATH").unwrap();
+    let tools: [Box<dyn Adapter>; 2] = [
+        Box::new(Codex::installed(&path)),
+        Box::new(Claude::installed(&path)),
+    ];
+    let mut asked = 0;
+    for tool in tools {
+        let models = tool.models();
+        println!("{:?} {models:#?}", tool.kind());
+        let program = if tool.kind() == Kind::Codex {
+            "codex"
+        } else {
+            "claude"
+        };
+        if env::split_paths(&path).any(|dir| dir.join(program).is_file()) {
+            let models = models.expect(program);
+            assert!(models.iter().any(|model| !model.efforts.is_empty()));
+            asked += 1;
+        }
+    }
+    assert!(asked > 0, "neither of them is on PATH");
+}
+
 fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> String) -> Ran {
     let path = env::var("PATH").unwrap();
     let tool: Box<dyn Adapter> = match env::var("ORCHARD_REAL_TOOL").as_deref() {
@@ -196,7 +224,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
         },
         token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
-        effort: Some(Effort::Low),
+        effort: Some("low".into()),
         path: tools.path,
         env: tools.env,
     };
@@ -234,7 +262,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 println!("{:?}: {}", line.kind, line.text);
                 log.push_str(&line.text);
             }
-            Ok(Event::Sign) => {}
+            Ok(Event::Sign | Event::Answered(_)) => {}
             Ok(Event::Ended(ended)) => break ended,
             Err(_) => panic!("It took too long: {:?}", run.stop(Duration::from_secs(5))),
         }

@@ -65,6 +65,7 @@ pub fn order() -> Order<'static> {
             balanced: true,
         },
         reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 
@@ -219,6 +220,7 @@ impl Desk {
                 policy: order().policy,
                 signed_in,
                 before,
+                asks: &orchard_store::Asks::NOTHING,
             },
             publication: 1,
             newest: 1,
@@ -290,6 +292,8 @@ impl Desk {
             reviewed: false,
             earlier: &[],
             waiting: &waiting,
+            newer: None,
+            joins: None,
         };
         self.store.resume(tap(), phase, shown, order).await
     }

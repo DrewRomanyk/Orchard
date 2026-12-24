@@ -2,9 +2,9 @@
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy};
-use orchard_store::{AccountView, LeadStarted, Worker};
+use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
 
-use super::{Orchard, Reply, SPACE, fault, runner, runs::Why};
+use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
 
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
@@ -48,21 +48,35 @@ impl Orchard {
     }
 
     async fn try_wake_lead(&self, project: &str) -> Reply<()> {
-        let (lead, ready, _turn) = loop {
+        let (lead, ready, offered, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
-            // If it may not start by itself, the store says no in any case.
-            let ready = !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok();
+            let held = self.store.pause_holds_lead(SPACE, project).await?;
+            // If it may not start by itself or the project is paused, the store says no in any case.
+            // Then its tool is not asked for nothing.
+            let (ready, offered) = match asked.starts_itself && !held {
+                true => self.is_ready(&asked).await?,
+                false => (true, true),
+            };
             let turn = self.owner_turn.lock().await;
+            // The owner can end the pause meanwhile, and then the tool has to be asked after all.
+            if self.store.pause_holds_lead(SPACE, project).await? != held {
+                continue;
+            }
             let Some(lead) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
             // The owner can choose another account while the tool thinks.
-            if (&lead.account, lead.starts_itself) == (&asked.account, asked.starts_itself) {
-                break (lead, ready, turn);
+            let setting =
+                |lead: &LeadView| (lead.account.clone(), lead.starts_itself, lead.asks.clone());
+            if setting(&lead) == setting(&asked) {
+                break (lead, ready, offered, turn);
             }
         };
+        if !offered {
+            return Ok(self.store.lead_is_not_offered(SPACE, project).await?);
+        }
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
@@ -74,6 +88,32 @@ impl Orchard {
             self.launch(handed.worker, account.id, who);
         }
         Ok(())
+    }
+
+    /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by
+    /// itself.
+    async fn is_ready(&self, lead: &LeadView) -> Reply<(bool, bool)> {
+        let account = self.account(&lead.account).await?;
+        // Before the tool, so that it is not asked for nothing again and again.
+        if self.is_known_to_have(&account, &lead.asks).await.is_err() {
+            return Ok((true, false));
+        }
+        if self.ask_before_start(&account.id).await.is_err() {
+            return Ok((false, true));
+        }
+        let can = self.can_ask(&account, &lead.asks, For::Start).await;
+        Ok((true, can.is_ok()))
+    }
+
+    /// Before a tap that starts the Lead.
+    pub(super) async fn lead_can_ask(&self, project: &str) -> Reply<()> {
+        match self.project_view(project).await?.lead {
+            Some(lead) => {
+                let account = self.account(&lead.account).await?;
+                self.can_ask(&account, &lead.asks, For::Tap).await
+            }
+            None => Ok(()),
+        }
     }
 
     /// Gives the owner what was with a Lead for too long, and ends that Lead.

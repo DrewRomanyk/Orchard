@@ -691,6 +691,7 @@ impl<'a> Look<'a> {
             by: one.by.clone(),
             at: one.at,
             phases: one.phases.iter().map(|(id, _)| id.clone()).collect(),
+            asks: one.asks.clone(),
             ended: one.ended,
             says,
         })

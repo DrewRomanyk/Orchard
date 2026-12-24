@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Pausing, Plugins, Preview, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial,
+  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, Models, NewsLine, Pack, Pausing, Plugins, Preview, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial, WouldBring,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -23,6 +23,8 @@ export const read = {
   /** What a folder belongs to, before it is connected. */
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<Repository>,
   accounts: "/api/accounts" as Read<Account[]>,
+  /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
+  models: (id: Id) => `${account(id)}/models` as Read<Models>,
   plugins: "/api/plugins" as Read<Plugins>,
   packs: "/api/packs" as Read<Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<SkillText>,
@@ -44,6 +46,8 @@ export const read = {
   log: (id: Id) => `${phase(id)}/log` as Read<LogLine[]>,
   /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
   changes: (id: Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<Changes>,
+  /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
+  newerBase: (id: Id, of: string, save: number) => `${phase(id)}/newer-base?of=${encodeURIComponent(of)}&save=${save}` as Read<WouldBring>,
   leadLog: (id: Id) => `${project(id)}/lead/log` as Read<LogLine[]>,
   /** Newest first. */
   feedback: (id: Id) => `${project(id)}/feedback` as Read<Feedback[]>,

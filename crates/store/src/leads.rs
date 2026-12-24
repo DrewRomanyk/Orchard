@@ -23,8 +23,8 @@ use crate::{
     talk::owes_answer,
     values::{PhaseFacts, json},
     workers::{
-        Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active, review,
-        save_in, with_pause,
+        Asks, Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active,
+        review, save_in, with_pause,
     },
 };
 
@@ -154,6 +154,34 @@ impl Store {
         let handed = lead.start(&mut tx, base, policy, reach, true).await?;
         tx.commit().await?;
         Ok(LeadStarted::New(handed))
+    }
+
+    /// Whether a pause leaves the Lead nothing to start for, so that nobody has to ask its tool. A
+    /// question of a task that goes on is still a reason. [`Store::start_lead`] looks again.
+    pub async fn pause_holds_lead(&self, space: &str, project: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pauses WHERE space=?1 AND project=?2 AND ended_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM lead_queue q
+                JOIN requests r ON r.space=q.space AND r.id=q.request
+                WHERE q.space=?1 AND q.project=?2 AND q.taken=0 AND r.version=1
+                AND r.task NOT IN (SELECT task FROM held_tasks WHERE space=?1))",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    /// The tool's list has no longer what the owner chose for the Lead. So it does not start by
+    /// itself, and the questions that wait go to the owner. One at work goes on.
+    pub async fn lead_is_not_offered(&self, space: &str, project: &str) -> Result<()> {
+        let mut tx = self.write().await?;
+        let lead = Lead::read(&mut tx, space, project).await?;
+        if lead.is_some_and(|lead| lead.last != LastRun::Working) {
+            hand_up(&mut tx, space, project, Which::All, Skip::NotOffered).await?;
+            tx.commit().await?;
+        }
+        Ok(())
     }
 
     /// The owner asks the Lead about a question and starts it with the same tap. `None` means it
@@ -548,6 +576,7 @@ pub(crate) struct Lead {
     pub phase: String,
     pub account: String,
     pub allowed: bool,
+    pub asks: Asks,
     pub questions: i64,
     pub worker: Option<Worker>,
     pub last: LastRun,
@@ -563,9 +592,10 @@ impl Lead {
         space: &str,
         project: &str,
     ) -> Result<Option<Self>> {
-        type Setting = (String, String, bool, i64);
+        type Setting = (String, String, bool, i64, Option<String>, Option<String>);
         let setting: Option<Setting> = sqlx::query_as(
-            "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions
+            "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions,
+            j.lead_model, j.lead_effort
             FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
             WHERE j.space=? AND j.id=? AND p.task IS NULL AND j.lead_account IS NOT NULL",
         )
@@ -573,7 +603,7 @@ impl Lead {
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((phase, account, allowed, questions)) = setting else {
+        let Some((phase, account, allowed, questions, model, effort)) = setting else {
             return Ok(None);
         };
         type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
@@ -596,6 +626,7 @@ impl Lead {
             phase,
             account,
             allowed,
+            asks: Asks { model, effort },
             questions,
             worker: None,
             last: LastRun::Never,
@@ -675,6 +706,7 @@ impl Lead {
             pause: PauseShown::default(),
             policy,
             reach,
+            asks: &self.asks,
         };
         if let Some(old) = &self.worker {
             let facts = PhaseFacts::read(tx, &self.space, &self.phase).await?;

@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, phase, start, text};
+use program::{Orchard, Place, phase, resume, start, text};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -219,8 +219,11 @@ def ask(token, model):
         print(json.dumps({"type": "assistant", "message": {"content": [
             {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
         return said
+asked = args[args.index("--model") + 1]
+print(json.dumps({"type": "system", "subtype": "init", "model": asked,
+                  "mcp_servers": [{"name": "orchard", "status": "connected"}]}))
 token = fresh()
-for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
+for model in [asked, env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
     if ask(token, model) != 200:
         token = fresh()
         said = ask(token, model)
@@ -228,6 +231,9 @@ for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODE
             print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                               "result": "Failed to authenticate. API Error: 401 " + said}))
             sys.exit(1)
+# This gateway has another one for the small name.
+answered = "tiny.v2" if asked == "main.models.small" else asked
+print(json.dumps({"type": "assistant", "message": {"model": answered, "content": []}}))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Done"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -246,6 +252,11 @@ def setting(start, more=""):
 address = setting("base_url=")
 if args[0] == "login":
     print("Logged in using ChatGPT"); sys.exit()
+if args == ["debug", "models"]:
+    open(os.path.dirname(os.path.abspath(__file__)) + "/listed", "a").write(".")
+    print(json.dumps({"models": [{"slug": "six", "display_name": "Six", "visibility": "list",
+        "priority": 1, "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}]}]}))
+    sys.exit()
 if args[0] == "doctor":
     place = json.loads(address) if address else "https://chatgpt.com/backend-api"
     print(json.dumps({"checks": {
@@ -286,6 +297,9 @@ for _ in range(4):
             print(json.dumps({"type": "turn.failed", "error": {"message":
                 "unexpected status 401 Unauthorized: " + said}}))
             sys.exit(1)
+if args[args.index("--model") + 1] == "main.models.small":
+    print(json.dumps({"type": "item.completed", "item": {"type": "error",
+        "message": "model rerouted: main.models.small -> tiny.v2"}}))
 print(json.dumps({"type": "turn.completed"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -482,6 +496,123 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
         assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
         host.stop();
     }
+}
+
+/// The owner chooses with the tap, the run gets exactly that, and the next one is chosen anew.
+#[test]
+fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
+    for (program, flag) in [
+        ("claude", ["--effort", "xhigh"]),
+        ("codex", ["--config", r#"model_reasoning_effort="xhigh""#]),
+    ] {
+        let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+        install(&place);
+        keep(&place, program, &gateway.address, &counts(&place));
+        let host = Orchard::start(&place);
+        let account = text(&ready(&host)["id"]).to_owned();
+        let models = host.get(&format!("/api/accounts/{account}/models"));
+        let named = json!([{ "name": "main.models.opus" }, { "name": "main.models.small" }]);
+        assert_eq!(models["models"], named);
+
+        let project = host.add_project(&place);
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, &account);
+        body["asks"] = json!({ "model": "--model" });
+        assert_eq!(host.refused(&path, &body).0, 400);
+        // The gateway knows more about its models than Orchard does.
+        let asks = json!({ "model": "main.models.small", "effort": "xhigh" });
+        body["asks"] = asks.clone();
+        host.tap(&path, &body);
+        let first = host.until_status(&task, "Implement", "stopped");
+        let first = phase(&first, "Implement");
+        assert_eq!(first["run"]["asks"], asks);
+        let before = json!([{ "accountId": account, "asks": asks }]);
+        assert_eq!(first["chosenBefore"], before);
+        let other = json!([{ "name": "main.models.small", "answered": false },
+            { "name": "tiny.v2", "answered": true }]);
+        assert_eq!(first["run"]["models"], other);
+        let sent = || -> Vec<String> {
+            let asked = gateway.asked().into_iter();
+            asked
+                .map(|one| text(&one.body["model"]).to_owned())
+                .collect()
+        };
+        assert_eq!(
+            sent(),
+            ["main.models.small"; 4],
+            "also the work on the side"
+        );
+        let args = || {
+            let seen = fs::read_to_string(place.path("tools/seen")).unwrap();
+            let seen: Value = serde_json::from_str(&seen).unwrap();
+            let args = seen["args"].as_array().unwrap().clone();
+            args.iter()
+                .map(|arg| text(arg).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(args().windows(2).any(|two| two == flag), "{:?}", args());
+
+        // Nothing goes along by itself. The page sends what is on screen.
+        let (path, mut body) = resume(&host.task(&task), "Implement");
+        host.choose(&mut body, &account);
+        body["reviewed"] = true.into();
+        host.tap(&path, &body);
+        let after = host.until_status(&task, "Implement", "stopped");
+        let after = phase(&after, "Implement");
+        assert_eq!(after["run"]["generation"], 2);
+        assert_eq!(after["run"].get("asks"), None);
+        assert_eq!(after["history"][0]["asks"], asks);
+        assert_eq!(after["history"][0]["models"], other);
+        // Codex says nothing as long as it is the one that it asked for.
+        let same = json!([{ "name": "main.models.opus", "answered": true }]);
+        let same = if program == "claude" {
+            same
+        } else {
+            Value::Null
+        };
+        assert_eq!(after["run"]["models"], same);
+        assert_eq!(after["chosenBefore"], before, "it is still offered");
+        assert_eq!(sent()[4..], ["main.models.opus"; 4]);
+        assert!(!args().windows(2).any(|two| two == flag), "{:?}", args());
+
+        // Another task of the project has a phase of this name.
+        let other = host.task(&host.add_task(&project, "Loud hours"));
+        assert_eq!(phase(&other, "Implement")["chosenBefore"], before);
+        assert_eq!(phase(&other, "Verify").get("chosenBefore"), None);
+        host.stop();
+    }
+}
+
+/// The tool of a plan says what it has. Nobody asks it before somebody looks or chooses.
+#[test]
+fn an_effort_that_the_tool_does_not_have_starts_nothing() {
+    let place = Place::lasting();
+    install(&place);
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let is_ready = || {
+        let known = host.get("/api/accounts");
+        let mut known = known.as_array().unwrap().iter();
+        known.any(|one| one["id"] == "codex" && one["available"] == true)
+    };
+    wait_for(is_ready);
+    let listed = place.path("tools/listed");
+    assert!(!listed.exists());
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, "codex");
+    body["asks"] = json!({ "model": "six", "effort": "high" });
+    let why = "six does not have the effort high. It has low, ultra.";
+    assert_eq!(host.refused(&path, &body), (422, why.into()));
+    body["asks"] = json!({ "effort": "high" });
+    let why = "No model of this tool has the effort high.";
+    assert_eq!(host.refused(&path, &body), (422, why.into()));
+    let models = host.get("/api/accounts/codex/models");
+    let six = json!([{ "name": "six", "title": "Six", "efforts": ["low", "ultra"] }]);
+    assert_eq!(models, json!({ "models": six }));
+    assert_eq!(fs::read_to_string(listed).unwrap(), ".", "asked once");
+    assert_eq!(phase(&host.task(&task), "Implement").get("run"), None);
 }
 
 /// The reason of an end and each line of the log have a longest length. What a gateway repeats can be

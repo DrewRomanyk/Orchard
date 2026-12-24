@@ -140,6 +140,7 @@ impl Desk {
             pause: PauseShown::default(),
             policy: OPEN,
             reach: Reach::HostOnly,
+            asks: &orchard_store::Asks::NOTHING,
         }
     }
 
@@ -190,6 +191,82 @@ impl Desk {
         done(self.one.decide(tap(), decide).await?);
         Ok(())
     }
+}
+
+/// After a newer base came in, the work counts as begun there. What was saved before keeps its
+/// start, so an earlier picture of it never changes.
+#[tokio::test]
+async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result<()> {
+    let desk = Desk::open().await?;
+    let build = desk.phases[0].clone();
+    let worker = desk.start(0, "base").await?;
+    assert_eq!(
+        desk.one.save(&worker, saving(0, "c1")).await?,
+        Progress::Saved(1)
+    );
+    desk.one.fence(&worker).await?;
+    desk.one.confirm_stopped(&worker).await?;
+    let waiting = desk.waiting(&build).await?;
+    let conflicts = ["a.txt".to_owned()];
+    let joins = Joins {
+        branch: "main",
+        files: "both",
+        conflicts: &conflicts,
+        taken_back: &[],
+        note: "Brought in",
+    };
+    let shown = Shown {
+        generation: 1,
+        base: "base",
+        save: 1,
+        set_aside: None,
+        reviewed: false,
+        earlier: &[],
+        waiting: &waiting,
+        newer: Some("newer"),
+        joins: Some(joins),
+    };
+    let first = tap();
+    let resume = async |shown| desk.one.resume(first, &build, shown, Desk::order(1)).await;
+    let next = done(resume(shown).await?);
+    assert_eq!((next.after, &*next.files), (2, "both"));
+    assert_eq!(resume(shown).await?, Tapped::Repeat(build.clone()));
+    // It can come again after the Host forgot what it made.
+    let again = Shown {
+        joins: None,
+        ..shown
+    };
+    assert_eq!(resume(again).await?, Tapped::Repeat(build.clone()));
+    // With another choice it is another one.
+    let without = Shown {
+        newer: None,
+        ..again
+    };
+    assert!(matches!(resume(without).await?, Tapped::Refused(_)));
+
+    let standing = desk.two.standing(&next.worker).await?.unwrap();
+    assert_eq!((standing.after, &*standing.files), (2, "both"));
+    let apart = desk.two.joined_apart("home", &build).await?;
+    assert_eq!((apart.len(), apart[0].settled), (1, false));
+    assert_eq!((&*apart[0].work, &*apart[0].commit), ("c1", "newer"));
+    // Whoever saves nothing after Orchard's merge has no work in it.
+    let made = async |commit| desk.two.made_by("home", &build, commit, None).await;
+    let who = |all: Vec<Worked>| all.iter().map(|one| one.generation).collect::<Vec<_>>();
+    assert_eq!(who(made("both").await?), [1]);
+    let from = async |commit| desk.two.compared_with("home", &build, commit).await;
+    assert_eq!(from("both").await?.as_deref(), Some("newer"));
+    assert_eq!(
+        desk.one.save(&next.worker, saving(2, "c3")).await?,
+        Progress::Saved(3)
+    );
+    assert_eq!(who(made("c3").await?), [1, 2]);
+    assert_eq!(from("c3").await?.as_deref(), Some("newer"));
+    assert_eq!(from("c1").await?.as_deref(), Some("base"));
+    let who: (String, String) = sqlx::query_as("SELECT into_work, by FROM joined")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(who, ("c1".into(), "Drew".into()));
+    Ok(())
 }
 
 #[tokio::test]
@@ -301,6 +378,8 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                     reviewed: false,
                     earlier: &[],
                     waiting: &waiting,
+                    newer: None,
+                    joins: None,
                 };
                 let order = Desk::order(1);
                 done(desk.one.resume(tap(), phase, shown, order).await?).worker
@@ -554,6 +633,8 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         reviewed: false,
         earlier: &[],
         waiting: &desk.waiting(&build).await?,
+        newer: None,
+        joins: None,
     };
     // Somebody else goes on with it.
     let agy = AccountKind::Antigravity;

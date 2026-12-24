@@ -26,15 +26,16 @@ use crate::{
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json},
-    workers::Worker,
+    workers::{Asks, Worker},
 };
 
-/// The models of the run `r` of a plugin, as JSON. NULL for one of Orchard's own.
+/// The models of the run `r`, as JSON. NULL if none was named and Orchard looked after it itself.
 macro_rules! models {
     () => {
-        "(SELECT (SELECT json_group_array(json_array(model,answered)) FROM (SELECT * FROM run_models m
-            WHERE m.space=o.space AND m.phase=o.phase AND m.generation=o.generation ORDER BY m.rowid))
-        FROM plugin_runs o WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+        "(SELECT CASE WHEN count(*) > 0 OR EXISTS (SELECT 1 FROM plugin_runs o
+                WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+            THEN json_group_array(json_array(model,answered)) END FROM (SELECT * FROM run_models m
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation ORDER BY m.rowid))
         AS models"
     };
 }
@@ -124,6 +125,7 @@ pub struct LeadView {
     pub phase: String,
     pub account: String,
     pub starts_itself: bool,
+    pub asks: Asks,
     pub status: LeadStatus,
     pub run: Option<RunView>,
     /// The questions it has not handled, oldest first. A next run gets those that are left.
@@ -154,8 +156,19 @@ pub struct RunView {
     /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
     /// beforehand.
     pub automatic: bool,
-    /// What the plugin named, in that order. Nothing if Orchard looked after the run itself.
+    /// What the owner chose for it, and not what answered.
+    pub asks: Asks,
+    /// What the tool or the plugin named, in that order. Nothing if Orchard looked after the run
+    /// itself and the tool named none.
     pub models: Option<Vec<Named>>,
+}
+
+/// The name of a phase, and what was chosen for it on an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChosenBefore {
+    pub phase: String,
+    pub account: String,
+    pub asks: Asks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -305,13 +318,32 @@ pub struct PhaseView {
     /// The project's checks on that save.
     pub checks: Vec<CheckView>,
     pub evidence: Vec<EvidenceView>,
-    /// What the current or next worker has not handled, oldest first.
+    /// Why the phase needs another worker although it had a result, if the owner said so.
+    pub returned: Option<Returned>,
+    /// What the current or next worker has not handled. What somebody said comes before the
+    /// results of checks, each oldest first.
     pub waiting: Vec<MessageView>,
     /// What the owner or the Lead said since the last accepted result and a worker marked as
     /// handled, oldest first. An answer about an earlier approval is left out: it decides nothing.
     pub taken_up: Vec<MessageView>,
     /// It began, and now it waits for something in another task. It goes on.
     pub went_ahead: bool,
+    /// The last newer commit of the base branch that came into the work that counts.
+    pub joined: Option<JoinedView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinedView {
+    pub branch: String,
+    pub commit: String,
+    /// The work that it came into.
+    pub work: String,
+    /// The files that did not fit.
+    pub conflicts: Vec<String>,
+    /// Files whose work was taken out of the base branch again, and so out of this work too.
+    pub taken_back: Vec<String>,
+    /// A result was handed in since, so nobody has to look at it any more.
+    pub settled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,6 +374,14 @@ pub struct EvidenceView {
     pub commit: String,
     /// It is about the current save.
     pub current: bool,
+}
+
+/// What the owner did with the newest result of a phase. Their note says why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Returned {
+    SentBack,
+    /// They had accepted it.
+    Reopened,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -555,6 +595,34 @@ pub(crate) async fn how_to_try(
 }
 
 impl Store {
+    /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
+    /// for each account, among all phases of the project with the same name.
+    pub async fn chosen_before(&self, space: &str, task: &str) -> Result<Vec<ChosenBefore>> {
+        let rows = sqlx::query(
+            "SELECT name, account, asked_model, asked_effort FROM (
+                SELECT p.name, r.account, r.asked_model, r.asked_effort, row_number() OVER (
+                    PARTITION BY p.name, r.account ORDER BY r.started_at DESC, r.rowid DESC) AS n
+                FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                JOIN tasks t ON t.space=p.space AND t.id=?2
+                WHERE p.space=?1 AND p.project=t.project AND p.task IS NOT NULL
+                AND coalesce(r.asked_model, r.asked_effort) IS NOT NULL
+                AND p.name IN (SELECT name FROM phases o WHERE o.space=?1 AND o.task=?2))
+            WHERE n=1 ORDER BY name, account",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&self.0)
+        .await?;
+        let chosen = rows.iter().map(|row| {
+            Ok(ChosenBefore {
+                phase: row.try_get("name")?,
+                account: row.try_get("account")?,
+                asks: Asks::from(row)?,
+            })
+        });
+        chosen.collect()
+    }
+
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
         type Row = (String, String, String, String, bool);
         let mut limits = limits(&self.0, space).await?;
@@ -1059,6 +1127,7 @@ async fn lead(
             .map(MessageView::from)
             .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
+        asks: lead.asks,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
@@ -1120,6 +1189,7 @@ impl RunView {
                 .map(|(reference, files)| SetAside { reference, files }),
             stopped: row.try_get("stopped")?,
             automatic: row.try_get("automatic")?,
+            asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
         })
     }
@@ -1486,7 +1556,14 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
         WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
         AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
-    ORDER BY d.seq";
+    ORDER BY e.kind='check_changed', d.seq";
+
+const JOINED: &str = "SELECT j.*,
+    EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
+        AND r.save>=j.save) AS settled
+    FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
+    JOIN phases p ON p.space=j.space AND p.id=j.phase
+    WHERE j.space=?1 AND p.task=?2 ORDER BY j.save";
 
 /// A worker marks a message as handled by itself, and that is no proof. So what was said stays
 /// readable until the owner accepted a result of the worker that took it up, or of a later one. It
@@ -1517,6 +1594,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut checks = by_phase(tx, CHECKS, of, CheckView::from).await?;
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
+    let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
@@ -1528,7 +1606,10 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
             AND a.state='sent') AS unknown_outcome,
         EXISTS (SELECT 1 FROM unsettled u WHERE u.space=f.space AND u.task=f.task
-            AND u.phase<>f.phase) AS other_runs
+            AND u.phase<>f.phase) AS other_runs,
+        (SELECT iif(n.decision='accepted' AND n.superseded=0,NULL,n.decision) FROM results n
+            WHERE n.space=f.space AND n.phase=f.phase AND n.generation>p.redo_after
+            ORDER BY n.generation DESC LIMIT 1) AS returned
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         LEFT JOIN saves s ON s.space=f.space AND s.phase=f.phase AND s.number=f.save
         LEFT JOIN workers w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
@@ -1580,9 +1661,15 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             },
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
+            returned: match row.try_get("returned")? {
+                Some("sent_back") => Some(Returned::SentBack),
+                Some(_) => Some(Returned::Reopened),
+                None => None,
+            },
             waiting: waiting.remove(&id).unwrap_or_default(),
             taken_up: taken_up.remove(&id).unwrap_or_default(),
             went_ahead: facts.went_ahead,
+            joined: joined.remove(&id).and_then(|mut all| all.pop()),
             id,
         })
     });
@@ -1609,6 +1696,19 @@ impl CheckView {
             attempt: row.try_get("attempt")?,
             output: row.try_get("output")?,
             counts: row.try_get("counts")?,
+        })
+    }
+}
+
+impl JoinedView {
+    pub(crate) fn from(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            branch: row.try_get("branch")?,
+            commit: row.try_get("start")?,
+            work: row.try_get("into_work")?,
+            conflicts: from_json(row.try_get("conflicts")?)?,
+            taken_back: from_json(row.try_get("taken_back")?)?,
+            settled: row.try_get("settled")?,
         })
     }
 }

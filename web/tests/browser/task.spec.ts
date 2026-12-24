@@ -388,6 +388,7 @@ test("Back and Close lead to where something was opened, also after taps inside 
   await opened(page).getByLabel("Revision").selectOption("4");
   await opened(page).getByRole("button", { name: "Edit the design" }).click();
   await expect(opened(page)).toContainText("Editing r4");
+  await expect(opened(page)).toContainText("write under Acceptance what only you can try");
   await leave();
   // Beside the task, its button is only drawn anew once the design is closed.
   await expect(wide() ? page.getByRole("button", { name: "Open something beside the task" }) : design).toBeFocused();

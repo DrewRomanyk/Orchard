@@ -163,6 +163,7 @@ impl Visitor {
             request_id: Self::tap(),
             account_id: Some(STAND_IN.into()),
             starts_itself: true,
+            asks: None,
             was: None,
             working: None,
         };
@@ -267,6 +268,7 @@ impl Visitor {
             waiting: vec![],
             pause: None,
             pace: None,
+            asks: None,
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())

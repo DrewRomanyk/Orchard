@@ -43,6 +43,27 @@ A Lead that the owner started may start any workers for its project, including C
 
 **What stays as it is.** A comment from somebody else and an automatic restart never start work on a Claude subscription.
 
+### Which models a tool offers
+
+Orchard keeps no list of models, because such a list gets old. It asks the tool, and only when the owner opens a page that shows the answer, or when a choice is about to be used. No request goes to a model. The answer counts until the version of the tool or the sign-in changes. Codex does not say who is signed in, so there it counts for an hour.
+
+- **Claude Code** answers the first question that programs around it ask, `initialize`, and then ends because no task follows. It runs with the closed settings of a worker.
+- **Codex** has `codex debug models`. It is meant for finding faults, so it may go one day. Signed in, it first asks OpenAI for a newer list.
+- **Antigravity** lists its models only when signed in. Nobody has looked at that answer yet, so Orchard does not ask.
+- **An account that is paid by use** has the models that the owner named. How hard they can think is not known.
+
+**The owner chooses with the tap that starts or continues a worker.** They can take one of the list or write a name, and choose the effort. The page always says beside the button what is chosen.
+
+- **At first nothing is chosen,** and the tool takes what it takes by itself. A worker that goes on in the same phase with the same account starts with the choice of the last one. What was chosen last for a phase of this name on this account, in any task of the project, is one tap away. A choice never goes along to another account.
+- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. If the tool refuses the name, the run fails with the tool's own reason. We tried that with both tools.
+- **A name that is not in the list goes to the tool as it is,** because a list can be older than a model. An effort that the tool's list does not give to the model starts nothing. Codex would pass on any word, and Claude Code would go on without it.
+- **A start that nobody taps looks at a list of at most a minute.** If the model has gone, the start waits with that reason. Meanwhile Orchard asks the tool nothing for it, not even who is signed in, and looks at a new list only after ten minutes. A model that comes back is noticed only by asking, and on a plan nothing is asked often in the background. The start does not wait that long if the owner asks the tool, or if the list was read anew for another reason. For the page and for a tap, the kept list goes on counting.
+- **A plugin** gets a model or one of three efforts if it says that it can choose them.
+- **What was asked for is kept with the run, and it is no proof of what answered.** The page names a model as the one that worked only if the tool did. Claude Code names it with each answer. Codex says it only if another one answered, and only if the service tells it. So otherwise the page says what was asked for, and that nobody said which one answered.
+- **The Lead's choice is part of its setting** and counts from its next run on. If a question may start the Lead, the model has to be in the tool's list, as for other work that starts by itself. If the list no longer has it, the Lead does not start and its questions go to the owner with that reason. A tap that starts the Lead lets the tool decide about the name.
+
+A test looks at the installed programs: `cargo test -p orchard-runner --test real real_tools_say -- --ignored --nocapture`.
+
 ### Approving a task may start it later
 
 **Accepted by Drew on 2026-12-23. Not built yet, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).**
@@ -65,7 +86,8 @@ The owner can approve that phases of a task start by themselves, with the approv
 - **It is asked once more before the agent starts,** as for every start, because preparing can take minutes. If the answer is another one, or somebody else is signed in than when the start was recorded, no agent starts. A stop counts until the very end. The phase then needs a tap, see [issue 136](https://github.com/DrewRomanyk/Orchard/issues/136).
 - **It is for whoever was signed in.** Claude Code says who that is, and Orchard keeps a hash of it, never the address. If it is somebody else, or if it does not say who, the approval ends. Without that answer none can be given on a Claude subscription. Codex and Antigravity never say it, so there the sentence names the limit.
 - **"Ask me first" does not reach back.** Once a worker has begun, the owner stops it there, as after a tap. A late approval brings nothing back that was taken back since. It carries the number of the newest approval and whether that still held, and the page gets both also once all of it has started.
-- **Budget and model are the ones of the moment it starts,** as with a tap. A budget counts from when it is changed, and the model is whatever the tool uses.
+- **The budget is the one of the moment it starts,** as with a tap. It counts from when it is changed.
+- **The approval names the model and the effort,** or that the tool takes what it takes by itself. It is one choice for all its phases, and in a Lead's list one for each account. The tool's list is looked at with the approval and again before the start. If it no longer has the model or the effort, nothing starts and the owner reads why. While the tool gives no list, exactly the approved name goes to it, and it can refuse. A name that is in no list needs a tap on Start, because nobody looks on when a mistake in it fails.
 - **Not through a plugin.** Each run there needs its own tap. The approval is refused, and so is the start. `core` has that as the route `Plugin`.
 - **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list.
 
@@ -105,7 +127,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 - **The Host gets the token, and the tool asks the Host.** The tool could run the command itself. Then the command would stand in a file or an argument of each run, and would run once for each of them. So the tool gets a small helper of Orchard's that proves its run, as `orchard mcp` does. The Host runs the command, hands the answer to the run that asked, and writes it nowhere: no log, no page, no evidence, no arguments. If a gateway repeats a token in an error, the log says "(a token)" there, also where only its start is left. For this the Host remembers the last tokens while it runs, only in memory. The tool asks its helper again when a token has ended, so the run goes on.
 - **Each run gets an empty settings folder of its own.** So a plan that the owner is signed in with never steps in and pays, and no token of it reaches a gateway.
-- **Only the first model of the account does work,** also the small work that Claude Code does on the side. Codex does not know names of a gateway, says so once in each log, and uses its settings for an unknown model. Choosing another model is not built yet.
+- **Only one model does the work of a run,** the one that the owner chose or else the first of the account, also the small work that Claude Code does on the side. Codex does not know names of a gateway, says so once in each log, and uses its settings for an unknown model.
 - **"To no other address" is shown by a test and not enforced.** [A test](../../journeys/paid-by-use.rs) runs each real tool where every other address in the world is a trap. The tool itself runs outside of the sandbox of its commands, so another version of it could do something else. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about enforcing it.
 - **Settings that an organization manages win over the account.** If they send the tool somewhere else, nothing starts, and the owner reads where it would go. Nothing starts either if they give Claude Code a token, a key or a command for one of their own. We tried each with the real tool: it goes along beside the token of the account or in its place, so somebody else would pay and Orchard would not know that token.
 - **An approval beforehand ends** if the address, the models, a header or the command change.
@@ -118,7 +140,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 **See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). It is built, up to the page.**
 
-The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored.
+The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored. While nothing can start by itself, nobody asks a tool in the background whether it could.
 
 - **One place decides.** `RoutePolicy::evaluate` answers whether something may start now, and nobody can ask it without saying how that stands with a pause. The store reads the pause in the transaction that makes the worker. Two answers leave it out on purpose, because nothing starts with them: saving an approval for later, and what a Lead at work may keep.
 - **The owner's taps work as always.** Approving, accepting, answering and writing to a Lead at work need no word about the pause. An approval to start by itself is saved and waits.

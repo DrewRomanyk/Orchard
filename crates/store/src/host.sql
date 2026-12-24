@@ -155,8 +155,8 @@ CREATE TABLE IF NOT EXISTS plugin_runs (
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
 
--- The models that a plugin named for a run, each once and in that order. `answered` is 0 for one that
--- its product was only asked for.
+-- The models that a tool or a plugin named for a run, each once and in that order. `answered` is 0 for
+-- one that was only asked for.
 CREATE TABLE IF NOT EXISTS run_models (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,

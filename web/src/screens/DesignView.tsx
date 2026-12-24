@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
+import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Approval, CheckCommand, NewRevision, Project, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -10,9 +11,9 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { accountName, count, list } from "../ui/words.ts";
+import { accountName, count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
+import { all, canStart, Starting, starting, startingFacts, startingNames, useStartingAsks, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import { Next, nextOf } from "./Next.tsx";
@@ -174,6 +175,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     leftOut: leftOut(task),
   };
   const [itself, setItself] = useState<ReturnType<typeof all>>();
+  const choosing = useStartingAsks(task);
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
   const shown = useShown(known && now, {
@@ -213,18 +215,18 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
       {canStart(task) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-y border-border py-1.5">
           <Tick checked={itself !== undefined} onTick={(yes) => setItself(yes ? all(task) : undefined)}>Then let phases start by themselves</Tick>
-          {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} />}
+          {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} choosing={choosing} />}
         </div>
       )}
-      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts))} onAct={(was) => {
+      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts, choosing))} onAct={(was) => {
         setRefused(false);
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
           stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-          ...(itself && { startsItself: starting(was, itself)! }),
+          ...(itself && { startsItself: starting(was, itself, choosing)! }),
         }, {
           say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
-          shows: paths.read.task(task.id), focus: [APPROVED, heading], refused: () => setRefused(true),
+          shows: paths.read.task(task.id), sent: choosing.draft, focus: [APPROVED, heading], refused: () => setRefused(true),
         });
       }}>Approve r{revision}{itself && " and let agents start"}</Act>
       {itself && refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or take away the tick and approve.</p>}
@@ -262,6 +264,8 @@ function Editor({ task, draft, setDraft, saved, heading }: {
   const before = useRead(behind ? paths.read.revision(task.id, draft.after) : undefined);
   const start = behind ? before.value?.text : latest.text;
   const same = draft.text === start;
+  // One from before there was an end can still be corrected, but not grow.
+  const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   return (
     <div className="grid max-w-180 grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <p className="text-lg font-semibold">Editing r{draft.after}</p>
@@ -272,11 +276,11 @@ function Editor({ task, draft, setDraft, saved, heading }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after r{latest.number}</button>
         </div>
       )}
-      <Field label="Design" hint="Plain text with # headings and - lists. Links and pictures stay as text.">
+      <Field label="Design" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind && "First look at the newer revision above."}
+        <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind ? "First look at the newer revision above." : long}
           onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.after }, {
             say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: heading,
             // Whatever the owner typed meanwhile goes on from the revision that was just saved.

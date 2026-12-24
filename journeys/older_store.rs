@@ -45,6 +45,7 @@ fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
         pause: PauseShown::default(),
         policy,
         reach,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 

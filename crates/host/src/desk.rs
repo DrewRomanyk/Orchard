@@ -63,6 +63,9 @@ desk! {
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
+        /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
+        /// other ones is refused.
+        newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
         /// What would be sent. This asks the project's place, and changes nothing there.
         pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
@@ -74,6 +77,8 @@ desk! {
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
         accounts() -> Vec<Account>;
+        /// Asks its tool for them, unless it said so before. No request goes to a model.
+        models(account: &str) -> Models;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
@@ -237,6 +242,10 @@ macro_rules! told {
 
 told! {
     struct Brief {
+        /// Says that the owner sent back or reopened the result of this phase, and where their note
+        /// is. That note is the order for this run, so it stands before everything else.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        returned: Option<String>,
         project: String,
         /// Absent for a Lead, which works for the whole project.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,6 +262,9 @@ told! {
         /// Where the work on this phase started. Its difference to the files is what was done.
         #[serde(skip_serializing_if = "Option::is_none")]
         base_commit: Option<String>,
+        /// The base branch came into the work, and nobody handed in a result since.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        newer_base: Option<NewerBase>,
         /// The accepted results of the phases before this one that the workflow names.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         earlier: Vec<EarlierResult>,
@@ -267,6 +279,18 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         project_files: Option<String>,
         skills: Vec<SkillToRead>,
+    }
+
+    struct NewerBase {
+        branch: String,
+        commit: String,
+        /// The files that did not fit.
+        conflicts: Vec<String>,
+        /// Files whose work was merged before and taken out of the base branch again. It is not in
+        /// the worker's files any more either.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        taken_back: Vec<String>,
+        to_do: String,
     }
 
     struct EarlierResult {

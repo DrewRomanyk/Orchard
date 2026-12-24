@@ -89,6 +89,7 @@ fn on(account: &str, publication: i64) -> Order<'_> {
         pause: PauseShown::default(),
         policy: OPEN,
         reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 
@@ -469,6 +470,8 @@ impl Team {
             reviewed: false,
             earlier: &[],
             waiting: &waiting,
+            newer: None,
+            joins: None,
         };
         let order = on("codex", publication);
         self.one.resume(tap, phase, shown, order).await
@@ -1101,6 +1104,8 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     let old = team
         .one
@@ -1507,7 +1512,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let kinds = team.phase(build).await?.waiting;
     let kinds: Vec<_> = kinds.iter().map(|m| (&*m.kind, &*m.text)).collect();
     // Lint failed once and passed since. The end of `unit` that nobody knows replaces no result.
-    assert_eq!(kinds, [results[0], ("note", "Lint"), results[0]]);
+    assert_eq!(kinds, [("note", "Lint"), results[0], results[0]]);
     let held = "SELECT count(*) FROM deliveries WHERE state='held'";
     let held: i64 = sqlx::query_scalar(held).fetch_one(&team.raw).await?;
     assert_eq!(held, 0, "and it is not kept from the worker as one");
@@ -1779,6 +1784,8 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     for stale in [
         Shown {
@@ -1842,6 +1849,8 @@ async fn a_worker_with_its_own_logins_needs_a_look_before_continue() -> Result<(
         reviewed,
         earlier: &[],
         waiting: &waiting,
+        newer: None,
+        joins: None,
     };
     let resume = |shown| team.one.resume(tap(), build, shown, on("codex", 1));
     let not_reviewed = refused(Refusal::Handoff(Blocked::NotReviewed));
@@ -2113,6 +2122,8 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 reviewed: false,
                 earlier: &[],
                 waiting: &[],
+                newer: None,
+                joins: None,
             };
             let request = format!("resume {phase}");
             let order = on("codex", 1);
@@ -4134,6 +4145,8 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
         reviewed: false,
         earlier: &[],
         waiting: &[],
+        newer: None,
+        joins: None,
     };
     done(team.reopen(&built, "Ramps").await?);
     let next = team.resume(build).await?;
@@ -4461,6 +4474,8 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
                 reviewed: false,
                 earlier: &[],
                 waiting,
+                newer: None,
+                joins: None,
             };
             assert!(save == 0 || team.phase(phase).await?.save.unwrap().commit == files);
             let order = on("codex", publication);
@@ -4506,12 +4521,14 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
         reviewed: false,
         earlier: &[],
         waiting: &seen,
+        newer: None,
+        joins: None,
     };
     done(team.one.note_now(tap(), build, "Hm", 1, None).await?);
     let order = on("codex", 1);
     let unseen = team.one.resume(tap(), build, shown, order).await?;
     assert_eq!(unseen, refused(Refusal::Outdated), "but a note does");
-    let note = team.phase(build).await?.waiting.pop().unwrap().id;
+    let note = team.phase(build).await?.waiting.remove(0).id;
     let shown = Shown {
         waiting: &[note, seen[0]],
         ..shown

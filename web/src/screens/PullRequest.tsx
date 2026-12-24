@@ -70,7 +70,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
 
@@ -178,6 +178,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
           ["Author", <><Inert text={sends.author} /> <span className="text-muted-foreground">as your git says{sends.public ? ", for everybody to read" : ""}</span></>],
           ["Last line", <Inert text={sends.credit} />],
           [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+          ...(sends.joined ? [["Brings in", <><Name of={sends.base} /> up to <code>{short(sends.joined)}</code>. The files below are all that this task changes on top of that.</>] as [string, ReactNode]] : []),
         ]} />
         <Files changes={changes} closed />
       </section>
@@ -214,7 +215,9 @@ const MOST = 5;
 
 /** What GitHub would say only after the tap. It holds nothing back, so it is none of the facts that the tap compares. */
 function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }) {
-  if (conflicts?.length === 0) return null;
+  if (conflicts?.length === 0) {
+    return <p className="text-sm text-muted-foreground">No file conflicts with <Name of={sends.base} />, which Orchard read last: <When at={baseReadAt} />. That does not prove that both work together.</p>;
+  }
   const one = conflicts?.length === 1;
   return (
     <div className="note">
@@ -298,6 +301,29 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
     </>
+  );
+}
+
+/** What reopening leaves at GitHub, for the owner to read before that tap. */
+export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {
+  const address = addressOf(sent);
+  const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
+  const link = address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named;
+  if (task.plan.merged.includes(sent.resultId) || sent.stands === "merged") {
+    return <p className="note"><b>What was merged with {link} stays in <Name of={sent.base} />.</b> What you accept next needs another pull request.</p>;
+  }
+  if (sent.state === "sending") {
+    return <p className="note"><b>Orchard is sending what you accepted to <Name of={sent.repository} /> right now.</b> Reopening does not stop that. What you accept next can be sent after it.</p>;
+  }
+  if (sent.state === "half") {
+    return <p className="note"><b>The pull request did not get to the end, and “Finish” ends with this.</b> What is at GitHub already stays there. What you accept next can be sent in its place.</p>;
+  }
+  if (sent.stands === "closed") return <p className="note"><b>The pull request {link} stays closed.</b> What you accept next can go into another one.</p>;
+  return (
+    <p className="note">
+      <b>The pull request {link} stays open with what you sent.</b> Somebody can still merge it.{" "}
+      {sent.changed ? "What you accept next cannot go onto it, because somebody changed it. Close it on GitHub first. Then Orchard can open another one." : "What you accept next can go onto it."}
+    </p>
   );
 }
 
