@@ -45,6 +45,7 @@ impl Reading {
                 args: Vec::new(),
                 tools: Vec::new(),
             },
+            token: None,
             model: None,
             effort: None,
             path: "/usr/bin:/bin".into(),
@@ -53,6 +54,7 @@ impl Reading {
         // Any program will do, but it has to be there.
         let claude = Claude {
             program: "/usr/bin/true".into(),
+            by_use: None,
         };
         claude.prepare(&assignment).unwrap();
         let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();

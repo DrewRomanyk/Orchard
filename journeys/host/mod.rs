@@ -12,8 +12,8 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, desk::*, hash, own_name,
-    types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, by_use::Token, desk::*,
+    hash, own_name, types::*,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -333,6 +333,10 @@ impl WorkerDesk for Desk {
             return Err(Refusal::new(Problem::Busy, "Too busy. Try again."));
         }
         Ok(())
+    }
+
+    async fn fresh_token(&self, _worker: &Worker) -> Reply<Token> {
+        Err(Refusal::new(Problem::NotFound, "There is none."))
     }
 
     async fn brief(&self, worker: &Worker) -> Reply<Brief> {

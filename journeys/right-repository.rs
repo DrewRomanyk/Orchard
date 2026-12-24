@@ -56,7 +56,7 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let host = Orchard::start(&place);
     assert_eq!(
         look(&host, &place.repo()),
-        json!({ "git": place.repo().join(".git"), "inside": true })
+        json!({ "git": place.repo().join(".git"), "inside": true, "branch": "own-work" })
     );
 
     // Something downloaded can look like a project and be another one.
@@ -65,7 +65,10 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let elsewhere = format!("gitdir: {}\n", other.join(".git").display());
     fs::write(folder.join(".git"), &elsewhere).unwrap();
     let seen = look(&host, &folder);
-    assert_eq!(seen, json!({ "git": other.join(".git"), "inside": false }));
+    assert_eq!(
+        seen,
+        json!({ "git": other.join(".git"), "inside": false, "branch": "main" })
+    );
 
     // A tap that shows another path, or none, connects nothing.
     let own = json!(folder.join(".git"));

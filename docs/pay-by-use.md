@@ -1,0 +1,46 @@
+# Pay by use, or go through a company gateway
+
+Orchard uses the plans that you signed in to. If your work is paid by use instead, or has to go through a gateway of your company, add an account for that. It works with Claude Code and Codex.
+
+Such an account has the address, the names of the models there, and a **command that prints a fresh token**. Orchard keeps the command and never a token. [Decision 003](decisions/003-dispatch.md#an-account-that-is-paid-by-use) says why it is made like this.
+
+## Add one
+
+In a terminal on the computer that runs Orchard. Nothing installs `orchard`: it is the program that you built and start, `target/release/orchard` in Orchard's folder. So write its whole path, such as `~/orchard/target/release/orchard`, here and below.
+
+```sh
+orchard account add claude --name Work \
+  --address https://gateway.example/anthropic \
+  --model main.models.opus \
+  -- gateway-login token
+```
+
+Orchard shows the account and asks you. Then it runs the command once, and saves if a token came. **Restart Orchard.** The account then stands under Accounts, and you can choose it for a phase.
+
+| Part | What to give |
+|---|---|
+| `claude` or `codex` | The tool that does the work |
+| `--address` | What your company gives you as the base address for this tool. It has to begin with `https://`. For Claude Code it goes before `/v1/messages`, for Codex before `/responses`. `maker` means Anthropic or OpenAI itself. |
+| `--model` | A model as the gateway calls it. The first one does the work. If you want to choose between two, add two accounts. |
+| `--header name=value` | One that the gateway wants with each request, such as the name of a team. Orchard refuses one that sounds like a secret. |
+| After `--` | The command, a program with its arguments. It prints the token and nothing else. No shell reads it, so for a pipe write `-- sh -c 'gateway-login token --json \| jq -r .token'`. |
+
+If Claude Code or Codex already goes through the gateway on this computer, leave out the address and the command. Orchard takes both from the settings file of the tool and shows them before it saves. A token that stands in there is never taken. If there is only that, you need a command that gets a fresh one. Ask whoever runs the gateway. Some gateways have a command for it, whose answer may still need `jq`, and for a key that lasts, a password manager can print it.
+
+`orchard account list` shows them, and `orchard account remove Work` takes one away. Both count after a restart.
+
+## What happens during the work
+
+- The tool asks Orchard for a token when it starts and again when the old one ends. Orchard runs your command each time, so a run can take longer than a token lasts. The command has a minute, and nobody can sign in anywhere meanwhile. If it fails, the log says so with its code. Run it in a terminal then.
+- The token is in no log, no file and no argument. The tool that does the work has it, and the commands that the agent runs do not see it. If the gateway repeats it in an error, the log says "(a token)" instead, also where only a part of it came.
+- Each request has the first model of the account, also the small ones that a tool sends on the side. Your own settings and your plan are left out.
+- Settings that your company manages on this computer still win. If they send the tool somewhere else, nothing starts, and Orchard says where it would go. The same if they give Claude Code a token, a key or a command for one of their own, because then another account would pay.
+
+## What to know before
+
+- **Orchard does not count what it costs,** and cannot stop at an amount. Your gateway may be able to.
+- **Every request goes to the address.** Tests with the real tools show that, for Claude Code 2.1.357 and Codex 0.180.0 on Linux. Nothing enforces it yet, see [issue 258](https://github.com/DrewRomanyk/Orchard/issues/258).
+- **No real gateway was tried so far,** only a stand-in.
+- **Codex says in each log** that it does not know the model of a gateway. It then uses its settings for an unknown one, and that can make its work worse.
+- **It does not work** with a gateway that takes the token only in a header of its own, with one that needs a sign-in in a browser each time, with the own formats of cloud providers such as Amazon Bedrock, or with Antigravity.
+- **A changed account ends what you approved beforehand** on it. Another address is a new account and starts without a budget choice.

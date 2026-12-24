@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::*;
+use crate::{by_use::Token, types::*};
 
 pub type Reply<T> = Result<T, Refusal>;
 
@@ -183,6 +183,8 @@ desk! {
         /// Its agent wants to know which tools it has.
         list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
+        /// Runs the command of an account that is paid by use. The answer is written nowhere.
+        fresh_token(worker: &Worker) -> Token;
         brief(worker: &Worker) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;

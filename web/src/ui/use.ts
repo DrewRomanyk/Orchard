@@ -177,6 +177,71 @@ export function useHandsOver(box: RefObject<HTMLElement | null>, to: string): vo
   }, [box, to]);
 }
 
+/**
+ * Keeps the owner's place when the focused row inside `box` moves or goes away by itself.
+ * `of` names the row from its element; `find` picks where the focus goes, without scrolling.
+ * Leaves the focus alone if the owner moved it somewhere else.
+ */
+export function useKeepPlace<T>(
+  box: RefObject<HTMLElement | null>,
+  of: (el: Element) => T | undefined,
+  find: (was: T) => HTMLElement | null | undefined,
+): void {
+  const held = useRef<{ el: Element; was: T } | undefined>(undefined);
+  const read = useRef(of);
+  read.current = of;
+
+  useLayoutEffect(() => {
+    const area = box.current;
+    if (!area) return;
+    const track = (el: Element | null) => {
+      const was = el && area.contains(el) ? read.current(el) : undefined;
+      held.current = was === undefined ? undefined : { el: el!, was };
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      // The phone drawer catches focus when its focused child disappears.
+      if (held.current && event.target === area.closest("[role=dialog]") && !area.contains(held.current.el)) return;
+      track(event.target as Element | null);
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      const row = held.current;
+      if (!row || row.el !== event.target) return;
+      // Chrome fires focusout before it disconnects a row being removed.
+      queueMicrotask(() => {
+        if (held.current === row && row.el.isConnected && document.activeElement !== row.el) held.current = undefined;
+      });
+    };
+    track(document.activeElement);
+    document.addEventListener("focusin", onFocusIn, true);
+    area.addEventListener("focusout", onFocusOut);
+    return () => {
+      held.current = undefined;
+      document.removeEventListener("focusin", onFocusIn, true);
+      area.removeEventListener("focusout", onFocusOut);
+    };
+  }, [box]);
+
+  useLayoutEffect(() => {
+    const area = box.current;
+    const was = held.current;
+    if (!area || !was) return;
+    if (area.contains(was.el)) {
+      // Keep the last committed order even if siblings moved while focus stayed put.
+      if (document.activeElement === was.el) was.was = of(was.el) ?? was.was;
+      return;
+    }
+    // Tasks and inbox arrive separately. Let the list and any open fold settle.
+    const timer = setTimeout(() => {
+      if (held.current !== was) return;
+      held.current = undefined;
+      const now = document.activeElement;
+      if (now && now !== document.body && now !== area.closest("[role=dialog]")) return;
+      find(was.was)?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearTimeout(timer);
+  });
+}
+
 export function useWide(query = "(min-width: 1000px)"): boolean {
   return useSyncExternalStore(
     (listener) => {
