@@ -329,6 +329,7 @@ function Always() {
       </ul>
       <h3 className="font-semibold">A result, as soon as one of these is so</h3>
       <ul className="grid list-disc gap-1 pl-5">
+        <li>It reviews a pull request. Whoever wrote that can steer what the reviewer says.</li>
         <li>A check failed or still runs.</li>
         <li>A review of it found something, or the worker names a gap.</li>
         <li>You made the independent review a condition, and it gave no clear word.</li>
