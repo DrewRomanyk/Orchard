@@ -11,7 +11,10 @@ export const EVERY_SPEC = ["app", "components", "decisions", "journey", "large",
 const TABLE = [
   // Rust tests read these pages.
   [/^docs\/decisions\/005-join\.md$/, { rust: ["orchard-host"] }],
+  [/^contracts\/runner\//, { contracts: true, runners: true, rust: ["orchard-core", "orchard-runner"] }],
   [/^contracts\//, { contracts: true, rust: ["orchard-core", "orchard-runner"] }],
+  // Most of a runner's own tests need its product. Its README names them.
+  [/^runners\//, { contracts: true, runners: true }],
   [/^packs\//, { contracts: true, pack: true, rust: ["orchard-packs"] }],
   [/^extensions\/.*\//, { contracts: true, killed: true, rust: ["orchard-packs", "orchard-runner"] }],
   // `check-repo.mjs` looks at every page, and it always runs.
@@ -24,7 +27,9 @@ const TABLE = [
   // The other crates have their own journeys, and the Host has the rest.
   [/^journeys\//, { killed: true, rust: ["orchard-store", "orchard-host"] }],
 
-  [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
+  [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
+  // The runners' own tests use these too.
+  [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/check-repo\.mjs$/, {}],
 
@@ -41,7 +46,7 @@ const TABLE = [
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, pack: false, web: false, killed: false, rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, web: false, killed: false, rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
@@ -54,7 +59,7 @@ export function whatToCheck(files, uses) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.pack = need.web = need.killed = true;
+    need.contracts = need.runners = need.pack = need.web = need.killed = true;
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }

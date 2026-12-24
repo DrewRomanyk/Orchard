@@ -1,5 +1,5 @@
 //! The contract between Orchard and whatever runs agents, as `contracts/runner` describes it.
-//! Nothing uses it yet. See decision 008 for the steps.
+//! The Host ends runs of plugins through it. See decision 008 for the steps.
 
 mod answers;
 mod bridge;

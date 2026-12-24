@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use sqlx::Result;
 
 use crate::{
@@ -15,6 +17,8 @@ pub struct PluginRun {
     pub plugin: String,
     /// The name that every call to the plugin carries. Nothing ever gets it a second time.
     pub run: String,
+    /// It was told `go`, so its agent can have run.
+    pub let_go: bool,
     /// The last `next` whose lines are stored. The plugin may forget what came before it.
     pub after: Option<String>,
 }
@@ -77,31 +81,46 @@ impl Store {
     /// Add what a plugin said since `after` to the log, together with the place to go on from. So
     /// no line is lost or there twice. False, with nothing added, if that place has moved, or if
     /// there are lines and it stays: the next call would bring them again.
+    ///
+    /// Lines that look like Orchard's own get the plugin's name here, so that nobody forgets it.
+    /// `gap` is really Orchard's own and stands before them. Afterwards nobody would hear again
+    /// that something is missing there.
     pub async fn log_from_plugin(
         &self,
         worker: &Worker,
         after: Option<&str>,
         next: &str,
+        gap: Option<&str>,
         lines: &[(LogKind, &str)],
     ) -> Result<bool> {
         if !lines.is_empty() && after == Some(next) {
             return Ok(false);
         }
         let mut tx = self.write().await?;
-        let moved = sqlx::query(&format!(
-            "UPDATE plugin_runs SET after=?4 WHERE {OF} AND after IS ?5"
+        let moved: Option<String> = sqlx::query_scalar(&format!(
+            "UPDATE plugin_runs SET after=?4 WHERE {OF} AND after IS ?5 RETURNING plugin"
         ))
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
         .bind(next)
         .bind(after)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if moved.rows_affected() == 0 {
+        let Some(plugin) = moved else {
             return Ok(false);
-        }
-        add_lines(&mut tx, worker, lines).await?;
+        };
+        let named = lines.iter().map(|&(kind, text)| match kind {
+            LogKind::Orchard | LogKind::Problem => {
+                (kind, format!("The plugin {plugin} says: {text}").into())
+            }
+            _ => (kind, Cow::Borrowed(text)),
+        });
+        let named: Vec<_> = named.collect();
+        let gap = gap.map(|gap| (LogKind::Problem, gap)).into_iter();
+        let named = named.iter().map(|(kind, text)| (*kind, &**text));
+        let lines: Vec<_> = gap.chain(named).collect();
+        add_lines(&mut tx, worker, &lines).await?;
         tx.commit().await?;
         Ok(true)
     }
