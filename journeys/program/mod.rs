@@ -316,7 +316,7 @@ pub struct Orchard {
     program: Child,
     name: String,
     cookie: String,
-    csrf: String,
+    page_key: String,
 }
 
 impl Drop for Orchard {
@@ -534,7 +534,7 @@ impl Orchard {
             program,
             name: name.into(),
             cookie: String::new(),
-            csrf: String::new(),
+            page_key: String::new(),
         };
         let (status, head, session) = orchard
             .ask("POST", "/api/session", Some(&json!({ "code": code })))
@@ -545,7 +545,7 @@ impl Orchard {
             name.eq_ignore_ascii_case("set-cookie").then_some(value)
         });
         orchard.cookie = cookie.unwrap().split(';').next().unwrap().into();
-        orchard.csrf = session["csrf"].as_str().unwrap().into();
+        orchard.page_key = session["pageKey"].as_str().unwrap().into();
         orchard
     }
 
@@ -557,10 +557,10 @@ impl Orchard {
     pub fn events(&self) -> mpsc::Receiver<String> {
         let port = self.name.rsplit(':').next().unwrap();
         let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
-        let (name, cookie) = (&self.name, &self.cookie);
+        let (name, cookie, key) = (&self.name, &self.cookie, &self.page_key);
         let request = format!(
             "GET /api/events HTTP/1.1\r\nHost: {name}\r\nSec-Fetch-Site: same-origin\r\n\
-             Cookie: {cookie}\r\nConnection: close\r\n\r\n"
+             Cookie: {cookie}\r\nX-Orchard-Page-Key: {key}\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(request.as_bytes()).unwrap();
         let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
@@ -582,10 +582,10 @@ impl Orchard {
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: {name}\r\nOrigin: http://{name}\r\n\
              Sec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n\
-             Cookie: {}\r\nX-Orchard-Csrf: {}\r\nConnection: close\r\n\
+             Cookie: {}\r\nX-Orchard-Page-Key: {}\r\nConnection: close\r\n\
              Content-Length: {}\r\n\r\n{body}",
             self.cookie,
-            self.csrf,
+            self.page_key,
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
