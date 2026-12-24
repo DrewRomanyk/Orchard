@@ -63,6 +63,7 @@ A phase can name these for the Lead. They are always about exactly the commit of
 - **A no is stronger than a later yes about the same commit.** Otherwise a Lead could ask until somebody agrees. **A repair ends it:** what was found on commit A says nothing about commit B. A clear review of B is enough, and an old one of A is not.
 - **A review needs a word that Orchard can read,** see [below](#the-word-of-a-review).
 - **A phase cannot ask for a review of its own changes,** because the review comes after it. The reader of a pack refuses that.
+- **`independent_review` only counts together with `checks_passed`** in the setting of a project. A review can say `clear` although a command of the project could not run for it.
 - **The owner's conditions are not in the file.** The owner may still accept with a failed check, as today, so `needs` beside `owner` is refused.
 
 ### The word of a review
@@ -112,6 +113,7 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 | Accept | The result names a gap |
 | | A review of this commit found something, or gave no clear word |
 | | In this phase the Lead answered a question itself. It would accept what rests on its own reading. |
+| | The change touches a file that a check's own command names, or one that agents follow, such as `AGENTS.md`. See [what a worker can weaken](#what-a-worker-can-weaken). |
 | Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign. |
 | Design | It changes Outcome, Acceptance or Scope of a design that the owner approved |
 
@@ -138,6 +140,35 @@ If something changed, nothing happens and the Lead reads again. What the Lead is
 Today each decision of the owner keeps the number of the setting that counted, each check with its attempt, and each review of the same commit with its word. The result itself has the commit, the approval and the gaps.
 
 The page then says "Accepted by the Lead", with this below it. Such decisions are news and not under "Needs you".
+
+### Ways around the owner
+
+What a Lead, or a text that it reads, could try. The [rules](../../crates/core/src/accept.rs) of the last column are built and nothing uses them yet. Each way gets its own test before a Lead may accept anything.
+
+| Way | What stops it |
+|---|---|
+| Accept without a setting, after it was taken back, or with its old number after it was given again | The number is compared in the step that stores the answer |
+| Accept a phase, a workflow or a project that the setting does not cover | It counts for one phase, one text and one project. The Host reads the workflow and its marks from the pack and never from the page. |
+| Accept something else than it read | Commit, approval, checks and the reviews by their IDs are compared |
+| Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
+| Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
+| Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |
+| Pass over a doubt | [The Host looks for the signs](#what-unsure-is), not the Lead |
+| Give itself the right | No tool changes a setting. A list of tasks or a pack only suggests. |
+| Tire the owner out, or come late | After three times "no" the owner decides. An ended run is refused, and a repeated call decides once. |
+| Start more than the owner allowed | A yes starts nothing, except what the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). It sends nothing. |
+| Go on while the project or the task is paused | It gets no result during a pause, and what it already has goes to the owner. |
+| Decide while the owner is at it | Whoever is stored first counts. After a decision, a note or "I decide this" of the owner the Lead is refused, and its answer is not kept for later. If the Lead was first, the owner can reopen it. That a page is open is no sign, because Orchard cannot tell who looks. |
+| Work on another account than the owner had in mind | The setting names the account. On another one the owner decides until they give the right again. |
+
+### What a worker can weaken
+
+The owner chooses the command of a check. What it runs lies in the repository, so a worker can change a test in the same change that it is meant to try. "Passed" then says less than it seems. **No program can tell a good change of a test from a bad one.** So Orchard does what it can tell [by names](../../crates/core/src/touched.rs):
+
+- **The owner decides** if the change touches a file that the command itself names, such as `scripts/check.mjs`, or one that agents follow.
+- **The Lead and the page name** every changed test, script and setting, as far as its name says so. That sends nothing to the owner, because most good changes touch a test.
+
+**This stays open:** a script that the named one calls, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
 
 ## Ready, merge and deploy
 
