@@ -990,7 +990,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- What the owner sent, or began to send, to the place of the project. It is written down before
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
--- `branch_there` and `request_there` say what the place has of it, as far as anybody knows.
+-- `branch_there` and `request_there` say what the place has of it, as far as anybody knows. `as_sent`
+-- is 0 if somebody went on with the branch before Orchard saw the pull request.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1016,6 +1017,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     branch_there TEXT NOT NULL DEFAULT 'no' CHECK (branch_there IN ('no', 'yes', 'maybe')),
     request_there TEXT NOT NULL DEFAULT 'no' CHECK (request_there IN ('no', 'yes', 'maybe')),
     number INTEGER,
+    as_sent INTEGER NOT NULL DEFAULT 1 CHECK (as_sent IN (0, 1)),
     problem TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -1082,6 +1084,70 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS beforehand_update AFTER UPDATE ON beforehand BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The
+-- newest one of a project is open until the owner decides. `list` is what the Lead sent. `workflows`
+-- has each workflow that it names, and `checks` the project's checks, both as they were then.
+CREATE TABLE IF NOT EXISTS proposals (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    call TEXT NOT NULL CHECK (call <> ''),
+    account TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    list TEXT NOT NULL CHECK (json_valid(list)),
+    workflows TEXT NOT NULL CHECK (json_valid(workflows)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    UNIQUE (space, number),
+    UNIQUE (space, phase, generation, call),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS proposals_by_project ON proposals (space, project, number);
+
+-- What became of one. `decided_by` is the role and `who` the person, `permission` is what allowed it.
+-- Only the owner decides, with a tap of their own. This is a table of its own so that another role
+-- can be added without touching the lists. `starts` has the account of each line that starts by
+-- itself, as the owner chose it.
+CREATE TABLE IF NOT EXISTS proposal_decisions (
+    space TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
+    decided_by TEXT NOT NULL CHECK (decided_by = 'owner'),
+    permission TEXT NOT NULL CHECK (permission = 'own_tap'),
+    who TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    starts TEXT NOT NULL CHECK (json_valid(starts)),
+    PRIMARY KEY (space, number),
+    FOREIGN KEY (space, number) REFERENCES proposals (space, number)
+) STRICT;
+
+-- The task that each line became. `publication` is the approval that came with the list.
+CREATE TABLE IF NOT EXISTS proposal_tasks (
+    space TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    line TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER,
+    PRIMARY KEY (space, number, line),
+    UNIQUE (space, task),
+    FOREIGN KEY (space, number) REFERENCES proposal_decisions (space, number),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS proposals_insert AFTER INSERT ON proposals BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS proposal_decisions_insert AFTER INSERT ON proposal_decisions BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM proposals
+        WHERE number = new.number;
 END;
 
 -- A project shows its initiatives.

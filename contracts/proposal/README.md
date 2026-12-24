@@ -1,6 +1,6 @@
 # The Lead's list of new tasks, format 1
 
-Proposal, and nothing of it is built. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
+The store keeps a list, accepts it with one tap and declines it, see [the journey](../../journeys/accept-a-list.rs). The Lead's tool and the page are not built, so nobody can send one yet. The reasons are in decision [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md). A running Lead proposes a list. The owner accepts exactly the list on screen with one tap, or nothing of it.
 
 **Format 1 only adds tasks.** To change, split, move or drop one that exists comes later, each with what it does to a running worker. Until then the Host refuses those fields.
 
@@ -17,9 +17,11 @@ Proposal, and nothing of it is built. The reasons are in decision [009](../../do
 
 The Host refuses the whole list and says which line and why, if
 
+- it has no task, or a task has no title,
 - a key is there twice, or `onNew` names no other line,
 - a workflow, a phase, an account, an initiative or a task does not exist, the initiative is not open or belongs to another project, or the other task was dropped,
-- the waits break a rule of [waits](../waits/README.md), for example with a circle.
+- the waits break a rule of [waits](../waits/README.md), for example with a circle,
+- `design.accept` is `true` and designing still waits for something. Then the design stays a draft, or it waits only for a design that the same tap approves.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner can repair both and sees them beside the line. An account of a plugin in `starts` is refused, from the Lead and in the tap, because [each run there needs its own tap](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
 
@@ -42,9 +44,11 @@ The page shows the whole list first, and at each line what the tap does:
 
 In one step the Host then
 
-1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows and the project's checks are the ones shown,
+1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows, the project's checks, its base branch, the flags of other tasks that a line waits for and the tool of each chosen account are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account has a budget or No limit, and a tool that says who is signed in names somebody,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
+
+The base branch, the flags and the tools are those of today, so the tap carries what the page showed. If one differs, the page is old: it reads the list again, and the owner can tap again without a new list. All lines on one account start for the same person.
 
 Nothing starts inside the tap. What may start by itself does so afterwards by the rules of decision 003. The same tap twice works once. Its waits count as the owner's from then on, so loosening one needs the owner.
 

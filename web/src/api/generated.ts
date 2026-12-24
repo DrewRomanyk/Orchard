@@ -732,6 +732,11 @@ export type NewsLine = {
   tasks: Array<string>,
 };
 
+export type NotPassed = {
+  name: string,
+  state: CheckState,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Note = {
   requestId: string,
@@ -1217,8 +1222,43 @@ export type SendPullRequest = {
   text: string,
 };
 
+/** One that was sent, as it was on screen. */
+export type SendingShown = {
+  id: string,
+  tries: number,
+};
+
 /** `half` did not get to the end. It goes on only with Finish. */
 export type SendingState = "sending" | "half" | "open";
+
+/** All that would leave this computer, besides the files, the title and the text. */
+export type Sends = {
+  /** The accepted result that it is about. The commit has exactly its files. */
+  resultId: string,
+  host: string,
+  repository: string,
+  /** Everybody can read it. */
+  public: boolean,
+  /** The branch it is for. */
+  base: string,
+  branch: string,
+  /** The one commit starts from this one. */
+  parent: string,
+  /**
+   * Name and address, as the owner's own git says. The commit names them as its author and as
+   * its committer.
+   */
+  author: string,
+  /** The last line of the commit. The rest is the title. */
+  credit: string,
+  /**
+   * The changed files that GitHub itself can run. Sending may also start programs that the task
+   * does not change, with the repository's secrets and before anybody merges.
+   */
+  programs: Array<string>,
+  /** Checks that had not passed when it was accepted. */
+  notPassed: Array<NotPassed>,
+};
 
 /** What the owner sent of the task. */
 export type SentPullRequest = {
@@ -1236,7 +1276,7 @@ export type SentPullRequest = {
   number?: number,
   /** Where to read it. */
   address?: string,
-  /** How far it came and why not further, in a sentence. */
+  /** How far it came and why not further, or what else is in it, in a sentence. */
   problem?: string,
 };
 

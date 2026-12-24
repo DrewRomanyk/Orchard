@@ -236,7 +236,12 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     place.git(&["clone", "--quiet", "--bare", ".", there]);
     // The owner's own settings, and none of whoever runs this test.
     let home = place.path("home");
-    std::fs::create_dir_all(&home).unwrap();
+    // Orchard opens tools to a check by where they are in the home folder. Checks run on Node, which
+    // can be in the real one. Nothing else of that one is here.
+    let tools = ".local/share/mise/installs";
+    std::fs::create_dir_all(home.join(tools).parent().unwrap()).unwrap();
+    let real = std::env::home_dir().unwrap().join(tools);
+    std::os::unix::fs::symlink(real, home.join(tools)).unwrap();
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let project = orchard.add_project_with(
         &place,
@@ -312,11 +317,11 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     says(json!({ "full_name": "tide/clock" }));
     refused("is called tide/clock");
     says(json!({ "private": false }));
+    refused("--scopes workflow");
+    scopes("X-Oauth-Scopes: gist, repo, workflow\r\n");
     refused("Set user.name");
     let settings = "[user]\nname = Kim\nemail = kim@example.com\n";
     std::fs::write(home.join(".gitconfig"), settings).unwrap();
-    refused("--scopes workflow");
-    scopes("X-Oauth-Scopes: gist, repo, workflow\r\n");
 
     let before = git(Path::new(there), &["for-each-ref"]);
     let (code, sent) = shown();
@@ -437,8 +442,8 @@ case "$*" in
     cat > posted
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     sha=$(git --git-dir='THERE' for-each-ref --format='%(objectname)' refs/heads/orchard)
-    echo "[{\"number\":7,\"head\":{\"sha\":\"$sha\"}}]" > all
-    echo "{\"number\":7,\"head\":{\"sha\":\"$sha\"}}";;
+    echo "[{\"number\":7,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}]" > all
+    echo "{\"number\":7,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}";;
 *commits*) echo '[]';;
 *) cat all;;
 esac
@@ -490,20 +495,32 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     orchard.died();
     let orchard = Orchard::start(&place);
     let sent = |orchard: &Orchard| orchard.task(&alarms)["pullRequest"].clone();
+    // It says what is there before the owner decides.
+    let nothing = || {
+        let half = sent(&orchard);
+        let says = "Nothing of it is at tide/timer";
+        half["state"] == "half" && text(&half["problem"]).contains(says)
+    };
+    until("it looked", nothing);
     let half = sent(&orchard);
-    assert_eq!(half["state"], "half");
-    assert!(
-        text(&half["problem"]).contains("Nobody knows whether anything"),
-        "{half}"
-    );
     assert_eq!(git(&there, &["for-each-ref"]), before);
     // The same tap once more does nothing new, and says how it stands.
     let again = orchard.tap(&path, &first);
     assert_eq!(again["pullRequest"], half);
     assert_eq!(refused(&orchard, "/title", json!("Another")), 409);
 
-    // The branch gets there, and the pull request does not.
+    // The project's work goes elsewhere now, and the owner did not agree to send this there.
     let finish = format!("{path}/finish");
+    let upstream = format!("/api/projects/{project}/upstream");
+    let mut other = at.clone();
+    other["branch"] = "next".into();
+    git(&there, &["branch", "next", "main"]);
+    orchard.tap(&upstream, &json!({ "upstream": other, "was": at }));
+    let shown_half = json!({ "shown": half["shown"] });
+    assert_eq!(orchard.refused(&finish, &shown_half).0, 409);
+    orchard.tap(&upstream, &json!({ "upstream": at, "was": other }));
+
+    // The branch gets there, and the pull request does not.
     let ended = |tries: i64| {
         let is = || {
             let sent = sent(&orchard);
@@ -522,7 +539,18 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     // From a page that still shows the try before.
     let old = json!({ "shown": { "id": half["shown"]["id"], "tries": 1 } });
     assert_eq!(orchard.refused(&finish, &old).0, 409);
-    orchard.tap(&finish, &json!({ "shown": half["shown"] }));
+    // Two windows, and both show it. Only one of them sends.
+    let both = std::thread::scope(|scope| {
+        let tap = || {
+            let shown = json!({ "shown": half["shown"] });
+            orchard.try_tap(&finish, &shown).unwrap().0
+        };
+        let two = [scope.spawn(tap), scope.spawn(tap)];
+        let mut codes = two.map(|one| one.join().unwrap());
+        codes.sort();
+        codes
+    });
+    assert_eq!(both, [200, 409]);
     let open = ended(3);
     assert_eq!(
         (&open["state"], &open["number"]),
@@ -531,6 +559,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
 
+    let asked = std::fs::read_to_string(github.join("asked")).unwrap();
+    assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
     let posted = std::fs::read_to_string(github.join("posted")).unwrap();
     let posted: Value = serde_json::from_str(&posted).unwrap();
     let branch = text(&shown["sends"]["branch"]);

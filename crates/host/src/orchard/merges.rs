@@ -28,6 +28,7 @@ pub struct Looked {
 impl Orchard {
     /// Looks at every project. One slow repository keeps no other one waiting.
     pub(super) async fn look_everywhere(&self) {
+        let unsure = self.spawn(|orchard| async move { orchard.look_at_unsure_sendings().await });
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
@@ -38,6 +39,7 @@ impl Orchard {
         for one in looks.collect::<Vec<_>>() {
             let _ = one.await;
         }
+        let _ = unsure.await;
     }
 
     /// Looks again at whatever the task waits for in a repository, right before a start asks.

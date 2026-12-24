@@ -11,6 +11,7 @@ mod initiatives;
 mod leads;
 mod plugins;
 mod projects;
+mod proposals;
 mod read;
 mod requests;
 mod results;
@@ -40,6 +41,10 @@ pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
 pub use projects::{NewProject, Settings};
+pub use proposals::{
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
+    StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+};
 pub use read::*;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
@@ -105,7 +110,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 12;
+const VERSION: i64 = 13;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

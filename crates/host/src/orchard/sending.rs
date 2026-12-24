@@ -7,7 +7,9 @@ use orchard_core::{
     loose_words::{Does, apart, in_title},
     point::{Point, Stage},
 };
-use orchard_runner::{Commit, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author};
+use orchard_runner::{
+    Commit, Found, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author,
+};
 use orchard_store::{
     CheckState, CheckView, NewSending, PhaseView, ProjectView, ResultView, SendingState,
     SendingView, TaskView, There as Has, UpstreamView,
@@ -163,6 +165,31 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     ))
 }
 
+fn named(project: &ProjectView) -> Reply<&UpstreamView> {
+    (project.upstream.as_ref()).ok_or_else(|| {
+        blocked("This project has no place on GitHub yet. Name one in its settings.")
+    })
+}
+
+fn opened(one: orchard_runner::Opened) -> SendingState {
+    SendingState::Open {
+        number: i64::try_from(one.number).unwrap_or(i64::MAX),
+        as_sent: one.as_sent,
+    }
+}
+
+fn stored(got: Got) -> Has {
+    let known = |known| match known {
+        Known::Yes => Some(true),
+        Known::No => Some(false),
+        Known::Maybe => None,
+    };
+    Has {
+        branch: known(got.branch),
+        request: known(got.request),
+    }
+}
+
 /// A pull request that can be sent now.
 struct Ready {
     shown: PullRequest,
@@ -190,11 +217,7 @@ impl Orchard {
         project: &'a ProjectView,
         finished: &Finished<'_>,
     ) -> Reply<There<'a>> {
-        let Some(upstream) = &project.upstream else {
-            return Err(blocked(
-                "This project has no place on GitHub yet. Name one in its settings.",
-            ));
-        };
+        let upstream = named(project)?;
         let place = self.place_of(upstream)?;
         let Some(sign_in) = self.sign_in_for(&upstream.host) else {
             return Err(blocked(
@@ -238,7 +261,7 @@ impl Orchard {
                 SendingState::Sending => {
                     return Err(blocked("Orchard is sending this task's work right now."));
                 }
-                SendingState::Open(number) => {
+                SendingState::Open { number, .. } => {
                     return Err(blocked(format!(
                         "This task has pull request #{number} already. Orchard cannot send a \
                          later result to it yet."
@@ -246,6 +269,7 @@ impl Orchard {
                 }
             },
         };
+        named(&project)?;
         let finished = Finished::of(&view)?;
         let there = self.there(&project, &finished).await?;
         let There {
@@ -377,7 +401,7 @@ impl Orchard {
         }
         let project = self.task_view(task).await?.summary.project;
         if send.instead.is_some() {
-            self.is_not_there(task).await?;
+            self.is_not_there(&project, task).await?;
         }
         new.files = ready.files.as_str().into();
         new.commit = self.commit_of(&project, &new).await?.as_str().into();
@@ -420,18 +444,45 @@ impl Orchard {
     }
 
     /// Before another one takes its place. The answer about it can have been lost.
-    async fn is_not_there(&self, task: &str) -> Reply<()> {
+    async fn is_not_there(&self, project: &str, task: &str) -> Reply<()> {
         let Some(old) = self.task_view(task).await?.sending else {
             return Ok(());
         };
-        let request = self.request(&old)?;
-        let Some(number) = runner(move || request.find(true)).await? else {
-            return Ok(());
+        if let Found::Ours(_) = self.look_at_sending(project, &old).await? {
+            return Err(outdated("The earlier pull request was opened after all."));
+        }
+        Ok(())
+    }
+
+    /// Asks what is there of one that is half there, and writes it down. It sends nothing.
+    async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<Found> {
+        let SendingState::Half { why } = &one.state else {
+            return Ok(Found::Nothing);
         };
-        let open = SendingState::Open(show::whole(number));
-        self.store.sent(SPACE, &old.id, &open, ALL).await?;
+        let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
+        let (found, got) = runner(move || copy.look(&request)).await?;
+        let state = match &found {
+            Found::Ours(one) => opened(*one),
+            _ => SendingState::Half { why: why.clone() },
+        };
+        let about = (&*one.id, one.tries);
+        self.store.sent(SPACE, about, &state, stored(got)).await?;
         self.changed();
-        Err(outdated("The earlier pull request was opened after all."))
+        Ok(found)
+    }
+
+    /// After a stop or a lost answer nobody knows what is there. The page says it before the owner
+    /// taps Finish.
+    pub(super) async fn look_at_unsure_sendings(&self) {
+        for task in self.store.unsure_sendings(SPACE).await.unwrap_or_default() {
+            let Ok(view) = self.task_view(&task).await else {
+                continue;
+            };
+            if let Some(one) = &view.sending {
+                // Nobody waits for it. The next look asks again.
+                let _ = self.look_at_sending(&view.summary.project, one).await;
+            }
+        }
     }
 
     async fn commit_of(&self, project: &str, what: &NewSending) -> Reply<Commit> {
@@ -481,7 +532,8 @@ impl Orchard {
                 }
             };
             // Without this it would look as if Orchard were still at it.
-            while let Err(error) = orchard.store.sent(SPACE, &one.id, &state, there).await {
+            let about = (&*one.id, one.tries);
+            while let Err(error) = orchard.store.sent(SPACE, about, &state, there).await {
                 eprintln!("How far a pull request came could not be written down: {error}");
                 if orchard.is_closing() {
                     return;
@@ -513,19 +565,8 @@ impl Orchard {
             request: before(one.there.request),
         };
         Ok(match runner(move || Ok(copy.send(&request, got))).await? {
-            Ok(number) => (SendingState::Open(show::whole(number)), ALL),
-            Err(half) => {
-                let after = |known| match known {
-                    Known::Yes => Some(true),
-                    Known::No => Some(false),
-                    Known::Maybe => None,
-                };
-                let there = Has {
-                    branch: after(half.got.branch),
-                    request: after(half.got.request),
-                };
-                (SendingState::Half { why: half.why }, there)
-            }
+            Ok(one) => (opened(one), ALL),
+            Err(half) => (SendingState::Half { why: half.why }, stored(half.got)),
         })
     }
 

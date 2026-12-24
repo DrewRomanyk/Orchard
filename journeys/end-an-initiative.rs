@@ -16,8 +16,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Answered, Approve, Choice, Completing, Dropping, Ending, InitiativeView, LeadShown,
-    LeadStarted, Moved, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report, Shown, Store,
-    TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
+    LeadStarted, Moved, NewSending, NewsView, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Shown, Store, TakingUp, Tap, Tapped, Told, Undoes, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -931,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 69] = [
+const STILL: [(&str, &str); 72] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
     ("was_made", "only reads"),
@@ -946,6 +946,9 @@ const STILL: [(&str, &str); 69] = [
     ("change_initiative", "about an initiative"),
     ("open_initiative", "about an initiative"),
     ("create_task", "about a project"),
+    ("propose", "about a project, and creates nothing"),
+    ("accept_proposal", "about a project, and only adds tasks"),
+    ("decline_proposal", "about a project, and creates nothing"),
     ("create_project", "about a project"),
     ("change_project", "about a project"),
     ("set_upstream", "about a project"),

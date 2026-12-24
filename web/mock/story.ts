@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
+  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -21,6 +21,8 @@ export interface World {
   /** By exact commit or set-aside ref, or by phase for whatever its newest save is. */
   changes: Map<string, FileChange[]>;
   leadNotes: Map<string, FileChange[]>;
+  /** What the owner and a Lead wrote to each other, by project. */
+  leadTalk: Map<string, LeadMessage[]>;
   /** By project, newest first. */
   feedback: Map<string, Feedback[]>;
   /** The first answer to this question finds that its wording has just changed. */
@@ -214,6 +216,7 @@ export function story(now = Date.now()): World {
   const logs: World["logs"] = new Map();
   const changes: World["changes"] = new Map();
   const leadNotes: World["leadNotes"] = new Map();
+  const leadTalk: World["leadTalk"] = new Map();
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
@@ -640,5 +643,5 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
 }

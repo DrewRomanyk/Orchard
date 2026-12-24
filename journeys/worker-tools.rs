@@ -2,6 +2,8 @@
 #![cfg(unix)]
 
 mod host;
+#[path = "../crates/runner/tests/common/own_program.rs"]
+mod own_program;
 
 use std::{
     fs,
@@ -14,6 +16,7 @@ use std::{
 
 use host::{Desk, LEAD, Running, WORKER};
 use orchard_host::{HostKey, Limits, RunFile, desk::Role};
+use own_program::own;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
@@ -53,7 +56,7 @@ impl Bridge {
 
     fn spawn(run: &RunFile, env: &[(&str, String)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        let mut child = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
             .args(["mcp", "--run"])
             .arg(private_file(dir.path(), run))
             .envs(env.iter().cloned())
@@ -259,6 +262,7 @@ async fn a_lead_has_its_own_tools_and_hears_what_it_may_not_do() {
             "get_brief",
             "take_messages",
             "save_progress",
+            "read_plan",
             "answer_question",
             "pass_up",
             "reply_to_owner",
@@ -797,7 +801,7 @@ async fn a_run_file_others_can_read_or_that_points_elsewhere_is_refused() {
         &RunFile::new(1, "very-secret".into(), &HostKey::new()),
     );
     let refused = async |why: &str| {
-        let bridge = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        let bridge = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
             .args(["mcp", "--run"])
             .arg(&path)
             .stdin(Stdio::null())
@@ -1147,6 +1151,7 @@ async fn every_tool_answers_a_call_that_fits() {
         ("request_help", question(), "\"requestId\": \"q-1\""),
     ];
     let lead = [
+        ("read_plan", json!({}), "\"accounts\": ["),
         ("answer_question", answer, "\"state\": \"answered\""),
         (
             "pass_up",

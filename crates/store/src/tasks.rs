@@ -90,45 +90,7 @@ impl Store {
         if !project || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
         }
-        let id = new_id(&mut tx, "t").await?;
-        sqlx::query(
-            "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
-            VALUES (?,?,?,?,?,?,?)",
-        )
-        .bind(space)
-        .bind(&id)
-        .bind(new.project)
-        .bind(new.title)
-        .bind(new.outcome)
-        .bind(new.workflow)
-        .bind(new.snapshot)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
-            .bind(space)
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
-        for (position, phase) in (1..).zip(new.phases) {
-            let phase_id = new_id(&mut tx, "p").await?;
-            sqlx::query(
-                "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-                read_only,skills) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            )
-            .bind(space)
-            .bind(phase_id)
-            .bind(new.project)
-            .bind(&id)
-            .bind(position)
-            .bind(phase.name)
-            .bind(phase.purpose)
-            .bind(phase.proof)
-            .bind(phase.read_only)
-            .bind(json(phase.skills))
-            .execute(&mut *tx)
-            .await?;
-        }
-        add_revision(&mut tx, tap, &id, 1, new.design).await?;
+        let (id, _) = insert(&mut tx, space, tap.owner, new).await?;
         tap.record(&mut tx, &what, &id, Some(new.project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -160,7 +122,7 @@ impl Store {
         if after != latest {
             return Ok(Refusal::Outdated.into());
         }
-        add_revision(&mut tx, tap, task, after + 1, text).await?;
+        add_revision(&mut tx, tap.space, tap.owner, task, after + 1, text).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(after + 1))
@@ -253,14 +215,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let number = latest + 1;
-        sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES (?,?,?,?,?)")
-            .bind(space)
-            .bind(task)
-            .bind(number)
-            .bind(shown.revision)
-            .bind(tap.owner)
-            .execute(&mut *tx)
-            .await?;
+        publish(&mut tx, tap, task, number, shown.revision).await?;
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",
@@ -310,6 +265,58 @@ impl Store {
     }
 }
 
+/// The task with its phases, the first revision of its design by `author`, and a plan without waits.
+/// Gives its ID and those of the phases in order.
+pub(crate) async fn insert(
+    tx: &mut SqliteConnection,
+    space: &str,
+    author: &str,
+    new: NewTask<'_>,
+) -> Result<(String, Vec<String>)> {
+    let id = new_id(tx, "t").await?;
+    sqlx::query(
+        "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+        VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(&id)
+    .bind(new.project)
+    .bind(new.title)
+    .bind(new.outcome)
+    .bind(new.workflow)
+    .bind(new.snapshot)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
+        .bind(space)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    let mut phases = Vec::new();
+    for (position, phase) in (1..).zip(new.phases) {
+        let phase_id = new_id(tx, "p").await?;
+        sqlx::query(
+            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
+            read_only,skills) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(&phase_id)
+        .bind(new.project)
+        .bind(&id)
+        .bind(position)
+        .bind(phase.name)
+        .bind(phase.purpose)
+        .bind(phase.proof)
+        .bind(phase.read_only)
+        .bind(json(phase.skills))
+        .execute(&mut *tx)
+        .await?;
+        phases.push(phase_id);
+    }
+    add_revision(tx, space, author, &id, 1, new.design).await?;
+    Ok((id, phases))
+}
+
 /// Tell one phase which revision is approved now.
 pub(crate) async fn tell_design(
     tx: &mut SqliteConnection,
@@ -338,16 +345,36 @@ pub(crate) async fn tell_design(
 
 async fn add_revision(
     tx: &mut SqliteConnection,
-    tap: Tap<'_>,
+    space: &str,
+    author: &str,
     task: &str,
     number: i64,
     text: &str,
 ) -> Result<()> {
     sqlx::query("INSERT INTO revisions(space,task,number,text,author) VALUES (?,?,?,?,?)")
-        .bind(tap.space)
+        .bind(space)
         .bind(task)
         .bind(number)
         .bind(text)
+        .bind(author)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Save the approval of one revision. What it means for the rest of the task is up to the caller.
+pub(crate) async fn publish(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    number: i64,
+    revision: i64,
+) -> Result<()> {
+    sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES (?,?,?,?,?)")
+        .bind(tap.space)
+        .bind(task)
+        .bind(number)
+        .bind(revision)
         .bind(tap.owner)
         .execute(tx)
         .await?;

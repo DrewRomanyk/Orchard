@@ -69,6 +69,25 @@ impl Got {
     };
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened {
+    pub number: u64,
+    /// `false` if somebody went on with the branch, so that it has something else too.
+    pub as_sent: bool,
+}
+
+/// What there is already of our commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Nothing,
+    Ours(Opened),
+    /// Somebody opened one for another branch, or changed that of ours.
+    Elsewhere {
+        number: u64,
+        base: String,
+    },
+}
+
 /// It did not get to the end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Half {
@@ -88,6 +107,13 @@ enum At {
 struct Listed {
     number: u64,
     head: Head,
+    base: Base,
+}
+
+#[derive(Deserialize)]
+struct Base {
+    #[serde(rename = "ref")]
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -140,8 +166,8 @@ impl Project {
     }
 
     /// Brings the commit there and opens the pull request, or finds what an earlier try did. `got` is
-    /// how far that one came. Gives the number.
-    pub fn send(&self, one: &Request, mut got: Got) -> std::result::Result<u64, Half> {
+    /// how far that one came.
+    pub fn send(&self, one: &Request, mut got: Got) -> std::result::Result<Opened, Half> {
         // Until something new is known, what an earlier try left still counts.
         let half = |got, error: crate::Error| Half {
             got,
@@ -149,23 +175,46 @@ impl Project {
         };
         // First, because the branch of a merged one can be gone, and must not come back.
         let again = got != Got::NOTHING;
-        if let Some(number) = one.find(again).map_err(|error| half(got, error))? {
-            return Ok(number);
+        match one.find(again).map_err(|error| half(got, error))? {
+            Found::Ours(opened) => return Ok(opened),
+            Found::Elsewhere { number, base } => {
+                got.request = Known::No;
+                let why = format!(
+                    "Pull request #{number} at {} has this commit, but it is for {base} and not \
+                     for {}. Change that there, or send it again under another name.",
+                    one.place.repository, one.place.branch
+                );
+                return Err(Half { got, why });
+            }
+            Found::Nothing => got.request = Known::No,
         }
-        got.request = Known::No;
         self.push(one, &mut got).map_err(|error| half(got, error))?;
         match one.open() {
-            Ok(number) => Ok(number),
-            // Only the answer can be lost.
-            Err(error) => match one.find(false) {
-                Ok(Some(number)) => Ok(number),
-                Ok(None) => Err(half(got, error)),
+            Ok(opened) => Ok(opened),
+            // Only the answer can be lost. By then somebody can have gone on with the branch.
+            Err(error) => match one.find(true) {
+                Ok(Found::Ours(opened)) => Ok(opened),
+                Ok(_) => Err(half(got, error)),
                 Err(_) => {
                     got.request = Known::Maybe;
                     Err(half(got, error))
                 }
             },
         }
+    }
+
+    /// What is there now of an earlier try. It sends nothing.
+    pub fn look(&self, one: &Request) -> Result<(Found, Got)> {
+        let found = one.find(true)?;
+        let branch = match self.branch_at(one)? {
+            At::Ours => Known::Yes,
+            At::Nothing | At::Other => Known::No,
+        };
+        let request = match found {
+            Found::Ours(_) => Known::Yes,
+            _ => Known::No,
+        };
+        Ok((found, Got { branch, request }))
     }
 
     /// Adds the branch if there is none of this name. Nothing that is there is ever changed.
@@ -244,7 +293,7 @@ impl Request {
 
     /// The pull request that was opened for exactly this commit, also if it is closed or merged.
     /// `again` if it can be from an earlier try. Then somebody can have gone on with the branch.
-    pub fn find(&self, again: bool) -> Result<Option<u64>> {
+    pub fn find(&self, again: bool) -> Result<Found> {
         let repository = &self.place.repository;
         let owner = repository.split('/').next().unwrap_or_default();
         let answer = self.sign_in.api(
@@ -268,16 +317,30 @@ impl Request {
                 self.place.host
             ));
         };
-        let ours = all.iter().find(|one| one.head.sha == self.commit.as_str());
-        match ours {
-            Some(one) => Ok(Some(one.number)),
-            None if again => self.find_by_commit(),
-            None => Ok(None),
+        let ours = |one: &&Listed| one.head.sha == self.commit.as_str();
+        match self.for_our_base(all.iter().filter(ours)) {
+            Found::Nothing if again => self.find_by_commit(),
+            found => Ok(found),
         }
     }
 
+    /// The one for the base that the owner agreed to, or else one for another.
+    fn for_our_base<'a>(&self, all: impl Iterator<Item = &'a Listed>) -> Found {
+        let mut elsewhere = Found::Nothing;
+        for one in all {
+            let number = one.number;
+            if one.base.name == self.place.branch {
+                let as_sent = one.head.sha == self.commit.as_str();
+                return Found::Ours(Opened { number, as_sent });
+            }
+            let base = plain(one.base.name.as_bytes(), 200);
+            elsewhere = Found::Elsewhere { number, base };
+        }
+        elsewhere
+    }
+
     /// The one from our branch that has our commit, whatever came on top of it.
-    fn find_by_commit(&self) -> Result<Option<u64>> {
+    fn find_by_commit(&self) -> Result<Found> {
         let path = format!(
             "repos/{}/commits/{}/pulls",
             self.place.repository, self.commit
@@ -289,7 +352,7 @@ impl Request {
             let said = String::from_utf8_lossy(&answer.stderr);
             // The repository was there a moment ago, so it does not know the commit.
             if said.contains("HTTP 404") || said.contains("HTTP 422") {
-                return Ok(None);
+                return Ok(Found::Nothing);
             }
             return refused(no_answer(&self.place, &answer));
         }
@@ -302,13 +365,13 @@ impl Request {
         // Somebody's copy of the repository can have a branch of the same name, on top of ours.
         let is_here =
             |whose: &Whose| (whose.full_name).eq_ignore_ascii_case(&self.place.repository);
-        let ours = all.iter().find(|one| {
+        let ours = |one: &&Listed| {
             one.head.name == self.branch && one.head.repo.as_ref().is_some_and(is_here)
-        });
-        Ok(ours.map(|one| one.number))
+        };
+        Ok(self.for_our_base(all.iter().filter(ours)))
     }
 
-    fn open(&self) -> Result<u64> {
+    fn open(&self) -> Result<Opened> {
         let what = json!({
             "title": self.title,
             "body": self.text,
@@ -324,7 +387,13 @@ impl Request {
         let opened = serde_json::from_slice::<Listed>(&answer?);
         opened.map_or_else(
             |_| failed("The answer about the pull request has an unknown form"),
-            |one| Ok(one.number),
+            |one| {
+                Ok(Opened {
+                    number: one.number,
+                    // Somebody can change the branch between the push and this.
+                    as_sent: one.head.sha == self.commit.as_str(),
+                })
+            },
         )
     }
 }

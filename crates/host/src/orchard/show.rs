@@ -350,10 +350,6 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     }
 }
 
-pub fn whole(number: u64) -> i64 {
-    i64::try_from(number).unwrap_or(i64::MAX)
-}
-
 pub fn sending(one: &store::SendingView) -> SendingShown {
     SendingShown {
         id: one.id.clone(),
@@ -365,7 +361,16 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
-        store::SendingState::Open(number) => (SendingState::Open, Some(*number), None),
+        store::SendingState::Open { number, as_sent } => {
+            let changed = (!as_sent).then(|| {
+                format!(
+                    "Somebody changed {} there before Orchard saw #{number}. So it has something \
+                     else than what you sent.",
+                    what.branch
+                )
+            });
+            (SendingState::Open, Some(*number), changed)
+        }
         store::SendingState::Half { why } => {
             let has = match (one.there.branch, one.there.request) {
                 (Some(false), _) => format!("Nothing of it is at {}.", what.repository),

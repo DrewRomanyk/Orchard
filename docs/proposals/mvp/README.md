@@ -76,7 +76,7 @@ Offered over MCP by `orchard mcp`, which only forwards to the Host with the run'
 | `submit_feedback` | The [existing contract](../../../contracts/submit-feedback/README.md) |
 | `finish_phase` | Saves, then proposes a result with a summary and known gaps. Never marks the phase done. |
 
-The Lead has `get_brief`, `take_messages`, `save_progress` for its notes, `answer_question`, `pass_up`, `reply_to_owner`, `submit_feedback` and `finish`.
+The Lead has `get_brief`, `take_messages`, `save_progress` for its notes, `read_plan`, `answer_question`, `pass_up`, `reply_to_owner`, `submit_feedback` and `finish`.
 
 ## Accounts
 

@@ -39,8 +39,11 @@ pub enum SendingState {
     Sending,
     /// It did not get to the end. Only the owner lets it go on.
     Half { why: String },
-    /// The number of the pull request.
-    Open(i64),
+    Open {
+        number: i64,
+        /// `false` if it has something else too, because somebody went on with the branch.
+        as_sent: bool,
+    },
 }
 
 /// Whether the place has something. `None` if nobody knows, for example after a lost answer.
@@ -112,7 +115,10 @@ pub(crate) async fn sending(
             commit: row.try_get("commit_id")?,
         },
         state: match (number, &*state) {
-            (Some(number), _) => SendingState::Open(number),
+            (Some(number), _) => SendingState::Open {
+                number,
+                as_sent: row.try_get("as_sent")?,
+            },
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
                 why: row.try_get("problem")?,
@@ -282,34 +288,48 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// How far the last try came. One that was found open stays so.
+    /// How far the owner's try number `tries` came, or what a look found after it. A late answer
+    /// about an earlier try changes nothing, and one that was found open stays so.
     pub async fn sent(
         &self,
         space: &str,
-        id: &str,
+        (id, tries): (&str, i64),
         state: &SendingState,
         there: There,
     ) -> Result<()> {
-        let (name, number, problem) = match state {
+        let (name, number, as_sent, problem) = match state {
             SendingState::Sending => return Ok(()),
-            SendingState::Half { why } => ("half", None, &**why),
-            SendingState::Open(number) => ("open", Some(*number), ""),
+            SendingState::Half { why } => ("half", None, true, &**why),
+            SendingState::Open { number, as_sent } => ("open", Some(*number), *as_sent, ""),
         };
         self.change(
             sqlx::query(
-                "UPDATE sendings SET state=?, number=?, branch_there=?, request_there=?, problem=?
-                WHERE space=? AND id=? AND state IN ('sending','half')",
+                "UPDATE sendings SET state=?, number=?, as_sent=?, branch_there=?, request_there=?, problem=?
+                WHERE space=? AND id=? AND tries=? AND state IN ('sending','half')",
             )
             .bind(name)
             .bind(number)
+            .bind(as_sent)
             .bind(word(there.branch))
             .bind(word(there.request))
             .bind(problem)
             .bind(space)
-            .bind(id),
+            .bind(id)
+            .bind(tries),
         )
         .await?;
         Ok(())
+    }
+
+    /// The tasks with one that is half there, and of which something is not known.
+    pub async fn unsure_sendings(&self, space: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT task FROM sendings WHERE space=? AND state='half'
+            AND 'maybe' IN (branch_there, request_there) ORDER BY rowid",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await
     }
 
     /// Nobody is at them any more. Only for a Host that starts and has the data for itself.

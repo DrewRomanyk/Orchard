@@ -303,7 +303,7 @@ sent! {
         number: i64,
         /// Where to read it.
         address: String,
-        /// How far it came and why not further, in a sentence.
+        /// How far it came and why not further, or what else is in it, in a sentence.
         problem: String,
     }
 
