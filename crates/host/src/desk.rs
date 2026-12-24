@@ -130,9 +130,10 @@ desk! {
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
         take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
-        /// The only calls that send work out of this computer.
+        /// This one and the next are the only calls that send work out of this computer.
         send_pull_request(owner: &str, task: &str, send: SendPullRequest) -> Task;
         finish_pull_request(owner: &str, task: &str, finish: FinishPullRequest) -> Task;
+        leave_pull_request(owner: &str, task: &str, leave: LeavePullRequest) -> Task;
     }
 }
 

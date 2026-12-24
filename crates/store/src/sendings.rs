@@ -101,6 +101,8 @@ pub struct SendingView {
     pub unsure_since: Option<i64>,
     /// How often the owner tapped to send it.
     pub tries: i64,
+    /// The owner left it as it is. It waits for nobody then, and can still go on.
+    pub let_be: bool,
     /// Branches of earlier ones that this one took the place of. They can still be there.
     pub left: Vec<LeftBranch>,
 }
@@ -218,6 +220,7 @@ pub(crate) async fn sending(
         },
         unsure_since: row.try_get("unsure_since")?,
         tries: row.try_get("tries")?,
+        let_be: row.try_get("let_be")?,
         left: left.collect::<Result<_>>()?,
     }))
 }
@@ -348,6 +351,7 @@ impl Store {
             },
             unsure_since: None,
             tries: 1,
+            let_be: false,
             left: left.unwrap_or_default(),
         }))
     }
@@ -385,7 +389,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         sqlx::query(
-            "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen=''
+            "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen='', let_be=0
             WHERE space=? AND id=?",
         )
         .bind(space)
@@ -397,8 +401,48 @@ impl Store {
         Ok(Tapped::Done(SendingView {
             state: SendingState::Sending,
             tries: old.tries + 1,
+            let_be: false,
             ..old
         }))
+    }
+
+    /// The owner leaves one as it is that did not get to the end. `was` is what is known of it, and
+    /// `shown` the try on screen. It changes nothing at the place.
+    pub async fn leave_sending(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: (&str, i64),
+        was: Option<&SendingView>,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&("leave sending", task, shown));
+        let mut tx = self.write().await?;
+        let old = sending(&mut tx, space, task).await?;
+        let touches = old.as_ref().map_or(Touches::Task(task), |old| {
+            Touches::Accepted(&old.what.result)
+        });
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let on_screen = |old: &SendingView| {
+            let half = matches!(old.state, SendingState::Half { .. });
+            half && (&*old.id, old.tries) == shown && was == Some(old)
+        };
+        let Some(old) = old.filter(on_screen) else {
+            return Ok(Refusal::Outdated.into());
+        };
+        sqlx::query("UPDATE sendings SET let_be=1 WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&old.id)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, &old.id, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// How far the owner's try number `tries` came, or what a look found after it. A late answer
@@ -549,14 +593,15 @@ impl Store {
         Ok(self.change(changed).await?.rows_affected() > 0)
     }
 
-    /// The ones that did not get to the end, each with its task.
+    /// The ones that did not get to the end and that the owner did not leave, each with its task.
     pub async fn half_sendings(&self, space: &str) -> Result<Vec<(String, SendingView)>> {
         let mut tx = self.0.begin().await?;
-        let tasks: Vec<String> =
-            sqlx::query_scalar("SELECT task FROM sendings WHERE space=? AND state='half'")
-                .bind(space)
-                .fetch_all(&mut *tx)
-                .await?;
+        let tasks: Vec<String> = sqlx::query_scalar(
+            "SELECT task FROM sendings WHERE space=? AND state='half' AND let_be=0",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
         let mut all = Vec::new();
         for task in tasks {
             let one = sending(&mut tx, space, &task).await?;

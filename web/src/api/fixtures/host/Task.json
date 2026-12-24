@@ -543,6 +543,7 @@
           "repository": "tide/timer"
         }
       ],
+      "letBe": true,
       "problem": "Nobody knows.",
       "repository": "tide/timer",
       "resultId": "r1",

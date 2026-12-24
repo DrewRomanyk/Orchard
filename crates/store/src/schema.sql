@@ -997,8 +997,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- as the place says, unless something else than ours was merged. `unsure_since` is in milliseconds,
 -- from when nobody knew.
 -- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
--- owns the repository if it was `internal`. Nothing writes `let_be` yet: whether the owner let one be
--- that did not get to the end.
+-- owns the repository if it was `internal`. `let_be` is 1 if the owner left one as it is that did not
+-- get to the end, until they send it on.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
