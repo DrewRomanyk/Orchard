@@ -446,8 +446,9 @@ WHERE decision = 'accepted' AND superseded = 0;
 
 -- A question keeps its kind, scope and approval whatever the Lead does to its wording.
 -- `content` is everything the worker wrote. `version` goes up when its wording changes or someone
--- else has it, so an old screen matches nothing. `lead_by_owner` means that the owner asked the
--- Lead. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
+-- else has it, so an old screen matches nothing. One that is with the Lead at version 1 came there by
+-- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
+-- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,

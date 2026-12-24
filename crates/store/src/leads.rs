@@ -71,8 +71,8 @@ pub enum LeadStarted {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Which {
     All,
-    /// Only what was this Lead's own: what it took, and what the owner gave to it by hand. No other
-    /// Lead starts by itself for either.
+    /// Only what was this Lead's own: what it took, and what only the owner's hand gave to it. No
+    /// other Lead starts by itself for either.
     Its,
 }
 
@@ -114,11 +114,11 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
-        // One that the owner gave to a Lead by hand is no right to start another one. That Lead may
+        // One that only the owner's hand gave to a Lead is no right to start another one. That one may
         // still answer it if it starts for something else.
         let asks: Option<String> = sqlx::query_scalar(
             "SELECT r.phase FROM lead_queue q JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0 AND r.lead_by_owner=0 LIMIT 1",
+            WHERE q.space=? AND q.project=? AND q.taken=0 AND r.version=1 LIMIT 1",
         )
         .bind(space)
         .bind(project)
@@ -788,7 +788,7 @@ pub(crate) async fn hand_up(
     let handed = sqlx::query(
         "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
         WHERE space=?2 AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND project=?3
-            AND (?4 OR taken=1 OR lead_by_owner=1))",
+            AND (?4 OR taken=1 OR version>1))",
     )
     .bind(why.words())
     .bind(space)

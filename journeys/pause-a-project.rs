@@ -418,7 +418,10 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
     // The other way round.
     done(desk.choose(&a).await?);
     assert_eq!(store.hold_task(tap(), &a, chosen).await?, OLD);
-    assert_eq!(desk.stands().await?.now.unwrap().goes_on, [a.clone()]);
+    assert_eq!(
+        desk.stands().await?.now.unwrap().goes_on,
+        std::slice::from_ref(&a)
+    );
     done(desk.hold(&a).await?);
 
     // To let it go on is also to let go of what starts by itself.
@@ -640,8 +643,10 @@ async fn going_on_wakes_no_lead_for_a_question_that_it_was_only_given() -> Resul
     done(store.take(tap(), &first, 1).await?);
     // The task is dropped and comes back after that Lead, so its end did not give it to the owner.
     let dropped = desk.ready("Dropped").await?;
-    done(desk.choose(&dropped).await?);
-    let resting = desk.ask(&dropped).await?;
+    let asks = done(desk.start(&dropped, 0).await?);
+    done(desk.hold(&dropped).await?);
+    let resting = desk.asks(&asks.worker).await?;
+    assert_eq!(desk.with(&resting).await?, held_back());
     done(desk.give(&resting, 1, 0).await?);
     desk.drop(&dropped).await?;
     desk.finish_lead(&lead).await?;
