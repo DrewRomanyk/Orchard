@@ -515,8 +515,7 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         let asks = json!({ "model": "main.models.small", "effort": "xhigh" });
         body["asks"] = asks.clone();
         host.tap(&path, &body);
-        let over = |phase: &Value| phase["status"] == "stopped";
-        let first = host.until(&task, "Implement", over);
+        let first = host.until_status(&task, "Implement", "stopped");
         let first = phase(&first, "Implement");
         assert_eq!(first["run"]["asks"], asks);
         let before = json!([{ "accountId": account, "asks": asks }]);
@@ -547,9 +546,9 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         host.choose(&mut body, &account);
         body["reviewed"] = true.into();
         host.tap(&path, &body);
-        let second = |phase: &Value| over(phase) && phase["run"]["generation"] == 2;
-        let after = host.until(&task, "Implement", second);
+        let after = host.until_status(&task, "Implement", "stopped");
         let after = phase(&after, "Implement");
+        assert_eq!(after["run"]["generation"], 2);
         assert_eq!(after["run"].get("asks"), None);
         assert_eq!(after["history"][0]["asks"], asks);
         assert_eq!(after["chosenBefore"], before, "it is still offered");
