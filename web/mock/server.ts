@@ -3,10 +3,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
+import { ownerSays } from "../src/ui/points.ts";
 import { holding, impossible, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
@@ -476,7 +477,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -489,7 +490,7 @@ export class Mock {
     }
     if (!repeat) {
       // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
-      const free = part === "take-up" || part === "stop" || (part === "checks" && more === "stop");
+      const free = part === "take-up" || part === "points" || part === "stop" || (part === "checks" && more === "stop");
       if (task.stage === "dropped" && !free) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       const over = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
       if (over && !free && part !== "reopen" && part !== "branch") throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
@@ -654,6 +655,21 @@ export class Mock {
     task.stage = "dropped";
     task.plan.dropped = { at: iso(), by: this.world.owner, ...(note && { note }) };
     this.project(task.projectId).openTasks--;
+  }
+
+  /** The owner says by hand how far an accepted result is. */
+  #say(task: Task, { resultId, flag, newest, point, reached, note = "" }: SayPoint): void {
+    const { plan } = task;
+    const result = this.#delivered(task);
+    if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
+    if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the design or accept the result instead.");
+    if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
+    const { sets } = ownerSays(plan.words, { resultId, flag }, point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point, reached);
+    const number = ++this.#words;
+    plan.words.push(...sets.map((one) => ({
+      number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
+    })));
+    if (task.stage !== "dropped") task.stage = reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
   }
 
   #known(id: string): Known {

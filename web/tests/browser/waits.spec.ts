@@ -185,3 +185,82 @@ test("the owner reads that a change of the waits ends what starts by itself", as
   await form.getByRole("button", SAVE).click();
   await expect(page.getByText("It does not start by itself any more, because its flag or what it waits for changed.")).toBeVisible();
 });
+
+/** Accepted and not merged, as far as anybody said. */
+function accepted(orchard: Orchard, flag?: string): Task {
+  const task = orchard.mock.task("t-index");
+  task.stage = "on_its_way";
+  task.plan = { ...task.plan, words: [], ...(flag !== undefined && { flag }) };
+  return task;
+}
+
+test("the owner says that a result is merged, which frees what waits for it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "List every journey in one index");
+  await form.getByRole("button", SAVE).click();
+  const waits = page.getByRole("region", { name: "What it waits for" });
+  await expect(waits).toContainText("Orchard cannot see whether “List every journey in one index” is merged. Say so once it is true.");
+  await waits.getByRole("link", { name: "List every journey in one index" }).click();
+
+  const merged = page.getByRole("region", { name: "Is it merged?" });
+  await expect(merged).toContainText("Nobody said so yet.");
+  await merged.getByText("Say it by hand").click();
+  const say = merged.getByRole("button", { name: "Say so" });
+  await expect(say).toHaveAttribute("aria-disabled", "true");
+  await expect(merged.getByRole("radio")).toHaveCount(2);
+  await expect(merged).not.toContainText("Agents may start");
+  await merged.getByRole("radio", { name: "It is merged" }).check();
+  await expect(merged).toContainText("Agents may start right after this.");
+  await merged.getByLabel("Note (optional)").fill("Squashed as 4711");
+  await audit(page);
+  await say.click();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
+  await expect(merged).toContainText(/Drew: merged, .+“Squashed as 4711”/);
+  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
+
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Orchard does not see the merge of “List every journey in one index”");
+});
+
+test("before the tap the page says what one word sets and which no it overrules", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard, "journey-index");
+  const at = new Date().toISOString();
+  const word = { resultId: "res-index-r", at, readAt: at, proof: "" };
+  task.plan.words = [
+    { ...word, number: 5, by: "repository", point: "merged", reached: false, fresh: true, proof: "Reverted in 88aa" },
+    { ...word, number: 6, by: "connector", name: "Flags", flag: "journey-index", point: "flag_some", reached: true, fresh: false, onFor: "10%" },
+    // About a flag that it had before, so it counts for nothing.
+    { ...word, number: 7, by: "connector", name: "Flags", flag: "old-name", point: "flag_everyone", reached: false, fresh: true },
+  ];
+  await orchard.open("tasks/t-index");
+  const merged = page.getByRole("region", { name: "Is it merged and on?" });
+  await expect(merged).toContainText(/The base branch: not merged, .+“Reverted in 88aa”/);
+  await expect(merged).toContainText(/Flags: on for some people, 10%, .+Until it is read again, this does not count\./);
+  await expect(merged.getByText("Nobody said so yet.")).toHaveCount(1);
+  await merged.getByText("Say it by hand").click();
+  await expect(merged.getByRole("radio")).toHaveCount(6);
+  await merged.getByRole("radio", { name: "It is on for everyone", exact: true }).check();
+  await expect(merged).toContainText("With this you also say that it is merged and on for some people.");
+  const overrules = merged.getByText("This overrules:").locator("../..");
+  await expect(overrules.getByRole("listitem")).toHaveText(/^The base branch: not merged/);
+  await audit(page);
+
+  // Another word arrives, so the owner looks again.
+  task.plan.words.push({ ...word, number: 8, by: "connector", name: "Flags", flag: "journey-index", point: "flag_everyone", reached: false, fresh: true });
+  mock.changed(["t-index"]);
+  await expect(merged).toContainText("Changed while you were here: what is known about it");
+  await expect(overrules.getByRole("listitem")).toHaveCount(2);
+  await merged.getByRole("button", { name: "I read what changed" }).click();
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { flag: "journey-index", newest: 8, point: "flag_everyone", reached: true } });
+
+  await merged.getByRole("radio", { name: "It is not on for everyone" }).check();
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(page.locator("#main header p").first()).not.toHaveText(/^Done/);
+});
