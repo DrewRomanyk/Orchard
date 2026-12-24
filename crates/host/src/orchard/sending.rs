@@ -247,7 +247,7 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     ))
 }
 
-fn named(project: &ProjectView) -> Reply<&UpstreamView> {
+pub(super) fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     (project.upstream.as_ref()).ok_or_else(|| {
         blocked("This project has no place on GitHub yet. Name one in its settings.")
     })

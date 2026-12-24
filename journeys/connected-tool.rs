@@ -520,7 +520,7 @@ fn a_connected_tool_finds_orchard_again() {
 
     // Data from before there were connected tools.
     place.rows("DROP TABLE readers");
-    place.rows("PRAGMA user_version = 20");
+    place.rows("PRAGMA user_version = 23");
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get("/api/readers"), json!([]));
     assert!(!file.exists());

@@ -13,6 +13,7 @@ use orchard_core::{
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
     question::{Kind, State},
+    review::Word as Says,
     wait::{Step, accepted},
 };
 use orchard_packs as packs;
@@ -758,6 +759,13 @@ fn result(result: &store::ResultView) -> PhaseResult {
             note: some(&decision.note),
         }),
         test_it: None,
+        review: result.review.map(|word| Reviewed {
+            word: match word {
+                Says::Clear => ReviewWord::Clear,
+                Says::Findings => ReviewWord::Findings,
+            },
+            generation: result.generation,
+        }),
     }
 }
 
