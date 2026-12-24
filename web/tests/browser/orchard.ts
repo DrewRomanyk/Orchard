@@ -68,12 +68,19 @@ export async function sidebar(page: Page): Promise<Locator> {
 
 /**
  * Answers a read as it was when the page first asked, until the returned function is called. Holding back only what the page
- * asks for from now on is not enough: a read that is on its way already would bring the news early. Call it before opening.
+ * asks for from now on is not enough: a read that is on its way already would bring the news early. Call it before opening,
+ * and wait for `asked` before anything changes.
  */
-export async function asBefore(page: Page, path: string): Promise<() => Promise<void>> {
+export async function asBefore(page: Page, path: string): Promise<{ asked: Promise<unknown>; hear: () => Promise<void> }> {
   let first: ReturnType<Route["fetch"]> | undefined;
-  await page.route(path, async (route) => route.fulfill({ response: await (first ??= route.fetch()) }));
-  return () => page.unroute(path);
+  let has = () => {};
+  const asked = new Promise<void>((done) => (has = done));
+  await page.route(path, async (route) => {
+    const response = await (first ??= route.fetch());
+    has();
+    await route.fulfill({ response });
+  });
+  return { asked, hear: () => page.unroute(path) };
 }
 
 /** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */

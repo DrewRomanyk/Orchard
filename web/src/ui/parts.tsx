@@ -43,7 +43,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
   return (
     <div className="act">
       <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} />}
+      {changed.length > 0 && <Changed shown={shown} why={id} />}
       <button
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
@@ -69,7 +69,8 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
   return <span className="hint" role="status">{long && late ? late : text}</span>;
 }
 
-function Changed({ shown }: { shown: Shown<object> }) {
+/** While the page is offline, the button that this is about says so, and `why` is where. */
+function Changed({ shown, why }: { shown: Shown<object>; why: string }) {
   const { online } = useStatus();
   // The round at the start of the tap. If more changed before it ended, that was not read.
   const pressed = useRef<number>(undefined);
@@ -79,7 +80,9 @@ function Changed({ shown }: { shown: Shown<object> }) {
     <div className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
       {/* After a lost connection the news comes in parts. Only all of it can be read. */}
-      <Button variant="outline" disabled={!online} focusableWhenDisabled onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+      <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
+        // The page can come back during a press that began while this was off, and then it counts for what was there at its start.
+        onPointerDownCapture={press} onKeyDownCapture={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
         onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
     </div>
   );

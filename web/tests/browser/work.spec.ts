@@ -488,9 +488,10 @@ test("the row of a Lead waits for the project, says how the last run ended and w
   const run = { generation: 3, accountId: "acc-claude", startedAt: at, publication: 0, revision: 0 };
   Object.assign(lead, { status: "working", run });
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const hear = await asBefore(page, "**/api/projects");
+  const { asked, hear } = await asBefore(page, "**/api/projects");
   await orchard.open("needs-you");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await asked;
   // The run ends without an answer. The inbox says so first, and the project is late.
   Object.assign(lead, { status: "idle", run: { ...run, endedAt: at, ending: "failed", detail: "It broke." } });
   mock.changed([], ["prj-pack"]);
@@ -525,8 +526,11 @@ test("starting the Lead is refused if another window was first, and a lost answe
   const { mock } = orchard;
   const lead = mock.project("prj-pack").lead!;
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const hear = await asBefore(page, "**/api/projects");
+  const { asked, hear } = await asBefore(page, "**/api/projects");
+  // Nothing but the refusal lets the page hear of it.
+  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "POST") await hear(); await route.fallback(); });
   await orchard.open("needs-you");
+  await asked;
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
   const button = row.getByRole("button", { name: "Start the Lead" });
   await expect(button).toHaveAccessibleDescription("");
@@ -535,8 +539,6 @@ test("starting the Lead is refused if another window was first, and a lost answe
   lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
-  await hear();
-  mock.changed([], ["prj-pack"]);
   await row.getByRole("button", { name: "I read what changed" }).click();
   await expect(row).toContainText("The Lead’s last run finished at");
   // The tap does not arrive, and then only its answer does not.
