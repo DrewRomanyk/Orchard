@@ -61,7 +61,7 @@ export function needsOf(items: InboxItem[], initiatives: InitiativeSummary[], pr
       thing: JSON.stringify(["initiative", id]),
       title: ["Initiative", ...projects.filter((one) => one.id === projectId).map((one) => line(one.name))].join(" · "),
       body: `Is it complete? ${line(name)}`,
-      to: NEEDS_YOU, // It has no page of its own yet.
+      to: href(["initiatives", id]),
     })),
   ];
 }

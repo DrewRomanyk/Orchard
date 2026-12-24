@@ -14,7 +14,7 @@ import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
 import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
-import { Drop, Dropped } from "./Drop.tsx";
+import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
@@ -284,11 +284,12 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
   const undoes = later.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [{ id: p.result.id, name: p.name, commit: p.result.commit }] : []));
   const closes = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId)).map((r) => ({ id: r.id, version: r.version, ask: r.ask }));
   const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
+  const { known, opens } = useOpens(task);
   const shown = useShown(
-    { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })) },
+    known ? { design: approved(task), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens } : undefined,
     {
       design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
-      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing",
+      resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS,
     },
   );
   return (
@@ -309,12 +310,13 @@ function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId:
         </>
       )}
       {saves.length > 0 && <p className="note">What <Inert text={list(saves.map((s) => `${s.name} saved up to save ${s.number}`))} /> no longer counts. It started from the commit you are reopening.</p>}
+      {opens && <p className="note">Its initiative <Inert text={opens.name} /> is complete. Reopening this phase opens it again.</p>}
       <OldWords words={words} set={set} />
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), note: words.text.trim() }, {
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), note: words.text.trim() }, {
           say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: `phase-${phase.id}`,
         })}>Reopen <Inert text={phase.name} /></Act>
     </>

@@ -106,7 +106,7 @@ ExecStart=
 ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --port 4801
 ```
 
-**After a crash** it starts again by itself, which can take half a minute, and what ran is ended. A task may then say "Orchard has not confirmed yet that the last worker stopped". It can wait for programs of your own that you started after that worker, such as `tmux`, because Orchard cannot tell them from what the worker left. End them, or restart the machine. Then you can start the next worker.
+**After a crash** it starts again by itself, which can take half a minute, and what ran is ended. A task may then say that Orchard has not confirmed yet that the last worker stopped. It can wait for programs of your own that you started after that worker, such as `tmux`, because Orchard cannot tell them from what the worker left. The end of the worker's log names them by number, and `ps -p` with the number shows which program it is. End them, or restart your computer. Then you can start the next worker.
 
 **Memory.** If a worker or check needs too much, systemd does not stop Orchard because of it. The kernel can still pick Orchard itself. Then it starts again, as after a crash.
 

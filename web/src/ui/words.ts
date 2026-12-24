@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -15,7 +15,7 @@ export const phaseWord: Record<PhaseStatus, string> = {
 };
 
 /** What a task is at, or what it needs. */
-export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
+export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
@@ -25,10 +25,23 @@ export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
   working: "Working",
   waiting: "Waiting",
   lead_answered: "The Lead answered",
+  on_its_way: "Accepted, on its way",
   done: "Done",
   branch: "Not in your repository",
   dropped: "Dropped",
 };
+
+const INITIATIVE: Record<InitiativeState, string> = {
+  empty: "No tasks yet",
+  under_way: "Under way",
+  asks: "Is it complete?",
+  open_again: "Open again",
+  completing: "Being completed",
+  completed: "Complete",
+};
+/** One without a task is empty, and so is one whose tasks were all dropped. */
+export const initiativeWord = ({ state, tasks }: Pick<InitiativeSummary, "state" | "tasks">): string =>
+  (state === "empty" && tasks.length > 0 ? "Everything in it was dropped" : INITIATIVE[state]);
 
 /** What the status means for the owner: act, watch, wait or nothing. */
 export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = {
@@ -167,6 +180,12 @@ export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = ne
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;
+}
+
+/** A day such as 2027-01-30, which is the same day wherever one is. */
+export function dayOf(day: string): string {
+  const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
+  return new Date(year, month - 1, date).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 
 /** Splits a typed command into a program and its arguments. Quotes group words. No shell runs it. */
