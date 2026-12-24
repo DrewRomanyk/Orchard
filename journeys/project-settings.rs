@@ -179,8 +179,14 @@ fn a_command_is_tried_like_a_check_and_leaves_nothing() {
     assert!(text(&nowhere["output"]).contains("nowhere"), "{nowhere:#}");
     assert!(nowhere.get("commit").is_none(), "{nowhere:#}");
 
+    let mistyped = json!({ "name": "Trial", "command": ["crago", "test"] });
+    let mistyped = settings.try_on("main", mistyped);
+    assert_eq!(mistyped["state"], "fail", "{mistyped:#}");
+    let why = "Could not run. There is no program with this name: crago";
+    assert_eq!(mistyped["output"], why);
+
     let all = settings.orchard.get(&settings.trials());
-    assert_eq!(all.as_array().unwrap().len(), 4);
+    assert_eq!(all.as_array().unwrap().len(), 5);
     assert_eq!(
         settings.project()["checks"],
         json!([]),
@@ -194,6 +200,16 @@ fn a_command_is_tried_like_a_check_and_leaves_nothing() {
         "its folders are gone"
     );
     place.assert_untouched(&before);
+
+    let (repo, away) = (place.repo(), place.path("away"));
+    fs::rename(&repo, &away).unwrap();
+    let gone = settings.try_command("true");
+    assert_eq!(gone["state"], "unknown", "{gone:#}");
+    let why = format!(
+        "The folder of this project is not there: {}",
+        repo.display()
+    );
+    assert!(text(&gone["output"]).starts_with(&why), "{gone:#}");
 }
 
 #[test]

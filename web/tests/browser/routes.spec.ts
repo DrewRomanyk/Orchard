@@ -8,6 +8,9 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/work", "All work", "All work"],
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
+  "from when a project got settings": [
+    ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],
+  ],
   "with a name for what needs you": [
     ["#/needs-you", "8 things need you", "Needs you"],
     ["#/projects/prj-orchard", "Orchard", "Orchard"],

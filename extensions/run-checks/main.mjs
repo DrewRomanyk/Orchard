@@ -77,7 +77,8 @@ async function run(command, printed) {
   await endGroup(guard.pid, onlyEnded);
   const inTime = await Promise.race([closed.then(() => true), sleep(1000, false, { ref: false })]);
   if (!inTime) throw new Error("The check left a process running that run-checks cannot stop");
-  if (ending.message) return { value: "cancelled", output: ending.message };
+  // As in a shell. The worker may be who removed the program, so they have to hear it.
+  if (ending.message) return { value: "fail", output: ending.message };
   return { value: ending.code === 0 ? "pass" : "fail", output };
 }
 

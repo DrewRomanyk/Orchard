@@ -200,7 +200,8 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
       <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
-      {phase.status === "blocked" && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
+      {/* Before the first approval that is the only reason there is, and the card above says it. */}
+      {phase.status === "blocked" && task.design.publication && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
 
       {open.map((r) => <Question key={r.id} request={r} phase={phase} view={view} focus={r.id === question} />)}
       {named && <Question key={named.id} request={named} phase={phase} view={view} focus correct={correct} />}

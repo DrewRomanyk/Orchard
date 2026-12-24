@@ -5,7 +5,7 @@ import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
 import { compare, condense } from "../../src/ui/lines.ts";
 import { href, parse } from "../../src/ui/route.ts";
-import { splitCommand } from "../../src/ui/words.ts";
+import { joinCommand, splitCommand } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
   const stream = ': hello\r\n\r\nid: 1\r\ndata: {"a":1}\r\n\r\nevent: x\nid: 2\ndata: one\ndata: two\n\nid: 3\ndata: cut off';
@@ -44,6 +44,8 @@ test("a command becomes a program and its arguments", () => {
   assert.deepEqual(splitCommand(`cargo test  --name "two words" '' a'b c'd`), ["cargo", "test", "--name", "two words", "", "ab cd"]);
   assert.deepEqual(splitCommand("a && b"), ["a", "&&", "b"], "a shell sign is an ordinary word");
   assert.deepEqual(splitCommand("  "), []);
+  for (const words of [["sh", "-c", "a && b | c"], ["say", "it's"], ["a", `"both" 'kinds'`, ""], ["--x=1", "\\n"], []]) assert.deepEqual(splitCommand(joinCommand(words)), words);
+  assert.equal(joinCommand(["sh", "-c", "bun install && bun test"]), "sh -c 'bun install && bun test'");
 });
 
 test("addresses survive odd IDs and cannot leave their place", () => {
