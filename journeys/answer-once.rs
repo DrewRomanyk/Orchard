@@ -878,6 +878,19 @@ async fn an_answer_to_an_earlier_approval_is_marked_as_outdated() -> Result<()> 
     let kinds: Vec<_> = batch.digest.iter().map(|line| &*line.kind).collect();
     assert_eq!(kinds, ["decision", "design"]);
     assert_eq!(batch.outdated, batch.ids[..1]);
+
+    // Once handled it is not told again, because it decides nothing. A note is.
+    done((team.one.note_now(tap(), build, "Mind the ramps", 2, None)).await?);
+    let ids = team.one.lease(&next.worker, OPEN).await?.unwrap().ids;
+    let handled = Saving {
+        handled: &ids,
+        ..saving(next.after, "c1")
+    };
+    let saved = team.one.save(&next.worker, handled).await?;
+    assert_eq!(saved, Progress::Saved(next.after + 1));
+    let taken = team.phase(build).await?.taken_up;
+    let taken: Vec<_> = taken.iter().map(|m| (&*m.kind, &*m.text)).collect();
+    assert_eq!(taken, [("note", "Mind the ramps")]);
     Ok(())
 }
 

@@ -655,6 +655,7 @@ fn phase(
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
             .map(message)
             .collect(),
+        taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }

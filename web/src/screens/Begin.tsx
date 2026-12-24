@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Continue, Phase, Start, Task } from "../api/types.ts";
+import type { Account, Continue, Message, Phase, Start, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
@@ -46,12 +46,16 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export function Waiting({ phase, title }: { phase: Phase; title: string }) {
-  return phase.waiting.length > 0 && (
+export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} />;
+
+/** What was said to a phase, whole and in order. */
+function Told({ messages, title, children }: { messages: Message[]; title: string; children?: ReactNode }) {
+  return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h4 className="font-semibold">{title}</h4>
+      {children}
       <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-        {phase.waiting.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
+        {messages.map((m) => <li key={m.id}><Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said></li>)}
       </ul>
     </section>
   );
@@ -154,6 +158,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}
       <Waiting phase={phase} title="The next worker gets this first" />
+      <Told messages={phase.takenUp} title="The next worker can also read this">
+        <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
+      </Told>
       {last && phase.needsReview && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3">
           <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
