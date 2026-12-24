@@ -866,7 +866,11 @@ pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
         Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
-        Blocked::NotStopped => "Orchard has not confirmed yet that the last worker stopped.",
+        Blocked::NotStopped => {
+            "Orchard has not confirmed yet that the last worker stopped. If this takes longer than \
+             a minute, the end of its log says what may still run. End that, or restart your \
+             computer."
+        }
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::NotReviewed => {
             "The last worker had its own logins. Look at what it did and say so first."
