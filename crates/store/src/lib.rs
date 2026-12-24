@@ -14,6 +14,7 @@ mod plugins;
 mod projects;
 mod proposals;
 mod read;
+mod readers;
 mod requests;
 mod results;
 mod runs;
@@ -48,6 +49,7 @@ pub use proposals::{
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
+pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
@@ -116,11 +118,14 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = JOINED;
+const VERSION: i64 = READERS;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
 const JOINED: i64 = 20;
+
+/// The version that brought connected tools, which only read.
+const READERS: i64 = 21;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

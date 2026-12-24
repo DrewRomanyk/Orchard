@@ -1485,6 +1485,23 @@ impl OwnerDesk for Orchard {
         Ok(self.show_account(&self.account(account).await?))
     }
 
+    async fn readers(&self) -> Reply<Vec<Reader>> {
+        self.show_readers().await
+    }
+
+    async fn allow_reader(&self, owner: &str, allow: AllowReader) -> Reply<Vec<Reader>> {
+        self.let_read(owner, &allow).await
+    }
+
+    async fn take_back_reader(
+        &self,
+        owner: &str,
+        reader: &str,
+        take: TakeBackReader,
+    ) -> Reply<Vec<Reader>> {
+        self.take_back(owner, reader, &take).await
+    }
+
     async fn agree_to_plugin(
         &self,
         owner: &str,

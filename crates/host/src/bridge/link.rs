@@ -1,4 +1,4 @@
-use std::{io, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
 
 use axum::body::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -16,6 +16,43 @@ use crate::{
     proof::{CALL, NONCE, PROOF, Question},
     secret::random,
 };
+
+/// Whom the bridge speaks for.
+pub enum Speaks {
+    /// The model of one run.
+    Run(RunFile),
+    /// A tool that the owner lets read. Its file can change while the bridge runs, because the
+    /// Host starts again on another port or the owner takes it back.
+    Reader(PathBuf),
+}
+
+impl Speaks {
+    pub fn is_reader(&self) -> bool {
+        matches!(self, Self::Reader(_))
+    }
+
+    fn file(&self) -> Result<RunFile, Failure> {
+        match self {
+            Self::Run(file) => Ok(file.clone()),
+            Self::Reader(path) => RunFile::read(path).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => Failure::Ended {
+                    perhaps_done: false,
+                },
+                _ => Failure::Refused(format!(
+                    "Orchard cannot use {}: {error}. Tell the owner.",
+                    path.display()
+                )),
+            }),
+        }
+    }
+
+    fn tools(&self) -> &'static str {
+        match self {
+            Self::Run(_) => "/worker/tools",
+            Self::Reader(_) => "/reader/tools",
+        }
+    }
+}
 
 /// Why the Host did not do something, in words for the model.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,6 +108,14 @@ const TIMES: Times = Times {
     whole: Duration::from_secs(12 * 60),
 };
 
+/// Somebody sits at a connected tool and waits for the answer, and nothing gets lost if it asks
+/// again later. So it only waits for as long as Orchard needs to start again.
+const TIMES_TO_READ: Times = Times {
+    patience: Duration::from_secs(10),
+    answer: Duration::from_secs(60),
+    whole: Duration::from_secs(2 * 60),
+};
+
 const _: () = {
     let Times {
         patience,
@@ -88,15 +133,15 @@ const _: () = {
 impl Times {
     /// A test that waits in vain says how many seconds each of them is, in this order. Only for
     /// debug builds.
-    fn known() -> Self {
+    fn known(usually: Self) -> Self {
         let said = std::env::var("ORCHARD_LOOKS_FOR").ok();
         let said = said.filter(|_| cfg!(debug_assertions)).unwrap_or_default();
         let mut said = said.split(',').map(|n| n.parse().map(Duration::from_secs));
         let mut next = |usual| said.next().and_then(Result::ok).unwrap_or(usual);
         Self {
-            patience: next(TIMES.patience),
-            answer: next(TIMES.answer),
-            whole: next(TIMES.whole),
+            patience: next(usually.patience),
+            answer: next(usually.answer),
+            whole: next(usually.whole),
         }
     }
 }
@@ -104,18 +149,26 @@ impl Times {
 /// Far more than any answer of the Host. It only stops a program that never ends.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
-/// The bridge's only way to the Host. It has the run's token and no other authority.
+/// The bridge's only way to the Host. It has one token and no other authority.
 pub struct Link {
-    run: RunFile,
+    speaks: Speaks,
     times: Times,
 }
 
 impl Link {
-    pub fn new(run: RunFile) -> Self {
+    pub fn new(speaks: Speaks) -> Self {
+        let usually = match speaks {
+            Speaks::Run(_) => TIMES,
+            Speaks::Reader(_) => TIMES_TO_READ,
+        };
         Self {
-            run,
-            times: Times::known(),
+            speaks,
+            times: Times::known(usually),
         }
+    }
+
+    pub fn is_reader(&self) -> bool {
+        self.speaks.is_reader()
     }
 
     /// When the agent has to have its answer to a request that arrives now.
@@ -146,7 +199,7 @@ impl Link {
     ) -> Result<Said, Failure> {
         // The same ID on every attempt, so the Host can recognize a repeat.
         let call = random::<16>();
-        let path = format!("/worker/tools/{tool}");
+        let path = format!("{}/{tool}", self.speaks.tools());
         let body = arguments.to_string();
         self.ask(Method::POST, &path, Some(&call), body, until)
             .await
@@ -197,8 +250,9 @@ impl Link {
             let has_time = *perhaps_done || left >= self.times.answer;
             let mut busy = None;
             // Nothing was sent if this fails.
-            if has_time && let Some(stream) = self.connect().await {
-                let exchange = self.exchange(stream, method.clone(), path, call, body.clone());
+            let run = self.speaks.file()?;
+            if has_time && let Some(stream) = connect(&run).await {
+                let exchange = exchange(&run, stream, method.clone(), path, call, body.clone());
                 match timeout(self.times.answer.min(left), exchange).await {
                     Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
                         busy = Some(answer);
@@ -221,63 +275,63 @@ impl Link {
             sleep(Duration::from_millis(250)).await;
         }
     }
+}
 
-    async fn connect(&self) -> Option<TcpStream> {
-        // The Host is on this computer, so a program that takes longer is stuck.
-        let stream = timeout(Duration::from_secs(5), TcpStream::connect(self.run.host));
-        stream.await.ok()?.ok()
+async fn connect(run: &RunFile) -> Option<TcpStream> {
+    // The Host is on this computer, so a program that takes longer is stuck.
+    let stream = timeout(Duration::from_secs(5), TcpStream::connect(run.host));
+    stream.await.ok()?.ok()
+}
+
+/// An answer without proof is no answer, because another program may have taken the port.
+async fn exchange(
+    run: &RunFile,
+    stream: TcpStream,
+    method: Method,
+    path: &str,
+    call: Option<&str>,
+    body: String,
+) -> io::Result<(StatusCode, Bytes)> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, run.host.to_string())
+        .header(header::AUTHORIZATION, format!("Bearer {}", run.token))
+        .header(NONCE, random::<16>())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .map_err(io::Error::other)?;
+    if let Some(call) = call {
+        let call = header::HeaderValue::from_str(call).map_err(io::Error::other)?;
+        request.headers_mut().insert(CALL, call);
     }
-
-    /// An answer without proof is no answer, because another program may have taken the port.
-    async fn exchange(
-        &self,
-        stream: TcpStream,
-        method: Method,
-        path: &str,
-        call: Option<&str>,
-        body: String,
-    ) -> io::Result<(StatusCode, Bytes)> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::HOST, self.run.host.to_string())
-            .header(header::AUTHORIZATION, format!("Bearer {}", self.run.token))
-            .header(NONCE, random::<16>())
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(body)))
-            .map_err(io::Error::other)?;
-        if let Some(call) = call {
-            let call = header::HeaderValue::from_str(call).map_err(io::Error::other)?;
-            request.headers_mut().insert(CALL, call);
+    let question = Question::of(&request);
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(io::Error::other)?;
+    let talk = async {
+        let response = sender.send_request(request).await;
+        let response = response.map_err(io::Error::other)?;
+        let (head, body) = response.into_parts();
+        let body = Limited::new(body, LARGEST_ANSWER).collect().await;
+        let body = body.map_err(io::Error::other)?.to_bytes();
+        let proof = head
+            .headers
+            .get(PROOF)
+            .and_then(|proof| proof.to_str().ok());
+        let key = &run.proof_key;
+        let proven = question
+            .zip(proof)
+            .is_some_and(|(question, proof)| question.is_answered(key, head.status, &body, proof));
+        if !proven {
+            return Err(io::Error::other("this is not the Host"));
         }
-        let question = Question::of(&request);
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(io::Error::other)?;
-        let talk = async {
-            let response = sender.send_request(request).await;
-            let response = response.map_err(io::Error::other)?;
-            let (head, body) = response.into_parts();
-            let body = Limited::new(body, LARGEST_ANSWER).collect().await;
-            let body = body.map_err(io::Error::other)?.to_bytes();
-            let proof = head
-                .headers
-                .get(PROOF)
-                .and_then(|proof| proof.to_str().ok());
-            let key = &self.run.proof_key;
-            let proven = question.zip(proof).is_some_and(|(question, proof)| {
-                question.is_answered(key, head.status, &body, proof)
-            });
-            if !proven {
-                return Err(io::Error::other("this is not the Host"));
-            }
-            Ok((head.status, body))
-        };
-        tokio::pin!(talk);
-        // The connection only makes progress while it is polled too.
-        tokio::select! {
-            answer = &mut talk => answer,
-            _ = connection => talk.await,
-        }
+        Ok((head.status, body))
+    };
+    tokio::pin!(talk);
+    // The connection only makes progress while it is polled too.
+    tokio::select! {
+        answer = &mut talk => answer,
+        _ = connection => talk.await,
     }
 }

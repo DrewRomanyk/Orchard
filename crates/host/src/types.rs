@@ -916,6 +916,19 @@ sent! {
         proposals: Vec<Id>,
     }
 
+    /// A connected tool: any tool that the owner lets read what needs them and how every project
+    /// stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+    struct Reader {
+        id: Id,
+        name: String,
+        allowed_at: String,
+        /// What its tool starts: a program and its arguments, for no shell.
+        command: Vec<String>,
+        ;
+        /// Absent if it did not read since Orchard started. Nobody writes that down.
+        last_used_at: String,
+    }
+
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
     struct Proposal {
         number: i64,
@@ -2019,6 +2032,14 @@ received! {
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }
+
+    struct AllowReader {
+        request_id: RequestId,
+        /// The owner's own words for it. One line of at most 100 characters.
+        name: String,
+    }
+
+    struct TakeBackReader { request_id: RequestId, }
 
     struct AgreeToPlugin {
         request_id: RequestId,
