@@ -1397,6 +1397,16 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn leave_pull_request(
+        &self,
+        owner: &str,
+        task: &str,
+        leave: LeavePullRequest,
+    ) -> Reply<Task> {
+        self.leave(owner, task, leave).await?;
+        self.full_task(task).await
+    }
+
     async fn take_up(&self, owner: &str, task: &str, up: TakeUpTask) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &up.request_id);

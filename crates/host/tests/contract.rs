@@ -445,6 +445,7 @@ fn the_host_reads_what_the_client_sends() {
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
+            "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

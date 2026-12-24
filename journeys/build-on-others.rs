@@ -912,7 +912,19 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let waits = orchard.task(&task)["pullRequest"].clone();
     assert!(text(&waits["problem"]).contains(&why), "{waits}");
     row(&orchard, &waits);
+    // They leave it as it is, but only what they read.
+    let leave = format!("{path}/leave");
+    let left = |problem: &Value| json!({ "shown": waits["shown"], "problem": problem });
+    assert_eq!(orchard.refused(&leave, &left(&half["problem"])).0, 409);
+    row(&orchard, &waits);
+    let alone = orchard.tap(&leave, &left(&waits["problem"]))["pullRequest"].clone();
+    assert_eq!(
+        (&alone["letBe"], &alone["problem"]),
+        (&json!(true), &waits["problem"])
+    );
+    assert!(rows(&orchard).is_empty());
     cannot_look(&orchard);
+    assert!(rows(&orchard).is_empty(), "it stays so");
     assert_eq!(problem_of(&orchard), waits["problem"], "it is said once");
     show();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));

@@ -11,6 +11,7 @@
         "repository": "tide/timer"
       }
     ],
+    "letBe": false,
     "repository": "tide/timer",
     "resultId": "r1",
     "sentAt": "2026-12-21T22:20:00Z",
@@ -33,6 +34,7 @@
         "repository": "tide/timer"
       }
     ],
+    "letBe": true,
     "problem": "Nobody knows.",
     "repository": "tide/timer",
     "resultId": "r1",
@@ -57,6 +59,7 @@
         "repository": "tide/timer"
       }
     ],
+    "letBe": false,
     "number": 7,
     "repository": "tide/timer",
     "resultId": "r1",

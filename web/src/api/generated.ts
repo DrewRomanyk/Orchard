@@ -646,6 +646,17 @@ export type LeadShown = {
 
 export type LeadStatus = "idle" | "working" | "stopped";
 
+/**
+ * Leaves one as it is that did not get to the end. It changes nothing at GitHub, and the owner
+ * can still finish it.
+ */
+export type LeavePullRequest = {
+  requestId: string,
+  shown: SendingShown,
+  /** How far it came, as it was on screen. */
+  problem: string,
+};
+
 export type LeftBranch = {
   host: string,
   repository: string,
@@ -1301,6 +1312,8 @@ export type SentPullRequest = {
   commit: string,
   title: string,
   sentAt: string,
+  /** The owner left it as it is, so it does not wait for them any more. */
+  letBe: boolean,
   /**
    * Branches of earlier ones that this one took the place of. They can still be there, and
    * Orchard removes none.

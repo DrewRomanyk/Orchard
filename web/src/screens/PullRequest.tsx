@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { FinishPullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
+import type { FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -215,7 +215,7 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   return (
     <>
       {sent.state === "sending" && <p role="status">Orchard is sending it to <Name of={sent.repository} />. This page says how it went.</p>}
-      {sent.state === "half" && <p><b>It did not get to the end.</b></p>}
+      {sent.state === "half" && <p><b>It did not get to the end.</b>{sent.letBe && " You left it as it is."}</p>}
       {sent.state === "opened" && (
         <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
       )}
@@ -256,6 +256,12 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   const change = useChange();
   const { shown: which, problem } = sent;
   const shown = useShown({ which, problem }, { which: "the pull request", problem: "how far it came" });
+  const leave = () => {
+    if (change.busy) return;
+    void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: which, problem: problem ?? "" }, {
+      say: "It does not wait for you any more", shows: paths.read.task(task.id), focus: HEAD,
+    });
+  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
       {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text you agreed to.</p>}
@@ -265,7 +271,9 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
             say: "Orchard goes on with it", shows: paths.read.task(task.id), focus: HEAD,
           })}>Finish</Act>}
         <Button variant="outline" onClick={anew}>Send it anew…</Button>
+        {!sent.letBe && <Button variant="outline" aria-disabled={change.busy} onClick={leave}>Leave it</Button>}
       </div>
+      {!sent.letBe && <p className="text-sm text-muted-foreground">If you leave it, it does not wait for you any more. What is at GitHub stays there, and you can still finish it.</p>}
     </div>
   );
 }

@@ -381,7 +381,7 @@ fn ended(why: &str) -> String {
     format!("{why}{end}")
 }
 
-fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
+pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
@@ -451,6 +451,7 @@ fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
         commit: what.commit.clone(),
         title: what.title.clone(),
         sent_at: moment(what.at * 1000),
+        let_be: one.let_be,
         left: left(&one.left),
         problem,
     }

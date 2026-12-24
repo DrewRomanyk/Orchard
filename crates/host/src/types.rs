@@ -304,6 +304,8 @@ sent! {
         commit: String,
         title: String,
         sent_at: String,
+        /// The owner left it as it is, so it does not wait for them any more.
+        let_be: bool,
         /// Branches of earlier ones that this one took the place of. They can still be there, and
         /// Orchard removes none.
         left: Vec<LeftBranch>,
@@ -1209,6 +1211,15 @@ received! {
     }
 
     struct FinishPullRequest { request_id: RequestId, shown: SendingShown, }
+
+    /// Leaves one as it is that did not get to the end. It changes nothing at GitHub, and the owner
+    /// can still finish it.
+    struct LeavePullRequest {
+        request_id: RequestId,
+        shown: SendingShown,
+        /// How far it came, as it was on screen.
+        problem: String,
+    }
 
     struct UpstreamAt { host: String, repository: String, branch: String, }
 

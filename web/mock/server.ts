@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  ConfirmAccount, Continue, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, Plugin, Project, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
@@ -299,7 +299,7 @@ export class Mock {
       }
       const sent = task.pullRequest;
       const merged = task.plan.words.findLast((w) => w.point === "merged" && w.resultId === this.#delivered(task))?.reached;
-      if (sent?.state === "half" && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
+      if (sent?.state === "half" && !sent.letBe && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
         add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
       }
       if (task.phaseDetails.every((p) => p.status === "done")) {
@@ -488,7 +488,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : this.#send(task, body)) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
@@ -613,7 +613,7 @@ export class Mock {
     const now = this.#proposed(task);
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves };
     this.#texts.set(task.id, { title, text });
     this.#later(3, () => this.sent(task));
   }
@@ -622,8 +622,15 @@ export class Mock {
     const one = task.pullRequest;
     if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
     delete one.problem;
-    Object.assign(one, { state: "sending", shown: { ...shown, tries: shown.tries + 1 } });
+    Object.assign(one, { state: "sending", letBe: false, shown: { ...shown, tries: shown.tries + 1 } });
     this.#later(3, () => this.sent(task));
+  }
+
+  #leave(task: Task, { shown, problem }: LeavePullRequest): void {
+    const one = task.pullRequest;
+    if (one?.state !== "half" || JSON.stringify([one.shown, one.problem]) !== JSON.stringify([shown, problem])) throw outdated("More is known about it now.");
+    one.letBe = true;
+    this.changed([task.id], [task.projectId]);
   }
 
   /** GitHub answered, or not. */
