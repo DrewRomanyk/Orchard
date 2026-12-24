@@ -18,7 +18,7 @@ pub use claude::Claude;
 pub use codex::Codex;
 pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
-pub(crate) use probe::{answer, ask as asked};
+pub(crate) use probe::{answer, ask_with as asked};
 use serde::{Deserialize, Serialize};
 pub use stand_in::StandIn;
 pub use steers::steers;

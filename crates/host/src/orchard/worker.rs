@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use orchard_core::question::Refused;
+use orchard_core::{
+    question::Refused,
+    review::{Misfit, Word},
+};
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
@@ -21,7 +24,7 @@ use crate::{
     Tool,
     by_use::Token,
     desk::*,
-    types::{HelpKind, HelpState, Id, Problem, Refusal, TaskStage, TaskSummary, With},
+    types::{HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary, With},
 };
 
 /// The most news that a Lead gets at once.
@@ -158,6 +161,28 @@ fn not_saved(progress: &Progress) -> Refusal {
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
     }
+}
+
+/// No sentence here may tempt a worker to leave out a gap.
+fn does_not_fit(misfit: Misfit) -> Refusal {
+    let why = match misfit {
+        Misfit::Missing => {
+            "This phase is the independent review, and `review` is missing. Add `clear` if \
+             nothing has to be repaired before going on. Otherwise add `findings`, and name each \
+             one in `gaps`."
+        }
+        Misfit::NoReview => "This phase is not the independent review. Leave `review` out.",
+        Misfit::ClearWithGaps => {
+            "`clear` goes only with empty `gaps`. If something has to be repaired before going on, \
+             or could not be checked, keep the gaps and say `findings`. Something small that can \
+             stay belongs in `summary`."
+        }
+        Misfit::FindingsWithoutText => {
+            "`findings` needs text, and `gaps` is empty. Name each finding there."
+        }
+    };
+    let rest = "Then call finish_phase again. Nothing was proposed, and your run goes on.";
+    refuse(Problem::Invalid, &format!("{why} {rest}"))
 }
 
 /// Something about a call that is there although the store just said it was made.
@@ -852,11 +877,17 @@ impl WorkerDesk for Orchard {
             return proposed(&made);
         }
         let saving = written.saving(note);
-        let finished = self
-            .store
-            .finish(&worker, saving, &finish.summary, &finish.gaps);
-        if let Finished::NotSaved(progress) = finished.await? {
-            return Err(not_saved(&progress));
+        let word = finish.review.map(|word| match word {
+            ReviewWord::Clear => Word::Clear,
+            ReviewWord::Findings => Word::Findings,
+        });
+        let finished = (self.store)
+            .finish(&worker, saving, &finish.summary, &finish.gaps, word)
+            .await?;
+        match finished {
+            Finished::NotSaved(progress) => return Err(not_saved(&progress)),
+            Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
+            Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");
         self.after_save(&worker, &written).await;

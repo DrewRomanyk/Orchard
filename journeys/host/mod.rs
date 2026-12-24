@@ -359,6 +359,7 @@ impl WorkerDesk for Desk {
             purpose: "Make it work".into(),
             proof: "The parser's cases".into(),
             read_only: false,
+            review: None,
             design: None,
             last_save: None,
             base_commit: None,
