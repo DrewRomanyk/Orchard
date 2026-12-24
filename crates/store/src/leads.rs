@@ -19,6 +19,7 @@ use crate::{
     projects::dispatch,
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
+    reviews::asks_for_stranger,
     runs::{Ending, close_run},
     talk::owes_answer,
     values::{PhaseFacts, json},
@@ -211,6 +212,9 @@ impl Store {
         let Some(found) = Found::read(&mut tx, tap.space, request).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if asks_for_stranger(&mut tx, tap.space, request).await? {
+            return Ok(Refusal::NotForLeads.into());
+        }
         let Some(mut lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
             return Ok(Refusal::NoLead.into());
         };
@@ -752,6 +756,7 @@ pub(crate) async fn route_question(
     .fetch_one(&mut *tx)
     .await?;
     let may_take = match automatic {
+        _ if asks_for_stranger(tx, space, request).await? => Err(Skip::Strangers),
         true => Err(Skip::NotTheirRun),
         false => {
             let start = For::Phase(&worker.phase);

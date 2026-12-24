@@ -207,6 +207,24 @@ impl Store {
     }
 }
 
+/// Whether this question comes from a review of somebody else's copy. No Lead may read it, whatever
+/// its account is now, because that can change later.
+pub(crate) async fn asks_for_stranger(
+    tx: &mut SqliteConnection,
+    space: &str,
+    request: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM requests r JOIN reviews v USING(space,task)
+        WHERE space=? AND r.id=? AND v.whose=?)",
+    )
+    .bind(space)
+    .bind(request)
+    .bind(OTHERS_COPY)
+    .fetch_one(tx)
+    .await
+}
+
 async fn newest(
     tx: &mut SqliteConnection,
     space: &str,

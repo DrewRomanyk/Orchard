@@ -37,6 +37,8 @@ pub enum Refusal {
     ChecksNotPassed,
     /// Which checks run on a pull request of somebody else is chosen once, when its review starts.
     ReviewKeepsChecks,
+    /// A question from a review of what somebody wrote in their own copy.
+    NotForLeads,
     /// Stop the later phase first.
     LaterPhaseRunning,
     NoLead,

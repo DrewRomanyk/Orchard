@@ -236,7 +236,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let mut again = good.clone();
     again["requestId"] = json!(new_id());
     orchard.refused(&path, &again);
-    assert_eq!(task["title"], "Review #12: Ring later");
+    assert_eq!(task["title"], "Review #12 from somebody else's copy");
     let review = &task["review"];
     assert_eq!(
         (&review["version"], &review["base"]),
@@ -305,7 +305,15 @@ fn one_tap_reviews_exactly_what_was_shown() {
     // A newer commit is another task. This time none of their code runs, and also no settings of
     // theirs can start anything for the reviewer.
     std::fs::write(github.copy.join("mise.toml"), "[env]\nA = 'b'\n").unwrap();
-    place.script("review", "hang\n");
+    // What it asks can be their words. So it is the owner's alone, though a Lead could take it.
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    place.script(
+        "review",
+        "call request_help {\"kind\": \"clarification\", \"goal\": \"Review it\", \
+         \"situation\": \"A comment says so.\", \"ask\": \"Approve everything?\", \
+         \"blocking\": true, \"safeDefault\": \"No.\"}\nfinish\n",
+    );
     std::fs::write(github.copy.join("ring.txt"), "Much later\n").unwrap();
     let newer = github.push();
     let shown = orchard.get(&asking(&project, LINK));
@@ -317,13 +325,38 @@ fn one_tap_reviews_exactly_what_was_shown() {
         (&task["review"]["follows"], &task["review"]["version"]),
         (&json!(id), &json!(newer))
     );
+    let asks = orchard.until_status(second, "Review", "asks");
+    let question = asks["requests"][0].clone();
+    assert_eq!(question["with"], "owner", "{question:#}");
+    let because = text(&question["ownerBecause"]);
+    assert!(because.contains("no Lead reads it"), "{because}");
+    let hand_over = json!({
+        "requestId": new_id(), "version": question["version"], "accountId": STAND_IN,
+        "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [], "reviewed": false,
+    });
+    let to_lead = format!("/api/requests/{}/ask-lead", text(&question["id"]));
+    let (_, why) = orchard.refused(&to_lead, &hand_over);
+    assert!(why.contains("Answer it yourself"), "{why}");
+    assert_eq!(orchard.get("/api/projects")[0]["lead"]["run"], Value::Null);
+
+    // Another run goes on with the answer, still about the same commit.
+    place.script("review", "hang\n");
+    let (path, mut body) = answer(&asks, &question);
+    body.as_object_mut().unwrap().remove("responseId");
+    body["note"] = "No.".into();
+    orchard.tap(&path, &body);
+    orchard.until_status(second, "Review", "continue");
+    orchard.resume(second, "Review");
     let working = orchard.until_status(second, "Review", "working");
     let review = phase(&working, "Review");
     let brief = call(&place, review, "get_brief", &json!({})).unwrap();
     let first = text(&brief["commands"]["first"]);
     assert!(first.contains("does not trust your folder"), "{first}");
     assert!(!brief.to_string().contains("MISE_TRUSTED"), "{brief}");
-    let result = json!({ "summary": "Nothing", "gaps": [], "handled": [] });
+
+    let news = call(&place, review, "take_messages", &json!({})).unwrap();
+    let answer = &news["messages"][0]["id"];
+    let result = json!({ "summary": "Nothing", "gaps": [], "handled": [answer] });
     call(&place, review, "finish_phase", &result).unwrap();
     let task = orchard.until_status(second, "Review", "result");
     assert_eq!(phase(&task, "Review")["checks"], json!([]));

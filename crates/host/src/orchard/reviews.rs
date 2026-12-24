@@ -262,7 +262,11 @@ pub(super) fn shown(review: &ReviewView) -> Review {
 }
 
 /// Its author chose the words after the number, so they end where every title does.
+/// A Lead reads the titles of all tasks. So one about somebody else's copy has none of their words.
 fn title(shown: &Incoming) -> String {
+    if shown.whose == Whose::OthersCopy {
+        return format!("Review #{} from somebody else's copy", shown.id.name);
+    }
     let theirs: Vec<_> = shown.title.split_whitespace().collect();
     let mut title = format!("Review #{}: {}", shown.id.name, theirs.join(" "));
     while title.encode_utf16().count() > LONGEST_TITLE {

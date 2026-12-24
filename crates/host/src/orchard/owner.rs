@@ -125,6 +125,11 @@ pub(super) fn refused(why: No) -> Refusal {
             "Which checks run on this pull request was chosen when its review started. For others, \
              start another review.",
         ),
+        No::NotForLeads => (
+            Problem::Blocked,
+            "This question comes from the review of somebody else's copy, so no Lead reads it. \
+             Answer it yourself.",
+        ),
         No::LaterPhaseRunning => (
             Problem::Blocked,
             "A later phase is running. Stop it first, because its work would start over.",
