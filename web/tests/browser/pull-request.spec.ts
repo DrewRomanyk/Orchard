@@ -376,10 +376,21 @@ test("the card says what is true of a pull request once the task went on", async
   await expect(part).toContainText("say so below, under “Say it by hand”.");
   // The base branch shows it, and the owner had said no. Both parts of the page say the same.
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
-  await says("somebody said no to that, and a no holds.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }, { ...word, number: 2, by: "repository", reached: true }]; });
+  await says("somebody said no to that, and a no holds.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
+  expect(task.stage).toBe("on_its_way");
   await expect(part).not.toContainText("Your work is in");
   await expect(page.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
-  await says("Your work is in next.", () => { task.plan.words.push({ ...word, number: 3, by: "owner", reached: true }); });
+  await expect(part).toContainText("It is said to be in next, but");
+  await says("Below stands who said what.", () => { mock.project("prj-orchard").base = "main"; });
+  await expect(part).toContainText("It is said to be in the base branch of the project, but");
+  mock.project("prj-orchard").base = "next";
+  await says("Your work is in next.", () => { task.plan.words.push({ ...word, number: 999, by: "owner", reached: true }); });
+  // The no is about this result, also once a later one is accepted. The part below is about that one then.
+  await says("A later result is accepted since.", () => { task.plan.words.pop(); later(task); });
+  await expect(part).toContainText("a no holds.");
+  await expect(part).not.toContainText("Orchard has not found your work");
+  await expect(part).not.toContainText("Below stands");
+  later(task, "res-index-r");
   task.plan.words = [];
   await expect(part).not.toContainText("Merge it on GitHub");
   await says("The pull request has the older one", () => { one.stands = "open"; later(task); });

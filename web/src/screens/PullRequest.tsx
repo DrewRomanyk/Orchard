@@ -232,8 +232,9 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   if (sent.state === "half" && may && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} look={look} sent={sent} /></>;
   const merged = task.plan.merged.includes(sent.resultId);
   const own = result === sent.resultId;
-  // Somebody says so, and a no of somebody else holds. The part for the merge names both.
-  const against = own && heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
+  // Somebody says so, and a no of somebody else holds. The part for the merge names both, for the result of now.
+  const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
+  const into = project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />;
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
   return (
     <>
@@ -243,10 +244,10 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
         <p><b>{sent.stands === "merged" ? "Merged on GitHub:" : sent.stands === "closed" ? "Closed:" : "Opened:"}</b> {address ? <a className="text-primary" href={address} target="_blank" rel="noreferrer">{named}</a> : named}</p>
       )}
       {problem}
-      {merged ? <p><b>Your work is in {project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />}.</b></p>
+      {merged ? <p><b>Your work is in {into}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
-            {against ? <>It is said to be in <Name of={sent.base} />, but somebody said no to that, and a no holds. Below stands who said what.</>
+            {against ? <>It is said to be in {into}, but somebody said no to that, and a no holds.{own && " Below stands who said what."}</>
               : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.{own && " If your work is in, say so below, under “Say it by hand”."}</>
               : sent.stands === "closed" ? "It was closed without a merge."
               : may && own && (sent.changed

@@ -1050,6 +1050,82 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     assert!(without.is_null(), "{without}");
 }
 
+/// It is merged and not done, because its flag is off. So there is nothing to send any more. Then
+/// somebody takes the merge back at GitHub, and the owner says so.
+#[test]
+fn what_is_merged_behind_a_flag_is_not_sent_and_asks_for_nothing() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    let orchard = Orchard::start(&place);
+    let (_, alarms) = finished_task(&orchard, &place);
+    let at = |rest: &str| format!("/api/tasks/{alarms}/{rest}");
+    let plan = json!({ "version": 0, "flag": "alarms", "waits": [] });
+    orchard.tap(&at("waits"), &plan);
+    let would = orchard.get(&at("pull-request"));
+    let asks = || {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        items.any(|item| item["kind"] == "pull_request" && item["section"] == "needs_you")
+    };
+    let says_merged = |reached: bool| {
+        until("the owner said it", || {
+            let task = orchard.task(&alarms);
+            let words = task["plan"]["words"].as_array().unwrap().iter();
+            let newest = words.filter_map(|word| word["number"].as_i64()).max();
+            let say = json!({
+                "resultId": would["sends"]["resultId"], "flag": "alarms", "newest": newest.unwrap_or(0),
+                "point": "merged", "reached": reached,
+            });
+            orchard.try_tap(&at("points"), &say).unwrap().0 == 200
+        });
+        orchard.task(&alarms)
+    };
+    let refused = |why: &str| {
+        let (code, answer) = orchard.try_get(&at("pull-request")).unwrap();
+        assert!(code == 422, "{answer}");
+        assert!(text(&answer["message"]).contains(why), "{answer}");
+    };
+
+    std::fs::write(github.join("refuses"), "").unwrap();
+    let send = json!({ "sends": would["sends"], "title": "Alarms", "text": "Mine" });
+    orchard.tap(&at("pull-request"), &send);
+    assert_eq!(ended(&orchard, &alarms, 1)["state"], "half");
+    assert!(asks());
+
+    let merged = says_merged(true);
+    assert_eq!(merged["stage"], "on_its_way");
+    assert_eq!(
+        merged["plan"]["merged"],
+        json!([would["sends"]["resultId"]])
+    );
+    assert!(!asks(), "there is nothing to finish");
+    refused("This task is merged already.");
+
+    let accepted = branch_of(&orchard, &place, &alarms);
+    let (mine, repo) = (place.path("mine"), place.repo());
+    let from = there.to_str().unwrap();
+    place.git(&["clone", "--quiet", from, mine.to_str().unwrap()]);
+    git(
+        &mine,
+        &["fetch", "--quiet", repo.to_str().unwrap(), &accepted],
+    );
+    git(
+        &mine,
+        &["merge", "--quiet", "--no-ff", "-m", "Alarms", "FETCH_HEAD"],
+    );
+    git(&mine, &["revert", "--no-edit", "-m", "1", "HEAD"]);
+    git(&mine, &["push", "--quiet", "origin", "main"]);
+    let not_merged = says_merged(false);
+    assert_eq!(not_merged["plan"]["merged"], json!([]));
+    assert!(asks());
+    until("the branch is read again", || {
+        let answer = orchard.try_get(&at("pull-request")).unwrap().1;
+        let why = answer["message"].as_str().unwrap_or_default();
+        why.starts_with("The history of main at tide/timer contains")
+    });
+    refused("even if somebody took the work back there since");
+}
+
 #[test]
 fn a_squash_is_seen_by_the_commit_that_github_names_for_it() {
     let place = Place::new();

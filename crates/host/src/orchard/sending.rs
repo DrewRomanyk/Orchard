@@ -822,15 +822,26 @@ impl Orchard {
             there: base.clone(),
         };
         let of = sides.clone();
-        let (more, same) = runner(move || {
+        let (more, same, in_history) = runner(move || {
             let more = copy.more_than(&of.there, &of.parent)?;
-            Ok((more, copy.same_files(&of.parent, &of.files)?))
+            let same = copy.same_files(&of.parent, &of.files)?;
+            // Also if somebody took the work back since. Only the history tells.
+            let in_history = copy.is_ancestor(&of.files, &of.there)?;
+            Ok((more, same, in_history))
         })
         .await?;
         if same {
             return Err(blocked(
                 "This task changed no files, so there is nothing to send.",
             ));
+        }
+        if in_history {
+            return Err(blocked(format!(
+                "The history of {} at {} contains the commit of this task already, even if \
+                 somebody took the work back there since. So Orchard does not send it again. To \
+                 bring it back, accept a new result of this task, or make a new task.",
+                upstream.branch, upstream.repository
+            )));
         }
         let fits = self.fits(&project.id, sides).await;
         if fits.as_ref().is_some_and(|fits| fits.has_it) {
