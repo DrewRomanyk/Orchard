@@ -43,8 +43,9 @@ impl Programs {
     /// For the commands of one project, whose files are in this folder. Blocks.
     pub fn of(&self, path: &str, places: &Places, project: &Path) -> Toolbox {
         let home = home();
-        let here = (self.here)
-            .get_or_init(|| Toolbox::new(path, &home).with_chosen(&home, &places.private()));
+        let here = (self.here).get_or_init(|| {
+            Toolbox::new(path, &home).with_choice_for_npm(path, &home, &places.private())
+        });
         here.for_project(project, &home)
     }
 

@@ -444,10 +444,14 @@ fn a_link_of_mise_works_and_nothing_else_of_it_opens() {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
         file
     };
-    let mise = write(".local/bin/mise", "#!/bin/sh\necho \"started as $0\"\n");
+    // As the real one does in a project that it does not trust, or for a tool without a version.
+    let refuses = "case $0 in */tail) echo not trusted; exit 1;; esac";
+    let script = format!("#!/bin/sh\n{refuses}\necho \"started as $0\"\n");
+    let mise = write(".local/bin/mise", &script);
     let shims = home.join(".local/share/mise/shims");
     fs::create_dir_all(&shims).unwrap();
     symlink(&mise, shims.join("made-up")).unwrap();
+    symlink(&mise, shims.join("tail")).unwrap();
     let closed = [
         ".local/bin/gh",
         ".config/mise/config.toml",
@@ -468,6 +472,11 @@ fn a_link_of_mise_works_and_nothing_else_of_it_opens() {
     (room.room.path, room.room.env) = (toolbox.path, toolbox.env);
     (room.room.readable, room.room.files) = (toolbox.readable, toolbox.files);
     assert!(room.sh("made-up | grep -q '^started as .*/made-up$' && mise | grep -q '/mise$'"));
+    assert!(
+        room.sh("test \"$(printf abc | tail -c 1)\" = c"),
+        "the system's own"
+    );
+    assert!(!room.sh(&format!("printf abc | '{}/tail' -c 1", shims.display())));
     for file in closed {
         assert_eq!(fs::read_to_string(&file).unwrap(), "made-up-token");
         assert!(!room.sh(&format!("cat '{}'", file.display())), "{file:?}");
