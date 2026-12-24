@@ -973,7 +973,8 @@ impl Orchard {
         let id = &known.plugin;
         let one = self.plugin_called(id).map_err(|_| {
             format!(
-                "The plugin {id} is not attached. Start Orchard with `--runner` and its folder."
+                "The plugin {id} is not attached. Start Orchard with `--runner` and its folder. Your \
+                 yes counts again if it comes back unchanged."
             )
         })?;
         let answer = one.answer()?;

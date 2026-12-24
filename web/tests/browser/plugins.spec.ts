@@ -9,9 +9,9 @@ function confirmed(orchard: Orchard) {
   const { mock } = orchard;
   const plugin = attach(orchard);
   const theirs = offered();
-  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", yesAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
   const account: Account = {
-    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0",
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
     risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
   };
   mock.world.accounts.push(account);
@@ -186,6 +186,126 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
+});
+
+/** Two phases and the Lead of Orchard work on it. */
+function working({ mock }: Orchard) {
+  const [review, task] = mock.phase("t-pays-review");
+  const { lead, name } = mock.project(task.projectId);
+  for (const run of [review.run!, lead!.run!]) run.accountId = "plugin-t3-code";
+  return { review, task, name };
+}
+
+test("the owner takes back an account of a plugin, and reads which agents end with it", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  const { review, task, name } = working(orchard);
+  await orchard.open("accounts");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
+  await row.getByRole("button", { name: `Take back your yes to ${account.name}` }).click();
+  const ask = page.getByRole("region", { name: `Take back your yes to ${account.name}?` });
+  await expect(ask.getByRole("heading")).toBeFocused();
+  await expect(ask).toContainText("2 are at work there now, and Orchard ends them:");
+  await expect(ask).toContainText(`Review of ${task.title}`);
+  await expect(ask).toContainText(`The Lead of ${name}`);
+  await expect(ask).toContainText("Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on");
+  await audit(page);
+
+  // Another one begins there while the owner reads.
+  const [late] = orchard.mock.phase("t-late-build");
+  Object.assign(late, { status: "working", run: { ...late.run!, accountId: account.id } });
+  delete late.run!.endedAt;
+  orchard.mock.changed();
+  const back = ask.getByRole("button", { name: "Take it back and end them" });
+  await expect(ask.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("who is at work there");
+  await expect(back).toHaveAttribute("aria-disabled", "true");
+  await ask.getByRole("button", { name: "I read what changed" }).click();
+  await expect(ask).toContainText("3 are at work there now");
+  await back.click();
+
+  await expect(page.getByRole("heading", { name: account.name, level: 2 })).toBeFocused();
+  const [{ path, body }] = orchard.sent() as [{ path: string; body: Record<string, unknown> }];
+  expect(path).toBe("/api/accounts/plugin-t3-code/take-back");
+  expect(body).toMatchObject({ at: "2026-12-23T09:30:00Z" });
+  expect(body.stops).toHaveLength(3);
+  await expect(ask).toHaveCount(0);
+  await expect(row).toContainText("You took back your yes to this account. Nothing starts on it before you confirm it again");
+  await expect(row).not.toContainText("What it can reach");
+  await expect(row.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("main")).not.toContainText(/stopped/i);
+  // It is as new, and all of it stands there again.
+  const offers = page.getByRole("region", { name: account.name });
+  await expect(offers).toContainText(FULL);
+  await expect(offers.getByRole("button", { name: `Use ${account.name}` })).toBeVisible();
+  await audit(page);
+
+  // The plugin has not said yet that nothing of it is left.
+  await page.goto(`${orchard.url}#/tasks/${task.id}`);
+  const phase = page.locator("#phase-t-pays-review");
+  await expect(phase).toContainText("Being stopped");
+  const card = page.getByRole("region", { name: "Continue Review" });
+  await expect(card).toContainText("The last worker was told to stop at");
+  await expect(card).toContainText("Orchard ends this run, because you took back your yes to its account.");
+  await expect(card).toContainText("Orchard has not confirmed yet that the last worker stopped.");
+  await audit(page);
+  delete review.run!.closing;
+  delete review.handoffBlocked;
+  orchard.mock.changed([task.id]);
+  await expect(phase).toContainText("Stopped");
+  await expect(card).toContainText("The last worker was stopped at");
+});
+
+test("the owner takes back a plugin that has changed, with its account, and says yes to all of it again", async ({ page, orchard }) => {
+  const { plugin, account } = confirmed(orchard);
+  // It does not run now, and would again if somebody undid the change.
+  delete plugin.agreedAt;
+  Object.assign(plugin, { changed: ["Its files are others."], accounts: [] });
+  await orchard.open("accounts");
+  const card = page.getByRole("article", { name: "t3-code" });
+  await expect(card).toContainText("That yes counts again if the plugin comes back unchanged.");
+  await card.getByRole("button", { name: "Take back your yes to t3-code" }).click();
+  const ask = card.getByRole("region", { name: "Take back your yes to t3-code?" });
+  await expect(ask).toContainText("Nothing is at work there now.");
+  await expect(ask).toContainText("Orchard does not run it for anything else than to end what works there.");
+  await ask.getByRole("button", { name: "Not now" }).click();
+  await expect(card.getByRole("button", { name: "Take back your yes to t3-code" })).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+  await card.getByRole("button", { name: "Take back your yes to t3-code" }).click();
+  await ask.getByRole("button", { name: "Take it back", exact: true }).click();
+  await expect(card.getByRole("heading", { level: 3 })).toBeFocused();
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/plugins/t3-code/take-back", body: { at: "2026-12-23T09:00:00Z", stops: [] } });
+  await expect(card).not.toContainText("It is not what you agreed to before");
+  await expect(card.getByRole("button", { name: /Take back/ })).toHaveCount(0);
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
+  await expect(row).toContainText("You took back your yes to this account.");
+  await audit(page);
+
+  await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
+  await expect(card.getByRole("button", { name: "Take back your yes to t3-code" })).toBeVisible();
+  await expect(row).toContainText("You took back your yes to this account.");
+  await card.getByRole("button", { name: `Use ${account.name}` }).click();
+  await expect(row.getByRole("button", { name: `Take back your yes to ${account.name}` })).toBeVisible();
+});
+
+test("a yes that was taken back on another device is not taken back twice", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  await orchard.open("accounts");
+  const open = page.getByRole("button", { name: `Take back your yes to ${account.name}` });
+  await open.click();
+  const ask = page.getByRole("region", { name: `Take back your yes to ${account.name}?` });
+  await expect(ask.getByRole("heading")).toBeFocused();
+  await expect(ask.getByRole("button", { name: "Take it back" })).toHaveAttribute("aria-disabled", "false");
+  orchard.mock.takeBack("accounts", account.id, { at: "2026-12-23T09:30:00Z", stops: [] });
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: account.name, level: 2 })).toBeFocused();
+
+  // And one that the owner gave again meanwhile is another yes.
+  await page.getByRole("button", { name: `Use ${account.name}` }).click();
+  await open.click();
+  await expect(ask.getByRole("button", { name: "Take it back" })).toHaveAttribute("aria-disabled", "false");
+  orchard.mock.world.accounts.find((one) => one.id === account.id)!.confirmedAt = "2026-12-24T09:00:00Z";
+  await ask.getByRole("button", { name: "Take it back" }).click();
+  await expect(ask).toContainText("or said yes again since");
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("your yes");
 });
 
 test("a start is for the confirmation of the account that was on screen", async ({ page, orchard }) => {

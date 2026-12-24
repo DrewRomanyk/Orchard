@@ -11,6 +11,7 @@ import { terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
+import { TakeBack } from "./TakeBack.tsx";
 
 export function AccountsPage() {
   return (
@@ -73,13 +74,15 @@ function StartsItself({ account }: { account: Account }) {
 }
 
 function Row({ account }: { account: Account }) {
+  // Only another yes of the owner helps then, further down.
+  const takenBack = account.plugin !== undefined && account.confirmedAt === undefined;
   return (
     <li>
       <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
-      <AskAgain account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />
+      <AskAgain account={account} useful={!account.needsRestart && !takenBack && (account.kept !== undefined || (!account.available && !account.limit))} />
       {/* One that is gone has nothing to say, but earlier work still names it. */}
       {account.pays !== "" && <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
@@ -105,6 +108,7 @@ function Row({ account }: { account: Account }) {
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Remove “no limit”</Budget>}
       {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
+      {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>
   );
 }
