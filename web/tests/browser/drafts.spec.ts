@@ -38,7 +38,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/drafts/1/opened"]);
   const about = page.locator(".note").first();
   await expect(about).toContainText("Written by Claude Code, a connected tool,");
-  await expect(about).toContainText("It is no task yet, and no agent has read it.");
+  await expect(about).toContainText("It is no task yet, and no worker and no Lead has read it.");
   await expect(about).toContainText("This tool also reads what workers wrote");
   await expect(about).toContainText("Its design says something under Money.");
   await expect(about).not.toContainText("paused");
@@ -165,4 +165,26 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await tool.getByRole("button", { name: "Take back from Claude Code" }).click();
   await expect(page.getByText("No tool is connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);
+});
+
+test("a design that hidden characters made too long can be shortened or replaced, and then saved", async ({ page, orchard }) => {
+  // The most that a tool can cause: each of its 20000 characters is a hidden one and takes nine when it is spelled out.
+  leave(orchard.mock, { title: "\\u{e0001}".repeat(200), design: "\\u{e0001}".repeat(20_000), mentions: { under: [], somewhere: [] } });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  const { title, design, create } = form(page);
+  await page.getByRole("radio").first().check();
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAccessibleDescription("The title has 1800 characters. At most 200 are possible.");
+  await title.fill("Ring later");
+  await expect(create).toHaveAccessibleDescription("The design has 180000 characters. At most 100000 are possible.");
+  await design.fill("\\u{e0001}".repeat(11_111));
+  await expect(create).toBeEnabled();
+  await page.getByRole("button", { name: "Go back to what the tool wrote" }).click();
+  await expect(create).toBeDisabled();
+  await page.getByRole("radio").first().check();
+  await title.fill("Ring later");
+  await page.getByRole("button", { name: "Replace the design with this workflow’s template" }).click();
+  await create.click();
+  await expect(page.locator("h1")).toHaveText("Ring later");
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { draft: 1, title: "Ring later" } });
 });

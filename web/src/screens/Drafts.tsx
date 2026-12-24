@@ -77,7 +77,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
   const pick = others ? " You can also pick another project." : "";
   return (
     <div className="note">
-      <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> at <When at={draft.at} />. It is no task yet, and no agent has read it.</p>
+      <p><b>Written by <Inert text={draft.tool} />, a connected tool,</b> at <When at={draft.at} />. It is no task yet, and no worker and no Lead has read it.</p>
       <p>This tool also reads what workers wrote, so a worker’s wish can be in here. Read all of it, change what you want, then create the task or throw the draft away.</p>
       {under.length > 0 && <p>Its design says something under <b>{list(under)}</b>. Look there first. That decides nothing.</p>}
       {somewhere.length > 0 && <p>Its design speaks of <b>{list(somewhere)}</b>, and where is not certain. That decides nothing.</p>}

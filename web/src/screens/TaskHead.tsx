@@ -42,7 +42,7 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
       </p>
       <Title name={task.title} className="font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
       <p className="max-w-[66ch] text-muted-foreground"><Inert text={task.outcome} /></p>
-      {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. Its workers read that too.</p>}
+      {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. The brief of each worker says so too.</p>}
     </header>
   );
 }
