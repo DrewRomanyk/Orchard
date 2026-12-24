@@ -6,6 +6,8 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+export type AcceptNeed = "checks_passed" | "independent_review";
+
 /** All tasks of the list on screen, or nothing. */
 export type AcceptProposal = {
   requestId: string,
@@ -331,6 +333,12 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+export type CheckThen = {
+  name: string,
+  state: CheckState,
+  attempt: number,
+};
+
 export type ChosenBefore = {
   accountId: string,
   asks: Asks,
@@ -423,6 +431,11 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+  /**
+   * Every required check as it was at that moment, by name. One can run again later. Absent
+   * for a decision from before Orchard kept this.
+   */
+  checks?: Array<CheckThen>,
 };
 
 export type DeclineProposal = {
@@ -2177,6 +2190,15 @@ export type StopTrial = {
   trialId: string,
 };
 
+export type SuggestedAccept = {
+  by: SuggestedWho,
+  /** What has to hold for exactly the commit of the result. */
+  needs: Array<AcceptNeed>,
+};
+
+/** `lead_when_sure` is the Lead, and the owner if something hints at a doubt. */
+export type SuggestedWho = "lead_when_sure" | "lead";
+
 export type Take = {
   requestId: string,
   version: number,
@@ -2483,6 +2505,13 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  /** Present if it is the independent review, which ends with a word. */
+  review?: boolean,
+  /**
+   * Whom the workflow suggests to accept its result. Absent if that is the owner. Nothing
+   * acts on it: the owner accepts every result.
+   */
+  accept?: SuggestedAccept,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */

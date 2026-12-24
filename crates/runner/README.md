@@ -108,6 +108,20 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 
 So the Host should keep treating all three as able to use the owner's logins. Keep Orchard's folders out of `/tmp`, which one of these sandboxes leaves open. The Host starts no real tool while its data is in a temporary folder. That protects only from its own workers: one of another Orchard on this computer could still reach such data, as that of a demo. Every path in an `Assignment` or a `CheckRoom` must be a real one, because a sandbox does not match a link.
 
+### Long answers from Orchard
+
+A tool can shorten the answer of an MCP tool before the model reads it, and Orchard does not hear of it.
+
+| | By itself | Now |
+|---|---|---|
+| Codex 0.179.0 and 0.180.0 | Tested: it cuts the middle out of more than some 40,000 bytes and leaves the start and the end. | Tested: 390 KB arrive whole. It takes two settings, one without the other changes nothing. |
+| Claude Code | Read: more than 50,000 characters or 25,000 tokens go into a file, and the model gets its path. | Read: up to 500,000 characters arrive whole, because Orchard's list of tools asks for it with [`_meta`](https://code.claude.com/docs/en/mcp). No run has shown it. |
+| Antigravity, and tools behind a plugin | Not known | Nothing is set. [Issue 346](https://github.com/DrewRomanyk/Orchard/issues/346) is about that. |
+
+- For the first setting, Codex offers Orchard's tools beside its own `exec` instead of inside it. Nothing else in what the model is told or offered changed, and no approval was asked.
+- If a later Codex drops or renames one of the settings, `--strict-config` refuses it, no run starts, and the log names it. If it only calls Orchard's tools by another name, it says nothing, and [`tests/long_answers.rs`](tests/long_answers.rs) fails.
+- An answer that arrives whole can still fill the memory of a model. With 1.5 MB, Codex made room at once, and the answer was gone from the next request.
+
 ### Programs for the commands
 
 `Toolbox::new` finds what this computer has, and `Toolbox::for_project` puts the versions that the project pins for mise in front. Give its path, variables, folders and files to every `Assignment` and `CheckRoom`. One of the `files` that is gone by then is left out, because a tool may delete a file of its cache at any time. A folder that is gone is refused with its name, so that nobody takes a missing tool for a failure of the code. The first real run showed why. We found each cause on 2026-12-22 with `codex sandbox --log-denials` and the profile of the adapter:
@@ -333,4 +347,4 @@ They bring in `bitflags`, `cfg-if`, `errno`, `itoa`, `libc`, `memchr`, `proc-mac
 
 ## Tests
 
-`cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model.
+`cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. [`tests/real.rs`](tests/real.rs) starts a real tool and [`tests/self_check.rs`](tests/self_check.rs) runs Orchard's own checks in the sandbox. Both only run by hand. So does the one test in [`tests/programs.rs`](tests/programs.rs) that needs Codex, which asks no model. [`tests/long_answers.rs`](tests/long_answers.rs) starts the real Codex wherever it is installed, with a server of its own in place of the model. Without Codex it tries nothing and says so.

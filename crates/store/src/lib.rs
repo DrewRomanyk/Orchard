@@ -8,6 +8,7 @@ mod drops;
 mod events;
 mod host;
 mod initiatives;
+mod lead_accepts;
 mod leads;
 mod left_out;
 mod pauses;
@@ -26,6 +27,7 @@ mod talk;
 mod tasks;
 mod values;
 mod waits;
+mod who_accepts;
 mod words;
 mod workers;
 
@@ -42,6 +44,7 @@ pub use host::{
     Standing, Worked,
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
@@ -66,6 +69,7 @@ pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
 pub use tasks::{Approve, NewPhase, NewTask, Published};
 pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use who_accepts::{Accepts, InForce, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -123,10 +127,13 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 25;
+const VERSION: i64 = OFFERED;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
+
+/// The version that lets the Lead have results.
+const OFFERED: i64 = 27;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -332,9 +339,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                    was changed. Start the newer Orchard instead.";
         return Err(Error::Configuration(why.into()));
     }
-    if version < 2 {
-        // It leaves out dropped tasks since then. A view holds no data.
+    if version < OFFERED {
+        // The queue has results since then, and both only what the Host itself wrote. A view holds
+        // no data.
         tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
+        tx.execute("DROP VIEW IF EXISTS resting_questions").await?;
     }
     if version < 4 {
         // It moved a task up whenever its merge was read again.

@@ -120,6 +120,8 @@ async fn perform<D: WorkerDesk>(
         Tool::ProposeTasks => tell(desk.propose_tasks(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
+        Tool::ReadResult => tell(desk.read_result(worker, read(given)?).await),
+        Tool::AnswerResult => tell(desk.answer_result(worker, call, read(given)?).await),
         Tool::ReplyToOwner => tell(desk.reply_to_owner(worker, call, read(given)?).await),
         Tool::SubmitFeedback => tell(desk.submit_feedback(worker, call, read(given)?).await),
         Tool::FinishPhase => tell(desk.finish_phase(worker, call, read(given)?).await),
@@ -165,6 +167,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::SubmitFeedback, _) => "Recorded. Nobody answers it.",
         (Tool::AnswerQuestion, _) => "Answered. The owner can correct it.",
         (Tool::PassUp, _) => "The owner has it now.",
+        (Tool::ReadResult, _) => "Next: the other parts. After the last one, answer_result.",
+        (Tool::AnswerResult, _) => {
+            "Next: the other results and questions. If this one is with the owner, leave it there."
+        }
         (Tool::ReplyToOwner, _) => "The owner can read it now.",
         (Tool::RequestHelp, _) => {
             "Your work is saved and the question is sent. This run has ended. End your turn now."
@@ -339,6 +345,11 @@ mod tests {
                 "requestId": "q-1", "version": 1, "responseId": "a",
                 "note": "In journeys/.", "basis": "Publication 2, Scope",
             }),
+        );
+        fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));
+        fits::<AnswerResult>(
+            Tool::AnswerResult,
+            json!({"resultId": "r-1", "answer": "leave_to_owner", "reason": "It is unclear."}),
         );
         fits::<ReplyToOwner>(
             Tool::ReplyToOwner,

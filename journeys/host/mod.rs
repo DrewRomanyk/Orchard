@@ -413,6 +413,7 @@ impl WorkerDesk for Desk {
                 })
                 .collect(),
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: vec![],
@@ -542,6 +543,34 @@ impl WorkerDesk for Desk {
                 request_id: pass.request_id,
                 state: HelpState::Open,
                 with: With::Owner,
+            })
+        })
+        .await
+    }
+
+    async fn read_result(&self, _: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        self.note(format!("read result {} {}", read.result_id, read.part));
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of: 1,
+            pieces: vec![],
+        })
+    }
+
+    async fn answer_result(
+        &self,
+        by: &Worker,
+        call: &str,
+        answer: AnswerResult,
+    ) -> Reply<ResultAnswered> {
+        self.change(by, call, Tool::AnswerResult, |_| {
+            self.note(format!("answer result {}", answer.result_id));
+            Ok(ResultAnswered {
+                result_id: answer.result_id,
+                accepted: answer.answer == LeadWord::Accept,
+                with: With::Lead,
+                because: None,
             })
         })
         .await

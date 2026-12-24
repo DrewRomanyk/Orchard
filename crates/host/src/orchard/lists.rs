@@ -202,6 +202,9 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         proof: phase.proof.clone(),
         read_only: phase.read_only,
         skills: phase.skills.clone(),
+        review: phase.review.then_some(true),
+        // A list keeps nothing of it.
+        accept: None,
     });
     ProposalWorkflow {
         id: id.into(),

@@ -11,8 +11,8 @@ use orchard_core::{
 use orchard_runner::Commit;
 use orchard_store::{
     self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
-    Choice, Finished, LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving,
-    Standing, Wording, Worker as Holder,
+    Choice, Finished, LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported,
+    Role as Holds, Saving, Standing, Wording, Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,9 @@ use crate::{
     desk::*,
     types::{HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary, With},
 };
+
+const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
+    take_messages and use the `resultId` of one of the `results`.";
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
@@ -606,6 +609,7 @@ impl WorkerDesk for Orchard {
             return Ok(Digest {
                 messages: vec![],
                 questions: self.questions(&holder).await?,
+                results: self.results_to_read(&holder, &batch).await?,
                 news: news.into_iter().map(show::news).collect(),
                 news_left_out,
                 conversation: talk.lines.into_iter().map(show::talk).collect(),
@@ -641,6 +645,7 @@ impl WorkerDesk for Orchard {
         Ok(Digest {
             messages,
             questions: vec![],
+            results: vec![],
             news: vec![],
             news_left_out: 0,
             conversation: vec![],
@@ -1003,6 +1008,84 @@ impl WorkerDesk for Orchard {
                 with: With::Owner,
             }),
         }
+    }
+
+    async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let Some((pieces, of)) = self.live.read(&worker, &read.result_id, read.part) else {
+            return Err(refuse(Problem::NotFound, NO_SUCH_RESULT));
+        };
+        let pieces = pieces.ok_or_else(|| {
+            let why = format!(
+                "This result has no part {}. The last one is {of}.",
+                read.part
+            );
+            Refusal::new(Problem::Invalid, why)
+        })?;
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of,
+            pieces,
+        })
+    }
+
+    async fn answer_result(
+        &self,
+        worker: &Worker,
+        _: &str,
+        answer: AnswerResult,
+    ) -> Reply<ResultAnswered> {
+        // The store keeps who answered what, and the same answer again gives the same.
+        let worker = holder(worker);
+        let _call = self.live.arrives(&worker).ok_or_else(over)?;
+        let policy = self.policy(&self.account_of(&worker).await?);
+        let (id, reason) = (&answer.result_id, &answer.reason);
+        let accepts = answer.answer == LeadWord::Accept;
+        if accepts && let Some(why) = self.has_not_read(&worker, id).await? {
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let said = match accepts {
+            true => (self.store.accept_as_lead(&worker, id, reason, policy)).await?,
+            false => (self.store.hand_up_result(&worker, id, reason, policy)).await?,
+        };
+        let mut accepted = accepts;
+        let because = match said {
+            LeadAnswer::AcceptedAlready => {
+                accepted = true;
+                let stands = "You accepted this already, and that stands. If you doubt it now, \
+                              tell the owner: with reply_to_owner if a message of theirs waits, \
+                              and with submit_feedback if not.";
+                Some(stands.into())
+            }
+            LeadAnswer::Done if accepts => {
+                fault::point("lead accepted");
+                self.give_result(id).await;
+                None
+            }
+            LeadAnswer::Done => None,
+            LeadAnswer::OwnerHasIt(why) => {
+                accepted = false;
+                let itself = "The owner did something about it themselves.";
+                Some(if why.is_empty() { itself.into() } else { why })
+            }
+            LeadAnswer::Missing => {
+                return Err(refuse(Problem::NotFound, NO_SUCH_RESULT));
+            }
+            LeadAnswer::NoReason => {
+                let why = "Say in `reason` what your answer rests on. Nothing was accepted.";
+                return Err(refuse(Problem::Invalid, why));
+            }
+            LeadAnswer::Fenced => return Err(over()),
+        };
+        self.changed();
+        Ok(ResultAnswered {
+            result_id: answer.result_id,
+            accepted,
+            with: if accepted { With::Lead } else { With::Owner },
+            because,
+        })
     }
 
     async fn reply_to_owner(

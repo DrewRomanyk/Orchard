@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard answer_result input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["resultId", "answer", "reason"],
+  "properties": {
+    "resultId": {
+      "type": "string", "pattern": "\\S", "maxLength": 128,
+      "description": "The `resultId` of the result, as take_messages gave it."
+    },
+    "answer": {
+      "type": "string", "enum": ["accept", "leave_to_owner"],
+      "description": "`accept` only if you have read the whole change and it does what the approved design asks. In any doubt `leave_to_owner`."
+    },
+    "reason": {
+      "type": "string", "pattern": "\\S", "maxLength": 1200,
+      "description": "What you looked at and what your answer rests on, in plain words. The owner reads it. If you leave it to them, say what you recommend and what you doubt."
+    }
+  }
+}
