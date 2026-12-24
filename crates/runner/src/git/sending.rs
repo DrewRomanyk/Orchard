@@ -2,6 +2,8 @@
 //! here. See decision 014.
 
 use std::{
+    collections::BTreeSet,
+    fs,
     path::Path,
     process::{Command, Output},
     time::Duration,
@@ -217,22 +219,80 @@ impl Project {
     }
 
     /// Whether `there` has all of this work already, also if a squash made another commit of it.
-    /// Then bringing both together changes nothing there.
-    pub fn has_the_work(&self, there: &Commit, work: &Commit) -> Result<bool> {
-        let both = self
-            .git()
-            .args(["merge-tree", "--write-tree", "--no-messages"])
-            .args([there.as_str(), work.as_str()])
-            .output(b"")?;
-        match both.status.code() {
-            Some(0) => {
-                let tree = String::from_utf8_lossy(&both.stdout).into_owned();
-                Ok(tree.trim() == self.tree(there)?)
-            }
-            // They do not fit together, so something of it is not there.
-            Some(1) => Ok(false),
-            _ => failed(format!("git: {}", plain(both.stderr.trim_ascii(), 300))),
+    /// Then bringing both together changes nothing there. Git ends after `limit`, and that is an
+    /// error.
+    pub fn has_the_work(&self, limit: Duration, there: &Commit, work: &Commit) -> Result<bool> {
+        let (tree, conflicts) = self.together(limit, None, there, work)?;
+        // If they do not fit together, something of it is not there.
+        Ok(conflicts.is_empty() && tree == self.tree(there)?)
+    }
+
+    /// The files in which one commit with `work`, made on top of `parent`, does not fit together
+    /// with `there`, which has `parent`. Git ends after `limit`, and that is an error.
+    ///
+    /// Only what git itself does counts. A file of the project can ask for another way to merge,
+    /// and nobody reads that here.
+    pub fn conflicts(
+        &self,
+        limit: Duration,
+        parent: &Commit,
+        there: &Commit,
+        work: &Commit,
+    ) -> Result<Vec<String>> {
+        let (_, conflicts) = self.together(limit, Some(parent), there, work)?;
+        Ok(conflicts)
+    }
+
+    /// The tree of both together, and the files that do not fit. Git writes that tree and the files
+    /// in it, and nobody needs them afterwards. So they go into a folder of their own.
+    fn together(
+        &self,
+        limit: Duration,
+        from: Option<&Commit>,
+        there: &Commit,
+        work: &Commit,
+    ) -> Result<(String, Vec<String>)> {
+        let objects = self.scratch("merge");
+        let made = fs::create_dir_all(objects.join("info"))
+            .and_then(|()| {
+                let own = self
+                    .dir
+                    .join("objects")
+                    .into_os_string()
+                    .into_encoded_bytes();
+                fs::write(objects.join("info/alternates"), [&own[..], b"\n"].concat())
+            })
+            .map_err(Into::into)
+            .and_then(|()| {
+                self.git()
+                    .env("GIT_OBJECT_DIRECTORY", &objects)
+                    .args(["merge-tree", "--write-tree", "--no-messages"])
+                    .args(["--name-only", "-z"])
+                    .args(from.map(|from| format!("--merge-base={from}")))
+                    .args([there.as_str(), work.as_str()])
+                    .output_within(limit, b"")
+            });
+        let _ = fs::remove_dir_all(&objects);
+        let both = made?;
+        if !matches!(both.status.code(), Some(0 | 1)) {
+            return failed(format!("git: {}", said(&both.stderr, 300)));
         }
+        let mut parts = both.stdout.split(|b| *b == 0).filter(|one| !one.is_empty());
+        let tree = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+        // A file in the way of a folder gets the name of its side at the end.
+        let sides = [there, work].map(|side| format!("~{side}"));
+        let names = parts.map(|name| {
+            let ends = sides
+                .iter()
+                .find_map(|side| name.strip_suffix(side.as_bytes()));
+            shown(ends.unwrap_or(name))
+        });
+        let names: Vec<_> = names.collect::<BTreeSet<_>>().into_iter().collect();
+        // Silence about a conflict would look as if there were none.
+        if names.is_empty() == (both.status.code() == Some(1)) {
+            return failed("Git did not say which files do not fit together");
+        }
+        Ok((tree, names))
     }
 
     pub fn programs(&self, from: &Commit, to: &Commit) -> Result<Programs> {

@@ -1140,6 +1140,8 @@ pub fn pull_request() -> PullRequest {
             }],
         },
         base_commit: s("c0"),
+        base_read_at: s(AT),
+        conflicts: Some(vec![s("src/lib.rs")]),
         changes: changes(),
         title: s("Alarms, fixes #12"),
         text: s("Alarms ring."),

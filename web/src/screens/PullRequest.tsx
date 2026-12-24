@@ -171,6 +171,7 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       )}
       {without && <p className="note"><b>You accepted it<Inert text={without} />.</b> The text {says ? "says so" : "does not say so"}.</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
+      <Conflicts of={of} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard sends the branch and opens the pull request, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing.</p>
         <div className="btns">
@@ -186,6 +187,25 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
 }
 
 const MOST = 5;
+
+/** What GitHub would say only after the tap. It holds nothing back, so it is none of the facts that the tap compares. */
+function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }) {
+  if (conflicts?.length === 0) return null;
+  const one = conflicts?.length === 1;
+  return (
+    <div className="note">
+      {conflicts ? (
+        <>
+          <p><b>Since this task started, <Name of={sends.base} /> got other changes that do not fit together with it,</b> in {one ? "this file" : "these files"}:</p>
+          <ul className="pl-4.5">{conflicts.slice(0, MOST).map((name) => <li key={name}><Name of={name} /></li>)}</ul>
+          {conflicts.length > MOST && <p>And in {count(conflicts.length - MOST, "more file")}.</p>}
+          <p>You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what should become of {one ? "it" : "them"}. GitHub calls that a conflict.</p>
+        </>
+      ) : <p><b>Nobody knows whether this fits together with <Name of={sends.base} />,</b> because git could not tell. You can still send it. If it does not fit, GitHub says so, and somebody has to solve that before the merge.</p>}
+      <p className="text-sm text-muted-foreground">Orchard last read <Name of={sends.base} />: <When at={baseReadAt} />.</p>
+    </div>
+  );
+}
 
 /** An agent wrote the first text. A field shows neither signs without a width nor what GitHub leaves out. */
 function Unseen({ title, text, clear }: { title: string; text: string; clear: () => void }) {

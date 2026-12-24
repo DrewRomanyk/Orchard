@@ -18,7 +18,9 @@ use orchard_store::{
 use tokio::time::{Instant, sleep};
 
 use super::{
-    Orchard, Reply, SPACE, fault, lock,
+    Orchard, Reply, SPACE, fault,
+    fits::Sides,
+    lock,
     owner::{Did, did, outdated, tap},
     runner,
     runs::now,
@@ -251,6 +253,9 @@ struct There<'a> {
     sign_in: SignIn,
     said: Place,
     base: Commit,
+    /// When that was read.
+    read_at: i64,
+    conflicts: Option<Vec<String>>,
     programs: Programs,
 }
 
@@ -275,8 +280,9 @@ impl Orchard {
         let (gh, of) = (sign_in.clone(), place.clone());
         let said = runner(move || gh.look_at(&of)).await?;
         let base = self.newest(project, upstream).await?;
-        self.may_go_there(project, upstream, finished, &base)
-            .await?;
+        let read_at = self.asked(project).read_at.unwrap_or_else(now);
+        let conflicts = self.may_go_there(project, upstream, finished, &base);
+        let conflicts = conflicts.await?;
         let copy = self.copy_of(&project.id).await?;
         let (from, to) = (finished.parent.clone(), finished.files.clone());
         let programs = runner(move || copy.programs(&from, &to)).await?;
@@ -296,6 +302,8 @@ impl Orchard {
             sign_in,
             said,
             base,
+            read_at,
+            conflicts,
             programs,
         })
     }
@@ -414,6 +422,8 @@ impl Orchard {
                 credit: credit.clone(),
             },
             base_commit: there.base.as_str().into(),
+            base_read_at: show::moment(there.read_at),
+            conflicts: there.conflicts,
             changes,
             programs_unsure: unsure.then_some(true),
             text,
@@ -796,27 +806,28 @@ impl Orchard {
         known.ok_or_else(|| blocked("The branch at GitHub was not read yet. Try again."))
     }
 
-    /// Whether nothing but this task's work would go along, and whether it is still needed.
+    /// Whether nothing but this task's work would go along, and whether it is still needed. Then the
+    /// files that do not fit together with `base`, or `None` if nobody knows.
     async fn may_go_there(
         &self,
         project: &ProjectView,
         upstream: &UpstreamView,
         finished: &Finished<'_>,
         base: &Commit,
-    ) -> Reply<()> {
+    ) -> Reply<Option<Vec<String>>> {
         let copy = self.copy_of(&project.id).await?;
-        let (from, to, there) = (
-            finished.parent.clone(),
-            finished.files.clone(),
-            base.clone(),
-        );
-        let (more, same, there_already, in_history) = runner(move || {
-            let more = copy.more_than(&there, &from)?;
-            let there_already = copy.has_the_work(&there, &to)?;
+        let sides = Sides {
+            parent: finished.parent.clone(),
+            files: finished.files.clone(),
+            there: base.clone(),
+        };
+        let of = sides.clone();
+        let (more, same, in_history) = runner(move || {
+            let more = copy.more_than(&of.there, &of.parent)?;
+            let same = copy.same_files(&of.parent, &of.files)?;
             // Also if somebody took the work back since. Only the history tells.
-            let in_history = there_already && copy.is_ancestor(&to, &there)?;
-            let same = copy.same_files(&from, &to)?;
-            Ok((more, same, there_already, in_history))
+            let in_history = copy.is_ancestor(&of.files, &of.there)?;
+            Ok((more, same, in_history))
         })
         .await?;
         if same {
@@ -832,14 +843,15 @@ impl Orchard {
                 upstream.branch, upstream.repository
             )));
         }
-        if there_already {
+        let fits = self.fits(&project.id, sides).await;
+        if fits.as_ref().is_some_and(|fits| fits.has_it) {
             return Err(blocked(format!(
                 "{} at {} has this task's work already.",
                 upstream.branch, upstream.repository
             )));
         }
         let commits = match more {
-            Some(0) => return Ok(()),
+            Some(0) => return Ok(fits.map(|fits| fits.conflicts)),
             None => {
                 return Err(blocked(format!(
                     "The history of {} is cut off in your folder, so Orchard cannot tell what \
