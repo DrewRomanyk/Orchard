@@ -504,7 +504,7 @@ async fn the_tap_looks_again_at_everything_the_list_builds_on() -> Result<()> {
     let tasks = done(desk.accepts(tap(), number).await?.unwrap());
     let format = tasks["format"].clone();
     let one = store.initiative("home", &export).await?.unwrap();
-    assert_eq!(one.tasks, [format.clone()]);
+    assert_eq!(one.tasks, [&*format]);
     assert_eq!(desk.plan(&format).await?.flag.as_deref(), Some("export"));
     assert_eq!(desk.plan(&tasks["button"]).await?.waits.len(), 2);
     assert_eq!(store.to_start("home").await?[0].task, format);
