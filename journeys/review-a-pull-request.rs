@@ -354,4 +354,19 @@ fn one_tap_reviews_exactly_what_was_shown() {
         (&result["commit"], &result["review"]["word"]),
         (&json!(newer), &json!("clear"))
     );
+
+    // From the project's own place an agent through a plugin may read it. Its commands run in
+    // another shell, so the brief tells it what keeps mise away from the author's settings.
+    std::fs::write(github.copy.join("ring.txt"), "Latest\n").unwrap();
+    github.push();
+    let said = std::fs::read_to_string(&github.answer).unwrap();
+    std::fs::write(&github.answer, said.replace("sam/timer", "tide/timer")).unwrap();
+    let mut body = starting(&orchard.get(&asking(&project, LINK)), &json!([]));
+    orchard.choose(&mut body, &through);
+    let task = orchard.tap(&format!("/api/projects/{project}/reviews"), &body);
+    let working = orchard.until_status(text(&task["id"]), "Review", "working");
+    let brief = call(&place, phase(&working, "Review"), "get_brief", &json!({})).unwrap();
+    let first = text(&brief["commands"]["first"]);
+    assert!(first.contains("MISE_IGNORED_CONFIG_PATHS='/"), "{first}");
+    assert!(first.contains("MISE_PARANOID='1'"), "{first}");
 }

@@ -17,7 +17,7 @@ use std::{
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LeftOut, LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen,
-    TokenCommand, Waiting, mise_ignores, park, stop_guarded,
+    TokenCommand, Waiting, park, stop_guarded,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
@@ -511,19 +511,20 @@ impl Orchard {
         let orchard = self.clone();
         runner(move || {
             let files = laid_out(&copy, &start)?;
-            match &start.before {
-                Some(_) => copy.copy_to_review(&files, &folder)?,
-                None => copy.copy(&files, &folder)?,
+            let strange = start.before.is_some();
+            match strange {
+                true => copy.copy_to_review(&files, &folder)?,
+                false => copy.copy(&files, &folder)?,
             }
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let tools = orchard
-                .programs
-                .of(&orchard.options.path, &orchard.places, &folder);
-            let (mut read, mut env) = (tools.readable, tools.env);
-            if start.before.is_some() {
-                env.extend(mise_ignores(&folder));
-            }
+            let tools = orchard.programs.of_worker(
+                &orchard.options.path,
+                &orchard.places,
+                &folder,
+                strange,
+            );
+            let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;
                 read.push(readable);
@@ -542,7 +543,7 @@ impl Orchard {
                 model,
                 effort,
                 path: tools.path,
-                env,
+                env: tools.env,
             })
         })
         .await

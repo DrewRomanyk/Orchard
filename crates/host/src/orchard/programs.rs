@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, try_programs,
+    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -47,6 +47,16 @@ impl Programs {
             Toolbox::new(path, &home).with_choice_for_npm(path, &home, &places.private())
         });
         here.for_project(project, &home)
+    }
+
+    /// For a worker in this folder, wherever its commands run. `strange` means that somebody else
+    /// can have written what is in there. Blocks.
+    pub fn of_worker(&self, path: &str, places: &Places, folder: &Path, strange: bool) -> Toolbox {
+        let mut tools = self.of(path, places, folder);
+        if strange {
+            tools.env.extend(mise_ignores(folder));
+        }
+        tools
     }
 
     /// The brief of a run through a plugin. Its commands run in the shell of that product, which
@@ -197,7 +207,7 @@ fn pinned(tools: &Toolbox, (path, env): (&str, &[(String, String)])) -> Option<S
     }
     (!sets.is_empty()).then(|| {
         format!(
-            "This project pins its programs, and your shell can miss them or find others. Begin \
+            "Your shell can miss what Orchard sets for this project, or find other programs. Begin \
              each command line with `export {};`",
             sets.join(" ")
         )

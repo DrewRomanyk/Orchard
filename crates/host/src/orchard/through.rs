@@ -149,9 +149,10 @@ impl Orchard {
         fault::point("copied");
         if standing.task.is_some() {
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
+            let strange = standing.before.is_some();
             let tools = move || {
                 let (path, places) = (&orchard.options.path, &orchard.places);
-                orchard.programs.of(path, places, &folder)
+                orchard.programs.of_worker(path, places, &folder, strange)
             };
             let tools = blocking(tools).await?;
             self.programs.tell_outside(worker, &product, &tools);
