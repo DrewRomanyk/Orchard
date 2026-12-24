@@ -82,12 +82,24 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
   const box = useRef<HTMLDivElement>(null);
   useKeepPlace(
     box,
-    (el) => el.getAttribute("data-task") ?? undefined,
-    (task) => {
+    (el) => {
+      const task = el.getAttribute("data-task");
+      if (!task || !box.current) return undefined;
+      const order = [...box.current.querySelectorAll("a[data-task]")].map((row) => row.getAttribute("data-task")!);
+      return { task, order };
+    },
+    ({ task, order }) => {
       const page = box.current;
       if (!page) return undefined;
-      return [...page.querySelectorAll<HTMLElement>("a[data-task]")].find((el) => el.getAttribute("data-task") === task)
-        ?? page.querySelector<HTMLElement>("h1");
+      const rows = new Map([...page.querySelectorAll<HTMLElement>("a[data-task]")].map((row) => [row.dataset.task!, row]));
+      const index = order.indexOf(task);
+      for (let distance = 0; distance < order.length; distance++) {
+        const next = order[index + distance];
+        const previous = order[index - distance];
+        const row = (next && rows.get(next)) || (previous && rows.get(previous));
+        if (row) return row;
+      }
+      return page.querySelector<HTMLElement>("h1");
     },
   );
   return (

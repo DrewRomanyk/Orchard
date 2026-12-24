@@ -188,9 +188,7 @@ export function useKeepPlace<T>(
 ): void {
   const held = useRef<{ el: Element; was: T } | undefined>(undefined);
   const read = useRef(of);
-  const pick = useRef(find);
   read.current = of;
-  pick.current = find;
 
   useLayoutEffect(() => {
     const area = box.current;
@@ -199,7 +197,11 @@ export function useKeepPlace<T>(
       const was = el && area.contains(el) ? read.current(el) : undefined;
       held.current = was === undefined ? undefined : { el: el!, was };
     };
-    const onFocusIn = (event: FocusEvent) => track(event.target as Element | null);
+    const onFocusIn = (event: FocusEvent) => {
+      // The phone drawer catches focus when its focused child disappears.
+      if (held.current && event.target === area.closest("[role=dialog]") && !area.contains(held.current.el)) return;
+      track(event.target as Element | null);
+    };
     const onFocusOut = (event: FocusEvent) => {
       const row = held.current;
       if (!row || row.el !== event.target) return;
@@ -208,18 +210,13 @@ export function useKeepPlace<T>(
         if (held.current === row && row.el.isConnected && document.activeElement !== row.el) held.current = undefined;
       });
     };
-    const onClick = (event: MouseEvent) => {
-      if (held.current?.el.contains(event.target as Node | null) && read.current(held.current.el) === undefined) held.current = undefined;
-    };
     track(document.activeElement);
     document.addEventListener("focusin", onFocusIn, true);
     area.addEventListener("focusout", onFocusOut);
-    area.addEventListener("click", onClick, true);
     return () => {
       held.current = undefined;
       document.removeEventListener("focusin", onFocusIn, true);
       area.removeEventListener("focusout", onFocusOut);
-      area.removeEventListener("click", onClick, true);
     };
   }, [box]);
 
@@ -227,18 +224,20 @@ export function useKeepPlace<T>(
     const area = box.current;
     const was = held.current;
     if (!area || !was) return;
-    const now = document.activeElement;
-    if (now !== was.el && now !== null && now !== document.body && now !== area.closest("[role=dialog]")) {
+    if (area.contains(was.el)) {
+      // Keep the last committed order even if siblings moved while focus stayed put.
+      if (document.activeElement === was.el) was.was = of(was.el) ?? was.was;
+      return;
+    }
+    // Tasks and inbox arrive separately. Let the list and any open fold settle.
+    const timer = setTimeout(() => {
+      if (held.current !== was) return;
       held.current = undefined;
-      return;
-    }
-    const next = pick.current(was.was);
-    if (!next) {
-      if (now !== was.el) held.current = undefined;
-      return;
-    }
-    if (next !== now) next.focus({ preventScroll: true });
-    held.current = document.activeElement === next ? { el: next, was: was.was } : undefined;
+      const now = document.activeElement;
+      if (now && now !== document.body && now !== area.closest("[role=dialog]")) return;
+      find(was.was)?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearTimeout(timer);
   });
 }
 

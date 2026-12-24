@@ -110,10 +110,10 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
     (el) => {
       const task = el.getAttribute("data-task");
       if (!task) return undefined;
-      const project = work.tasks?.find((one) => one.id === task)?.projectId;
-      return project === undefined ? undefined : { task, project };
+      const row = work.tasks?.find((one) => one.id === task);
+      return row && { task, project: row.projectId, initiative: row.initiativeId };
     },
-    ({ task, project }) => {
+    ({ task, project, initiative }) => {
       const list = box.current;
       if (!list) return undefined;
       const row = [...list.querySelectorAll<HTMLElement>("a[data-task]")].find((el) => el.getAttribute("data-task") === task);
@@ -125,7 +125,13 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
         const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === key);
         if (button) return button;
       }
-      const of = work.tasks?.find((one) => one.id === task)?.projectId ?? project;
+      const current = work.tasks?.find((one) => one.id === task);
+      const goal = current ? current.initiativeId : initiative;
+      if (goal) {
+        const link = [...list.querySelectorAll<HTMLElement>("a[data-initiative]")].find((el) => el.dataset.initiative === goal);
+        if (link) return link;
+      }
+      const of = current?.projectId ?? project;
       return [...list.querySelectorAll<HTMLElement>("a[data-project]")].find((el) => el.getAttribute("data-project") === of);
     },
   );
@@ -186,7 +192,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
         const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
         return (
           <li key={id} className="pt-1">
-            <a href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
+            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
               <OneLine text={name} className="flex-1" />
               {state === "asks" ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}

@@ -960,7 +960,7 @@ test("keeping the focus in all work does not scroll the page and says nothing tw
   });
   orchard.mock.phase("p15-2-review")[0].status = "blocked";
   orchard.mock.changed(["p15-2"], ["p15"]);
-  await expect(page.getByRole("heading", { level: 1, name: "All work" })).toBeFocused();
+  await expect(page.getByRole("main").locator("a[href='#/tasks/p16-4']")).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
   expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
   await expect(page.locator("p.unseen[role=status]")).toHaveText("");
@@ -1029,4 +1029,26 @@ test("mouse and touch interactions in all work are unchanged when tasks move", a
   await row.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+test("All work prefers the next neighbor on ties and Tab continues from there", async ({ page, orchard }) => {
+  many(orchard.mock, 2, 8);
+  await orchard.open("work?state=working");
+  const rows = page.getByRole("main").locator("a[data-task]");
+  await expect(rows).toHaveCount(6);
+  const ids = await rows.evaluateAll((links) => links.map((link) => link.getAttribute("data-task")!));
+  await rows.nth(1).focus();
+  const block = (id: string) => {
+    orchard.mock.phase(`${id}-review`)[0].status = "blocked";
+    orchard.mock.changed([id], [id.split("-")[0]!]);
+  };
+  block(ids[1]!);
+  await expect(rows.nth(1)).toHaveAttribute("data-task", ids[2]!);
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rows.nth(2)).toBeFocused();
+  await rows.last().focus();
+  block(ids[5]!);
+  await expect(rows.last()).toHaveAttribute("data-task", ids[4]!);
+  await expect(rows.last()).toBeFocused();
 });
