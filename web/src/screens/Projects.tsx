@@ -100,13 +100,13 @@ const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${r
 
 /** Nothing stands here as long as the project has none. */
 function Initiatives({ project }: { project: string }) {
-  const { value, refusal } = useRead(paths.read.initiatives);
-  const mine = value?.filter((one) => one.projectId === project);
-  if (refusal ? false : !mine?.length) return null;
+  const all = useRead(paths.read.initiatives);
+  const mine = all.value?.filter((one) => one.projectId === project);
+  if (!all.refusal && !mine?.length) return null;
   return (
     <section aria-labelledby="initiatives">
       <h2 id="initiatives">Initiatives</h2>
-      <Wait of={{ value, refusal }} what="initiatives">{() => (
+      <Wait of={all} what="initiatives">{() => (
         <ul className="plain rows">
           {mine?.map((one) => (
             <li key={one.id} className="item">

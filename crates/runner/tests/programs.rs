@@ -32,6 +32,7 @@ fn assignment(desk: &Desk) -> Assignment {
         folder,
         generation: 1,
         readable: tools.readable,
+        files: tools.files,
         task: String::new(),
         mcp: McpCommand {
             program: "/usr/bin/true".into(),

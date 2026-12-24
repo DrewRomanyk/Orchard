@@ -4,17 +4,37 @@ import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
 import { CommandLine } from "./ProjectSettings.tsx";
+import type { TaskView } from "./Task.tsx";
 
 /** The checks of a task that keeps older ones than its project has now. */
 export const olderOf = (task: Task, project: Project | undefined): Older | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
-/** That a task keeps the checks from its first approval, and the tap that takes the project's present ones. `focus` gets the focus after it. */
-export function OlderChecks({ task, project, focus }: { task: Task; project: Project | undefined; focus: string }) {
-  const older = olderOf(task, project);
-  return older && project && <Renew older={older} project={project} focus={focus} />;
+/** The checks that count for a task. */
+const countsFor = (task: Task, project: Project): CheckCommand[] => olderOf(task, project)?.checks ?? project.checks;
+
+/**
+ * What a decision rests on beside the checks themselves. It is absent while the project still loads.
+ * If the project cannot be read, the owner may decide all the same, and `Unread` says what is missing.
+ */
+export const commandsOf = ({ task, project, projectUnread }: Pick<TaskView, "task" | "project" | "projectUnread">) =>
+  (project || projectUnread ? { commands: project && countsFor(task, project), present: project?.checks } : undefined);
+
+export const Unread = () => <p>Orchard could not read the project, so this page cannot say whether it has other checks now.</p>;
+
+interface Taking {
+  /** Gets the focus once the task has the new ones. */
+  focus: string;
+  /** The owner's tap here gave the task exactly these. */
+  taken?: (checks: CheckCommand[]) => void;
 }
 
-function Renew({ older, project, focus }: { older: Older; project: Project; focus: string }) {
+/** That a task keeps the checks from its first approval, and the tap that takes the project's present ones. */
+export function OlderChecks({ task, project, ...taking }: Taking & { task: Task; project: Project | undefined }) {
+  const older = olderOf(task, project);
+  return older && project && <Renew older={older} project={project} {...taking} />;
+}
+
+function Renew({ older, project, focus, taken }: Taking & { older: Older; project: Project }) {
   const host = useHost();
   const present = project.checks;
   const change = useChange();
@@ -30,10 +50,13 @@ function Renew({ older, project, focus }: { older: Older; project: Project; focu
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, RenewChecks>(paths.task(older.taskId) + "/checks", was, {
           say: "This task has the checks of the project now", shows: paths.read.task(older.taskId), focus,
-          done: () => host.renew(paths.read.projects, (all) => all.map(({ olderChecks, ...p }) => {
-            const left = p.id === project.id ? olderChecks?.filter((o) => o.taskId !== older.taskId) : olderChecks;
-            return { ...p, ...(left?.length && { olderChecks: left }) };
-          })),
+          done: () => {
+            taken?.(was.checks);
+            host.renew(paths.read.projects, (all) => all.map(({ olderChecks, ...p }) => {
+              const left = p.id === project.id ? olderChecks?.filter((o) => o.taskId !== older.taskId) : olderChecks;
+              return { ...p, ...(left?.length && { olderChecks: left }) };
+            }));
+          },
         })}>Use the new checks for this task</Act>
     </div>
   );

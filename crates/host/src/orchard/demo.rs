@@ -249,6 +249,7 @@ impl Visitor {
             closes: vec![],
             stops: vec![],
             outdates: vec![],
+            starts_itself: None,
         };
         let task = (self.orchard).approve(&self.owner, &task.summary.id, approval);
         let task = task.await?;

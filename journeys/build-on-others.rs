@@ -382,3 +382,450 @@ fn a_merge_during_a_start_makes_its_commit_an_older_one() {
         orchard.try_tap(&path, &body).unwrap().0 == 200
     });
 }
+
+/// The owner approves once, for exactly what is on screen. Everything up to their next decision
+/// goes on without another tap.
+#[test]
+fn what_the_owner_approved_starts_one_after_the_other() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [alarms, bells, chimes, doors] =
+        ["Alarms", "Bells", "Chimes", "Doors"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+    waits_for(&orchard, &chimes, &alarms);
+    let by_itself = |task: &str, names: &[&str]| {
+        let shown = orchard.task(task);
+        let phases: Vec<_> = names
+            .iter()
+            .map(|name| &phase(&shown, name)["id"])
+            .collect();
+        json!({ "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown) })
+    };
+    let approve = |task: &str, names: &[&str]| {
+        let approval = approval(&orchard.task(task));
+        let mut body = by_itself(task, names);
+        for part in ["publication", "newest", "plan"] {
+            body[part] = approval[part].clone();
+        }
+        (format!("/api/tasks/{task}/start-by-itself"), body)
+    };
+    let says = |task: &str| text(&orchard.task(task)["startsItself"]["says"]).to_owned();
+
+    // Nothing starts by itself on an account before the owner decided what it may spend.
+    let (path, body) = approve(&alarms, &["Implement"]);
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.starts_with("Decide first what"), "{why}");
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/stand-in/budget", &budget);
+
+    let names = orchard.task(&alarms)["phases"].clone();
+    let names = names.as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|phase| text(&phase["name"])).collect();
+    for (task, names) in [
+        (&bells, &names[..1]),
+        (&chimes, &names[..1]),
+        (&alarms, &names[..]),
+    ] {
+        let (path, body) = approve(task, names);
+        orchard.tap(&path, &body);
+    }
+    let waits = "Implement starts by itself with Stand-in once “Alarms” is merged.";
+    assert_eq!(says(&bells), waits);
+    for name in &names {
+        orchard.until_status(&alarms, name, "result");
+        orchard.accept(&alarms, name, true);
+    }
+    assert_eq!(orchard.task(&alarms)["startsItself"], Value::Null);
+
+    // Another design ends it. The approval of that design can say it again, and another wait ends
+    // that too.
+    let new = json!({ "text": format!("{DESIGN}\nMore.\n"), "after": 1 });
+    let shown = orchard.tap(&format!("/api/tasks/{chimes}/design"), &new);
+    assert_eq!(shown["startsItself"]["holds"], false);
+    let ended = |why: &str| format!("It does not start by itself any more, because {why}.");
+    assert_eq!(says(&chimes), ended("its design changed"));
+    let mut again = approval(&shown);
+    again["startsItself"] = by_itself(&chimes, &names[..1]);
+    let shown = orchard.tap(&format!("/api/tasks/{chimes}/approve"), &again);
+    assert_eq!(shown["startsItself"]["says"], waits);
+    waits_for(&orchard, &chimes, &bells);
+    assert_eq!(
+        says(&chimes),
+        ended("its flag or what it waits for changed")
+    );
+
+    // The merge is seen, also by another Host, and that starts the next task.
+    let branch = branch_of(&orchard, &place, &alarms);
+    orchard.stop();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let merged = place.git(&["rev-parse", "main"]);
+    let orchard = Orchard::start(&place);
+    let shown = orchard.until_status(&bells, "Implement", "result");
+    let run = &phase(&shown, "Implement")["run"];
+    assert_eq!(run["generation"], 1);
+    let base = &phase(&shown, "Implement")["baseCommit"];
+    assert_eq!(base, merged.trim(), "it has the code of the first one");
+    assert_eq!(
+        phase(&orchard.task(&chimes), "Implement")["run"],
+        Value::Null
+    );
+
+    // One that should start and cannot is a matter for the owner. Orchard tries again by itself.
+    let starts = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let mut items = items.filter(|item| item["taskId"] == task && item["kind"] == "start");
+        items.next().map(|item| text(&item["detail"]).to_owned())
+    };
+    assert_eq!(starts(&doors).as_deref(), Some("Design r1 is approved."));
+    let away = place.path("away");
+    std::fs::rename(place.repo(), &away).unwrap();
+    let shown = orchard.task(&doors);
+    let body = json!({
+        "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
+        "newest": 1, "plan": 0, "before": before(&shown),
+    });
+    let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
+    let number = &shown["startsItself"]["number"];
+    until("the owner reads why", || {
+        orchard.task(&doors)["startsItself"]["stuck"].is_string()
+    });
+    let stuck = orchard.task(&doors)["startsItself"]["stuck"].clone();
+    assert_eq!(starts(&doors).as_deref(), stuck.as_str());
+    std::fs::rename(&away, place.repo()).unwrap();
+    orchard.tap(
+        &format!("/api/tasks/{doors}/ask-first"),
+        &json!({ "number": number }),
+    );
+    let taken = orchard.task(&doors);
+    assert_eq!(taken["startsItself"]["says"], ended("you took that back"));
+    assert_eq!(
+        orchard
+            .refused(&format!("/api/tasks/{doors}/start-by-itself"), &body)
+            .0,
+        409
+    );
+    let mut body = body;
+    body["before"] = before(&taken);
+    let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
+    assert_eq!(shown["startsItself"]["holds"], true);
+    orchard.until_status(&doors, "Implement", "result");
+}
+
+/// What the page knew about starting by itself, as a tap sends it.
+fn before(task: &Value) -> Value {
+    let known = task.get("startsBefore").cloned();
+    known.unwrap_or_else(|| json!({ "number": 0, "holds": false }))
+}
+
+/// What a tap sends that lets phases start by themselves on `account`.
+fn by_itself(task: &Value, account: &str, names: &[&str]) -> (String, Value) {
+    let approval = approval(task);
+    let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
+    let mut body = json!({
+        "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+    });
+    for part in ["publication", "newest", "plan"] {
+        body[part] = approval[part].clone();
+    }
+    let path = format!("/api/tasks/{}/start-by-itself", text(&task["id"]));
+    (path, body)
+}
+
+/// Orchard starts nothing by itself on an old answer. The owner may use another sign-in since they
+/// approved it, and that can cost money. Once they are signed in again, it goes on without them.
+#[test]
+fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let ask =
+        |orchard: &Orchard| orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
+    let run = |orchard: &Orchard, task: &str| phase(&orchard.task(task), "Verify")["run"].clone();
+    let stuck = |orchard: &Orchard, task: &str| {
+        let starts = orchard.task(task)["startsItself"].clone();
+        starts["stuck"].as_str().map(str::to_owned)
+    };
+    let refused = |orchard: &Orchard, task: &str| {
+        until("the owner reads why", || stuck(orchard, task).is_some());
+        let why = stuck(orchard, task).unwrap();
+        assert_eq!(why, "Codex is not signed in with ChatGPT.");
+        assert_eq!(run(orchard, task), Value::Null);
+    };
+
+    let [alarms, bells] = ["Alarms", "Bells"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, "Implement");
+        orchard.until_status(&task, "Implement", "result");
+        task
+    });
+    // The tool said a moment ago that it is ready, and that is all that Orchard knows.
+    for task in [&alarms, &bells] {
+        assert_eq!(ask(&orchard)["available"], true);
+        let (path, body) = by_itself(&orchard.task(task), "codex", &["Verify"]);
+        let shown = orchard.tap(&path, &body);
+        let says = text(&shown["startsItself"]["says"]);
+        assert!(
+            says.contains("cannot tell who is signed in to Codex"),
+            "{says}"
+        );
+    }
+    says("echo Logged in using an API key");
+    orchard.accept(&alarms, "Implement", true);
+    refused(&orchard, &alarms);
+    // Whatever else goes on here could wake it too, so let that end first.
+    sleep(Duration::from_secs(2));
+
+    says("echo Logged in using ChatGPT");
+    assert_eq!(ask(&orchard)["available"], true);
+    let began = Instant::now();
+    until("it goes on", || run(&orchard, &alarms) != Value::Null);
+    assert!(began.elapsed().as_secs() < 30, "that is no lucky minute");
+    assert_eq!(stuck(&orchard, &alarms), None);
+
+    says("echo Logged in using an API key");
+    orchard.accept(&bells, "Implement", true);
+    refused(&orchard, &bells);
+
+    // Another Host knows nothing about the tool at first. That is no matter for the owner.
+    orchard.stop();
+    says("sleep 2; echo Logged in using ChatGPT");
+    let orchard = Orchard::start(&place);
+    let began = Instant::now();
+    until("it goes on with the first answer", || {
+        assert_eq!(stuck(&orchard, &bells), None);
+        run(&orchard, &bells) != Value::Null
+    });
+    assert!(began.elapsed().as_secs() < 30, "that is no lucky minute");
+}
+
+/// A start without a tap goes through the same checks as the tap.
+#[test]
+fn what_a_tap_refuses_does_not_start_by_itself() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let budget = |to: &str, was: &str| {
+        let body = json!({ "budget": to, "was": was });
+        orchard.tap("/api/accounts/stand-in/budget", &body);
+    };
+    budget("no_limit", "not_set");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Verify", "Review"]);
+    let says = "Verify starts by itself with Stand-in once Implement is accepted. Then Review does \
+                too, as soon as it can.";
+    assert_eq!(orchard.tap(&path, &body)["startsItself"]["says"], says);
+
+    // A budget that is gone again. The same tap still shows what it did.
+    budget("not_set", "no_limit");
+    let shown = orchard.tap(&path, &body);
+    let but = "But first decide what Stand-in may spend. Until then nothing starts.";
+    assert_eq!(shown["startsItself"]["says"], format!("{says} {but}"));
+    budget("no_limit", "not_set");
+
+    place.sql("UPDATE tasks SET snapshot='{\"workflow\": 1}'");
+    orchard.accept(&task, "Implement", true);
+    until("the owner reads why", || {
+        orchard.task(&task)["startsItself"]["stuck"].is_string()
+    });
+    let shown = orchard.task(&task);
+    let (path, body) = start(&shown, "Verify");
+    let (_, why) = orchard.refused(&path, &body);
+    assert_eq!(shown["startsItself"]["stuck"], why);
+    assert!(why.contains("cannot read the workflow"), "{why}");
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+}
+
+/// Two people can have the same plan. The approval was for the one who was signed in then, and the
+/// data does not say who that is.
+#[test]
+fn what_was_approved_does_not_start_for_somebody_else() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up(&place, "claude");
+    let is = |who: &str| {
+        says(&format!(
+            "echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \
+             \"email\": \"{who}@example.invalid\", \"orgId\": \"7\"}}'"
+        ));
+    };
+    is("anna");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/claude/budget", &budget);
+    let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
+    assert_eq!(shown["available"], true, "{shown}");
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Verify"]);
+    let shown = orchard.tap(&path, &body);
+    let once = "Verify starts by itself with Claude Code once Implement is accepted.";
+    assert_eq!(shown["startsItself"]["says"], once);
+    let kept = place.rows("SELECT signed_in FROM beforehand").remove(0);
+    assert!(kept.len() == 64 && !kept.contains("anna"), "{kept}");
+
+    is("ben");
+    orchard.accept(&task, "Implement", true);
+    until("it ends", || {
+        orchard.task(&task)["startsItself"]["holds"] == false
+    });
+    let shown = orchard.task(&task);
+    let why = "It does not start by itself any more, because its tool does not say that the same \
+               person is signed in.";
+    assert_eq!(shown["startsItself"]["says"], why);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+}
+
+/// Copying and preparing can take minutes. The tool is asked once more right before the agent
+/// starts, also after a tap.
+#[test]
+fn no_agent_starts_on_a_sign_in_that_changed_while_it_was_prepared() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
+    assert_eq!(shown["available"], true, "{shown}");
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    body["accountId"] = "codex".into();
+    let ran = place.path("ran");
+    says(&format!(
+        "echo \"$1\" >> '{}'\necho Logged in using an API key",
+        ran.display()
+    ));
+    orchard.tap(&path, &body);
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    let why = "It could not start. Codex is not signed in with ChatGPT.";
+    assert_eq!(run["detail"], why, "{run:#}");
+    let ran = std::fs::read_to_string(ran).unwrap();
+    assert!(ran.lines().all(|line| line != "exec"), "{ran}");
+}
+
+/// The approval is for the person that the store compared. Somebody else can sign in right after
+/// that, before anything of the run has begun.
+#[test]
+fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up(&place, "claude");
+    let ran = place.path("ran");
+    let is = |who: &str| {
+        says(&format!(
+            "echo \"$1\" >> '{}'\necho '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \
+             \"email\": \"{who}@example.invalid\", \"orgId\": \"7\"}}'",
+            ran.display()
+        ));
+    };
+    is("anna");
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "start recorded");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/claude/budget", &budget);
+    let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
+    assert_eq!(ask()["available"], true);
+    let task = orchard.add_task(&project, "Alarms");
+    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Implement"]);
+    hold.on();
+    orchard.tap(&path, &body);
+    hold.until_there();
+    is("ben");
+    assert_eq!(ask()["available"], true);
+    hold.go_on();
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    let why = "It could not start. Somebody else is signed in to Claude Code now.";
+    assert_eq!(run["detail"], why, "{run:#}");
+    let ran = std::fs::read_to_string(ran).unwrap();
+    assert!(ran.lines().all(|line| line == "auth"), "{ran}");
+}
+
+/// The owner stops it while the tool answers for the last time. The answer is good, and the stop
+/// counts.
+#[test]
+fn a_stop_counts_until_the_agent_starts() {
+    let place = Place::lasting();
+    scripts(&place);
+    let _says = made_up_codex(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again|agent runs");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
+    assert_eq!(shown["available"], true, "{shown}");
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    body["accountId"] = "codex".into();
+    hold.on();
+    let shown = orchard.tap(&path, &body);
+    hold.until_there();
+    let stop = format!(
+        "/api/phases/{}/stop",
+        text(&phase(&shown, "Implement")["id"])
+    );
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    hold.on();
+    hold.go_on();
+    let shown = orchard.until(&task, "Implement", |phase| {
+        assert!(!hold.is_there(), "an agent runs");
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    assert_eq!(run["detail"], "You stopped it.", "{run:#}");
+}
+
+/// Everybody who waits for a slow repository takes the same answer.
+#[test]
+fn many_tasks_read_a_slow_repository_only_a_few_times() {
+    let place = Place::new();
+    scripts(&place);
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/stand-in/budget", &budget);
+    let first = orchard.add_task(&project, "First");
+    let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {
+        let task = orchard.add_task(&project, title);
+        waits_for(&orchard, &task, &first);
+        let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Implement"]);
+        orchard.tap(&path, &body);
+        task
+    });
+    orchard.accept_all(&first);
+    let branch = branch_of(&orchard, &place, &first);
+    let reads = place.path("reads");
+    std::fs::write(&reads, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *--update-shallow*) echo read >> '{}'; sleep 2;; esac",
+        reads.display()
+    ));
+    // Another Host looks at once.
+    orchard.stop();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "First", &branch]);
+    let orchard = Orchard::start(&place);
+    let began = Instant::now();
+    for task in &tasks {
+        until("it starts", || {
+            phase(&orchard.task(task), "Implement")["run"] != Value::Null
+        });
+    }
+    let reads = std::fs::read_to_string(&reads).unwrap().lines().count();
+    println!("{reads} reads in {:?}", began.elapsed());
+    assert!(reads < 2 * tasks.len(), "{reads} reads");
+}

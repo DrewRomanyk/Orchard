@@ -1,4 +1,4 @@
-import type { Account, Check, HelpRequest, InboxItem, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
+import type { Account, Check, HelpRequest, InboxItem, InitiativeState, LogLine, Message, Pack, Phase, PhaseStatus, Run } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.

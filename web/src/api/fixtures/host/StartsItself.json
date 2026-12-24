@@ -1,0 +1,25 @@
+[
+  {
+    "accountId": "codex",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "holds": false,
+    "number": 3,
+    "phaseIds": [
+      "p-1"
+    ],
+    "says": "It does not start by itself any more, because its design changed."
+  },
+  {
+    "accountId": "codex",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "holds": true,
+    "number": 3,
+    "phaseIds": [
+      "p-1"
+    ],
+    "says": "Build starts by itself with Codex once “Alarms” is merged.",
+    "stuck": "Codex has reached its limit for now."
+  }
+]

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskLead, ChangeProject, Changed, Changes, Check, CheckCommand, Continue, DropTask, HelpRequest, InboxItem, LogLine, Message, NewProject, NewRevision,
-  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
+  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LogLine, Message, NewProject, NewRevision, OpenInitiative,
+  AddBranch, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck,
 } from "../src/api/types.ts";
 import { NEWEST, alone, editOf, story, type World } from "./story.ts";
 
@@ -41,6 +41,9 @@ export class Mock {
   silent = false;
   /** What a later build changes in the page. */
   build = (html: string) => html;
+  get initiatives(): InitiativeSummary[] {
+    return this.world.initiatives;
+  }
   /** What a tool says when the owner asks it again. Without it, nothing is new. */
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
@@ -92,6 +95,10 @@ export class Mock {
       if (request) return [request, task];
     }
     throw new Refused("not_found", "This question is not here any more.");
+  }
+
+  initiative(id: string): InitiativeSummary {
+    return found(this.initiatives.find((one) => one.id === id));
   }
 
   project(id: string): Project {
@@ -188,7 +195,8 @@ export class Mock {
         } else if (phase.status === "continue") {
           add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
-          add({ ...at, section: "needs_you", kind: "start", title: name, detail: `Design r${publication?.revision} is approved.`, at: task.updatedAt });
+          const starts = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
+          if (!starts || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: starts?.stuck ?? `Design r${publication?.revision} is approved.`, at: task.updatedAt });
         } else if (phase.delivery?.state === "failed") {
           add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
         } else if (phase.status === "working") {
@@ -278,11 +286,11 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: 0 };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
-    if (kind === "initiatives" && !id) return [];
+    if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "projects") {
       if (!id) return w.projects;
@@ -346,11 +354,17 @@ export class Mock {
       this.changed();
       return account;
     }
+    if (kind === "initiatives") {
+      const one = this.initiative(id);
+      if (!repeat) part === "complete" ? this.#complete(one, body) : this.#openAgain(one, body);
+      return this.#initiative(one);
+    }
     let task: Task;
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body) : part === "checks" ? this.#renewChecks(task, body) : this.#approve(task, body));
+      act = () => (part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+        : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : this.#approve(task, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -369,6 +383,39 @@ export class Mock {
       this.changed([task.id], [task.projectId]);
     }
     return this.#full(task);
+  }
+
+  /** Also what completing it now would mean. Which state it has is the Host's rule, so a test sets that. */
+  #initiative(one: InitiativeSummary): Initiative {
+    const tasks = one.tasks.map((id) => this.task(id));
+    const open = tasks.filter((task) => task.stage === "open");
+    return { ...one, warning: {
+      results: tasks.flatMap((task) => task.phaseDetails.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []))),
+      open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: `“${task.title}” is cancelled. Its work so far is kept.` })),
+      unchecked: [],
+      waitedForBy: [...new Set(open.flatMap((task) => task.waitedForBy))].filter((id) => !one.tasks.includes(id)),
+    } };
+  }
+
+  #complete(one: InitiativeSummary, { requestId: _, version, ...seen }: Complete): void {
+    const { warning } = this.#initiative(one);
+    const now = { ...warning, open: warning.open.map(({ taskId, state }) => ({ taskId, state })) };
+    if (one.version !== version || (Object.keys(now) as (keyof typeof now)[]).some((key) => JSON.stringify(now[key]) !== JSON.stringify(seen[key]))) throw outdated("This initiative has changed.");
+    for (const { taskId } of warning.open) {
+      const task = this.task(taskId);
+      const stops = task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ phaseId: p.id, generation: p.run!.generation }));
+      this.#drop(task, { requestId: "", publication: task.design.publication?.number ?? 0, stops, waitedForBy: task.waitedForBy });
+    }
+    Object.assign(one, { state: "completed", version: version + 1, confirmedAt: iso(), confirmedBy: this.world.owner });
+    this.changed(one.tasks, [one.projectId]);
+  }
+
+  #openAgain(one: InitiativeSummary, { version }: OpenInitiative): void {
+    if (one.version !== version || !one.confirmedAt) throw outdated("This initiative has changed.");
+    Object.assign(one, { state: "open_again", version: version + 1 });
+    delete one.confirmedAt;
+    delete one.confirmedBy;
+    this.changed(one.tasks, [one.projectId]);
   }
 
   #drop(task: Task, { publication, stops, waitedForBy, note }: DropTask): void {
@@ -440,6 +487,7 @@ export class Mock {
     design.latest = { number, text };
     design.revisions.push({ number, author, at: iso() });
     if (design.publication) {
+      this.#endStarts(task, "its design changed");
       const approved = this.world.texts.get(task.id)!.get(design.publication.revision)!;
       design.edit = editOf(approved, text, task.requests.filter((r) => r.state === "open").map((r) => r.id));
     }
@@ -460,6 +508,8 @@ export class Mock {
       if (!all(stops, body.stops.map((w) => `${w.phaseId} ${w.generation}`))) throw outdated("Another worker is at work than the page showed.");
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
+    if (body.startsItself) this.#startsItself(task, body.startsItself);
+    else this.#endStarts(task, "its design changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
@@ -471,6 +521,70 @@ export class Mock {
       }
     }
     this.#unblock(task);
+  }
+
+  #startLater(task: Task, body: StartByItself): void {
+    const { publication, latest } = task.design;
+    if (body.publication !== publication?.number || body.newest !== latest.number || body.plan !== task.plan.version) throw outdated("The design or what this task waits for changed after this was shown.");
+    this.#startsItself(task, body);
+  }
+
+  #askFirst(task: Task, { number }: AskFirst): void {
+    if (!task.startsItself?.holds || task.startsItself.number !== number) throw outdated("This changed after it was shown.");
+    this.#endStarts(task, "you took that back");
+  }
+
+  #begin(phase: Phase, task: Task, { id, name }: Account): void {
+    const { number, revision } = task.design.publication!;
+    phase.run = { generation: (phase.run?.generation ?? 0) + 1, accountId: id, startedAt: iso(), publication: number, revision };
+    phase.status = "working";
+    phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
+    this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${name} with design r${revision}.`);
+    this.#play(phase, task);
+    const starts = task.startsItself;
+    if (!starts) return;
+    starts.phaseIds = starts.phaseIds.filter((one) => one !== phase.id);
+    if (!starts.phaseIds.length) delete task.startsItself;
+    else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
+  }
+
+  #startsItself(task: Task, { accountId, phaseIds, before }: ByItself): void {
+    const known = task.startsBefore ?? { number: 0, holds: false };
+    if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
+    const account = this.#account(accountId);
+    if (account.budget === "not_set") throw new Refused("blocked", `Decide first what ${account.name} may spend. Until then nothing starts by itself on it.`);
+    if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.run)) throw outdated("One of these phases has started since.");
+    const number = known.number + 1;
+    task.startsItself = { number, accountId, phaseIds: [...phaseIds], by: this.world.owner, at: iso(), holds: true, says: "" };
+    task.startsBefore = { number, holds: true };
+    this.#later(2, () => this.startApproved(task));
+  }
+
+  #endStarts(task: Task, why: string): void {
+    if (!task.startsItself?.holds) return;
+    Object.assign(task.startsItself, { holds: false, says: `It does not start by itself any more, because ${why}.` });
+    delete task.startsItself.stuck;
+    task.startsBefore!.holds = false;
+  }
+
+  /** Starts what may start by itself now. The Host does it right after its answer, a test when it is ready. */
+  startApproved(task: Task): void {
+    const starts = task.startsItself;
+    const phase = starts?.holds && task.phaseDetails.find((p) => p.status === "ready" && starts.phaseIds.includes(p.id));
+    if (!phase || starts.stuck) return;
+    this.#begin(phase, task, this.#account(starts.accountId));
+    this.changed([task.id], [task.projectId]);
+  }
+
+  /** In the words of the Host, for a task that waits for no other one. */
+  #says(task: Task): Pick<Task, "startsItself"> {
+    const starts = task.startsItself;
+    if (!starts?.holds) return {};
+    const [first, ...later] = task.phaseDetails.filter((p) => starts.phaseIds.includes(p.id));
+    const before = task.phaseDetails[task.phaseDetails.indexOf(first!) - 1];
+    const once = before && before.status !== "done" ? ` once ${before.name} is accepted` : "";
+    const then = later.length === 1 ? ` Then ${later[0]!.name} does too, as soon as it can.` : later.length ? ` Then ${later.map((p) => p.name).join(" and ")} do too, each as soon as it can.` : "";
+    return { startsItself: { ...starts, says: `${first!.name} starts by itself with ${this.#account(starts.accountId).name}${once}.${then}` } };
   }
 
   #unblock(task: Task): void {
@@ -596,11 +710,19 @@ export class Mock {
 
   #renewChecks(task: Task, { checks, was }: RenewChecks): void {
     const project = this.project(task.projectId);
-    const older = found(project.olderChecks?.find((o) => o.taskId === task.id));
-    if (JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
+    const older = project.olderChecks?.find((o) => o.taskId === task.id);
+    if (!older || JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
     project.olderChecks = project.olderChecks!.filter((o) => o !== older);
     if (!project.olderChecks.length) delete project.olderChecks;
-    this.changed([], [project.id]);
+    const kept = (name: string) => JSON.stringify(older.checks.find((c) => c.name === name)) === JSON.stringify(checks.find((c) => c.name === name));
+    for (const phase of task.phaseDetails) {
+      if (phase.status === "done" || !phase.save) continue;
+      const { commit } = phase.save;
+      // Like the Host, a result counts only for the command that gave it.
+      phase.checks = this.#required(phase, task, commit).map((c) => (kept(c.name) ? c : { name: c.name, commit, state: "waiting", attempt: c.attempt + 1 }));
+      if (!phase.checks.some((c) => c.state === "running")) this.#nextCheck(phase);
+    }
+    this.changed([task.id], [project.id]);
   }
 
   /** What was tried in a project, newest first. */
@@ -674,12 +796,7 @@ export class Mock {
       if (account.kept && this.toolsHang) throw new Refused("blocked", `${account.name} is too slow at the moment. That can pass, so try again.`);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
-      phase.run = { generation: b.generation + 1, accountId: account.id, startedAt: iso(), publication, revision: task.design.publication!.revision };
-      phase.status = "working";
-      phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
-      this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${account.name} with design r${task.design.publication!.revision}.`);
-      this.#play(phase, task);
-      return;
+      return this.#begin(phase, task, account);
     }
     if (what === "stop") {
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
@@ -751,6 +868,7 @@ export class Mock {
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
+      phase.checks = now;
       phase.status = "done";
       return this.#unblock(task);
     }
@@ -787,10 +905,13 @@ export class Mock {
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
-    return { ...task, ...summary(task), phaseDetails };
+    return { ...task, ...summary(task), phaseDetails, ...this.#says(task) };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {
+    // What was accepted keeps the checks it was accepted with.
+    const accepted = phase.status === "done" ? phase.checks.filter((c) => c.commit === commit) : [];
+    if (accepted.length) return accepted;
     const { checks, olderChecks } = this.project(task.projectId);
     return (olderChecks?.find((older) => older.taskId === task.id)?.checks ?? checks).map(({ name }) => ({
       name, state: "waiting" as const, commit, attempt: 0, ...phase.checks.find((c) => c.name === name && c.commit === commit),
@@ -827,7 +948,7 @@ export class Mock {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
-    phase.checks = this.project(task.projectId).checks.map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
     phase.waiting = [];
     phase.status = "result";
@@ -866,8 +987,8 @@ const commitOf = (ref: string) => createHash("sha1").update(ref).digest("hex");
 const iso = () => new Date().toISOString();
 
 function summary(task: Task): TaskSummary {
-  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy } = task;
-  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
+  const { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, initiativeId } = task;
+  return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, ...(initiativeId !== undefined && { initiativeId }), phases: task.phaseDetails.map((p) => ({ id: p.id, name: p.name, status: p.status })) };
 }
 
 /** The last change first, as the Host gives them. */

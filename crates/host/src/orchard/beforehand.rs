@@ -1,0 +1,140 @@
+//! Starts what the owner approved to start by itself. Everything that a tap on Start compares is
+//! looked at here right before, and the store looks again. See decision 003.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use orchard_core::Budget;
+use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToStart};
+
+use super::{Orchard, Reply, SPACE, first::StartedBy, lock, owner::refused};
+use crate::types::*;
+
+/// A limit or a repository that comes back tells nobody.
+const AGAIN: Duration = Duration::from_secs(60);
+
+impl Orchard {
+    pub(super) async fn start_what_is_approved(self) {
+        let mut closing = self.closing.subscribe();
+        loop {
+            self.start_approved().await;
+            tokio::select! {
+                () = self.maybe_free.notified() => {}
+                () = tokio::time::sleep(AGAIN) => {}
+                _ = closing.wait_for(|closing| *closing) => return,
+            }
+        }
+    }
+
+    async fn start_approved(&self) {
+        let found = match self.store.to_start(SPACE).await {
+            Ok(found) => found,
+            Err(error) => return eprintln!("What may start by itself is not known: {error}"),
+        };
+        let stuck = Arc::new(Mutex::new(BTreeMap::new()));
+        // Side by side, so that one slow repository holds up no other task.
+        let starts = found.into_iter().map(|one| {
+            let stuck = stuck.clone();
+            self.spawn(|orchard| async move {
+                if let Err(why) = orchard.start_one(&one).await {
+                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                }
+            })
+        });
+        for one in starts.collect::<Vec<_>>() {
+            let _ = one.await;
+        }
+        if self.is_closing() {
+            return;
+        }
+        let stuck = std::mem::take(&mut *lock(&stuck));
+        let before = std::mem::replace(&mut *lock(&self.stuck), stuck.clone());
+        let differs = |(phase, one): &(&String, &(String, String))| {
+            before.get(*phase) != Some(*one) || stuck.get(*phase) != Some(*one)
+        };
+        let tasks = before.iter().chain(&stuck).filter(differs);
+        let tasks: Vec<_> = tasks.map(|(_, (task, _))| task.clone()).collect();
+        if !tasks.is_empty()
+            && let Some(outside) = self.outside.get()
+        {
+            let projects = vec![];
+            outside.feed.changed(Changed { tasks, projects });
+        }
+    }
+
+    async fn start_one(&self, one: &ToStart) -> Reply<()> {
+        let account = self.account(&one.account).await?;
+        if one.limited {
+            let why = format!("{} has reached its limit for now.", account.name);
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        may_spend(&account)?;
+        let by = StartedBy::Itself;
+        let head = self.look_before_first(&one.phase, &one.account, by).await?;
+        let _turn = self.owner_turn.lock().await;
+        if self.is_closing() {
+            return Ok(());
+        }
+        let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
+        let order = Order {
+            publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
+            ..self.order(&ready.account, 0, ready.view.summary.plan.version)
+        };
+        let who = self.tools.who(&ready.account.id);
+        let handed =
+            (self.store).start_approved(SPACE, &one.phase, &ready.base, order, who.as_deref());
+        let handed = handed.await?.map_err(refused)?;
+        self.launch(handed.worker, ready.account.id, who);
+        Ok(())
+    }
+
+    /// What the owner's tap says about starting by itself, for the store.
+    pub(super) async fn by_itself<'a>(
+        &self,
+        tap: Tap<'_>,
+        account: &'a str,
+        phases: &'a [Id],
+        before: &StartsShown,
+        signed_in: Option<&'a str>,
+    ) -> Reply<ByItself<'a>> {
+        let view = self.account(account).await?;
+        // The same tap again only shows what it did.
+        if !self.store.was_made(tap).await? {
+            may_spend(&view)?;
+        }
+        Ok(ByItself {
+            account,
+            phases,
+            policy: self.tools.policy(&view),
+            signed_in,
+            before: store::StartsShown {
+                number: before.number,
+                holds: before.holds,
+            },
+        })
+    }
+}
+
+fn may_spend(account: &AccountView) -> Reply<()> {
+    match account.budget {
+        Budget::NotSet => {
+            let why = format!(
+                "Decide first what {} may spend. Until then nothing starts by itself on it.",
+                account.name
+            );
+            Err(Refusal::new(Problem::Blocked, why))
+        }
+        Budget::Spent => {
+            let why = format!(
+                "{} has used up what you allowed. Allow it more under Accounts. Until then \
+                 nothing starts by itself on it.",
+                account.name
+            );
+            Err(Refusal::new(Problem::Blocked, why))
+        }
+        Budget::NoLimit | Budget::Left => Ok(()),
+    }
+}

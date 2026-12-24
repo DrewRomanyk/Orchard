@@ -9,7 +9,7 @@ import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, short } from "../ui/words.ts";
-import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
+import { agree, alike, broughtTo, commandOf, isUntouched, nextId, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -122,6 +122,10 @@ function Form({ project }: { project: Project }) {
           edit({ sent: { settings: wanted, checks: now.checks } });
           void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
             say: "Settings saved", sent: key, focus: "save",
+            refused: () => {
+              const since = host.draft<Draft>(key);
+              if (since) host.setDraft(key, unsent(since));
+            },
             done: (answer) => {
               const since = host.draft<Draft>(key);
               if (since) host.setDraft(key, settled(since, shownOf(answer)));

@@ -1,0 +1,76 @@
+import type { InboxItem, InitiativeSummary, Project } from "../api/types.ts";
+import { plain } from "../text/inert.ts";
+import { href, NEEDS_YOU } from "./route.ts";
+import { stateWord } from "./words.ts";
+
+// What a notification says, which thing it belongs to and where it leads. frame/Notices.tsx shows them.
+
+/** What a notification may say: everything, or for a shared screen only that something waits. */
+export type Notify = "all" | "bare";
+
+export interface Notice {
+  title: string;
+  body: string;
+  /** Its place on the page. */
+  to: string;
+}
+
+/** Something that needs the owner, with what a notification says about it. */
+export interface Need extends Notice {
+  /** The same for as long as the same thing waits. */
+  thing: string;
+}
+
+/** Where one can decide about an item. */
+export function placeOf(item: InboxItem): string {
+  return href(["tasks", item.taskId], {
+    phase: item.phaseId,
+    question: item.requestId,
+    show: item.kind === "approve_design" ? "design" : undefined,
+  });
+}
+
+/**
+ * The Host's ID stays when a phase needs something else. A second result, stop or design can take the place
+ * of the first while this page hears nothing, so their time counts too, or the text that names the revision.
+ */
+function thingOf({ kind, taskId, phaseId, requestId, at, detail }: InboxItem): string {
+  const which = kind === "result" || kind === "stopped" ? at : kind === "approve_design" ? detail : "";
+  return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? "", which]);
+}
+
+/** Systems show a few lines, and a text without an end should not fill the screen. */
+const LONGEST = 200;
+
+const line = (text: string) => {
+  const all = [...plain(text.replace(/\s+/g, " ").trim())];
+  return all.length > LONGEST ? `${all.slice(0, LONGEST - 1).join("")}…` : all.join("");
+};
+
+/** Everything that needs the owner now. */
+export function needsOf(items: InboxItem[], initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+  return [
+    ...items.filter(({ section }) => section === "needs_you").map((item) => ({
+      thing: thingOf(item),
+      title: `${stateWord[item.kind]} · ${line(item.project)}`,
+      // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
+      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
+      to: placeOf(item),
+    })),
+    ...initiatives.filter(({ state }) => state === "asks").map(({ id, name, projectId }) => ({
+      thing: JSON.stringify(["initiative", id]),
+      title: ["Initiative", ...projects.filter((one) => one.id === projectId).map((one) => line(one.name))].join(" · "),
+      body: `Is it complete? ${line(name)}`,
+      to: href(["initiatives", id]),
+    })),
+  ];
+}
+
+/** For what waits: one thing by its name, several as a number. Nothing for nothing. */
+export function noticeOf(needs: Need[], notify: Notify): Notice | undefined {
+  const [need] = needs;
+  if (!need) return undefined;
+  if (needs.length > 1) return { title: "Orchard", body: `${needs.length} new things need you`, to: NEEDS_YOU };
+  const { title, body, to } = need;
+  return notify === "bare" ? { title: "Orchard", body: "Something needs you", to } : { title, body, to };
+}

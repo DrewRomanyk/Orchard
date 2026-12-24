@@ -395,20 +395,6 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert!(!repo.exists(), "it leaves nothing behind");
 }
 
-/// A made-up `codex` that is signed in, and what changes how it answers.
-fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
-    let tools = place.path("tools");
-    std::fs::create_dir(&tools).unwrap();
-    let codex = tools.join("codex");
-    let script = "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n[ \"$*\" = --version ] && exec echo codex 1.2.3\n\
-                  . \"$(dirname \"$0\")/says\"\n";
-    std::fs::write(&codex, script).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let says = move |line: &str| std::fs::write(tools.join("says"), line).unwrap();
-    says("echo Logged in using ChatGPT");
-    says
-}
-
 /// The commands of some tools may write to temporary folders, so a worker could leave something in
 /// Orchard's own folder there.
 #[test]

@@ -114,7 +114,8 @@ pub struct RunView {
     pub set_aside: Option<SetAside>,
     /// Nothing of it is running, as the Host confirmed.
     pub stopped: bool,
-    /// Orchard started it by itself, and not the owner. So far only a Lead can start that way.
+    /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
+    /// beforehand.
     pub automatic: bool,
 }
 
@@ -711,7 +712,8 @@ impl Store {
         let mut tx = self.write().await?;
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
-            r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after
+            r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after,
+            o.let_go
             FROM workers w JOIN runs r USING(space,phase,generation)
             JOIN ran_on o USING(space,phase,generation)
             WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
@@ -727,6 +729,7 @@ impl Store {
             let plugin: Option<String> = row.try_get("plugin")?;
             let run: Option<String> = row.try_get("run")?;
             let after: Option<String> = row.try_get("after")?;
+            let let_go = row.try_get("let_go")?;
             Ok(Loose {
                 worker: Worker {
                     space: space.into(),
@@ -739,9 +742,12 @@ impl Store {
                 process: group
                     .zip(started)
                     .map(|(group, started)| Process { group, started }),
-                plugin: plugin
-                    .zip(run)
-                    .map(|(plugin, run)| PluginRun { plugin, run, after }),
+                plugin: plugin.zip(run).map(|(plugin, run)| PluginRun {
+                    plugin,
+                    run,
+                    let_go,
+                    after,
+                }),
                 edits_kept: row.try_get("edits_kept")?,
             })
         });
