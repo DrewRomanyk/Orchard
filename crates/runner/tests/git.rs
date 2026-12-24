@@ -609,8 +609,12 @@ fn changes_are_counted_and_bounded() {
     for n in 0..600 {
         desk.write(&format!("many/{n}"), "x\n");
     }
+    // The last one of the list.
+    let runs = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(desk.folder.join("many/99"), runs).unwrap();
     let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
     assert_eq!((changes.files.len(), changes.more), (500, 103));
+    assert_eq!(changes.more_become, 1);
 }
 
 #[test]
@@ -1878,7 +1882,6 @@ impl There {
             desk,
         };
         fs::write(there.path("all"), "[]").unwrap();
-        fs::write(there.path("by-commit"), "[]").unwrap();
         there.gh("");
         there
     }
@@ -1887,7 +1890,8 @@ impl There {
         self.desk.root().join(name)
     }
 
-    /// Lists what is in `all`, and opens number 7. `then` is what it does after that.
+    /// Lists what is in `all` to whoever asks for this branch and also for closed ones, and opens
+    /// number 7. `then` is what it does after that. `parts-9` has the commits of number 9.
     fn gh(&self, then: &str) {
         let opened = format!(
             r#"{{"number":7,"state":"open","merged_at":null,"head":{{"sha":"{}"}},"base":{{"ref":"main"}}}}"#,
@@ -1896,12 +1900,21 @@ impl There {
         let script = format!(
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
              *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
-             *commits*) cat by-commit;;\n\
-             *) [ ! -e away ] || exit 1; cat all;;\nesac\n",
+             */commits*) n=${{6%/commits}}; cat parts-${{n##*/}};;\n\
+             *state=all*head=tide:orchard/t1-alarms*) [ ! -e away ] || exit 1; cat all;;\n\
+             *) echo '[]';;\nesac\n",
             self.desk.root().display()
         );
         fs::write(self.path("gh"), script).unwrap();
         fs::set_permissions(self.path("gh"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// What the repository there does with a push.
+    fn hook(&self, name: &str, then: &str) {
+        let hook = self.git.join("hooks").join(name);
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\n{then}\n")).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     fn send(&self) -> Result<Opened, orchard_runner::Half> {
@@ -1909,7 +1922,10 @@ impl There {
     }
 
     fn send_after(&self, got: Got) -> Result<Opened, orchard_runner::Half> {
-        self.desk.project.send(&self.one, got)
+        match self.desk.project.bring(&self.one, got)? {
+            Some(opened) => Ok(opened),
+            None => self.one.open(got),
+        }
     }
 
     fn branches(&self) -> String {
@@ -1940,6 +1956,11 @@ fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
     let main = there.branches();
     let again = there.desk.project.commit_to_send(&one_commit(&there.desk));
     assert_eq!(again.unwrap(), there.one.commit);
+    // Git leaves the comma out of such a name, and the owner agreed to all of it.
+    let mut other = one_commit(&there.desk);
+    other.author = "Kim, <kim@example.com>".into();
+    let said = there.desk.project.commit_to_send(&other).unwrap_err();
+    assert!(said.to_string().contains("another commit"), "{said}");
     for _ in 0..2 {
         assert_eq!(there.send(), Ok(ours(7)));
     }
@@ -1985,9 +2006,9 @@ fn a_lost_answer_is_looked_for() {
     assert!(half.why.contains("HTTP 502"), "{half:?}");
     // It can still arrive, so an empty look says nothing before some time has passed.
     let look = |settled| there.desk.project.look(&there.one, half.got, settled);
-    assert_eq!(look(false).unwrap(), (Found::Nothing, half.got));
+    assert_eq!(look(false).unwrap().got, half.got);
     let none = got(Known::Yes, Known::No);
-    assert_eq!(look(true).unwrap(), (Found::Nothing, none));
+    assert_eq!(look(true).unwrap().got, none);
     let before = there.branches();
     there.gh("");
     assert_eq!(there.send_after(half.got), Ok(ours(7)));
@@ -2003,48 +2024,102 @@ fn a_lost_answer_is_looked_for() {
 
     // The same for the branch.
     let there = There::new();
-    let hook = there.git.join("hooks/pre-receive");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    let script = format!(
-        "#!/bin/sh\nmv '{}' '{}'\nexit 1\n",
-        there.git.display(),
-        there.path("away.git").display()
-    );
-    fs::write(&hook, script).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let away = there.path("away.git");
+    let then = format!("mv '{}' '{}'\nexit 1", there.git.display(), away.display());
+    there.hook("pre-receive", &then);
     let half = there.send().unwrap_err();
     assert_eq!(half.got, got(Known::Maybe, Known::No), "{half:?}");
+}
+
+#[test]
+fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
+    let there = There::new();
+    there.hook("post-receive", "kill -9 $PPID");
+    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.posts(), 1);
 }
 
 #[test]
 fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     let there = There::new();
     let main = there.branches();
-    let head = |branch: &str, whose: &str| {
-        let repo = serde_json::json!({ "full_name": whose });
-        serde_json::json!({ "sha": "1".repeat(40), "ref": branch, "repo": repo })
+    let one = |number: i64, whose: serde_json::Value| {
+        serde_json::json!({
+            "number": number, "state": "closed", "base": { "ref": "main" },
+            "head": { "sha": "1".repeat(40), "repo": whose },
+        })
     };
-    let base = serde_json::json!({ "ref": "main" });
-    let mut gone = head("orchard/t1-alarms", "");
-    gone["repo"] = serde_json::Value::Null;
+    let here = || serde_json::json!({ "full_name": "Tide/timer" });
+    let elsewhere = serde_json::json!({ "full_name": "tide/copy" });
+    let all = [
+        one(6, elsewhere),
+        one(8, serde_json::Value::Null),
+        one(9, here()),
+    ];
+    fs::write(there.path("all"), serde_json::json!(all).to_string()).unwrap();
+    let parts = |commits: [&str; 2]| {
+        let parts = commits.map(|sha| serde_json::json!({ "sha": sha }));
+        fs::write(there.path("parts-9"), serde_json::json!(parts).to_string()).unwrap();
+    };
     // They added a commit, merged and removed the branch before Orchard knew the number.
-    let all = serde_json::json!([
-        { "number": 5, "state": "open", "head": head("theirs", "tide/timer"), "base": base },
-        { "number": 6, "state": "open", "head": head("orchard/t1-alarms", "kim/timer"), "base": base },
-        { "number": 8, "state": "open", "head": gone, "base": base },
-        { "number": 9, "state": "open", "head": head("orchard/t1-alarms", "Tide/timer"), "base": base },
-    ]);
-    fs::write(there.path("by-commit"), all.to_string()).unwrap();
+    parts([there.one.commit.as_str(), &"1".repeat(40)]);
+    let sent = got(Known::Yes, Known::Maybe);
     let found = Opened {
         number: 9,
-        stood: Stood::Open,
+        stood: Stood::Closed,
         as_sent: false,
     };
-    assert_eq!(there.send_after(Got::UNKNOWN), Ok(found));
+    assert_eq!(there.send_after(sent), Ok(found));
+
+    // It has another commit in the place of ours. Nobody knows more, so nothing is sent.
+    parts([&"2".repeat(40), &"1".repeat(40)]);
+    let half = there.send_after(sent).unwrap_err();
+    assert_eq!(half.got, sent);
+    assert!(half.why.contains("#9"), "{half:?}");
+    let look = (there.desk.project).look(&there.one, sent, true).unwrap();
+    assert_eq!(look.found, Found::Another { number: 9 });
+    assert_eq!(look.says, Some(half.why));
+    // The branch was there once. It does not come back, also if there is no pull request.
+    fs::write(there.path("all"), "[]").unwrap();
+    let half = there.send_after(got(Known::Yes, Known::No)).unwrap_err();
+    assert!(half.why.contains("not at tide/timer any more"), "{half:?}");
     assert_eq!((there.branches(), there.posts()), (main, 0));
 
     // Before the first try there is nothing to find.
+    fs::write(there.path("all"), serde_json::json!(all).to_string()).unwrap();
     assert_eq!(there.send(), Ok(ours(7)));
+}
+
+#[test]
+fn a_branch_with_more_than_ours_is_no_missing_one() {
+    let there = There::new();
+    there.gh("echo '[]' > all; echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1");
+    there.send().unwrap_err();
+    let on_top = git(
+        &there.git,
+        &[
+            "-c",
+            "user.name=Kim",
+            "-c",
+            "user.email=kim@example.com",
+            "commit-tree",
+            "-p",
+            "orchard/t1-alarms",
+            "-m",
+            "More",
+            "orchard/t1-alarms^{tree}",
+        ],
+    );
+    let on_top = ["update-ref", "refs/heads/orchard/t1-alarms", on_top.trim()];
+    git(&there.git, &on_top);
+    let look = (there.desk.project).look(&there.one, Got::UNKNOWN, false);
+    let look = look.unwrap();
+    assert_eq!(look.got, got(Known::Yes, Known::Maybe));
+    assert!(look.says.unwrap().contains("went on"));
+    let half = there.send_after(got(Known::Maybe, Known::No)).unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::No));
+    assert!(half.why.contains("went on"), "{}", half.why);
+    assert_eq!(there.posts(), 1);
 }
 
 fn ours(number: u64) -> Opened {
@@ -2135,6 +2210,8 @@ fn what_somebody_changed_in_between_is_said() {
     fs::write(there.path("all"), all.to_string()).unwrap();
     let main = there.branches();
     let half = there.send_after(Got::UNKNOWN).unwrap_err();
+    let look = (there.desk.project).look(&there.one, Got::UNKNOWN, true);
+    assert_eq!(look.unwrap().says.as_ref(), Some(&half.why));
     assert!(
         half.why.contains("#4") && half.why.contains("for other"),
         "{half:?}"
@@ -2148,6 +2225,7 @@ fn a_look_says_what_is_there_and_sends_nothing() {
     let look = || {
         (there.desk.project)
             .look(&there.one, Got::NOTHING, false)
+            .map(|look| (look.found, look.got))
             .unwrap()
     };
     assert_eq!(look(), (Found::Nothing, Got::NOTHING));

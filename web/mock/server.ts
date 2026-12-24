@@ -6,6 +6,7 @@ import type {
   OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
+import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -23,7 +24,6 @@ class Refused extends Error {
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
 const TALK = 100;
-const LONGEST_MESSAGE = 4_000;
 
 const outdated = (message: string) => new Refused("outdated", message);
 /** A question's words, as they were before the Lead changed them. */
@@ -177,6 +177,7 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** It has to look at every message before it can finish. */
   leadReplies(projectId: string, text: string): void {
     const talk = this.#talk(projectId);
     for (const one of talk) if (one.state) one.state = "answered";

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_store::{SendingState, Stood, Store, There};
 use program::*;
 use serde_json::{Value, json};
 
@@ -431,7 +432,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `refuses` and `broken` change how it answers.
+/// `public`, `refuses`, `broken` and `slow` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -442,6 +443,7 @@ case "$*" in
     echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
+    while [ -e slow ]; do sleep 0.05; done
     [ ! -e refuses ] || { echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; }
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
@@ -465,8 +467,9 @@ fn made_up_github(place: &Place) -> (PathBuf, PathBuf) {
     let github = place.path("github");
     std::fs::create_dir_all(&github).unwrap();
     std::fs::write(github.join("all"), "[]").unwrap();
-    let gh = GH.replace("HERE", github.to_str().unwrap());
-    let gh = gh.replace("THERE", there.to_str().unwrap());
+    // In this order, because the one name ends like the other.
+    let gh = GH.replace("THERE", there.to_str().unwrap());
+    let gh = gh.replace("HERE", github.to_str().unwrap());
     place.program_in_scripts("gh", &gh);
     (there, github)
 }
@@ -524,13 +527,13 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     let sent = |orchard: &Orchard| orchard.task(&alarms)["pullRequest"].clone();
     // Something can be on its way still, so a look that finds nothing proves nothing.
     let half = sent(&orchard);
-    let says = "Nobody knows whether anything of it is at tide/timer";
+    let says = "Nobody knows whether the branch arrived at tide/timer. There is no pull request";
     assert!(text(&half["problem"]).contains(says), "{half}");
     assert_eq!(git(&there, &["for-each-ref"]), before);
     // The same tap once more does nothing new, and says how it stands.
     let again = orchard.tap(&path, &first);
     assert_eq!(again["pullRequest"], half);
-    assert_eq!(refused(&orchard, "/title", json!("Another")), 422);
+    assert_eq!(refused(&orchard, "/title", json!("Another")), 409);
 
     // The project's work goes elsewhere now, and the owner did not agree to send this there.
     let finish = format!("{path}/finish");
@@ -549,7 +552,7 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     let half = ended(&orchard, &alarms, 2);
     let problem = text(&half["problem"]);
     assert!(problem.contains("HTTP 502"), "{half}");
-    let says = "Nobody knows whether the pull request is open";
+    let says = "Nobody knows whether the pull request was opened";
     assert!(problem.contains(says), "{half}");
     std::fs::remove_file(github.join("broken")).unwrap();
     // From a page that still shows the try before.
@@ -574,6 +577,7 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
         "{open}"
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
+    assert!(open["problem"].is_null(), "{open}");
 
     let asked = std::fs::read_to_string(github.join("asked")).unwrap();
     assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
@@ -675,12 +679,28 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     place.sql("ALTER TABLE away RENAME TO revisions; UPDATE clock SET last=last");
     let half = ended(&orchard, &task, 1);
     let problem = text(&half["problem"]);
-    assert!(problem.contains("there is no pull request yet"), "{half}");
+    assert!(
+        problem.contains("no pull request for main has this commit"),
+        "{half}"
+    );
+
+    // Only the commit that the owner agreed to goes on.
+    let finish = format!("{path}/finish");
+    place.sql("UPDATE sendings SET commit_id=parent");
+    orchard.tap(&finish, &json!({ "shown": half["shown"] }));
+    let other = ended(&orchard, &task, 2);
+    let problem = text(&other["problem"]);
+    assert!(problem.contains("another commit"), "{other}");
+    place.sql(&format!(
+        "UPDATE sendings SET commit_id='{}'",
+        text(&half["commit"])
+    ));
+    let half = orchard.task(&task)["pullRequest"].clone();
 
     // The owner agreed to send it to a repository that only a few could read.
     answers("public", true);
-    let finish = json!({ "shown": half["shown"] });
-    let (code, why) = orchard.refused(&format!("{path}/finish"), &finish);
+    let shown = json!({ "shown": half["shown"] });
+    let (code, why) = orchard.refused(&finish, &shown);
     assert!(code == 422 && why.contains("Everybody can read"), "{why}");
 
     // GitHub said no to the first one, so another one can take its place at once.
@@ -688,11 +708,19 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     assert_eq!(second["instead"], half["shown"]);
     assert_eq!(second["sends"]["public"], true);
     assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
+    // The first branch stays there, and the owner has to hear about it.
+    let branches = |all: &Value| {
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| one["branch"].clone()).collect::<Vec<_>>()
+    };
+    let one = |shown: &Value| vec![shown["sends"]["branch"].clone()];
+    assert_eq!(branches(&second["leaves"]), one(&first));
     answers("refuses", false);
     answers("broken", true);
     orchard.tap(&path, &send(&second));
     let half = ended(&orchard, &task, 1);
     assert_eq!(half["branch"], second["sends"]["branch"]);
+    assert_eq!(branches(&half["left"]), one(&first));
 
     // Of this one only the answer was lost. A third one could be a second pull request.
     let (code, why) = orchard.try_get(&path).unwrap();
@@ -708,9 +736,104 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     git(&there, &["update-ref", "-d", &old]);
     let third = orchard.get(&path);
     assert_eq!(third["instead"], half["shown"]);
+    assert_eq!(branches(&third["leaves"]), one(&second));
     orchard.tap(&path, &send(&third));
+    let opened_view = ended(&orchard, &task, 1);
+    assert_eq!(opened_view["state"], "opened", "{opened_view}");
+    assert_eq!(branches(&opened_view["left"]), one(&second));
+
+    // An answer can come late. One about an earlier try, or about one that was opened, is no news.
+    orchard.stop();
+    place.sql(
+        "UPDATE sendings SET state='half', number=NULL, stood=NULL, request_there='no', tries=2
+        WHERE state='opened'",
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let data = place.data().join("private/orchard.db");
+        let store = Store::open(&data).await.unwrap();
+        let state = async || {
+            let view = store.task("home", &task).await.unwrap().unwrap();
+            view.sending.unwrap().state
+        };
+        let half = SendingState::Half {
+            why: "Late".into(),
+            seen: String::new(),
+        };
+        let opened = |number| SendingState::Opened {
+            number,
+            as_sent: true,
+            stood: Stood::Open,
+        };
+        let there = |request| There {
+            branch: Some(true),
+            request: Some(request),
+        };
+        let id = text(&opened_view["shown"]["id"]);
+        let says = async |tries, state: &SendingState, request| {
+            let said = store.sent("home", (id, tries), state, there(request));
+            said.await.unwrap();
+        };
+        says(1, &opened(8), true).await;
+        assert!(matches!(state().await, SendingState::Half { .. }));
+        says(2, &opened(9), true).await;
+        says(2, &half, false).await;
+        assert_eq!(state().await, opened(9));
+    });
+}
+
+#[test]
+fn a_pull_request_that_arrives_after_a_stop_is_found_and_no_second_one_is_sent() {
+    let place = Place::new();
+    let (_, github) = made_up_github(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "send asked");
+    let (_, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    let shown = orchard.get(&path);
+    let send = json!({
+        "requestId": new_id(), "sends": shown["sends"], "title": "Alarms", "text": "Mine",
+    });
+
+    // The same tap twice at once. The slower one only shows what the other one did.
+    std::fs::write(github.join("slow"), "").unwrap();
+    hold.on();
+    std::thread::scope(|scope| {
+        let slower = scope.spawn(|| orchard.try_tap(&path, &send).unwrap());
+        hold.until_there();
+        orchard.tap(&path, &send);
+        hold.go_on();
+        let (code, said) = slower.join().unwrap();
+        assert_eq!(code, 200, "{said}");
+    });
+    until("it is being opened", || github.join("posted").exists());
+    let sending = orchard.task(&task)["pullRequest"].clone();
+    assert_eq!(sending["state"], "sending");
+    let finish = json!({ "shown": sending["shown"] });
+    assert_eq!(orchard.refused(&format!("{path}/finish"), &finish).0, 409);
+
+    // Orchard is killed, and what it asked of GitHub goes on without it.
+    orchard.stop_with("-KILL");
+    let orchard = Orchard::start(&place);
+    let half = ended(&orchard, &task, 1);
+    let unknown = "Nobody knows whether the pull request was opened";
+    assert!(text(&half["problem"]).contains(unknown), "{half}");
+    let refused = || {
+        let (code, why) = orchard.try_get(&path).unwrap();
+        assert_eq!(code, 422, "{why}");
+        text(&why["message"]).to_owned()
+    };
+    let why = refused();
+    assert!(why.contains("in 10 minutes"), "{why}");
+    std::fs::remove_file(github.join("slow")).unwrap();
+    until("it was opened", || {
+        std::fs::read_to_string(github.join("all")).unwrap() != "[]"
+    });
+    let why = refused();
+    assert!(why.contains("#7 was opened"), "{why}");
     let opened = ended(&orchard, &task, 1);
     assert_eq!(opened["state"], "opened", "{opened}");
+    let asked = std::fs::read_to_string(github.join("asked")).unwrap();
+    assert_eq!(asked.matches("POST").count(), 1);
 }
 
 #[test]

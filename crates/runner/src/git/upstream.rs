@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use super::{Commit, FETCH, Project, command::Git};
-use crate::{
-    error::{Result, refused},
-    text::plain,
+use super::{
+    Commit, FETCH, Project,
+    command::{Git, said},
 };
+use crate::error::{Result, refused};
 
 /// Orchard's copy has nearly everything already, so this is for a slow network.
 const READING: Duration = Duration::from_secs(60);
@@ -108,7 +108,7 @@ impl Project {
             .arg(format!("+{branch}:{to}"))
             .output_within(READING, b"")?;
         if !fetched.status.success() {
-            let said = plain(fetched.stderr.trim_ascii(), 300);
+            let said = said(&fetched.stderr, 300);
             return refused(format!(
                 "The branch {} could not be read: {said}",
                 from.name

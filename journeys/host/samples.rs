@@ -972,6 +972,7 @@ pub fn changes() -> Changes {
         to: s("c1"),
         files: vec![file(None), file(Some(s("+x")))],
         more: 3,
+        more_become: Some(1),
     }
 }
 
@@ -1000,6 +1001,15 @@ pub fn pull_request() -> PullRequest {
         title_problem: Some(s("The title says \"fixes #12\".")),
         programs_unsure: Some(true),
         instead: Some(sending_shown()),
+        leaves: vec![left_branch()],
+    }
+}
+
+fn left_branch() -> LeftBranch {
+    LeftBranch {
+        host: s("github.com"),
+        repository: s("tide/timer"),
+        branch: s("orchard/t1-alarms-old"),
     }
 }
 
@@ -1022,6 +1032,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         commit: s("c2"),
         title: s("Alarms"),
         sent_at: s(AT),
+        left: vec![left_branch()],
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),

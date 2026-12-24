@@ -228,7 +228,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "FileChange",
         vec![json(&file(None)), json(&file(Some(s("+x"))))],
     );
-    add("Changes", vec![json(&changes())]);
+    let all_listed = Changes {
+        more: 0,
+        more_become: None,
+        ..changes()
+    };
+    add("Changes", vec![json(&changes()), json(&all_listed)]);
     let fine = PullRequest {
         title_problem: None,
         programs_unsure: None,
@@ -315,6 +320,7 @@ const PARTS: &[&str] = &[
     "NotPassed",
     "Sends",
     "SendingShown",
+    "LeftBranch",
     "Original",
     "PhaseLine",
     "RevisionLine",

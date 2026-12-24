@@ -4,6 +4,7 @@
 /** What the Host refuses is longer than this, by `length`. Say it before the tap. */
 export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
+export const LONGEST_MESSAGE = 4000;
 
 export type AcceptRisk = {
   requestId: string,
@@ -232,6 +233,8 @@ export type Changes = {
   files: Array<FileChange>,
   /** Files changed beyond the ones listed. */
   more: number,
+  /** How many of those can be run from now on, or not any more, or are links. */
+  moreBecome?: number,
 };
 
 export type Check = {
@@ -636,6 +639,12 @@ export type LeadShown = {
 
 export type LeadStatus = "idle" | "working" | "stopped";
 
+export type LeftBranch = {
+  host: string,
+  repository: string,
+  branch: string,
+};
+
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
 
 export type LogLine = {
@@ -1017,6 +1026,11 @@ export type PullRequest = {
    */
   title: string,
   text: string,
+  /**
+   * Branches that can still be there from earlier ones, once this one takes their place.
+   * Orchard removes none.
+   */
+  leaves: Array<LeftBranch>,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
   /** One that did not get to the end, and that this one would replace. Send it back too. */
@@ -1276,6 +1290,11 @@ export type SentPullRequest = {
   commit: string,
   title: string,
   sentAt: string,
+  /**
+   * Branches of earlier ones that this one took the place of. They can still be there, and
+   * Orchard removes none.
+   */
+  left: Array<LeftBranch>,
   number?: number,
   /** Where to read it. */
   address?: string,

@@ -300,6 +300,9 @@ sent! {
         commit: String,
         title: String,
         sent_at: String,
+        /// Branches of earlier ones that this one took the place of. They can still be there, and
+        /// Orchard removes none.
+        left: Vec<LeftBranch>,
         ;
         number: i64,
         /// Where to read it.
@@ -307,6 +310,8 @@ sent! {
         /// How far it came and why not further, or what else is in it, in a sentence.
         problem: String,
     }
+
+    struct LeftBranch { host: String, repository: String, branch: String, }
 
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
     /// waits or the account change, or if the task is dropped.
@@ -998,6 +1003,9 @@ sent! {
         files: Vec<FileChange>,
         /// Files changed beyond the ones listed.
         more: i64,
+        ;
+        /// How many of those can be run from now on, or not any more, or are links.
+        more_become: i64,
     }
 
     struct FileChange {
@@ -1024,6 +1032,9 @@ sent! {
         /// would do something on GitHub.
         title: String,
         text: String,
+        /// Branches that can still be there from earlier ones, once this one takes their place.
+        /// Orchard removes none.
+        leaves: Vec<LeftBranch>,
         ;
         /// Why this title cannot be sent as it is.
         title_problem: String,

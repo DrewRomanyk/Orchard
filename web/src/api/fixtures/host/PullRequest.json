@@ -18,6 +18,7 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },
@@ -25,6 +26,13 @@
       "id": "s1",
       "tries": 1
     },
+    "leaves": [
+      {
+        "branch": "orchard/t1-alarms-old",
+        "host": "github.com",
+        "repository": "tide/timer"
+      }
+    ],
     "programsUnsure": true,
     "sends": {
       "author": "Kim <kim@example.com>",
@@ -69,9 +77,17 @@
       ],
       "from": "c0",
       "more": 3,
+      "moreBecome": 1,
       "of": "c1",
       "to": "c1"
     },
+    "leaves": [
+      {
+        "branch": "orchard/t1-alarms-old",
+        "host": "github.com",
+        "repository": "tide/timer"
+      }
+    ],
     "sends": {
       "author": "Kim <kim@example.com>",
       "base": "next",

@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::{
     Commit, Project, SignIn, Upstream,
-    command::{Git, output_within},
+    command::{Git, output_within, said},
     files::shown,
 };
 use crate::{
@@ -112,7 +112,7 @@ pub(super) fn no_answer(place: &Upstream, answer: &Output) -> String {
     let Upstream {
         host, repository, ..
     } = place;
-    let said = plain(answer.stderr.trim_ascii(), 300);
+    let said = said(&answer.stderr, 300);
     // Its own code for a missing sign-in.
     if answer.status.code() == Some(4) || said.contains("HTTP 401") {
         return format!(
@@ -249,19 +249,19 @@ impl Project {
             wanted.extend([(*branch).to_owned(), format!("{branch}/*")]);
             wanted.extend(above(branch));
         }
-        let said = self
+        let answer = self
             .toward(place, sign_in)
             .args(["ls-remote", "--refs", "--", &place.address])
             .args(wanted.iter().map(|name| format!("refs/heads/{name}")))
             .output_within(ASKING, b"")?;
-        if !said.status.success() {
-            let said = plain(said.stderr.trim_ascii(), 300);
+        if !answer.status.success() {
+            let said = said(&answer.stderr, 300);
             return refused(format!(
                 "The branches of {} could not be read: {said}",
                 place.repository
             ));
         }
-        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        let said = String::from_utf8_lossy(&answer.stdout).into_owned();
         // It also names longer ones that end like this.
         let there: Vec<_> = said
             .lines()

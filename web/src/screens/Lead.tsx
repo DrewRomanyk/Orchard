@@ -45,7 +45,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
       <Facts rows={[
         ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
         ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
-        ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you tap “Ask the Lead” on a question, or “Start the Lead” for a message that waits"],
+        ["Starts", lead.startsItself ? "By itself, when a worker asks" : "Only when you write to it, or tap “Ask the Lead” on a question"],
         ["Before it needs you", lead.left > 0
           ? `It may take ${count(lead.left, "more question")}. Anything you do in this project resets the count.`
           : "It has used its questions. The next ones come to you."],
@@ -54,6 +54,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           {run.detail && <>. <Inert text={run.detail} /></>}
         </>] as [string, ReactNode]] : []),
       ]} />
+      <p><a href={href(["projects", project.id, "lead"])}>Write to the Lead</a></p>
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
         <>

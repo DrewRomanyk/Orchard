@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
-use super::{Commit, Project, SignIn, Upstream, sending::no_answer};
+use super::{Commit, Project, SignIn, Upstream, command::said, sending::no_answer};
 use crate::{
     error::{Result, failed, refused},
     text::plain,
@@ -40,7 +40,7 @@ pub struct Request {
     pub text: String,
 }
 
-/// Whether something is there. A lost answer leaves that open.
+/// Whether something arrived. A lost answer leaves that open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Known {
     No,
@@ -48,7 +48,7 @@ pub enum Known {
     Maybe,
 }
 
-/// What is there of what the owner sent.
+/// What arrived of what the owner sent, also if somebody changed or removed it since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Got {
     /// Our commit, on its branch.
@@ -95,6 +95,20 @@ pub enum Found {
         number: u64,
         base: String,
     },
+    /// Our branch has one without our commit. Somebody put another in its place, or it is an
+    /// older one.
+    Another {
+        number: u64,
+    },
+}
+
+/// What a look found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looked {
+    pub found: Found,
+    pub got: Got,
+    /// What somebody else did with it, for people.
+    pub says: Option<String>,
 }
 
 /// It did not get to the end.
@@ -112,9 +126,12 @@ struct NotOpened {
 }
 
 /// What the branch has.
+#[derive(Clone, Copy)]
 enum At {
     Nothing,
     Ours,
+    /// Our commit, and something on top of it.
+    More,
     Other,
 }
 
@@ -125,6 +142,12 @@ struct Listed {
     merged_at: Option<String>,
     head: Head,
     base: Base,
+}
+
+/// A commit of a pull request.
+#[derive(Deserialize)]
+struct Part {
+    sha: String,
 }
 
 #[derive(Deserialize)]
@@ -151,9 +174,6 @@ impl Listed {
 #[derive(Deserialize)]
 struct Head {
     sha: String,
-    /// The branch.
-    #[serde(rename = "ref", default)]
-    name: String,
     /// Where the branch is. Missing if that repository was removed.
     repo: Option<Whose>,
 }
@@ -197,77 +217,74 @@ impl Project {
         Ok(commit)
     }
 
-    /// Brings the commit there and opens the pull request, or finds what an earlier try did. `got` is
-    /// how far that one came.
-    pub fn send(&self, one: &Request, mut got: Got) -> std::result::Result<Opened, Half> {
+    /// Brings the commit there, or finds the pull request of an earlier try. `got` is how far that
+    /// one came. If there is none yet, write down that the branch arrived and then call
+    /// [`Request::open`]. After a stop, a second one could be opened otherwise.
+    pub fn bring(&self, one: &Request, mut got: Got) -> std::result::Result<Option<Opened>, Half> {
         // Until something new is known, what an earlier try left still counts.
         let half = |got, error: crate::Error| Half {
             got,
             why: error.to_string(),
         };
         // First, because the branch of a merged one can be gone, and must not come back.
-        let again = got != Got::NOTHING;
-        match one.find(again).map_err(|error| half(got, error))? {
-            Found::Ours(opened) => return Ok(opened),
-            Found::Elsewhere { number, base } => {
-                let why = format!(
-                    "Pull request #{number} at {} has this commit, but it is for {base} and not \
-                     for {}. Change that there, or send it again under another name.",
-                    one.place.repository, one.place.branch
-                );
-                return Err(Half { got, why });
-            }
+        let found = one.find(got.branch == Known::Yes);
+        match found.map_err(|error| half(got, error))? {
+            Found::Ours(opened) => return Ok(Some(opened)),
             // Of one whose answer was lost, this proves nothing yet. See [`Project::look`].
             Found::Nothing => {}
-        }
-        self.push(one, &mut got).map_err(|error| half(got, error))?;
-        match one.open() {
-            Ok(opened) => Ok(opened),
-            Err(NotOpened { error, refused }) => {
-                if refused {
-                    return Err(half(got, error));
-                }
-                // Only the answer was lost. By then somebody can have gone on with the branch.
-                if let Ok(Found::Ours(opened)) = one.find(true) {
-                    return Ok(opened);
-                }
-                got.request = Known::Maybe;
-                Err(half(got, error))
+            other => {
+                let why = one.says(&other).unwrap_or_default();
+                return Err(Half { got, why });
             }
         }
+        self.push(one, &mut got).map_err(|error| half(got, error))?;
+        Ok(None)
     }
 
     /// What is there now of an earlier try, which left `got`. It sends nothing. What was sent can
     /// arrive after this looked. So something that may be there is only missing if `settled`: the
     /// caller waited long enough.
-    pub fn look(&self, one: &Request, got: Got, settled: bool) -> Result<(Found, Got)> {
-        let found = one.find(true)?;
+    pub fn look(&self, one: &Request, got: Got, settled: bool) -> Result<Looked> {
         let missing = |before| match before {
-            Known::Maybe if !settled => Known::Maybe,
-            _ => Known::No,
+            Known::Maybe if settled => Known::No,
+            before => before,
         };
-        let branch = match self.branch_at(one)? {
-            At::Ours => Known::Yes,
+        let at = self.branch_at(one)?;
+        let branch = match at {
+            At::Ours | At::More => Known::Yes,
             At::Nothing | At::Other => missing(got.branch),
         };
+        let found = one.find(branch == Known::Yes)?;
         let request = match found {
             Found::Ours(_) => Known::Yes,
             _ => missing(got.request),
         };
-        Ok((found, Got { branch, request }))
+        let says = match (&found, at) {
+            (Found::Ours(_), _) | (_, At::Ours) => one.says(&found),
+            (_, At::Nothing) if branch != Known::Yes => one.says(&found),
+            (_, at) => one.says(&found).or_else(|| Some(one.somebody_changed(at))),
+        };
+        Ok(Looked {
+            found,
+            got: Got { branch, request },
+            says,
+        })
     }
 
-    /// Adds the branch if there is none of this name. Nothing that is there is ever changed.
+    /// Adds the branch if there is none of this name. Nothing that is there is ever changed, and
+    /// what arrived once is not sent again: its pull request can be merged and its branch removed.
     fn push(&self, one: &Request, got: &mut Got) -> Result<()> {
         match self.branch_at(one)? {
             At::Ours => {
                 got.branch = Known::Yes;
                 return Ok(());
             }
-            At::Other => return Err(one.has_something_else()),
-            // Somebody removed it. One that may still arrive is not missing yet.
-            At::Nothing if got.branch == Known::Yes => got.branch = Known::No,
-            At::Nothing => {}
+            At::More => {
+                got.branch = Known::Yes;
+                return refused(one.somebody_changed(At::More));
+            }
+            At::Nothing if got.branch != Known::Yes => {}
+            at => return refused(one.somebody_changed(at)),
         }
         let branch = format!("refs/heads/{}", one.branch);
         let sent = self
@@ -289,7 +306,11 @@ impl Project {
                 got.branch = Known::Yes;
                 Ok(())
             }
-            Ok(At::Other) => Err(one.has_something_else()),
+            Ok(At::More) => {
+                got.branch = Known::Yes;
+                refused(one.somebody_changed(At::More))
+            }
+            Ok(At::Other) => refused(one.somebody_changed(At::Other)),
             looked => {
                 // Without a clear no, it can still arrive.
                 if looked.is_err() || !error.to_string().contains("rejected]") {
@@ -310,7 +331,7 @@ impl Project {
             .args(["ls-remote", "--refs", "--", &one.place.address, &branch])
             .output_within(super::sending::ASKING, b"")?;
         if !said.status.success() {
-            let said = plain(said.stderr.trim_ascii(), 300);
+            let said = self::said(&said.stderr, 300);
             return refused(format!(
                 "The branches of {} could not be read: {said}",
                 one.place.repository
@@ -321,50 +342,98 @@ impl Project {
         Ok(match there.find(|(_, name)| *name == branch) {
             None => At::Nothing,
             Some((id, _)) if id == one.commit.as_str() => At::Ours,
-            Some(_) => At::Other,
+            Some(_) => {
+                let branch = Upstream {
+                    name: format!("{} at {}", one.branch, one.place.name),
+                    branch: one.branch.clone(),
+                    ..one.place.clone()
+                };
+                let there = self.read_upstream(&branch, Some(&one.sign_in))?;
+                match self.is_ancestor(&one.commit, &there)? {
+                    true => At::More,
+                    false => At::Other,
+                }
+            }
         })
     }
 }
 
 impl Request {
-    fn has_something_else(&self) -> crate::Error {
-        crate::Error::Refused(format!(
-            "{} has a branch {} with something else in it. Orchard changed nothing there.",
-            self.place.repository, self.branch
-        ))
+    fn somebody_changed(&self, at: At) -> String {
+        let (branch, repository) = (&self.branch, &self.place.repository);
+        match at {
+            At::Nothing => format!("The branch {branch} is not at {repository} any more."),
+            At::More => format!("Somebody went on with the branch {branch} at {repository}."),
+            At::Ours | At::Other => format!(
+                "{repository} has a branch {branch} with something else in it. Orchard changed \
+                 nothing there."
+            ),
+        }
+    }
+
+    fn says(&self, found: &Found) -> Option<String> {
+        let Upstream {
+            repository,
+            branch: ours,
+            ..
+        } = &self.place;
+        match found {
+            Found::Nothing | Found::Ours(_) => None,
+            Found::Elsewhere { number, base } => Some(format!(
+                "Pull request #{number} at {repository} has this commit, but it is for {base} and \
+                 not for {ours}."
+            )),
+            Found::Another { number } => Some(format!(
+                "Pull request #{number} at {repository} is from this branch, but without this \
+                 commit."
+            )),
+        }
     }
 
     /// The pull request that was opened for exactly this commit, also if it is closed or merged.
-    /// `again` if it can be from an earlier try. Then somebody can have gone on with the branch.
-    pub fn find(&self, again: bool) -> Result<Found> {
+    /// `sent` if our branch was there. Then somebody can have gone on with it since.
+    pub fn find(&self, sent: bool) -> Result<Found> {
         let repository = &self.place.repository;
         let owner = repository.split('/').next().unwrap_or_default();
-        let answer = self.sign_in.api(
-            &self.place,
-            &[
-                "--method",
-                "GET",
-                &format!("repos/{repository}/pulls"),
-                "--raw-field",
-                "state=all",
-                "--raw-field",
-                "per_page=100",
-                "--raw-field",
-                &format!("head={owner}:{}", self.branch),
-            ],
-            b"",
-        )?;
-        let Ok(all) = serde_json::from_slice::<Vec<Listed>>(&answer) else {
+        let head = format!("head={owner}:{}", self.branch);
+        let all: Vec<Listed> = self.list("pulls", &["state=all", &head])?;
+        let ours = |one: &&Listed| one.head.sha == self.commit.as_str();
+        let found = self.for_our_base(all.iter().filter(ours));
+        if !sent || found != Found::Nothing {
+            return Ok(found);
+        }
+        // The same owner can have a copy of the repository, with a branch of the same name.
+        let is_here = |whose: &Whose| whose.full_name.eq_ignore_ascii_case(repository);
+        let here = |one: &&Listed| one.head.repo.as_ref().is_some_and(is_here);
+        let (mut ours, mut another) = (Vec::new(), Found::Nothing);
+        for one in all.iter().filter(here) {
+            // Also of one that was merged as something else and whose branch was removed.
+            let parts: Vec<Part> = self.list(&format!("pulls/{}/commits", one.number), &[])?;
+            if parts.iter().any(|part| part.sha == self.commit.as_str()) {
+                ours.push(one);
+            } else if another == Found::Nothing {
+                another = Found::Another { number: one.number };
+            }
+        }
+        Ok(match self.for_our_base(ours.into_iter()) {
+            Found::Nothing => another,
+            found => found,
+        })
+    }
+
+    /// A list about the repository.
+    fn list<T: DeserializeOwned>(&self, what: &str, fields: &[&str]) -> Result<Vec<T>> {
+        let path = format!("repos/{}/{what}", self.place.repository);
+        let mut args = vec!["--method", "GET", &path, "--raw-field", "per_page=100"];
+        args.extend(fields.iter().flat_map(|field| ["--raw-field", *field]));
+        let answer = self.sign_in.api(&self.place, &args, b"")?;
+        let Ok(all) = serde_json::from_slice(&answer) else {
             return failed(format!(
                 "{} listed its pull requests in an unknown form",
                 self.place.host
             ));
         };
-        let ours = |one: &&Listed| one.head.sha == self.commit.as_str();
-        match self.for_our_base(all.iter().filter(ours)) {
-            Found::Nothing if again => self.find_by_commit(),
-            found => Ok(found),
-        }
+        Ok(all)
     }
 
     /// The one for the base that the owner agreed to, or else one for another.
@@ -381,39 +450,28 @@ impl Request {
         elsewhere
     }
 
-    /// The one from our branch that has our commit, whatever came on top of it.
-    fn find_by_commit(&self) -> Result<Found> {
-        let path = format!(
-            "repos/{}/commits/{}/pulls",
-            self.place.repository, self.commit
-        );
-        let answer = self
-            .sign_in
-            .ask(&self.place, &["--method", "GET", &path], b"")?;
-        if !answer.status.success() {
-            let said = String::from_utf8_lossy(&answer.stderr);
-            // The repository was there a moment ago, so it does not know the commit.
-            if said.contains("HTTP 404") || said.contains("HTTP 422") {
-                return Ok(Found::Nothing);
-            }
-            return refused(no_answer(&self.place, &answer));
+    /// Opens the pull request for the branch that [`Project::bring`] left there.
+    pub fn open(&self, mut got: Got) -> std::result::Result<Opened, Half> {
+        got.branch = Known::Yes;
+        let NotOpened { error, refused } = match self.ask_to_open() {
+            Ok(opened) => return Ok(opened),
+            Err(why) => why,
+        };
+        // Only the answer was lost, or GitHub refuses it because the one before arrived. By then
+        // somebody can have gone on with the branch.
+        if (!refused || got.request == Known::Maybe)
+            && let Ok(Found::Ours(opened)) = self.find(true)
+        {
+            return Ok(opened);
         }
-        let Ok(all) = serde_json::from_slice::<Vec<Listed>>(&answer.stdout) else {
-            return failed(format!(
-                "{} listed its pull requests in an unknown form",
-                self.place.host
-            ));
-        };
-        // Somebody's copy of the repository can have a branch of the same name, on top of ours.
-        let is_here =
-            |whose: &Whose| (whose.full_name).eq_ignore_ascii_case(&self.place.repository);
-        let ours = |one: &&Listed| {
-            one.head.name == self.branch && one.head.repo.as_ref().is_some_and(is_here)
-        };
-        Ok(self.for_our_base(all.iter().filter(ours)))
+        if !refused {
+            got.request = Known::Maybe;
+        }
+        let why = error.to_string();
+        Err(Half { got, why })
     }
 
-    fn open(&self) -> std::result::Result<Opened, NotOpened> {
+    fn ask_to_open(&self) -> std::result::Result<Opened, NotOpened> {
         let what = json!({
             "title": self.title,
             "body": self.text,

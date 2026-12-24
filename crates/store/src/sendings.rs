@@ -39,7 +39,11 @@ pub enum SendingState {
     /// Orchard is at it.
     Sending,
     /// It did not get to the end. Only the owner lets it go on.
-    Half { why: String },
+    Half {
+        why: String,
+        /// What a later look found that somebody else did with it, or empty.
+        seen: String,
+    },
     /// It was opened. Nobody follows it from there yet.
     Opened {
         number: i64,
@@ -65,10 +69,10 @@ impl Stood {
     ];
 }
 
-/// Whether the place has something. `None` if nobody knows, for example after a lost answer.
+/// Whether something arrived at the place. `None` if nobody knows, for example after a lost answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct There {
-    /// The commit, on its branch.
+    /// The commit, on its branch. Once it did, that stays so, also if somebody removed it.
     pub branch: Option<bool>,
     pub request: Option<bool>,
 }
@@ -84,6 +88,29 @@ pub struct SendingView {
     pub unsure_since: Option<i64>,
     /// How often the owner tapped to send it.
     pub tries: i64,
+    /// Branches of earlier ones that this one took the place of. They can still be there.
+    pub left: Vec<LeftBranch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftBranch {
+    pub host: String,
+    pub repository: String,
+    pub branch: String,
+}
+
+impl SendingView {
+    /// What the one that takes its place leaves there, if that one has the branch `new`.
+    pub fn leaves(&self, new: (&str, &str, &str)) -> Vec<LeftBranch> {
+        let own = (self.there.branch != Some(false)).then(|| LeftBranch {
+            host: self.what.host.clone(),
+            repository: self.what.repository.clone(),
+            branch: self.what.branch.clone(),
+        });
+        let all = self.left.iter().cloned().chain(own);
+        all.filter(|one| (&*one.host, &*one.repository, &*one.branch) != new)
+            .collect()
+    }
 }
 
 fn known(word: &str) -> Option<bool> {
@@ -113,9 +140,27 @@ pub(crate) async fn sending(
     let row = sqlx::query("SELECT * FROM sendings WHERE space=? AND task=? AND state<>'set_aside'")
         .bind(space)
         .bind(task)
-        .fetch_optional(tx)
+        .fetch_optional(&mut *tx)
         .await?;
     let Some(row) = row else { return Ok(None) };
+    let left = sqlx::query(
+        "SELECT DISTINCT o.host, o.repository, o.branch FROM sendings o
+        JOIN sendings n ON n.space=o.space AND n.task=o.task AND n.state<>'set_aside'
+        WHERE o.space=? AND o.task=? AND o.state='set_aside' AND o.branch_there<>'no'
+            AND (o.host,o.repository,o.branch)<>(n.host,n.repository,n.branch)
+        ORDER BY o.host, o.repository, o.branch",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let left = left.iter().map(|row| {
+        Ok(LeftBranch {
+            host: row.try_get("host")?,
+            repository: row.try_get("repository")?,
+            branch: row.try_get("branch")?,
+        })
+    });
     let state: String = row.try_get("state")?;
     let number: Option<i64> = row.try_get("number")?;
     Ok(Some(SendingView {
@@ -149,6 +194,7 @@ pub(crate) async fn sending(
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
                 why: row.try_get("problem")?,
+                seen: row.try_get("seen")?,
             },
         },
         there: There {
@@ -157,6 +203,7 @@ pub(crate) async fn sending(
         },
         unsure_since: row.try_get("unsure_since")?,
         tries: row.try_get("tries")?,
+        left: left.collect::<Result<_>>()?,
     }))
 }
 
@@ -235,6 +282,10 @@ impl Store {
         if !replaced || !still_so(&mut tx, space, (&project, task), new).await? {
             return Ok(Refusal::Outdated.into());
         }
+        let left = earlier.as_ref().map(|old| {
+            let new = (&*new.host, &*new.repository, &*new.branch);
+            old.leaves(new)
+        });
         if let Some(old) = earlier {
             sqlx::query("UPDATE sendings SET state='set_aside' WHERE space=? AND id=?")
                 .bind(space)
@@ -281,6 +332,7 @@ impl Store {
             },
             unsure_since: None,
             tries: 1,
+            left: left.unwrap_or_default(),
         }))
     }
 
@@ -317,7 +369,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         sqlx::query(
-            "UPDATE sendings SET state='sending', tries=tries+1, problem=''
+            "UPDATE sendings SET state='sending', tries=tries+1, problem='', seen=''
             WHERE space=? AND id=?",
         )
         .bind(space)
@@ -334,7 +386,8 @@ impl Store {
     }
 
     /// How far the owner's try number `tries` came, or what a look found after it. A late answer
-    /// about an earlier try changes nothing, and one that was found open stays so.
+    /// about an earlier try changes nothing, and one that was opened stays so. While Orchard is
+    /// still at it, only what arrived is written down.
     pub async fn sent(
         &self,
         space: &str,
@@ -342,36 +395,35 @@ impl Store {
         state: &SendingState,
         there: There,
     ) -> Result<()> {
-        let (name, number, as_sent, stood, problem) = match state {
-            SendingState::Sending => return Ok(()),
-            SendingState::Half { why } => ("half", None, true, None, &**why),
+        let (name, number, as_sent, stood, problem, seen) = match state {
+            SendingState::Sending => ("sending", None, true, None, "", ""),
+            SendingState::Half { why, seen } => ("half", None, true, None, &**why, &**seen),
             SendingState::Opened {
                 number,
                 as_sent,
                 stood,
-            } => ("opened", Some(*number), *as_sent, Some(*stood), ""),
+            } => ("opened", Some(*number), *as_sent, Some(*stood), "", ""),
         };
         let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
-        let unsure = there.branch.is_none() || there.request.is_none();
         let mut tx = self.write().await?;
         let now = tick(&mut tx).await?;
         let changed = sqlx::query(
             // A look does not start the time again.
-            "UPDATE sendings SET state=?, number=?, as_sent=?, stood=?,
-                unsure_since=iif(?, iif(state='half', coalesce(unsure_since,?), ?), NULL),
-                branch_there=?, request_there=?, problem=?
-                WHERE space=? AND id=? AND tries=? AND state IN ('sending','half')",
+            "UPDATE sendings SET state=?1, number=?2, as_sent=?3, stood=?4,
+                unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
+                    iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
+                branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9
+            WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
         )
         .bind(name)
         .bind(number)
         .bind(as_sent)
         .bind(stood.map(|(_, name)| *name))
-        .bind(unsure)
-        .bind(now)
-        .bind(now)
         .bind(word(there.branch))
         .bind(word(there.request))
+        .bind(now)
         .bind(problem)
+        .bind(seen)
         .bind(space)
         .bind(id)
         .bind(tries);
@@ -395,7 +447,9 @@ impl Store {
         let mut tx = self.write().await?;
         let now = tick(&mut tx).await?;
         sqlx::query(
-            "UPDATE sendings SET state='half', request_there='maybe', problem=?, unsure_since=?,
+            // Nobody asks for a pull request before it is written down that the branch arrived.
+            "UPDATE sendings SET state='half', problem=?, unsure_since=?,
+            request_there=iif(branch_there='yes','maybe',request_there),
             branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
         )
         .bind(STOPPED)

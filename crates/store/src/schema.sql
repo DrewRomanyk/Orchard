@@ -990,7 +990,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- What the owner sent, or began to send, to the place of the project. It is written down before
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
--- `branch_there` and `request_there` say what the place has of it, as far as anybody knows. `as_sent`
+-- `branch_there` and `request_there` say what arrived there, as far as anybody knows, and `yes` stays
+-- also if somebody removed it. `seen` is what a look found that somebody else did with it. `as_sent`
 -- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
 -- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
 CREATE TABLE IF NOT EXISTS sendings (
@@ -1021,6 +1022,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     as_sent INTEGER NOT NULL DEFAULT 1 CHECK (as_sent IN (0, 1)),
     stood TEXT CHECK (stood IN ('open', 'closed', 'merged')),
     unsure_since INTEGER,
+    seen TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),

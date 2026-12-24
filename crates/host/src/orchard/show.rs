@@ -357,6 +357,15 @@ pub fn sending(one: &store::SendingView) -> SendingShown {
     }
 }
 
+pub fn left(all: &[store::LeftBranch]) -> Vec<LeftBranch> {
+    let shown = |one: &store::LeftBranch| LeftBranch {
+        host: one.host.clone(),
+        repository: one.repository.clone(),
+        branch: one.branch.clone(),
+    };
+    all.iter().map(shown).collect()
+}
+
 fn sent(one: &store::SendingView) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
@@ -381,27 +390,32 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
             let says: Vec<_> = changed.into_iter().chain(stood).collect();
             (SendingState::Opened, Some(*number), some(&says.join(" ")))
         }
-        store::SendingState::Half { why } => {
+        store::SendingState::Half { why, seen } => {
+            let (there, base) = (&what.repository, &what.base);
             let has = match (one.there.branch, one.there.request) {
-                (Some(false), Some(_)) => format!("Nothing of it is at {}.", what.repository),
-                (Some(false), None) => format!(
-                    "The branch is not at {}. Nobody knows whether the pull request is open.",
-                    what.repository
-                ),
+                (Some(false), Some(_)) => format!("Nothing of it is at {there}."),
                 (Some(true), Some(_)) => format!(
-                    "The branch is at {}, and there is no pull request yet.",
-                    what.repository
+                    "The branch was sent to {there}, and no pull request for {base} has this \
+                     commit."
                 ),
                 (Some(true), None) => format!(
-                    "The branch is at {}. Nobody knows whether the pull request is open.",
-                    what.repository
+                    "The branch was sent to {there}. Nobody knows whether the pull request was \
+                     opened."
                 ),
-                (None, _) => format!(
-                    "Nobody knows whether anything of it is at {}.",
-                    what.repository
+                (None, Some(_)) => format!(
+                    "Nobody knows whether the branch arrived at {there}. There is no pull request \
+                     yet."
                 ),
+                (_, None) => format!("Nobody knows whether anything of it is at {there}."),
             };
-            (SendingState::Half, None, Some(format!("{why} {has}")))
+            // The look after a try can find the same as the try.
+            let seen = seen.as_str();
+            let news = (!seen.is_empty() && !why.contains(seen)).then_some(seen);
+            let says: Vec<_> = [Some(&**why), news, Some(&has)]
+                .into_iter()
+                .flatten()
+                .collect();
+            (SendingState::Half, None, Some(says.join(" ")))
         }
     };
     SentPullRequest {
@@ -417,6 +431,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
         commit: what.commit.clone(),
         title: what.title.clone(),
         sent_at: moment(what.at * 1000),
+        left: left(&one.left),
         problem,
     }
 }
