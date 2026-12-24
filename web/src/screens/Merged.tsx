@@ -32,13 +32,15 @@ function Line({ word }: { word: Word }) {
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. Orchard merges nothing itself. */
 export function Merged({ task }: { task: Task }) {
   const id = useId();
+  // What the owner just said is no news to them, so the form begins again after it.
+  const [taps, setTaps] = useState(0);
   const resultId = delivered(task);
   if (resultId === undefined) return null;
   const { words, flag } = task.plan;
   const about = { resultId, flag };
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
-      <h3 id={id} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
+      <h3 id={id} tabIndex={-1} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {outside(flag).map((point) => {
@@ -51,12 +53,12 @@ export function Merged({ task }: { task: Task }) {
           );
         })}
       </dl>
-      <More title="Say it by hand">{() => <Say key={`${resultId} ${flag}`} task={task} resultId={resultId} />}</More>
+      <More title="Say it by hand">{() => <Say key={`${resultId} ${flag} ${taps}`} task={task} resultId={resultId} focus={id} done={() => setTaps(taps + 1)} />}</More>
     </section>
   );
 }
 
-function Say({ task, resultId }: { task: Task; resultId: string }) {
+function Say({ task, resultId, focus, done }: { task: Task; resultId: string; focus: string; done: () => void }) {
   const { words: said, flag } = task.plan;
   const about = { resultId, flag };
   const group = useId();
@@ -105,7 +107,7 @@ function Say({ task, resultId }: { task: Task; resultId: string }) {
         const text = note.text.trim();
         void change.send<Task, SayPoint>(paths.task(task.id) + "/points", {
           resultId: was.resultId, ...(was.flag !== undefined && { flag: was.flag }), newest: was.newest, ...chosen!, ...(text && { note: text }),
-        }, { say: "Orchard has noted it", shows: paths.read.task(task.id), sent: draft, done: () => choose(undefined) });
+        }, { say: "Orchard has noted it", shows: paths.read.task(task.id), sent: draft, focus, done });
       }}>Say so</Act>
     </>
   );

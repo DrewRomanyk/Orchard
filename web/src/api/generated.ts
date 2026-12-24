@@ -56,8 +56,8 @@ export type Account = {
    */
   needsRestart?: boolean,
   /**
-   * Present if the tool never says who is signed in. The owner has to read it before they
-   * approve that something starts by itself on it.
+   * Present if the tool does not say who is signed in. The owner has to read it before
+   * anything starts on it, by a tap or by itself.
    */
   runsAs?: string,
 };
@@ -233,6 +233,8 @@ export type Changes = {
   files: Array<FileChange>,
   /** Files changed beyond the ones listed. */
   more: number,
+  /** How many of those can be run from now on, or not any more, or are links. */
+  moreBecome?: number,
 };
 
 export type Check = {
@@ -431,6 +433,16 @@ export type FileChange = {
   removed: number,
   /** Unified diff. Absent when the file is binary or too large. */
   patch?: string,
+  /** What kind of file it is from now on, if that is news. */
+  becomes?: FileKind,
+};
+
+/** `program` can be run, and `ordinary` cannot be run any more. */
+export type FileKind = "program" | "ordinary" | "link";
+
+export type FinishPullRequest = {
+  requestId: string,
+  shown: SendingShown,
 };
 
 export type FolderKind = "bundle" | "pack" | "runner";
@@ -626,6 +638,12 @@ export type LeadShown = {
 };
 
 export type LeadStatus = "idle" | "working" | "stopped";
+
+export type LeftBranch = {
+  host: string,
+  repository: string,
+  branch: string,
+};
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
 
@@ -994,41 +1012,34 @@ export type Publication = {
  * something speaks against it, the answer is a refusal that says what.
  */
 export type PullRequest = {
-  /** The accepted result that it is about. */
-  resultId: string,
-  host: string,
-  repository: string,
-  /** Everybody can read it. */
-  public: boolean,
-  /** The branch it is for, and the newest commit there. */
-  base: string,
+  /** Send it back as it is. If anything of it changed, the tap is refused. */
+  sends: Sends,
+  /**
+   * The newest commit of the branch that it is for. A newer one refuses nothing, because the
+   * same would be sent.
+   */
   baseCommit: string,
-  branch: string,
-  /** The one commit starts from this one and has exactly the accepted files. */
-  parent: string,
-  /**
-   * Name and address, as the owner's own git says. The commit names them as its author and
-   * as its committer.
-   */
-  author: string,
-  /** The last line of the commit. The rest is the title. */
-  credit: string,
   changes: Changes,
-  /**
-   * The changed files that GitHub itself can run. Sending may also start programs that the
-   * task does not change, with the repository's secrets and before anybody merges.
-   */
-  programs: Array<string>,
-  /** Checks that had not passed when it was accepted. */
-  notPassed: Array<NotPassed>,
   /**
    * What the owner can change before it is sent. In the text Orchard broke words apart that
    * would do something on GitHub.
    */
   title: string,
   text: string,
+  /**
+   * Branches that can still be there from earlier ones, once this one takes their place.
+   * Orchard removes none.
+   */
+  leaves: Array<LeftBranch>,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
+  /** One that did not get to the end, and that this one would replace. Send it back too. */
+  instead?: SendingShown,
+  /**
+   * GitHub takes the files in `programs` only from some sign-ins, and did not say whether
+   * from this one. If not, sending fails.
+   */
+  programsUnsure?: boolean,
 };
 
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */
@@ -1215,6 +1226,82 @@ export type SeenWorker = {
   generation: number,
 };
 
+/** The answer comes before anything is sent. Then the task says how far it is. */
+export type SendPullRequest = {
+  requestId: string,
+  /** Both as they were on screen. */
+  sends: Sends,
+  instead?: SendingShown,
+  title: string,
+  text: string,
+};
+
+/** One that was sent, as it was on screen. */
+export type SendingShown = {
+  id: string,
+  tries: number,
+};
+
+/**
+ * `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
+ * the pull request is now.
+ */
+export type SendingState = "sending" | "half" | "opened";
+
+/** All that would leave this computer, besides the files, the title and the text. */
+export type Sends = {
+  /** The accepted result that it is about. The commit has exactly its files. */
+  resultId: string,
+  host: string,
+  repository: string,
+  /** Everybody can read it. */
+  public: boolean,
+  /** The branch it is for. */
+  base: string,
+  branch: string,
+  /** The one commit starts from this one. */
+  parent: string,
+  /**
+   * Name and address, as the owner's own git says. The commit names them as its author and as
+   * its committer.
+   */
+  author: string,
+  /** The last line of the commit. The rest is the title. */
+  credit: string,
+  /**
+   * The changed files that GitHub itself can run. Sending may also start programs that the task
+   * does not change, with the repository's secrets and before anybody merges.
+   */
+  programs: Array<string>,
+  /** Checks that had not passed when it was accepted. */
+  notPassed: Array<NotPassed>,
+};
+
+/** What the owner sent of the task. */
+export type SentPullRequest = {
+  /** Send it back with Finish. */
+  shown: SendingShown,
+  state: SendingState,
+  host: string,
+  repository: string,
+  base: string,
+  branch: string,
+  /** The one that was sent. It has the files of the accepted one, and another ID. */
+  commit: string,
+  title: string,
+  sentAt: string,
+  /**
+   * Branches of earlier ones that this one took the place of. They can still be there, and
+   * Orchard removes none.
+   */
+  left: Array<LeftBranch>,
+  number?: number,
+  /** Where to read it. */
+  address?: string,
+  /** How far it came and why not further, or what else is in it, in a sentence. */
+  problem?: string,
+};
+
 export type Session = {
   signedIn: boolean,
   owner?: string,
@@ -1399,6 +1486,7 @@ export type Task = {
    * the owner approves another one. Absent if there never was one.
    */
   startsBefore?: StartsShown,
+  pullRequest?: SentPullRequest,
   id: string,
   projectId: string,
   title: string,

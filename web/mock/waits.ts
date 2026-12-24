@@ -32,9 +32,13 @@ function alive(task: Known, point: Point): PointRead {
 
 export function reads(task: Known, point: Point): PointRead {
   const now = alive(task, point);
-  if (!task.dropped || now === "no_flag") return now;
-  const old = { ...task, words: task.words.map((w) => ({ ...w, fresh: true })) };
-  return alive(old, "merged") === "reached" && alive(old, point) === "reached" ? now : "dropped";
+  return task.dropped && now !== "no_flag" && !stands(task, point) ? "dropped" : now;
+}
+
+/** Whether everything that was said still adds up to `point`, also if nobody can be read now, as after a restart. */
+export function stands(task: Known, point: Point): boolean {
+  const last = { ...task, words: task.words.map((w) => ({ ...w, fresh: true })) };
+  return alive(last, point) === "reached" && (!task.dropped || alive(last, "merged") === "reached");
 }
 
 /** 0 is designing, then the phases from 1, and merging comes after all of them. */
@@ -44,7 +48,7 @@ export interface Waits { step: Step; on: string; until: Point }
 
 /** The first step that is not finished, or none. */
 export function stepOf(task: Known, accepted: number): Step | undefined {
-  if (task.dropped || reads(task, "merged") === "reached") return undefined;
+  if (task.dropped || stands(task, "merged")) return undefined;
   return !task.approved ? 0 : task.result === undefined ? accepted + 1 : MERGING;
 }
 
@@ -115,6 +119,18 @@ export function impossible(task: Task, next: Waits[], flag: string | undefined, 
   if (closed) return `None of these could ever start. ${closed.map(([id, wait]) => says(find(id), wait)).join(" ")}`;
   const need = flag === undefined ? [...all].filter(([, waits]) => waits.some((w) => w.on === task.id && ofFlag(w.until))) : [];
   return need.length ? `The flag has to stay, because these tasks wait for it: ${need.map(([id]) => `“${find(id).title}”`).join(", ")}.` : undefined;
+}
+
+/** What the Host refuses before it looks at any other task. */
+export function invalid(phases: string[], flag: string | undefined, waits: NewWait[]): string | undefined {
+  if (flag !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(flag)) return "The name of a flag has letters, digits, dots, slashes, hyphens and underscores.";
+  if (waits.length > 20) return "A task has at most 20 waits.";
+  for (const { step, phase, why = "" } of waits) {
+    if ((step === "phase") !== (phase !== undefined)) return "Name the phase that waits, and only for a phase.";
+    if (phase !== undefined && !phases.includes(phase)) return `This task has no phase with the name ${phase}.`;
+    if ([...why.trim()].length > 300) return "The reason is longer than 300 characters.";
+  }
+  return undefined;
 }
 
 export const nameOf = (task: Task, step: Step) => (step === 0 ? "Designing" : step === MERGING ? "Merging" : task.phaseDetails[step - 1]!.name);

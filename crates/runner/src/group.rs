@@ -213,16 +213,24 @@ impl Table {
     /// process seems to have started at another time, and a worker would no longer be recognized.
     #[cfg(target_os = "linux")]
     pub fn read() -> io::Result<Self> {
+        // Each is read right after it was listed, so that few of them end in between.
+        let all = std::fs::read_dir("/proc")?.filter_map(|entry| {
+            let name = entry.map(|entry| entry.file_name());
+            name.map(|name| name.to_str()?.parse().ok()).transpose()
+        });
+        Self::of(all)
+    }
+
+    /// Only these processes.
+    #[cfg(target_os = "linux")]
+    fn of(all: impl Iterator<Item = io::Result<u32>>) -> io::Result<Self> {
         let own = rustix::process::getuid().as_raw();
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let mut table = HashMap::new();
         let mut ended = 0;
         let mut hidden = false;
-        for entry in std::fs::read_dir("/proc")? {
-            let name = entry?.file_name();
-            let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
-                continue;
-            };
+        for pid in all {
+            let pid = pid?;
             match read_stat(pid, boot.trim()) {
                 Ok((Some(mut process), user)) => {
                     if user != own {
@@ -722,15 +730,18 @@ mod tests {
 
     #[test]
     fn what_nobody_collected_still_counts() {
-        let before = Table::read().unwrap().2;
         let mut children: Vec<Child> = (0..50)
             .map(|_| spawning(&mut Command::new("/bin/true")).unwrap())
             .collect();
+        // Others on this computer end and are collected all the time.
+        let own = || Table::of(children.iter().map(|child| Ok(child.id()))).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
-        while Table::read().unwrap().2 < before + 50 {
+        while own().2 < 50 {
             assert!(Instant::now() < end, "they do not count");
             thread::sleep(Duration::from_millis(20));
         }
+        assert_eq!((own().0.len(), own().tasks()), (0, 50));
+        // They are among all of them too.
         let table = Table::read().unwrap();
         let running: u64 = table.0.values().map(|p| p.tasks).sum();
         assert!(table.tasks() >= running + 50);

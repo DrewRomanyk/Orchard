@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, list } from "../ui/words.ts";
+import { count, list, short } from "../ui/words.ts";
 
 /** All tasks, once they are here, if anything has to be known about others. */
 const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
@@ -28,13 +28,15 @@ const POINT: Record<Point, [before: string, after: string]> = {
 
 const stepOf = (wait: Wait) => (wait.step === "designing" ? "Designing" : wait.step === "merging" ? "Merging" : wait.phase ?? "A phase");
 
-/** Each wait of a task with its reason. What still holds it back comes first. */
+/** Each wait of a task with its reason. What still holds it back comes first. A task that is merged is at no step, so nothing holds it back, whatever came of the others. */
 export function WaitList({ task }: { task: Task }) {
   const { waits } = task.plan;
   const all = useOthers(waits.length > 0);
   const title = (wait: Wait) => all?.find(({ id }) => id === wait.on)?.title;
+  const named = (wait: Wait) => (title(wait) === undefined ? <ToTask id={wait.on} title="another task" /> : <>“<ToTask id={wait.on} title={title(wait)!} />”</>);
   const holds = waits.filter(({ says }) => says !== undefined);
-  const there = waits.filter(({ says }) => says === undefined);
+  const there = waits.filter(({ says, reads }) => says === undefined && reads === "reached");
+  const over = waits.filter(({ says, reads }) => says === undefined && reads !== "reached");
   const row = (wait: Wait, i: number, line: ReactNode) => (
     <li key={i}>
       {line}{wait.why && <> <span className="text-muted-foreground">Why: <Quote text={wait.why} /></span></>}
@@ -49,7 +51,15 @@ export function WaitList({ task }: { task: Task }) {
         <More title={`${count(there.length, "thing")} that it waited for ${there.length === 1 ? "is" : "are"} there`}>{() => (
           <ul className={rows}>{there.map((wait, i) => {
             const [before, after] = POINT[wait.until];
-            return row(wait, i, <>{before}<ToTask id={wait.on} title={title(wait) ?? "another task"} />{after}. <Inert text={stepOf(wait)} /> waited for it.</>);
+            return row(wait, i, <>{before}{named(wait)}{after}. <Inert text={stepOf(wait)} /> waited for it.</>);
+          })}</ul>
+        )}</More>
+      )}
+      {over.length > 0 && (
+        <More title={`${count(over.length, "thing")} that it does not wait for any more`}>{() => (
+          <ul className={rows}>{over.map((wait, i) => {
+            const [before, after] = POINT[wait.until];
+            return row(wait, i, <><Inert text={stepOf(wait)} /> no longer waits until {before.toLowerCase()}{named(wait)}{after}.</>);
           })}</ul>
         )}</More>
       )}
@@ -90,12 +100,16 @@ export function OthersWait({ task }: { task: Task }) {
   );
 }
 
+const MERGED: Point[] = ["merged", "flag_some", "flag_everyone", "done"];
+
 /**
- * The tasks that count as merged although Orchard does not see their commit in the base branch, so that a worker of
- * this phase may not get their code. Only the first phase starts from there, and only while it has saved nothing.
+ * The merged tasks whose code a worker of this phase may not get. Only the first phase starts from the base branch, and
+ * only its first worker: Orchard may not see their commit there. Until something is saved, each later worker starts from
+ * the commit of the first one, whatever was merged since.
  */
-export function useUnseen(task: Task, phase: Pick<Phase, "id" | "save"> | undefined): { id: string; title: string }[] {
-  const waits = phase && phase.id === task.phaseDetails[0]?.id && !phase.save ? task.plan.waits.filter((w) => w.notInBase) : [];
+export function useUnseen(task: Task, phase: Pick<Phase, "id" | "save" | "run" | "baseMoved"> | undefined): { id: string; title: string }[] {
+  const waits = phase && phase.id === task.phaseDetails[0]?.id && !phase.save
+    ? task.plan.waits.filter((w) => w.notInBase || phase.run && phase.baseMoved && w.reads === "reached" && MERGED.includes(w.until)) : [];
   const all = useOthers(waits.length > 0);
   return [...new Set(waits.map((w) => w.on))].flatMap((id) => {
     const other = all?.find((one) => one.id === id);
@@ -104,11 +118,12 @@ export function useUnseen(task: Task, phase: Pick<Phase, "id" | "save"> | undefi
   });
 }
 
-export function Unseen({ tasks, project }: { tasks: { id: string; title: string }[]; project?: Project | undefined }) {
-  return tasks.length > 0 && (
-    <p className="note">
-      Orchard does not see the merge of <Inert text={list(tasks.map(({ title }) => `“${title}”`))} /> in {project ? <code><Inert text={project.base} /></code> : "the base branch"}.
-      {" "}A worker that starts now may not get that code.
-    </p>
-  );
+/** `goesOn` is the commit at which the last worker started, if it saved nothing and another one goes on. */
+export function Unseen({ tasks, project, goesOn }: { tasks: { id: string; title: string }[]; project?: Project | undefined; goesOn?: string | undefined }) {
+  if (tasks.length === 0) return null;
+  const names = <Inert text={list(tasks.map(({ title }) => `“${title}”`))} />;
+  const base = project ? <code><Inert text={project.base} /></code> : "the base branch";
+  return goesOn === undefined
+    ? <p className="note">Orchard does not see the merge of {names} in {base}. A worker that starts now may not get that code. If it needs that code, bring the merge into {base} first.</p>
+    : <p className="note">The next worker goes on from the older commit <code>{short(goesOn)}</code>, where the last one started. What was merged into {base} since is not in it, so it may not get the code of {names}.</p>;
 }

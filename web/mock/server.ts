@@ -8,7 +8,7 @@ import type {
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
-import { holding, impossible, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -560,7 +560,7 @@ export class Mock {
     const task = this.task(id);
     if (task.stage !== "on_its_way") return;
     task.stage = "done";
-    task.plan.words.push({ number: ++this.#words, by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof: "The base branch contains its commit." });
+    task.plan.words.push({ number: this.#nextWord(task), by: "repository", point: "merged", reached: true, resultId: this.#delivered(task)!, at: iso(), readAt: iso(), fresh: true, proof: "The base branch contains its commit." });
     task.updatedAt = iso();
     this.#stand(task);
     this.changed([id], [task.projectId]);
@@ -665,11 +665,16 @@ export class Mock {
     if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the design or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
     const { sets } = ownerSays(plan.words, { resultId, flag }, point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point, reached);
-    const number = ++this.#words;
+    const number = this.#nextWord(task);
     plan.words.push(...sets.map((one) => ({
       number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
     })));
     if (task.stage !== "dropped") task.stage = reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
+  }
+
+  /** Higher than every word before it, also than those that a test put there. */
+  #nextWord({ plan: { words } }: Task): number {
+    return (this.#words = Math.max(this.#words, ...words.map(({ number }) => number)) + 1);
   }
 
   #known(id: string): Known {
@@ -681,16 +686,13 @@ export class Mock {
 
   /** The checks and the limits of the Host, in `plans.rs`. */
   #setPlan(task: Task, { version, flag, waits }: SetPlan): void {
+    const names = task.phaseDetails.map((p) => p.name);
+    const bad = invalid(names, flag, waits);
+    if (bad) throw new Refused("invalid", bad);
     const now = task.plan.waits.map(({ on, step, phase, until, why }) => [on, step, phase, until, why]);
     if (flag === task.plan.flag && JSON.stringify(now) === JSON.stringify(waits.map(({ on, step, phase, until, why = "" }) => [on, step, phase, until, why.trim()]))) return;
     if (version !== task.plan.version) throw outdated("What this task waits for has changed.");
-    if (waits.length > 20) throw new Refused("invalid", "A task has at most 20 waits.");
-    if (waits.some(({ why = "" }) => [...why.trim()].length > 300)) throw new Refused("invalid", "The reason is longer than 300 characters.");
-    const names = task.phaseDetails.map((p) => p.name);
-    for (const { on, step, phase } of waits) {
-      if (step === "phase" && !names.includes(phase!)) throw new Refused("invalid", `This task has no phase with the name ${phase}.`);
-      if (!this.world.tasks.some(({ id }) => id === on)) throw new Refused("not_found", "Orchard has no such task to wait for.");
-    }
+    if (waits.some(({ on }) => !this.world.tasks.some(({ id }) => id === on))) throw new Refused("not_found", "Orchard has no such task to wait for.");
     const all = new Map(this.world.tasks.map((one) => [one.id, this.#listed(one)]));
     const why = impossible(task, waits.map((wait) => placed(names, wait)), flag, all, this.world.tasks);
     if (why) throw new Refused("blocked", why);

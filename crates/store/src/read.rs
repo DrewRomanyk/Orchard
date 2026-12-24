@@ -22,6 +22,7 @@ use crate::{
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
+    sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json},
     workers::Worker,
 };
@@ -232,6 +233,8 @@ pub struct TaskView {
     pub closes: Vec<String>,
     /// In the order of the summary's phases.
     pub phases: Vec<PhaseView>,
+    /// What was sent to the place of the project.
+    pub sending: Option<SendingView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -664,7 +667,9 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
+        let sending = sending(&mut tx, space, task).await?;
         Ok(Some(TaskView {
+            sending,
             summary,
             outcome,
             snapshot,

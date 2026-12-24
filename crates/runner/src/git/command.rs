@@ -91,6 +91,19 @@ fn read(from: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     all
 }
 
+/// What a program said about its failure, for people. `gh` can warn at length first, and the reason
+/// comes last.
+pub(super) fn said(stderr: &[u8], limit: usize) -> String {
+    let all = String::from_utf8_lossy(stderr);
+    let lines = all.lines().filter(|line| !line.starts_with("WARNING: gh"));
+    let all = lines.collect::<Vec<_>>().join("\n");
+    let all = all.trim();
+    let before = all.chars().count().saturating_sub(limit);
+    let kept: String = all.chars().skip(before).collect();
+    let cut = if before > 0 { "…" } else { "" };
+    format!("{cut}{}", plain(kept.as_bytes(), limit))
+}
+
 /// Runs a program of the owner's in a group of its own. Nothing of the group is left afterwards,
 /// and nothing that left the group can hold this up. `name` is for people.
 pub fn output_within(
@@ -247,7 +260,7 @@ impl Git {
         if output.status.success() {
             return Ok(output.stdout);
         }
-        failed(format!("git: {}", plain(output.stderr.trim_ascii(), 500)))
+        failed(format!("git: {}", said(&output.stderr, 500)))
     }
 
     /// The one word most plumbing commands print.
@@ -259,6 +272,15 @@ impl Git {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reason_of_a_failure_is_not_cut_off() {
+        let warning = format!("WARNING: gh: {}\n", "x".repeat(400));
+        let long = format!("{warning}remote: {}\nerror: rejected", "y".repeat(600));
+        let said = said(long.as_bytes(), 300);
+        assert!(said.starts_with('…') && said.ends_with("error: rejected"));
+        assert!(!said.contains("WARNING"), "{said}");
+    }
 
     #[test]
     fn a_git_that_would_ignore_a_setting_is_refused() {
