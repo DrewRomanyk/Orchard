@@ -111,7 +111,7 @@ pub fn could_not_check(title: &str, last_read: &str) -> String {
     )
 }
 
-/// What the warning says about one open task: what cancelling keeps, and what it cannot take back.
+/// What the warning says about one open task: what dropping keeps, and what it cannot take back.
 /// `on_for` is how far the flag is on, if a connector can say so now.
 pub fn what_stays(title: &str, task: &point::Task<'_>, on_for: Option<&str>) -> String {
     let on = |point| task.said(point) == Reading::Reached;
@@ -124,7 +124,7 @@ pub fn what_stays(title: &str, task: &point::Task<'_>, on_for: Option<&str>) -> 
         _ => " Its flag stays as it is.".into(),
     };
     let now = if task.reads(Point::Accepted) != Reading::Reached {
-        format!("“{title}” is cancelled. Its work so far is kept.")
+        format!("“{title}” is dropped. Its work so far is kept.")
     } else {
         match task.reads(Point::Merged) {
             Reading::Reached => format!("“{title}” is merged and stays merged."),

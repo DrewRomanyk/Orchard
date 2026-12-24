@@ -434,6 +434,19 @@ impl Store {
         .await
     }
 
+    /// Whether the run ended with a result or a question.
+    pub async fn ended_well(&self, worker: &Worker) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE space=? AND phase=? AND generation=?
+                AND ending IN ('finished','asked'))",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// Keep feedback, as JSON, under the call that was begun for it.
     pub async fn keep_feedback(
         &self,

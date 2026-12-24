@@ -59,6 +59,11 @@ impl Places {
         self.private().join("runs")
     }
 
+    /// What tools wrote about runs that ended badly.
+    pub fn tool_logs(&self) -> PathBuf {
+        self.private().join("tool-logs")
+    }
+
     /// What a plugin writes down about its run. A plugin can take a missing folder as the sign to
     /// remove what it made in its product, but only while the folder around it stays the same one.
     /// So that one is for these notes alone, and is never removed.

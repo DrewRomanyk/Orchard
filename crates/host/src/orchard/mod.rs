@@ -24,6 +24,7 @@ mod projects;
 mod repair;
 mod runs;
 mod show;
+mod tool_logs;
 mod trials;
 mod worker;
 
@@ -363,6 +364,7 @@ impl Orchard {
                     let look = |orchard: Self| async move { orchard.look_everywhere().await };
                     looking = Some(self.spawn(look));
                 }
+                self.forget_old_tool_logs().await;
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",
