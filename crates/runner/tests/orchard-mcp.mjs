@@ -1,9 +1,9 @@
 // Plays `orchard mcp` for the stand-in's tests: reads the token from its file, answers every
-// tool and writes down what it was asked.
+// tool and writes down what it was asked. The brief can be a file.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-const [, , token, log] = process.argv;
+const [, , token, log, brief] = process.argv;
 appendFileSync(log, `token ${readFileSync(token, "utf8")}\n`);
 const names = ["get_brief", "take_messages", "save_progress", "request_help", "attach_evidence", "finish_phase"];
 
@@ -19,6 +19,7 @@ const answers = {
     const known = names.includes(name);
     const text = name === "take_messages"
       ? JSON.stringify({ messages: [{ id: "m1", text: "Yes" }, { id: "m2", text: "Go on" }] })
+      : name === "get_brief" && brief ? readFileSync(brief, "utf8")
       : known ? "ok" : "no such tool";
     return { content: [{ type: "text", text }], isError: !known };
   },

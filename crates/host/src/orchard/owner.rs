@@ -1695,7 +1695,8 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &agree.request_id);
         self.agree(tap, plugin, &agree.needs).await?;
         self.everything_changed();
-        self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        // Whoever asks it now may have begun before the yes.
+        self.ask_plugin_again(plugin);
         Ok(self.show_plugin(self.plugin_called(plugin)?))
     }
 

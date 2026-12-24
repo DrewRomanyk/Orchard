@@ -20,6 +20,9 @@ class Refused extends Error {
   }
 }
 
+/** The Host says this of every account whose agent needs a closed room. */
+const NO_START = "Orchard cannot start an agent in a closed room yet.";
+
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
 const TALK = 100;
@@ -787,7 +790,7 @@ export class Mock {
     if (one.account !== undefined && one.changed === undefined) throw outdated("This has changed since the page showed it.");
     const id = `plugin-${plugin.id}`;
     delete one.changed;
-    Object.assign(one, { account: id, confirmedAt: iso() });
+    Object.assign(one, { account: id, confirmedAt: iso() }, one.room && { why: NO_START });
     const known = this.world.accounts.find((account) => account.id === id);
     if (known) {
       const { says, number } = found(known.risk);
@@ -795,7 +798,8 @@ export class Mock {
       return;
     }
     this.world.accounts.push({
-      id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: "confirmed-0",
+      id, name: one.name, kind: "codex", available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: "confirmed-0",
+      ...(one.room && { why: NO_START }),
       risk: { number: 0, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     });
   }

@@ -1,0 +1,20 @@
+[
+  {
+    "command": "/opt/agent/host --in-a-room",
+    "readable": [
+      {
+        "path": "/home/drew/.codex/auth.json",
+        "signIn": "Your sign-in to Codex is in here."
+      }
+    ],
+    "servers": [
+      {
+        "name": "agents.example.com:443",
+        "place": "This server is in your own network."
+      }
+    ],
+    "warnings": [
+      "Whoever runs this server can steer the program."
+    ]
+  }
+]
