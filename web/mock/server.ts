@@ -430,7 +430,7 @@ export class Mock {
       if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
-      if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
+      if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
