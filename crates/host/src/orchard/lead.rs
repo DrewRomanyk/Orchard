@@ -144,12 +144,13 @@ impl Orchard {
     }
 
     /// A Lead that ended may have questions or a message of the owner that arrived meanwhile.
-    pub(super) async fn after_run(&self, worker: &Worker) {
+    /// `again` is for a run of an earlier Host, see [`Self::wake_lead_again`].
+    pub(super) async fn after_run(&self, worker: &Worker, again: bool) {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
         if standing.task.is_none() {
-            self.wake_lead(&standing.project).await;
+            self.wake(&standing.project, again).await;
         }
     }
 }

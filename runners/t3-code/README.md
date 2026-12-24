@@ -95,7 +95,7 @@ mise exec -- uv run --python 3.13.12 --with jsonschema runners/t3-code/trial/ans
 mise exec -- node --disable-warning=ExperimentalWarning --test runners/t3-code/trial/log.test.mjs
 ```
 
-The full check of this repository does not run them, because most need T3 Code. Five cases of the contract are skipped:
+The full check of this repository runs the last two, and so does `--changed` after a change here. The others need T3 Code. Five cases of the contract are skipped:
 
 | Case | Why |
 |---|---|

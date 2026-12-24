@@ -2743,6 +2743,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     let mut run = PluginRun {
         plugin: "t3".into(),
         run: "run-1".into(),
+        let_go: false,
         after: None,
     };
     let loose = async || -> Result<Option<Loose>> {
@@ -2754,20 +2755,37 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
 
     // Two calls that overlap bring the same lines, and only one of them counts.
     let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
-    assert!(one.log_from_plugin(&worker, None, "2", &lines).await?);
-    assert!(!two.log_from_plugin(&worker, None, "2", &lines).await?);
-    let more = [(LogKind::Said, "Three")];
-    assert!(!two.log_from_plugin(&worker, Some("2"), "2", &more).await?);
-    assert!(two.log_from_plugin(&worker, Some("2"), "2", &[]).await?);
-    assert!(two.log_from_plugin(&worker, Some("2"), "3", &more).await?);
+    assert!(
+        one.log_from_plugin(&worker, None, "2", None, &lines)
+            .await?
+    );
+    assert!(
+        !two.log_from_plugin(&worker, None, "2", None, &lines)
+            .await?
+    );
+    let more = [(LogKind::Problem, "Three")];
+    assert!(
+        !two.log_from_plugin(&worker, Some("2"), "2", None, &more)
+            .await?
+    );
+    assert!(
+        two.log_from_plugin(&worker, Some("2"), "2", None, &[])
+            .await?
+    );
+    assert!(
+        two.log_from_plugin(&worker, Some("2"), "3", None, &more)
+            .await?
+    );
     let log = one.log_after("home", build, 0, 9).await?;
     let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
-    assert_eq!(texts, ["One", "Two", "Three"]);
+    // What would look like Orchard's own words carries the plugin's name.
+    assert_eq!(texts, ["One", "Two", "The plugin t3 says: Three"]);
     run.after = Some("3".into());
     assert_eq!(loose().await?.unwrap().plugin, Some(run));
 
     assert!(one.record_go(&worker).await?);
     assert!(!two.record_go(&worker).await?, "it is told once");
+    assert!(loose().await?.unwrap().plugin.unwrap().let_go);
     done(one.stop(tap(), build, 1).await?);
     one.end_run(&worker, Ending::Stopped, "", None).await?;
     let blocked = |why| refused(Refusal::Handoff(why));
@@ -2785,7 +2803,7 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     assert!(!one.record_plugin(&next, "t3", "run-1").await?, "used");
     assert!(one.record_process(&next, &process).await?);
     assert!(!one.record_plugin(&next, "t3", "run-2").await?);
-    assert!(!one.log_from_plugin(&next, None, "1", &more).await?);
+    assert!(!one.log_from_plugin(&next, None, "1", None, &more).await?);
     Ok(())
 }
 
@@ -2798,13 +2816,15 @@ async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -
     let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
     let mut cut = 0;
     loop {
-        let adding = team.one.log_from_plugin(&worker, None, "2", &lines);
+        let adding = team
+            .one
+            .log_from_plugin(&worker, None, "2", Some("Gap"), &lines);
         let finished = cut_short(cut, adding).await;
         let workers = team.two.repair("home").await?.workers;
         let after = workers[0].plugin.as_ref().unwrap().after.as_deref();
         let stored = team.two.log_after("home", build, 0, 9).await?.len();
         assert!(
-            matches!((after, stored), (None, 0) | (Some("2"), 2)),
+            matches!((after, stored), (None, 0) | (Some("2"), 3)),
             "cut at {cut}: {after:?} with {stored} lines"
         );
         if after.is_some() {
