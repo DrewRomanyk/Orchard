@@ -27,6 +27,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        models: None,
     }
 }
 
@@ -38,6 +39,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        models: Some(vec![Model {
+            name: s("gpt-6.3-astra"),
+            answered: false,
+        }]),
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
