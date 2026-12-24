@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, SetBudget } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
@@ -8,6 +9,7 @@ import { budgetWord } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
 
 export function AccountsPage() {
   return (
@@ -19,6 +21,7 @@ export function AccountsPage() {
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
       </Wait>
+      <Plugins />
     </div>
   );
 }
@@ -30,6 +33,8 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   const shown = useShown(rests, {
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget", starts: "how it starts",
+    // Says nothing about what it may spend.
+    risk: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
@@ -48,13 +53,16 @@ function Row({ account }: { account: Account }) {
       <AskAgain account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />
       <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
-        ["Can reach", <Inert text={account.reach} />],
-        ["Starts", account.starts === "ask"
+        ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
+        ["Starts", account.plugin !== undefined ? "Only when you tap, each time. Nothing starts by itself on it."
+          : account.starts === "ask"
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
           : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
         ["Budget", budgetWord[account.budget]],
       ]} />
-      {account.budget === "not_set" && (
+      {account.plugin !== undefined && <FullAccess reach={account.reach} />}
+      <RiskOf account={account} />
+      {account.budget === "not_set" && account.plugin === undefined && (
         <>
           <p className="quiet">
             You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work.

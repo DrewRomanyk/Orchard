@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Desk, few_processes};
+use common::{Desk, few_processes, own_program::own};
 use orchard_runner::{Attempt, CheckRoom, GuardCommand, Launch, Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -20,7 +20,7 @@ const SECOND: Duration = Duration::from_secs(1);
 
 fn leash() -> GuardCommand {
     GuardCommand {
-        program: env!("CARGO_BIN_EXE_orchard-leash").into(),
+        program: own(env!("CARGO_BIN_EXE_orchard-leash")),
         args: Vec::new(),
     }
 }

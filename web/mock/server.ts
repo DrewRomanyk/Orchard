@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
-  Account, Answer, Approval, AskFirst, AskLead, ByItself, ChangeProject, Changed, Changes, Check, CheckCommand, Complete, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewProject, NewRevision, OpenInitiative,
-  AddBranch, ChangeInitiative, NewInitiative, NewTask, Note, Phase, Project, Receiver, Refusal, RenewChecks, Repository, Reopen, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start, StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
+  AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
+  ConfirmAccount, Continue, DropTask, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Project, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SeenCheck, SeenInitiative, SetBudget, SetLead, SkillText, Start,
+  StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
-import { NEWEST, alone, editOf, story, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, editOf, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -354,10 +356,11 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
-    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: 0, leads: this.#leadsToStart() };
+    if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart() };
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "plugins") return w.plugins;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives;
     if (kind === "news") return [];
     if (kind === "projects") {
@@ -420,6 +423,22 @@ export class Mock {
       this.changed();
       return { account, at: iso(), answered: !this.toolsHang } satisfies ToolAnswer;
     }
+    if (kind === "accounts" && part === "risk") {
+      const account = this.#account(id);
+      const { accept, number } = body as AcceptRisk;
+      if (repeat) return account;
+      const { acceptedAt, ...risk } = found(account.risk);
+      if (risk.number !== number || accept === (acceptedAt !== undefined)) throw outdated("This has changed since the page showed it.");
+      account.risk = { ...risk, number: number + 1, ...(accept ? { acceptedAt: iso() } : {}) };
+      this.changed();
+      return account;
+    }
+    if (kind === "plugins") {
+      const plugin = found(this.world.plugins.attached.find((one) => one.id === id));
+      if (!repeat) part === "agree" ? this.#agree(plugin, body) : this.#confirm(plugin, body);
+      this.changed();
+      return plugin;
+    }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
       const { budget, was } = body as SetBudget;
@@ -462,6 +481,32 @@ export class Mock {
       this.changed([task.id], [task.projectId]);
     }
     return this.#full(task);
+  }
+
+  #agree(plugin: Plugin, body: AgreeToPlugin): void {
+    if (plugin.blocked !== undefined) throw new Refused("blocked", plugin.blocked);
+    if (body.needs !== plugin.needs) throw outdated("This plugin changed after it was shown.");
+    Object.assign(plugin, { agreedAt: iso(), changed: [], holdsAgent: false, signIn: SIGN_IN, accounts: [offered()] });
+  }
+
+  #confirm(plugin: Plugin, body: ConfirmAccount): void {
+    const one = plugin.accounts.find((account) => account.theirs === body.theirs);
+    if (plugin.agreedAt === undefined || plugin.blocked !== undefined || !one || body.shown !== one.shown) throw outdated("This account changed meanwhile.");
+    if (one.why !== undefined) throw new Refused("blocked", one.why);
+    if (one.account !== undefined && one.changed === undefined) throw outdated("This has changed since the page showed it.");
+    const id = `plugin-${plugin.id}`;
+    delete one.changed;
+    Object.assign(one, { account: id, confirmedAt: iso() });
+    const known = this.world.accounts.find((account) => account.id === id);
+    if (known) {
+      const { says, number } = found(known.risk);
+      known.risk = { says, number: number + 1 };
+      return;
+    }
+    this.world.accounts.push({
+      id, name: one.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id,
+      risk: { number: 0, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
+    });
   }
 
   #date = () => new Date(Date.now() + this.ahead).toUTCString();

@@ -11,6 +11,7 @@ import { notReady, terms } from "./facts.ts";
 import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Above, Line } from "./Needs.tsx";
+import { Through } from "./Plugins.tsx";
 
 /** A message that the Lead gets only after a tap of the owner, as a row under "Needs you". The Host's inbox says which project has one. */
 export function LeadWaits({ id, project }: { id: string; project: Project | undefined }) {
@@ -48,6 +49,7 @@ function StartLead({ project, lead, talk, focus }: { project: string; lead: Lead
     <>
       {account && <p className="text-muted-foreground">Who pays: <Inert text={account.pays} /></p>}
       {lead.needsReview && <LookedAt project={project} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
+      {account && <Through account={account} who="Lead" />}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) =>

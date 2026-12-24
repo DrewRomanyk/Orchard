@@ -15,6 +15,7 @@ import { instructions, notReady, terms, undecided, whyFinal, worker, workerChang
 import { askingFirst, Kept } from "./AskAgain.tsx";
 import { leadChanged, LOOK_FIRST, LookedAt, ranAs } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
+import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { cn } from "cn";
 
@@ -305,6 +306,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       {lead.needsReview && <LookedAt project={view.task.projectId} run={run} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
+      {starts && account && <Through account={account} who="Lead" />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, accountId: was.lead.id, generation: was.run?.generation ?? 0,

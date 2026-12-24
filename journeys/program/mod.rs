@@ -7,6 +7,8 @@
 pub mod alone;
 #[path = "../lasting.rs"]
 mod lasting;
+#[path = "../../crates/runner/tests/common/own_program.rs"]
+mod own_program;
 
 use std::{
     collections::BTreeMap,
@@ -23,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -474,7 +477,7 @@ impl Orchard {
     }
 
     fn serve(more: &[&OsStr], variable: Option<(&str, &str)>, path: &str) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Command::new(own(env!("CARGO_BIN_EXE_orchard")));
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
             .args(more)
