@@ -17,7 +17,7 @@ use orchard_store as store;
 use super::{
     Orchard, SPACE, blocking, lock, nothing_here,
     owner::{Did, did, tap},
-    show,
+    show, threads,
     worker::{PLAN_FINISHED, PLAN_OPEN},
 };
 use crate::{
@@ -401,6 +401,20 @@ impl ReaderDesk for Orchard {
             let need = of_project(&mut standing, &one.project, what, Some(said), &place);
             needs_you.extend(need);
         }
+        for one in self.store.threads(SPACE).await? {
+            if !inbox.threads.contains(&one.id) {
+                continue;
+            }
+            needs_you.push(Need {
+                what: "Your message in a thread waits until you start its agent.".into(),
+                project: None,
+                task: None,
+                phase: None,
+                since: Some(one.at),
+                said: Some(words(WrittenBy::Owner, &one.begins)),
+                page: self.page(&format!("threads/{}", one.id)),
+            });
+        }
         if inbox.plugins > 0 {
             let what = match inbox.plugins {
                 1 => "A plugin that runs agents waits for you.".into(),
@@ -515,10 +529,15 @@ impl Orchard {
             &self.half_sent().await?,
         );
         let lists = self.store.open_proposals(SPACE).await?.into_iter();
+        let talks = self.store.threads(SPACE).await?;
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
             proposals: lists.map(|(project, _)| project).collect(),
             plugins: self.holding_plugins(),
+            threads: (talks.into_iter())
+                .filter(threads::needs_a_tap)
+                .map(|one| one.id)
+                .collect(),
         };
         let inbox = show::needs(&known, items, more);
         Ok((known, inbox))

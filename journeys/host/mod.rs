@@ -171,6 +171,16 @@ impl OwnerDesk for Desk {
         Ok(vec![samples::lead_message(None)])
     }
 
+    async fn thread_log(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.note(format!("thread_log {thread} {part:?}"));
+        Ok(samples::log())
+    }
+
+    async fn thread_talk(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
+        self.note(format!("thread_talk {thread} {part:?}"));
+        Ok(vec![samples::thread_message(None)])
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])
@@ -178,7 +188,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], paused: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], asks: vec![], plugins: 0, leads: vec![], proposals: vec![], threads: vec![], paused: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -186,6 +196,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
+        show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
@@ -199,6 +210,7 @@ impl OwnerDesk for Desk {
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
+        read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         read downloads(project: &str) -> Downloads = samples::downloads();
@@ -212,6 +224,8 @@ impl OwnerDesk for Desk {
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
+        tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Working);
+        tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Stopped);
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
@@ -272,6 +286,14 @@ impl OwnerDesk for Desk {
             allow.request_id.as_str()
         ));
         Ok(vec![samples::reader()])
+    }
+
+    async fn start_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
+        self.note(format!(
+            "{owner} start_thread {}",
+            start.request_id.as_str()
+        ));
+        Ok(samples::thread(LeadStatus::Working))
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {

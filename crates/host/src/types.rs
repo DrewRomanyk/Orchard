@@ -142,6 +142,8 @@ words! {
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
+    /// Who wrote in a thread.
+    enum Speaker { Owner, Agent, }
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
@@ -825,7 +827,7 @@ sent! {
         /// Absent if the owner chose nothing.
         asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
-        /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
+        /// log shows. Absent before the first time, for a Lead and in a thread. An open page hears of it once a
         /// minute at least. A long command gives no sign, and a tool that tries again after an
         /// error of its provider gives one. So minutes of silence are no proof that it hangs, and
         /// a sign is none that it gets on.
@@ -1036,6 +1038,8 @@ sent! {
         /// The projects in which a list of new tasks waits for the owner.
         /// `GET /api/projects/:id/proposals` has it.
         proposals: Vec<Id>,
+        /// The threads in which a message waits for a tap of the owner. See `Thread.waits`.
+        threads: Vec<Id>,
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
@@ -1063,6 +1067,38 @@ sent! {
         ;
         /// Absent if it did not read since Orchard started. Nobody writes that down.
         last_used_at: String,
+    }
+
+    /// The owner writes, an agent answers, and it goes on. It belongs to no project, and its agent
+    /// sees none. Only the owner's tap starts a run in it, and each run reads the talk anew.
+    struct Thread {
+        id: Id,
+        /// The first line of its first message, which is what the page calls it.
+        begins: String,
+        /// The number of its last message, and when that was written.
+        newest: i64,
+        at: String,
+        /// `stopped` says that the last run did not end normally, also if the owner stopped it.
+        status: LeadStatus,
+        /// A message of the owner has no answer and no agent is at work, so it needs a tap.
+        /// `POST /api/threads/:id/messages` without a text starts one for it.
+        waits: bool,
+        /// The next run needs the owner to say that they looked at what the last one did.
+        needs_review: bool,
+        /// The newest one.
+        run: Run,
+    }
+
+    struct ThreadMessage {
+        n: i64,
+        from: Speaker,
+        /// The owner's name, or the ID of the account that the agent ran on.
+        by: String,
+        at: String,
+        text: String,
+        ;
+        /// Only for the owner's. `with_lead` means that the agent at work has read it.
+        state: TalkState,
     }
 
     /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
@@ -1522,9 +1558,10 @@ sent! {
     struct Refusal { error: Problem, message: String, }
 
     struct Changed {
-        /// Load these again. An empty list means load everything again.
+        /// Load these again. If all three are empty, load everything again.
         tasks: Vec<Id>,
         projects: Vec<Id>,
+        threads: Vec<Id>,
     }
 }
 
@@ -2226,6 +2263,36 @@ received! {
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }
+
+    /// Begins a thread and starts its agent with the same tap.
+    struct StartThread {
+        request_id: RequestId,
+        text: String,
+        account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+    }
+
+    /// Starts the agent with the same tap, unless one is at work. Then the message waits for it.
+    struct WriteInThread {
+        request_id: RequestId,
+        /// Left out, the tap only starts an agent for the messages that have no answer.
+        text: Option<String>,
+        /// The account that this may start, which can be another one than before.
+        account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if an agent was at work, because nothing
+        /// starts. The same goes for `asks`.
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+        /// `Thread.run` on screen, and whether it was at work.
+        generation: i64,
+        working: bool,
+        /// `Thread.newest` on screen.
+        newest: i64,
+        /// The owner looked at what the last run did.
+        reviewed: bool,
+    }
 
     struct AllowReader {
         request_id: RequestId,

@@ -125,6 +125,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Initiative", vec![json(&initiative()), json(&confirmed)]);
     add("NewsLine", vec![json(&news())]);
     let talk = all(TalkState::ALL, |state| json(&lead_message(Some(state))));
+    let said = all(TalkState::ALL, |state| json(&thread_message(Some(state))));
+    add(
+        "ThreadMessage",
+        [vec![json(&thread_message(None))], said].concat(),
+    );
+    add(
+        "Thread",
+        all(LeadStatus::ALL, |status| json(&thread(status))),
+    );
     add(
         "LeadMessage",
         [vec![json(&lead_message(None))], talk].concat(),
@@ -181,6 +190,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             plugins: 1,
             leads: vec!["project-1".into()],
             proposals: vec!["project-1".into()],
+            threads: vec!["h1".into()],
             paused: vec![waits_there()],
         })],
     );
@@ -331,6 +341,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&Changed {
             tasks: vec![s("t-1")],
             projects: vec![],
+            threads: vec![],
         })],
     );
     samples
@@ -510,6 +521,8 @@ fn the_host_reads_what_the_client_sends() {
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "StartThread" => reads::<StartThread>(name, &body, required),
+            "WriteInThread" => reads::<WriteInThread>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),

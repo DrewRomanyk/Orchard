@@ -1377,6 +1377,7 @@ pub struct More {
     pub leads: Vec<Id>,
     pub proposals: Vec<Id>,
     pub plugins: usize,
+    pub threads: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1422,6 +1423,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        threads: more.threads,
         paused: waits.into_values().collect(),
     }
 }

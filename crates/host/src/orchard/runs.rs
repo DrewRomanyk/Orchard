@@ -61,6 +61,12 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
     with reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
     turn.";
 
+pub const THREAD: &str = "You talk with the owner of this computer in a thread of Orchard. It \
+    belongs to no project. The MCP server `orchard` offers Orchard's tools. Call get_brief first, \
+    and then take_messages, which holds what you both wrote. Answer with reply_to_owner: nothing \
+    else that you write reaches the owner. This folder is empty, and nothing in it is kept. End \
+    with finish, and then end your turn.";
+
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -489,7 +495,7 @@ impl Orchard {
                 let project = (self.copy_of(&project.id).await?, head);
                 (Role::Lead, LEAD, Some(project))
             }
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => (Role::Thread, THREAD, None),
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
@@ -645,6 +651,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![task.to_owned()],
                 projects: vec![],
+                threads: vec![],
             });
         }
     }
@@ -836,12 +843,13 @@ impl Orchard {
         standing.ok_or_else(|| super::nothing_here("run"))
     }
 
-    /// The repository a worker's folder comes from: the project, or a Lead's own notes.
+    /// The repository a worker's folder comes from: the project, a Lead's own notes, or the empty
+    /// one of the threads.
     pub(super) async fn copy_for(&self, standing: &Standing) -> Reply<Project> {
         match &standing.is_for {
             RunFor::Task { project, .. } => self.copy_of(project).await,
             RunFor::Lead { project } => self.notes_of(project).await,
-            RunFor::Thread => Err(super::no_threads_yet()),
+            RunFor::Thread => self.empty_place().await,
         }
     }
 
@@ -983,7 +991,7 @@ impl Orchard {
         Ok(())
     }
 
-    /// The task's title, the phase's name or "lead", and the option that the owner chose last in
+    /// The task's title, the phase's name, "lead" or "thread", and the option that the owner chose last in
     /// this phase. An answer without an option is "own words". The Lead's do not count.
     pub(super) async fn names(
         &self,
@@ -993,7 +1001,7 @@ impl Orchard {
         let task = match &standing.is_for {
             RunFor::Task { task, .. } => task,
             RunFor::Lead { .. } => return Ok((String::new(), "lead".into(), None)),
-            RunFor::Thread => return Err(super::no_threads_yet()),
+            RunFor::Thread => return Ok((String::new(), "thread".into(), None)),
         };
         let tasks = self.store.tasks(SPACE).await?;
         let task = tasks.into_iter().find(|t| t.id == *task);

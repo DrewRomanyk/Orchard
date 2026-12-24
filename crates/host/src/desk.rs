@@ -90,6 +90,12 @@ desk! {
         plugins() -> Plugins;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
+        /// Those that belong to no project. The one with the newest message comes first.
+        threads() -> Vec<Thread>;
+        thread(thread: &str) -> Thread;
+        thread_talk(thread: &str, part: LogPart) -> Vec<ThreadMessage>;
+        /// Of all its runs.
+        thread_log(thread: &str, part: LogPart) -> Vec<LogLine>;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
@@ -152,6 +158,9 @@ desk! {
         /// Makes a credential that can only read, in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
+        start_thread(owner: &str, start: StartThread) -> Thread;
+        write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
+        stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
@@ -188,6 +197,8 @@ pub struct Worker {
 pub enum Role {
     Worker,
     Lead,
+    /// The agent of a thread, which belongs to no project.
+    Thread,
 }
 
 desk! {
@@ -230,7 +241,7 @@ desk! {
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
-        /// Saves the Lead's notes and ends the run in the same step.
+        /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
 }
@@ -283,8 +294,10 @@ told! {
         /// is. That note is the order for this run, so it stands before everything else.
         #[serde(skip_serializing_if = "Option::is_none")]
         returned: Option<String>,
-        project: String,
-        /// Absent for a Lead, which works for the whole project.
+        /// Absent in a thread, which belongs to none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// Absent for a Lead, which works for the whole project, and in a thread.
         #[serde(skip_serializing_if = "Option::is_none")]
         task: Option<BriefTask>,
         phase: String,
@@ -401,7 +414,7 @@ told! {
         /// How many older ones are left out.
         #[serde(skip_serializing_if = "is_zero")]
         news_left_out: i64,
-        /// Only for a Lead. What the owner and the project's Leads wrote, oldest first.
+        /// Only for a Lead or in a thread. What the owner and its agents wrote, oldest first.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         conversation: Vec<LeadMessage>,
         /// How many older ones are left out.

@@ -660,6 +660,19 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/readers/:id/take-back",
         "Drew take_back_reader x 1",
     ),
+    ("GET /api/threads", ""),
+    ("GET /api/threads/:id", "thread x"),
+    (
+        "GET /api/threads/:id/messages",
+        "thread_talk x LogPart { after: None, before: Some(1) }",
+    ),
+    (
+        "GET /api/threads/:id/log",
+        "thread_log x LogPart { after: None, before: None }",
+    ),
+    ("POST /api/threads", "Drew start_thread 1"),
+    ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
+    ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -815,7 +828,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "paused": []})
+                "proposals": [], "threads": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
@@ -842,6 +855,8 @@ fn sample_of(answer: &str) -> Value {
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
         "Reader" => json!(samples::reader()),
+        "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
+        "ThreadMessage" => json!(samples::thread_message(None)),
         "Feedback" => json!(samples::feedback()),
         "Downloads" => json!(samples::downloads()),
         "Incoming" => json!(samples::incoming()),

@@ -279,9 +279,10 @@ export type ChangeProject = {
 };
 
 export type Changed = {
-  /** Load these again. An empty list means load everything again. */
+  /** Load these again. If all three are empty, load everything again. */
   tasks: Array<string>,
   projects: Array<string>,
+  threads: Array<string>,
 };
 
 /** The same as in a `FileChange`. */
@@ -660,6 +661,8 @@ export type Inbox = {
    * `GET /api/projects/:id/proposals` has it.
    */
   proposals: Array<string>,
+  /** The threads in which a message waits for a tap of the owner. See `Thread.waits`. */
+  threads: Array<string>,
   /**
    * The paused projects in which something waits that would ask otherwise. None of it is in
    * the numbers and lists above.
@@ -1676,7 +1679,7 @@ export type Run = {
   asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
-   * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
+   * log shows. Absent before the first time, for a Lead and in a thread. An open page hears of it once a
    * minute at least. A long command gives no sign, and a tool that tries again after an
    * error of its provider gives one. So minutes of silence are no proof that it hangs, and
    * a sign is none that it gets on.
@@ -2009,6 +2012,9 @@ export type SkillText = {
   text: string,
 };
 
+/** Who wrote in a thread. */
+export type Speaker = "owner" | "agent";
+
 export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
@@ -2065,6 +2071,16 @@ export type StartPreview = {
   howToTry: HowToTry,
   /** The one that `GET /api/previews` showed. Absent if there was none. */
   newest?: string,
+};
+
+/** Begins a thread and starts its agent with the same tap. */
+export type StartThread = {
+  requestId: string,
+  text: string,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
+  asks?: Asks,
 };
 
 export type Starts = "ask" | "balanced";
@@ -2269,6 +2285,41 @@ export type TheirFile = {
   steers: boolean,
 };
 
+/**
+ * The owner writes, an agent answers, and it goes on. It belongs to no project, and its agent
+ * sees none. Only the owner's tap starts a run in it, and each run reads the talk anew.
+ */
+export type Thread = {
+  id: string,
+  /** The first line of its first message, which is what the page calls it. */
+  begins: string,
+  /** The number of its last message, and when that was written. */
+  newest: number,
+  at: string,
+  /** `stopped` says that the last run did not end normally, also if the owner stopped it. */
+  status: LeadStatus,
+  /**
+   * A message of the owner has no answer and no agent is at work, so it needs a tap.
+   * `POST /api/threads/:id/messages` without a text starts one for it.
+   */
+  waits: boolean,
+  /** The next run needs the owner to say that they looked at what the last one did. */
+  needsReview: boolean,
+  /** The newest one. */
+  run: Run,
+};
+
+export type ThreadMessage = {
+  n: number,
+  from: Speaker,
+  /** The owner's name, or the ID of the account that the agent ran on. */
+  by: string,
+  at: string,
+  text: string,
+  /** Only for the owner's. `with_lead` means that the agent at work has read it. */
+  state?: TalkState,
+};
+
 /** What came of asking a tool now. */
 export type ToolAnswer = {
   account: Account,
@@ -2464,6 +2515,28 @@ export type WouldBring = {
    * lose it too.
    */
   takenBack: Array<string>,
+};
+
+/** Starts the agent with the same tap, unless one is at work. Then the message waits for it. */
+export type WriteInThread = {
+  requestId: string,
+  /** Left out, the tap only starts an agent for the messages that have no answer. */
+  text?: string,
+  /** The account that this may start, which can be another one than before. */
+  accountId: string,
+  /**
+   * `Account.signedIn` on screen. Not compared if an agent was at work, because nothing
+   * starts. The same goes for `asks`.
+   */
+  signedIn?: string,
+  asks?: Asks,
+  /** `Thread.run` on screen, and whether it was at work. */
+  generation: number,
+  working: boolean,
+  /** `Thread.newest` on screen. */
+  newest: number,
+  /** The owner looked at what the last run did. */
+  reviewed: boolean,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */

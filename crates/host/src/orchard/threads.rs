@@ -1,0 +1,295 @@
+//! What the owner does in a thread and what its agent reads. See decision 017.
+
+use orchard_core::handoff::Blocked;
+use orchard_store::{self as store, LeadStatus as Status, TalkShown, TalkView, ThreadView, Worker};
+
+use super::{
+    Orchard, Reply, SPACE,
+    asks::{self, For},
+    fault, nothing_here,
+    owner::{Did, did, fits, needs_words, tap},
+    runner,
+    runs::Why,
+    show,
+};
+use crate::{
+    desk::{Digest, LogPart},
+    types::*,
+};
+
+/// How many messages an answer has at most.
+const TALK: i64 = 100;
+/// How much of the talk an agent gets beside what waits for an answer. A tool can cut off an answer
+/// that is too long, so both count.
+const MESSAGES: i64 = 200;
+const CHARACTERS: usize = 60_000;
+
+/// The store says the same about a worker or a Lead, which a thread does not have.
+fn about_a_thread(refusal: Refusal) -> Refusal {
+    let why = if refusal.message == show::blocked(Blocked::NotReviewed) {
+        "The last run did not end normally, and it had its own logins. Look at what it did and say \
+         so first."
+    } else if refusal.message == show::blocked(Blocked::NotStopped) {
+        "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this takes \
+         longer than a minute, the end of its log says what may still run."
+    } else {
+        return refusal;
+    };
+    Refusal::new(Problem::Blocked, why)
+}
+
+impl Orchard {
+    pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
+        let threads = self.store.threads(SPACE).await?;
+        Ok(threads.iter().map(shown).collect())
+    }
+
+    async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
+        let view = self.store.thread(SPACE, thread).await?;
+        view.ok_or_else(|| nothing_here("thread"))
+    }
+
+    pub(super) async fn show_thread(&self, thread: &str) -> Reply<Thread> {
+        Ok(shown(&self.thread_view(thread).await?))
+    }
+
+    pub(super) async fn talk_in(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
+        self.thread_view(thread).await?;
+        let talk = match part.after {
+            Some(after) => {
+                (self.store)
+                    .thread_after(SPACE, thread, after, TALK)
+                    .await?
+            }
+            None => {
+                let before = (self.store).thread_before(SPACE, thread, part.before, TALK);
+                before.await?
+            }
+        };
+        Ok(talk.into_iter().map(message).collect())
+    }
+
+    pub(super) async fn log_in(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        let phase = self.thread_view(thread).await?.phase;
+        self.log_of(&phase, part).await
+    }
+
+    pub(super) async fn begin_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
+        needs_words("The message", &start.text)?;
+        fits("The message", start.text.trim(), LONGEST_MESSAGE)?;
+        let tap = tap(owner, &start.request_id);
+        let asks = asks::asked(start.asks.as_ref());
+        if !self.store.was_made(tap).await? {
+            self.may_begin(&start.account_id, &asks).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let account = if self.store.was_made(tap).await? {
+            self.account(&start.account_id).await?
+        } else {
+            let account = self.usable(&start.account_id).await?;
+            self.same_person(&account.id, &start.signed_in)?;
+            account
+        };
+        let base = self.no_files().await?;
+        let order = self.order(&account, 0, 0, &asks);
+        let begun = (self.store).start_thread(tap, &start.text, &base, order);
+        let id = match did(begun.await?).map_err(about_a_thread)? {
+            Did::Now((id, handed)) => {
+                fault::point("thread started");
+                self.launch(handed.worker, account.id, start.signed_in);
+                self.changed();
+                id
+            }
+            Did::Before(id) => id,
+        };
+        self.show_thread(&id).await
+    }
+
+    pub(super) async fn write_there(
+        &self,
+        owner: &str,
+        thread: &str,
+        write: WriteInThread,
+    ) -> Reply<Thread> {
+        if let Some(text) = &write.text {
+            needs_words("The message", text)?;
+            fits("The message", text.trim(), LONGEST_MESSAGE)?;
+        }
+        self.thread_view(thread).await?;
+        let tap = tap(owner, &write.request_id);
+        let asks = asks::asked(write.asks.as_ref());
+        // An agent at work gets the message whatever its tool says now. Nothing starts.
+        if !write.working && !self.store.was_made(tap).await? {
+            self.may_begin(&write.account_id, &asks).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let account = if write.working || self.store.was_made(tap).await? {
+            self.account(&write.account_id).await?
+        } else {
+            let account = self.usable(&write.account_id).await?;
+            self.same_person(&account.id, &write.signed_in)?;
+            account
+        };
+        let base = self.no_files().await?;
+        let shown = TalkShown {
+            generation: write.generation,
+            working: write.working,
+            reviewed: write.reviewed,
+            newest: write.newest,
+        };
+        let order = self.order(&account, 0, 0, &asks);
+        let text = write.text.as_deref();
+        let wrote = (self.store).write_in_thread(tap, thread, text, shown, &base, order);
+        if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_a_thread)? {
+            fault::point("thread started");
+            self.launch(handed.worker, account.id, write.signed_in);
+        }
+        self.changed();
+        self.show_thread(thread).await
+    }
+
+    pub(super) async fn stop_there(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
+        let _turn = self.owner_turn.lock().await;
+        let phase = self.thread_view(thread).await?.phase;
+        let tap = tap(owner, &stop.request_id);
+        if let Did::Now(worker) = did(self.store.stop(tap, &phase, stop.generation).await?)? {
+            fault::point("stop recorded");
+            self.halt(&worker, Why::Owner);
+        }
+        self.show_thread(thread).await
+    }
+
+    /// Whether the tool can work and has what the owner chose. This can take a while, so it comes
+    /// before the lock.
+    async fn may_begin(&self, account: &str, asks: &store::Asks) -> Reply<()> {
+        self.ask_before_start(account).await?;
+        let account = self.account(account).await?;
+        self.can_ask(&account, asks, For::Tap).await
+    }
+
+    /// The commit that every run in a thread begins with.
+    async fn no_files(&self) -> Reply<String> {
+        let place = self.empty_place().await?;
+        let empty = runner(move || place.empty_base()).await?;
+        Ok(empty.as_str().into())
+    }
+
+    /// `None` if the run is over.
+    pub(super) async fn whole_talk(&self, worker: &Worker) -> Reply<Option<Digest>> {
+        let Some(talk) = self.store.talk_for_lead(worker, MESSAGES).await? else {
+            return Ok(None);
+        };
+        let (lines, too_many) = that_fit(talk.lines, CHARACTERS);
+        Ok(Some(Digest {
+            messages: vec![],
+            questions: vec![],
+            news: vec![],
+            news_left_out: 0,
+            conversation: lines.into_iter().map(show::talk).collect(),
+            conversation_left_out: talk.left_out + too_many,
+            conversation_more: talk.more,
+        }))
+    }
+}
+
+/// The newest ones with `most` characters together, and how many older ones that leaves out. What
+/// waits for an answer always stays.
+fn that_fit(lines: Vec<TalkView>, most: usize) -> (Vec<TalkView>, i64) {
+    let waits = |line: &TalkView| {
+        line.state
+            .is_some_and(|is| is != store::TalkState::Answered)
+    };
+    let mut room = most;
+    let mut first = lines.len();
+    for (at, line) in lines.iter().enumerate().rev() {
+        let long = line.says.chars().count();
+        if long > room && !waits(line) {
+            break;
+        }
+        room = room.saturating_sub(long);
+        first = at;
+    }
+    // One that waits can stand before one that is left out. It then comes without what is between.
+    let mut left_out = 0;
+    let kept = lines.into_iter().enumerate().filter(|(at, line)| {
+        let stays = *at >= first || waits(line);
+        left_out += i64::from(!stays);
+        stays
+    });
+    (kept.map(|(_, line)| line).collect(), left_out)
+}
+
+fn shown(view: &ThreadView) -> Thread {
+    Thread {
+        id: view.id.clone(),
+        begins: view.begins.clone(),
+        newest: view.newest,
+        at: view.at.clone(),
+        status: match view.status {
+            Status::Idle => LeadStatus::Idle,
+            Status::Working => LeadStatus::Working,
+            Status::Stopped => LeadStatus::Stopped,
+        },
+        waits: needs_a_tap(view),
+        needs_review: view.needs_review,
+        run: show::run(&view.run),
+    }
+}
+
+/// Nothing starts by itself in a thread.
+pub(super) fn needs_a_tap(view: &ThreadView) -> bool {
+    view.waits && view.status != Status::Working
+}
+
+fn message(view: TalkView) -> ThreadMessage {
+    let told = show::talk(view);
+    ThreadMessage {
+        n: told.n,
+        from: match told.from {
+            With::Owner => Speaker::Owner,
+            With::Lead => Speaker::Agent,
+        },
+        by: told.by,
+        at: told.at,
+        text: told.text,
+        state: told.state,
+    }
+}
+
+#[test]
+fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
+    let line = |seq, long: usize, state| TalkView {
+        seq,
+        by: "one".into(),
+        says: "ä".repeat(long),
+        at: String::new(),
+        state,
+    };
+    let (answered, waits) = (
+        Some(store::TalkState::Answered),
+        Some(store::TalkState::WithLead),
+    );
+    let talk = |last| {
+        vec![
+            line(1, 5, answered),
+            line(2, 5, None),
+            line(3, 5, answered),
+            line(4, 5, None),
+            line(5, last, waits),
+        ]
+    };
+    let numbers = |last, most| {
+        let (lines, left_out) = that_fit(talk(last), most);
+        let numbers: Vec<_> = lines.iter().map(|line| line.seq).collect();
+        (numbers, left_out)
+    };
+    assert_eq!(numbers(5, 25), (vec![1, 2, 3, 4, 5], 0));
+    assert_eq!(numbers(5, 24), (vec![2, 3, 4, 5], 1));
+    assert_eq!(numbers(5, 10), (vec![4, 5], 3));
+    assert_eq!(numbers(50, 10), (vec![5], 4), "it is longer than all");
+    // A message that an agent took and did not answer can be older than what follows.
+    let mut mixed = talk(5);
+    mixed[0].state = waits;
+    let (lines, left_out) = that_fit(mixed, 10);
+    assert_eq!((lines.len(), lines[0].seq, left_out), (3, 1, 2));
+}
