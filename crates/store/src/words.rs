@@ -224,7 +224,8 @@ impl Store {
     ) -> Result<Vec<AcceptedCommit>> {
         let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
             "WITH accepted AS (SELECT space, task, result AS id, files, turn
-                FROM task_results WHERE space=? AND project=?)
+                FROM task_results a WHERE space=? AND project=? AND NOT EXISTS (
+                    SELECT 1 FROM reviews v WHERE v.space=a.space AND v.task=a.task))
             SELECT task, id, files, number FROM (
                 SELECT task, id, files, NULL AS number, turn FROM accepted
                 UNION SELECT a.task, a.id, s.commit_id, NULL, a.turn FROM accepted a

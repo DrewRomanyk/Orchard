@@ -233,6 +233,9 @@ pub fn not_theirs(why: NotTheirs) -> Refusal {
             "Orchard knows this itself. Approve the design or accept the result instead."
         }
         NotTheirs::NotAccepted => "There is no accepted result yet that this could be about.",
+        NotTheirs::NothingToMerge => {
+            "This task only reads what somebody else wrote, so it is done once you accept it."
+        }
         NotTheirs::NoFlag => "This task ships behind no flag.",
     };
     Refusal::new(Problem::Blocked, words)

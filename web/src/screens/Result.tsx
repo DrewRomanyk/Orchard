@@ -285,7 +285,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       {telling && (
         <>
           <OldWords words={tested} set={setTested} />
-          <Field label="What did you test yourself?" hint="You can leave it empty. It stays with the result, and Orchard puts it into the text that it proposes for a pull request.">
+          <Field label="What did you test yourself?" hint={`You can leave it empty. It stays with the result${task.onlyReads ? "" : ", and Orchard puts it into the text that it proposes for a pull request"}.`}>
             {(ids) => <Textarea {...ids} autoFocus={tells} rows={3} value={tested.text} onChange={(e) => { setTells(true); setTested({ text: e.target.value }); }} />}
           </Field>
         </>

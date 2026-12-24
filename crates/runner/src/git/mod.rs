@@ -1,3 +1,4 @@
+mod before;
 mod changes;
 mod command;
 mod files;

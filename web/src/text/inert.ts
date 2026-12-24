@@ -15,6 +15,12 @@ const HIDDEN = new RegExp(
   "gu",
 );
 
+/**
+ * What could make one name look like two, or like another one. Nobody needs a joiner to tell two files apart, and a
+ * stranger can choose what a file is called.
+ */
+const IN_NAMES = new RegExp(`${HIDDEN.source.slice(0, -1)}\\t\\n\\u200C\\u200D\\u2028\\u2029\\u2800\\uFE00-\\uFE0F]`, "gu");
+
 function name(char: string): string {
   const code = char.codePointAt(0) ?? 0;
   return "U+" + code.toString(16).toUpperCase().padStart(4, "0");
@@ -31,11 +37,15 @@ function normalize(text: string): string {
   return text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
 }
 
-export function pieces(text: string): Piece[] {
-  const source = normalize(text);
+export const pieces = (text: string): Piece[] => cut(normalize(text), HIDDEN);
+
+/** For a name that stands on one line, such as that of a file. Also a line break is a character that one sees. */
+export const inName = (text: string): Piece[] => cut(text, IN_NAMES);
+
+function cut(source: string, hidden: RegExp): Piece[] {
   const found: Piece[] = [];
   let from = 0;
-  for (const match of source.matchAll(HIDDEN)) {
+  for (const match of source.matchAll(hidden)) {
     if (match.index > from) found.push({ kind: "text", value: source.slice(from, match.index) });
     found.push({ kind: "mark", value: symbol(match[0]), name: name(match[0]) });
     from = match.index + match[0].length;

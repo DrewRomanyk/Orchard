@@ -25,6 +25,7 @@ use super::{
     held_room::{HeldRoom, Own},
     places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
+    reviews::may_read_unheld,
     rooms,
     runs::{End, LAST_WORDS, Remains, Why},
 };
@@ -168,6 +169,10 @@ impl Orchard {
         };
 
         let standing = self.standing(worker).await?;
+        if let Some(task) = standing.is_for.task() {
+            // Whoever started it, the owner or Orchard itself. Nothing after this holds it back.
+            may_read_unheld(self.task_view(task).await?.review.as_ref())?;
+        }
         let (task, phase, _) = self.names(&standing, worker).await?;
         let title = match &standing.is_for {
             RunFor::Task { .. } => format!("{task}: {phase}"),
@@ -180,9 +185,10 @@ impl Orchard {
         fault::point("copied");
         if standing.is_for.task().is_some() {
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
+            let strange = standing.before.is_some();
             let tools = move || {
                 let (path, places) = (&orchard.options.path, &orchard.places);
-                orchard.programs.of(path, places, &folder)
+                orchard.programs.of_worker(path, places, &folder, strange)
             };
             let tools = blocking(tools).await?;
             match rooms::needs_one(&account) {

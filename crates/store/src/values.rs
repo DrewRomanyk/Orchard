@@ -100,7 +100,8 @@ pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
 pub(crate) struct PhaseFacts {
     pub is_for: RunFor,
     pub publication: i64,
-    /// The commit the previous phase was accepted at. `None` for the first phase.
+    /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
+    /// any other first phase.
     pub base: Option<String>,
     /// The newest worker's, or 0.
     pub generation: i64,

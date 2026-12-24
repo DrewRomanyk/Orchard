@@ -20,6 +20,7 @@ use crate::{
     projects::dispatch,
     read::limits,
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
+    reviews::asks_for_stranger,
     runs::{Ending, close_run},
     talk::owes_answer,
     values::{PhaseFacts, json},
@@ -216,6 +217,9 @@ impl Store {
         let Some(found) = Found::read(&mut tx, tap.space, request).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if asks_for_stranger(&mut tx, tap.space, request).await? {
+            return Ok(Refusal::NotForLeads.into());
+        }
         let Some(mut lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
             return Ok(Refusal::NoLead.into());
         };
@@ -773,7 +777,11 @@ pub(crate) async fn route_question(
     let Some(lead) = Lead::read(tx, space, project).await? else {
         return Ok(());
     };
-    if let Err(why) = lead.may_take_from(tx, policy, worker).await? {
+    let may_take = match asks_for_stranger(tx, space, request).await? {
+        true => Err(Skip::Strangers),
+        false => lead.may_take_from(tx, policy, worker).await?,
+    };
+    if let Err(why) = may_take {
         sqlx::query("UPDATE requests SET owner_because=? WHERE space=? AND id=?")
             .bind(why.words())
             .bind(space)

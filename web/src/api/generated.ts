@@ -517,6 +517,13 @@ export type DroppedTask = {
   note?: string,
 };
 
+export type EarlierReview = {
+  taskId: string,
+  title: string,
+  /** The commit that it was about. */
+  version: string,
+};
+
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
 
 export type Evidence = {
@@ -714,6 +721,8 @@ export type InboxKind = "question" | "result" | "stopped" | "continue" | "approv
  * connector will.
  */
 export type Incoming = {
+  /** This very look. Only the last one of a project can start a review, and only one. */
+  look: string,
   /** Such as `github.com`. */
   host: string,
   id: VersionOf,
@@ -736,6 +745,14 @@ export type Incoming = {
   more: number,
   /** How many of all a coding tool would follow. */
   steering: number,
+  /** What a tap on Start approves, in full. */
+  design: string,
+  /** The names of the project's checks that can run its code, if the owner wants that. */
+  checks: Array<string>,
+  /** Those that never do, because they open this computer's own network. */
+  keptOut: Array<string>,
+  /** The newest review of the same pull request, of whatever commit. */
+  earlier?: EarlierReview,
   /** Absent if that account was removed. */
   author?: string,
   /** The repository with the branch, if that is not the place. Absent if it was removed too. */
@@ -1666,6 +1683,24 @@ export type ResultDecision = {
 
 export type ResultVerdict = "accepted" | "sent_back";
 
+/** The pull request that a task reviews, as it was when the owner started it. */
+export type Review = {
+  host: string,
+  id: VersionOf,
+  /** The commit. The whole task is about exactly this one. */
+  version: string,
+  base: string,
+  link: string,
+  readAt: string,
+  whose: Whose,
+  /** The names of the checks that run its code. */
+  checks: Array<string>,
+  author?: string,
+  copy?: string,
+  /** The task that reviewed it before. */
+  follows?: string,
+};
+
 /**
  * - `clear`: nothing has to be repaired before going on.
  * - `findings`: something has to be, or could not be checked. `gaps` names each one.
@@ -2114,6 +2149,29 @@ export type StartPreview = {
   newest?: string,
 };
 
+/**
+ * One tap for a review: the task, its design as shown, and its first worker. Everything is
+ * `Incoming` as it was on screen.
+ */
+export type StartReview = {
+  requestId: string,
+  look: string,
+  id: VersionOf,
+  version: string,
+  design: string,
+  /** `Incoming.checks`, or empty if none of them should run its code. */
+  checks: Array<string>,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
+  /**
+   * `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+   * the project is not paused.
+   */
+  pause?: number,
+  asks?: Asks,
+};
+
 export type Starts = "ask" | "balanced";
 
 /**
@@ -2245,6 +2303,8 @@ export type Task = {
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
   rest?: Rest,
+  /** Set if the task reviews what somebody else wrote. */
+  review?: Review,
   id: string,
   projectId: string,
   title: string,
@@ -2256,6 +2316,8 @@ export type Task = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
@@ -2302,6 +2364,8 @@ export type TaskSummary = {
   waits: Array<WaitLine>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
+  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  onlyReads: boolean,
   initiativeId?: string,
 };
 
