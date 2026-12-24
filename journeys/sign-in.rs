@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -822,7 +822,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "paused": []})
+                "proposals": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
