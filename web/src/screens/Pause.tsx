@@ -114,7 +114,8 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
         </div>
       )}
       {there && <p>{waitsThere(there)} here. Once the project goes on, {there.questions + there.others === 1 ? "it asks" : "they ask"} you again.</p>}
-      <Wait of={read} what="what starts then">{(pausing) => <Ends project={project} paused={paused} starts={pausing.starts} />}</Wait>
+      {/* The list from before the pause can still be here. What it leaves out is no news to the owner. */}
+      <Wait of={read} what="what starts then">{(pausing) => pausing.newest === paused.number && <Ends project={project} paused={paused} starts={pausing.starts} />}</Wait>
     </section>
   );
 }
@@ -186,7 +187,7 @@ export function PausedThere({ projects, only }: { projects: Project[] | undefine
         const project = projects?.find(({ id }) => id === there.projectId);
         return (
           <li key={there.projectId}>
-            <a className="inline-flex min-h-6 items-center text-primary touch:min-h-touch" href={href(["projects", there.projectId])}>{project ? <Inert text={project.name} /> : "A project"}</a> is paused. {waitsThere(there)} there.
+            <a className="py-1 text-primary touch:py-3" href={href(["projects", there.projectId])}>{project ? <Inert text={project.name} /> : "A project"}</a> is paused. {waitsThere(there)} there.
           </li>
         );
       })}

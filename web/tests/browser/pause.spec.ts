@@ -120,6 +120,23 @@ test("going on lists what starts, and a list that changed shows at the same plac
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, starts: [{ phaseId: "t-logs-build", approval: 1 }, { phaseId: "t-names-build", approval: 1 }] });
 });
 
+test("a pause from another device lists what starts once the Host said so, and calls nothing changed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("button", { name: "Pause this project" }).click();
+  await expect(page.getByText("2 are at work now.")).toBeVisible();
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/projects/prj-orchard/pause", async (route) => { await late; await route.continue(); });
+  approved(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await expect(card(page)).toContainText("Paused by Drew,");
+  await expect(card(page).getByRole("button", { name: /^Go on/ })).toHaveCount(0);
+  answer();
+  await expect(card(page).getByRole("button", { name: "Go on and start 1 agent" })).toBeEnabled();
+  await expect(changed(page)).toHaveCount(0);
+});
+
 test("a start in a paused project lets that task go on, until the owner holds it again", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.pause("prj-orchard");
