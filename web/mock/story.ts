@@ -107,6 +107,29 @@ export const offered = (): PluginAccount => ({
   notes: ["After a stop it cannot prove that every program of the agent has ended."],
 });
 
+/** The same through a plugin whose agent works in a closed room. */
+export const roomy = (): PluginAccount => ({
+  ...offered(), shown: "r1",
+  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. Nothing else of yours is in there.",
+  notes: ["Orchard cannot start an agent in a closed room yet. You can confirm it already."],
+  room: {
+    command: "/opt/agent/bin/host --server https://agents.example.com",
+    readable: [
+      { path: "/home/drew/.codex/auth.json", signIn: "Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it." },
+      { path: "/opt/agent" },
+    ],
+    servers: [
+      { name: "agents.example.com:443", place: "This server is in your own network." },
+      { name: "chatgpt.com:443", place: "This server is on the internet." },
+    ],
+    warnings: [
+      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it.",
+      "Whoever runs agents.example.com:443 or chatgpt.com:443 can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
+      "Say yes only if you trust them with that, and if you may use this account there.",
+    ],
+  },
+});
+
 export function story(now = Date.now()): World {
   const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 

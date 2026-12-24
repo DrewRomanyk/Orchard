@@ -1,4 +1,4 @@
-import { attached, offered } from "../../mock/story.ts";
+import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
 import { audit, expect, readWorkerLog, test, type Orchard } from "./orchard.ts";
 
@@ -277,5 +277,54 @@ test("a run says which model worked, while it works, at its result and among the
   await expect(page.getByRole("article", { name: "Result of Build" })).toContainText("Model: gpt-one");
   await main.getByText("2 workers so far").click();
   await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
+  await audit(page);
+});
+
+test("the owner reads all that is in the closed room of an agent before they confirm it", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [roomy()] });
+  await orchard.open("accounts");
+  const account = page.getByRole("region", { name: "Codex through t3-code" });
+  const room = account.getByRole("region", { name: "Its closed room" });
+  await expect(room).toContainText("/opt/agent/bin/host --server https://agents.example.com");
+  const beside = (text: string) => room.getByRole("listitem").filter({ hasText: text });
+  await expect(beside("/home/drew/.codex/auth.json")).toContainText("Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it.");
+  await expect(beside("agents.example.com:443")).toContainText("This server is in your own network.");
+  await expect(beside("chatgpt.com:443")).toContainText("This server is on the internet.");
+  await expect(room).toContainText("Whoever runs agents.example.com:443 or chatgpt.com:443 can steer the program in this room.");
+  await expect(room).toContainText("if you may use this account there");
+  await expect(room.getByRole("link")).toHaveCount(0);
+  await expect(account).toContainText("Nothing else of yours is in there.");
+  await expect(account).not.toContainText(FULL);
+  await audit(page);
+
+  // The name leads elsewhere by now, while the owner still reads.
+  const now = roomy();
+  now.room!.servers[0]!.place = "This server is on the internet.";
+  plugin.accounts = [{ ...now, shown: "r2" }];
+  orchard.mock.changed();
+  const use = account.getByRole("button", { name: "Use Codex through t3-code" });
+  await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("its closed room");
+  await expect(use).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await use.click();
+  await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ theirs: "codex-abc", shown: "r2" });
+
+  // It is confirmed, and nobody is told that work can start.
+  await expect(account).toContainText("You confirmed it at");
+  await expect(account).toContainText("Orchard cannot start an agent in a closed room yet.");
+  await expect(page.getByRole("main")).not.toContainText("Choose it when you start a phase");
+  await audit(page);
+});
+
+test("a computer that gives no closed room says so in one sentence, and nobody can confirm it", async ({ page, orchard }) => {
+  const plugin = attach(orchard);
+  const { room: _, ...account } = roomy();
+  Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", accounts: [{ ...account, why: "Orchard cannot give an agent a closed room: that needs Linux with bubblewrap." }] });
+  await orchard.open("accounts");
+  const shown = page.getByRole("region", { name: "Codex through t3-code" });
+  await expect(shown).toContainText("that needs Linux with bubblewrap.");
+  await expect(shown.getByRole("region", { name: "Its closed room" })).toHaveCount(0);
+  await expect(shown.getByRole("button", { name: "Use Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
   await audit(page);
 });

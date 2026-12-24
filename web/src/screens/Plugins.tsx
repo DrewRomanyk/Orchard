@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AcceptRisk, AgreeToPlugin, ConfirmAccount, MissingPlugin, Plugin, PluginAccount, Plugins as All, Refused, Risk } from "../api/types.ts";
+import type { Account, AcceptRisk, AgreeToPlugin, ClosedRoom, ConfirmAccount, MissingPlugin, Plugin, PluginAccount, Plugins as All, Refused, Risk } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, Summary, Wait, When } from "../ui/parts.tsx";
@@ -152,7 +152,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
       <h4 id={id} className="font-semibold"><Inert text={offered.name} /></h4>
       {why !== undefined && <p className="note"><Inert text={why} /></p>}
       {isKnown ? (
-        <p>You confirmed it at <When at={confirmedAt!} />. Choose it when you start a phase.</p>
+        <p>You confirmed it at <When at={confirmedAt!} />.{why === undefined && " Choose it when you start a phase."}</p>
       ) : (
         <>
           {changed !== undefined && <p className="note"><Inert text={changed} /> Nothing starts on it before you confirm it again.</p>}
@@ -163,10 +163,35 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
           <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes, and ends if you start Orchard without this plugin.</p>
+          {offered.room !== undefined && <Room room={offered.room} />}
           <FullAccess reach={offered.reach} />
           <Confirm plugin={plugin} offered={offered} />
         </>
       )}
+    </section>
+  );
+}
+
+/** All that is in the closed room of its agent. The owner agrees to exactly this, so nothing of it is folded away. */
+function Room({ room: { command, readable, servers, warnings } }: { room: ClosedRoom }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-md border border-border px-3 py-2.5">
+      <h5 id={id} className="font-semibold">Its closed room</h5>
+      <Facts rows={[
+        ["Runs in it", <Mono text={command} />],
+        ["The agent can read", readable.length === 0 ? "Nothing more of yours" : (
+          <ul className="grid gap-1.5">
+            {readable.map(({ path, signIn }) => <li key={path}><Mono text={path} />{signIn !== undefined && <><br /><b><Inert text={signIn} /></b></>}</li>)}
+          </ul>
+        )],
+        ["It can reach", servers.length === 0 ? "No server, only Orchard’s tools for its task" : (
+          <ul className="grid gap-1.5">
+            {servers.map(({ name, place }) => <li key={name}><Mono text={name} /><br /><Inert text={place} /></li>)}
+          </ul>
+        )],
+      ]} />
+      {warnings.map((one) => <p key={one} className="max-w-none rounded-md border border-needs-mark px-3 py-2.5"><Inert text={one} /></p>)}
     </section>
   );
 }
@@ -179,14 +204,15 @@ export function FullAccess({ reach }: { reach: string }) {
 function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }) {
   const change = useChange();
   // The versions are left out. They change with every update and mean nothing for this.
-  const { theirs, shown: stands, name, pays, reach, about, notes } = offered;
-  const shown = useShown({ plugin: plugin.id, theirs, stands, about: { name, pays, reach, about, notes } }, {
-    plugin: "the plugin", theirs: "who is signed in", stands: "what the plugin says about this account", about: "what it costs or may do",
+  const { theirs, shown: stands, name, pays, reach, about, notes, room } = offered;
+  const shown = useShown({ plugin: plugin.id, theirs, stands, about: { name, pays, reach, about, notes }, room }, {
+    room: "its closed room", plugin: "the plugin", theirs: "who is signed in", stands: "what the plugin says about this account", about: "what it costs or may do",
   });
   return (
     <Act look="go" change={change} shown={shown} off={offered.why !== undefined && "Not possible yet. The reason is above."}
       onAct={(was) => void change.send<Plugin, ConfirmAccount>(`${paths.plugin(was.plugin)}/accounts`, { theirs: was.theirs, shown: was.stands }, {
-        say: `You can start work on ${was.about.name} now`, focus: `plugin-${was.plugin}`,
+        // Orchard starts nothing in a closed room yet.
+        say: was.room === undefined ? `You can start work on ${was.about.name} now` : `You confirmed ${was.about.name}`, focus: `plugin-${was.plugin}`,
       })}>
       <span>{offered.account === undefined ? "Use" : "Go on using"} <Inert text={name} /></span>
     </Act>
