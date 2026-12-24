@@ -246,20 +246,17 @@ impl Store {
         Ok(rows.collect())
     }
 
-    /// Since when what is known about the merge of a task's accepted work is as it is, in Unix
+    /// Since when what is known about the merge of an accepted result is as it is, in Unix
     /// milliseconds: since it was accepted, or since somebody last gave another answer.
-    pub async fn merge_known_since(&self, space: &str, task: &str) -> Result<Option<i64>> {
+    pub async fn merge_known_since(&self, space: &str, result: &str) -> Result<Option<i64>> {
         sqlx::query_scalar(
             "SELECT max(CAST(round(unixepoch(r.decided_at,'subsec')*1000) AS INTEGER), coalesce(
-                (SELECT max(w.at) FROM words w WHERE w.space=p.space AND w.task=p.task
-                    AND w.result=r.id AND w.point='merged'), 0))
-            FROM phases p JOIN results r
-                ON r.space=p.space AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0
-            WHERE p.space=?1 AND p.task=?2 AND p.position=
-                (SELECT max(l.position) FROM phases l WHERE l.space=?1 AND l.task=?2)",
+                (SELECT max(w.at) FROM words w WHERE w.space=r.space AND w.result=r.id
+                    AND w.point='merged'), 0))
+            FROM results r WHERE r.space=? AND r.id=? AND r.decision='accepted'",
         )
         .bind(space)
-        .bind(task)
+        .bind(result)
         .fetch_optional(&self.0)
         .await
     }

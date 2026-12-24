@@ -295,8 +295,12 @@ impl Orchard {
                 .map(|one| (&*one.id, one.base.as_deref()))
                 .collect();
             let plan = view.summary.plan.version;
+            // A task has one accepted result, also if there are more commits of it.
+            let results: BTreeMap<_, _> = (accepted.iter())
+                .map(|one| (&one.task, &one.result))
+                .collect();
             for task in &compared.unknown {
-                let since = self.store.merge_known_since(SPACE, task).await?;
+                let since = self.store.merge_known_since(SPACE, results[task]).await?;
                 if is_answered(&taps, &before, plan, needed[task.as_str()].by, since) {
                     answered.insert(*task);
                 }
