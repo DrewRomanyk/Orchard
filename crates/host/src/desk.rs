@@ -161,6 +161,8 @@ desk! {
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
+        /// Its answers are read up to this message.
+        see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
         /// Asks its tool now whether it is ready.
         ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 

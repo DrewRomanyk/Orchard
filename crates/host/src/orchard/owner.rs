@@ -1672,6 +1672,10 @@ impl OwnerDesk for Orchard {
         self.stop_there(owner, thread, stop).await
     }
 
+    async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
+        self.see_there(thread, see.newest).await
+    }
+
     async fn readers(&self) -> Reply<Vec<Reader>> {
         self.show_readers().await
     }

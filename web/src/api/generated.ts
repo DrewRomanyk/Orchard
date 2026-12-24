@@ -1760,6 +1760,13 @@ export type SayPoint = {
 /** `paused` would need the owner, but its project is paused. So it waits there and asks nobody. */
 export type Section = "needs_you" | "working" | "waiting" | "settled" | "paused";
 
+/** The page showed the thread. It starts nothing and approves nothing. */
+export type SeeThread = {
+  requestId: string,
+  /** The last message that was on screen. What came after it stays unread. */
+  newest: number,
+};
+
 /** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
 export type SeenCheck = {
   name: string,
@@ -2305,6 +2312,11 @@ export type Thread = {
   isEnding: boolean,
   /** The next run needs the owner to say that they looked at what the last one did. */
   needsReview: boolean,
+  /**
+   * An agent wrote something that the owner did not have on screen yet, on any device. Never
+   * for the owner's own words.
+   */
+  unread: boolean,
   /** The newest one. */
   run: Run,
   /**

@@ -18,7 +18,8 @@
       "revision": 1,
       "startedAt": "2026-12-21T22:20:00Z"
     },
-    "status": "idle"
+    "status": "idle",
+    "unread": true
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -39,7 +40,8 @@
       "revision": 1,
       "startedAt": "2026-12-21T22:20:00Z"
     },
-    "status": "working"
+    "status": "working",
+    "unread": true
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -61,6 +63,7 @@
       "startedAt": "2026-12-21T22:20:00Z"
     },
     "status": "stopped",
+    "unread": false,
     "waits": "2026-12-21T22:20:00Z"
   }
 ]

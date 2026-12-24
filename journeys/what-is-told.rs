@@ -1843,7 +1843,7 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
     }
 }
 
-/// The owner begins a thread, writes to its agent at work and stops it.
+/// The owner begins a thread, writes to its agent at work, stops it and has read it.
 fn tap_a_thread(taps: &mut Taps) {
     let begin = json!({ "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
     let thread = taps.tap("POST /api/threads", "/api/threads", &begin);
@@ -1858,6 +1858,8 @@ fn tap_a_thread(taps: &mut Taps) {
     let stop = json!({ "generation": 1 });
     let ended = taps.tap("POST /api/threads/:id/stop", &format!("{path}/stop"), &stop);
     assert_eq!(ended["status"], "stopped");
+    let seen = json!({ "newest": 2 });
+    taps.tap("POST /api/threads/:id/seen", &format!("{path}/seen"), &seen);
     let all = taps.orchard.get("/api/threads");
     assert_eq!(all.as_array().unwrap().len(), 1, "sent twice, it began one");
 }

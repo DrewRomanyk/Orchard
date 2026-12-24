@@ -1085,6 +1085,9 @@ sent! {
         is_ending: bool,
         /// The next run needs the owner to say that they looked at what the last one did.
         needs_review: bool,
+        /// An agent wrote something that the owner did not have on screen yet, on any device. Never
+        /// for the owner's own words.
+        unread: bool,
         /// The newest one.
         run: Run,
         ;
@@ -2297,6 +2300,13 @@ received! {
         newest: i64,
         /// The owner looked at what the last run did.
         reviewed: bool,
+    }
+
+    /// The page showed the thread. It starts nothing and approves nothing.
+    struct SeeThread {
+        request_id: RequestId,
+        /// The last message that was on screen. What came after it stays unread.
+        newest: i64,
     }
 
     struct AllowReader {

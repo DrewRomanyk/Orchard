@@ -673,6 +673,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/threads", "Drew start_thread 1"),
     ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
+    ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -940,6 +941,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // One more tool may read, or this one may not any more. Nothing else can change under it.
             "POST /api/readers",
             "POST /api/readers/:id/take-back",
+            // It starts and decides nothing, and an old page cannot take back what a newer one said.
+            "POST /api/threads/:id/seen",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

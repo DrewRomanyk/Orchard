@@ -226,6 +226,7 @@ impl OwnerDesk for Desk {
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
+        tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];

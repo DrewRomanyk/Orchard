@@ -110,6 +110,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/threads/:id/messages?before=n ThreadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/threads/:id/messages WriteInThread → Thread   Also starts an agent, unless one is at work
  * POST   /api/threads/:id/stop   {generation} → Thread
+ * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
  * GET    /api/threads/:id/log              LogLine[]   The same for all runs in a thread
  * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
  * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read

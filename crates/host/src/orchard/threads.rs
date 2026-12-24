@@ -158,6 +158,14 @@ impl Orchard {
         self.show_thread(thread).await
     }
 
+    /// This only goes up, so the same one again changes nothing and none of them is recorded.
+    pub(super) async fn see_there(&self, thread: &str, newest: i64) -> Reply<Thread> {
+        if self.store.see_thread(SPACE, thread, newest).await? {
+            self.changed();
+        }
+        self.show_thread(thread).await
+    }
+
     /// Whether the tool can work and has what the owner chose. This can take a while, so it comes
     /// before the lock.
     async fn may_begin(&self, account: &str, asks: &store::Asks) -> Reply<()> {
@@ -232,6 +240,7 @@ fn shown(view: &ThreadView) -> Thread {
         waits: view.waits.clone().filter(|_| needs_a_tap(view)),
         is_ending: view.is_ending,
         needs_review: view.needs_review,
+        unread: view.unread,
         run: show::run(&view.run),
     }
 }

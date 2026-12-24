@@ -100,6 +100,12 @@ fn the_owner_asks_reads_and_asks_on_without_a_project() {
     // What it left in its folder is kept apart, and the next run begins with nothing.
     assert_eq!(first["run"]["setAside"]["files"], 1);
 
+    // Its answer is new until a page showed it, on every device.
+    let seen = |newest| orchard.tap(&at(&thread, "/seen"), &json!({ "newest": newest }));
+    assert_eq!(first["unread"], true);
+    assert_eq!(seen(1)["unread"], true, "only the question was on screen");
+    assert_eq!(seen(2)["unread"], false);
+    assert_eq!(orchard.get("/api/threads")[0]["unread"], false);
     let told = orchard.tap(&at(&thread, "/messages"), &write(&first, Some("How much?")));
     assert_eq!(
         (&told["status"], &told["newest"]),

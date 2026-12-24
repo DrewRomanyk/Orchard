@@ -523,6 +523,7 @@ fn the_host_reads_what_the_client_sends() {
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "StartThread" => reads::<StartThread>(name, &body, required),
             "WriteInThread" => reads::<WriteInThread>(name, &body, required),
+            "SeeThread" => reads::<SeeThread>(name, &body, required),
             "AllowReader" => reads::<AllowReader>(name, &body, required),
             "TakeBackReader" => reads::<TakeBackReader>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
