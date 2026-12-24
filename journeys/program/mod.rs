@@ -393,6 +393,27 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
     move |says: &str| fs::write(&line, says).unwrap()
 }
 
+/// An account that is paid by use, as `orchard account add` writes it. Its own tests are beside it,
+/// because it needs a terminal. The Host reads it when it starts.
+pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
+    let private = place.data().join("private");
+    fs::create_dir_all(&private).unwrap();
+    for folder in [place.data(), private.clone()] {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let accounts = json!([{
+        "name": "Work",
+        "program": program,
+        "address": address,
+        "models": ["main.models.opus", "main.models.small"],
+        "headers": { "x-mode": "coding", "x-team": "bells" },
+        "command": ["sh", "-c", script],
+    }]);
+    let file = private.join("accounts.json");
+    fs::write(&file, accounts.to_string()).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 /// The contract's fake as the owner would attach it, with a sign-in of its own.
 pub fn attach_the_fake(place: &Place) {
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");

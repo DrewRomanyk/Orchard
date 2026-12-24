@@ -1159,7 +1159,8 @@ sent! {
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
-        /// No Lead does. On an account of a plugin nothing does.
+        /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
+        /// `by_use` is there.
         starts: Starts,
         ;
         why: String,
@@ -1178,6 +1179,8 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Only on an account that is paid by use. `SetStarts` sends it back.
+        by_use: PaidByUse,
         /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
         /// sends it back with every tap that starts something, now or later. It never shows it.
         signed_in: String,
@@ -1643,6 +1646,18 @@ pub struct AwaitedFlag {
     /// Absent if it has none any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
+}
+
+/// What an account that is paid by use goes by, for a tap that lets it start by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PaidByUse {
+    /// Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+    /// "ask" again. The page never shows it.
+    pub mark: String,
+    /// Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing.
+    pub number: i64,
 }
 
 /// The newest approval of a task to start by itself: its number, and whether it still held.
@@ -2259,6 +2274,15 @@ received! {
         accept: bool,
         /// `Risk.number` on screen, so an old screen changes nothing.
         number: i64,
+    }
+
+    /// Whether an account that is paid by use may start by itself. A Lead also needs
+    /// `SetLead.starts_itself`, and both need a budget.
+    struct SetStarts {
+        request_id: RequestId,
+        starts: Starts,
+        /// `Account.by_use` on screen, so a yes never counts for other settings.
+        by_use: PaidByUse,
     }
 
     struct SetBudget {

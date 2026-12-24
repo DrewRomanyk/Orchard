@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, Changed, ChangeInitiative, ChangeProject, Changes, Check, CheckCommand, Complete, ConfirmAccount, Continue, DeclineProposal, Downloads, DropTask, FinishPullRequest, GoOn, HelpRequest,
   Inbox, InboxItem, Initiative, InitiativeSummary, InPause, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note, OfferedModel, OpenInitiative, PauseProject, Pausing, Phase, PhaseResult, Plugin, Preview, Project, Proposal,
-  PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start, StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial,
+  PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetStarts, SetUpstream, SkillText, Start, StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial,
   TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WaitsThere, WouldBring, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -707,6 +707,17 @@ export class Mock {
       if (!repeat) part === "agree" ? this.#agree(plugin, body) : this.#confirm(plugin, body);
       this.changed();
       return plugin;
+    }
+    if (kind === "accounts" && part === "starts") {
+      const account = this.#account(id);
+      const { starts, byUse } = body as SetStarts;
+      if (repeat) return account;
+      if (account.byUse === undefined) throw new Refused("blocked", `${account.name} is not paid by use, so you cannot choose this for it.`);
+      const { mark, number } = account.byUse;
+      if (byUse.mark !== mark || byUse.number !== number) throw outdated("This has changed since the page showed it.");
+      Object.assign(account, { starts, byUse: { mark, number: number + 1 } });
+      this.changed();
+      return account;
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
@@ -1685,7 +1696,7 @@ export class Mock {
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
-      if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
+      if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
       if (body.startsItself) this.#canAskAlone(account, body.asks);
       else this.#canAsk(account, body.asks);
       const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };

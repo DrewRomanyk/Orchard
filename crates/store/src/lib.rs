@@ -123,7 +123,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 const VERSION: i64 = REVIEWS;
 
 /// The version that brought reviews of pull requests. Whoever is merged takes the next free number.
-const REVIEWS: i64 = 22;
+const REVIEWS: i64 = 23;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
@@ -221,14 +221,21 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        // What the owner asks a tool for. It adds only what is missing, so it needs no number.
-        for (table, column) in [
-            ("runs", "asked_model"),
-            ("runs", "asked_effort"),
-            ("beforehand", "asked_model"),
-            ("beforehand", "asked_effort"),
-            ("projects", "lead_model"),
-            ("projects", "lead_effort"),
+        // What the owner asks a tool for, and which accounts are paid by use. It adds only what is
+        // missing, so it needs no number.
+        for (table, column, is) in [
+            ("runs", "asked_model", "TEXT"),
+            ("runs", "asked_effort", "TEXT"),
+            ("beforehand", "asked_model", "TEXT"),
+            ("beforehand", "asked_effort", "TEXT"),
+            ("projects", "lead_model", "TEXT"),
+            ("projects", "lead_effort", "TEXT"),
+            (
+                "accounts",
+                "by_use",
+                "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
+            ),
+            ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
                 .bind(table)
@@ -236,7 +243,7 @@ impl Store {
                 .await?;
             // A table that is not there yet gets it with the schema.
             if !there.is_empty() && !there.iter().any(|known| known == column) {
-                let add = format!("ALTER TABLE {table} ADD COLUMN {column} TEXT");
+                let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
                 tx.execute(&*add).await?;
             }
         }
