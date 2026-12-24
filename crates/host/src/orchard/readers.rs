@@ -73,8 +73,7 @@ impl Orchard {
             Did::Now(reader) => self.write_reader(&reader, token).await?,
             // The file may have failed then.
             Did::Before(reader) if !self.reader_file(&reader).exists() => {
-                let still = self.store.renew_reader(SPACE, &reader, &hash(&token));
-                if still.await? {
+                if (self.store.renew_reader(SPACE, &reader, &hash(&token))).await? {
                     self.write_reader(&reader, token).await?;
                 }
             }
