@@ -2,6 +2,7 @@
 //! writes none down. It only remembers the last ones while it runs, to know them in what a tool says.
 
 use std::{
+    cmp::Reverse,
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, PoisonError, Weak,
@@ -19,6 +20,10 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 /// More than all runs of a day use at the same time.
 const REMEMBERED: usize = 200;
+
+/// A shorter one is no secret, and would be found in any text. As much of a longer one is enough to
+/// know it.
+const SHORTEST: usize = 8;
 
 type Asked = OnceCell<Result<Token, String>>;
 
@@ -55,8 +60,7 @@ impl Tokens {
         let answer = answer.await.clone();
         if let Ok(token) = &answer {
             let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
-            // A shorter one is no secret, and would be found in any text.
-            if token.text().len() >= 8 && !given.contains(token) {
+            if token.text().len() >= SHORTEST && !given.contains(token) {
                 given.push_back(token.clone());
             }
             if given.len() > REMEMBERED {
@@ -67,12 +71,26 @@ impl Tokens {
     }
 
     /// The text without any token. A gateway can repeat the one that it refuses, and the tool then
-    /// prints that.
+    /// prints that. Somebody may have cut the text by now, so the start of one is enough. Nothing
+    /// on the way cuts off the start of what a tool says about itself.
     pub fn hide(&self, text: &str) -> String {
         let given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
-        given.iter().rev().fold(text.into(), |text: String, token| {
-            text.replace(token.text(), "(a token)")
-        })
+        let mut shown = String::new();
+        let mut rest = text;
+        loop {
+            let starts = given.iter().filter_map(|token| {
+                let at = rest.find(&token.text()[..SHORTEST])?;
+                let both = rest[at..].bytes().zip(token.text().bytes());
+                Some((at, both.take_while(|(a, b)| a == b).count()))
+            });
+            // Tokens can begin in the same way, and then the longest is the right one.
+            let first = starts.min_by_key(|(at, length)| (*at, Reverse(*length)));
+            let Some((at, length)) = first else {
+                return shown + rest;
+            };
+            shown.extend([&rest[..at], "(a token)"]);
+            rest = &rest[at + length..];
+        }
     }
 
     /// Ends every command that runs. There are no tokens any more.
@@ -126,6 +144,27 @@ mod tests {
         let hidden = tokens.hide("No made-up-201, made-up-2 or 'made-up-3'.");
         assert_eq!(hidden, "No (a token), (a token) or '(a token)'.");
         assert_eq!(tokens.given.lock().unwrap().len(), REMEMBERED);
+    }
+
+    #[test]
+    fn a_piece_of_a_token_is_hidden_too() {
+        let tokens = Tokens::default();
+        let given = ["eyJhbGciOiJSUzI1NiJ9.one-1", "eyJhbGciOiJSUzI1NiJ9.two-2"];
+        tokens
+            .given
+            .lock()
+            .unwrap()
+            .extend(given.map(Token::made_up));
+        for (text, hidden) in [
+            ("401: eyJhbGciOiJSUzI1NiJ9.one-1!", "401: (a token)!"),
+            ("401: eyJhbGciOiJSUzI1NiJ9.tw…", "401: (a token)…"),
+            ("401: eyJhbGci", "401: (a token)"),
+            ("401: eyJhbGc…", "401: eyJhbGc…"),
+            ("é eyJhbGciOé", "é (a token)é"),
+            ("eyJhbGciOiJSUzI1NiJ9.two-2eyJhbGciO", "(a token)(a token)"),
+        ] {
+            assert_eq!(tokens.hide(text), hidden);
+        }
     }
 
     #[tokio::test]

@@ -12,8 +12,8 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Opened, Project, Reason,
-    Repository, Request, SignIn, Stood, Upstream, author, park, remove,
+    Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened, Project,
+    Reason, Repository, Request, SignIn, Stood, Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1402,6 +1402,8 @@ fn a_real_worktree_works_once_it_is_confirmed() {
     assert_eq!((&found.git, found.inside), (&common, false));
     let own = Repository::of(&desk.owner).unwrap();
     assert_eq!((&own.git, own.inside), (&common, true));
+    let on = [&found.branch, &own.branch].map(|branch| branch.as_deref());
+    assert_eq!(on, [Some("topic"), Some("main")]);
     let chosen = Chosen {
         folder: &tree,
         confirmed: Some(&common),
@@ -1424,6 +1426,50 @@ fn a_real_worktree_works_once_it_is_confirmed() {
 }
 
 #[test]
+fn the_branch_a_folder_stands_on_is_the_one_of_git_or_none() {
+    let desk = Desk::new();
+    let on = || Repository::of(&desk.owner).unwrap().branch;
+    let head = desk.owner.join(".git/HEAD");
+    git(&desk.owner, &["checkout", "-q", "-b", "feature/größe"]);
+    assert_eq!(on().as_deref(), Some("feature/größe"));
+    // A branch without a commit is one too.
+    git(&desk.owner, &["checkout", "-q", "--orphan", "empty"]);
+    assert_eq!(on().as_deref(), Some("empty"));
+    git(&desk.owner, &["checkout", "-q", "-f", "main"]);
+    git(&desk.owner, &["checkout", "-q", "--detach"]);
+    assert_eq!(on(), None);
+
+    let odd = [
+        "ref: refs/heads/.invalid",
+        "ref: refs/heads/a..b",
+        "ref: refs/heads/a.lock",
+        "ref: refs/heads/a//b",
+        "ref: refs/heads/a b",
+        "ref: refs/heads/a\nb",
+        "ref: refs/heads/a\u{1b}[2J",
+        "ref: refs/heads/",
+        "ref: refs/remotes/origin/main",
+        "refs/heads/main",
+        "",
+    ];
+    for line in odd {
+        fs::write(&head, format!("{line}\n")).unwrap();
+        assert_eq!(on(), None, "{line:?}");
+    }
+    fs::write(&head, [b"ref: refs/heads/".as_slice(), &[0xff]].concat()).unwrap();
+    assert_eq!(on(), None);
+    // Git goes by the name of a link: this folder stands on `other`.
+    git(
+        &desk.owner,
+        &["update-ref", "refs/heads/other", desk.base.as_str()],
+    );
+    fs::write(desk.owner.join(".git/next"), "ref: refs/heads/main\n").unwrap();
+    fs::remove_file(&head).unwrap();
+    symlink("next", &head).unwrap();
+    assert_eq!(on(), None);
+}
+
+#[test]
 fn a_bare_repository_and_packed_branches_work() {
     let desk = Desk::new();
     git(
@@ -1433,6 +1479,8 @@ fn a_bare_repository_and_packed_branches_work() {
     let bare = desk.root().join("bare.git");
     git(&bare, &["pack-refs", "--all"]);
     assert_eq!(desk.project.fetch_base(&bare, "main").unwrap(), desk.base);
+    let found = Repository::of(&bare).unwrap();
+    assert_eq!(found.branch.as_deref(), Some("main"));
     desk.write("b.txt", "b");
     let saved = desk.save();
     desk.project.accept(&bare, &branch(), &saved, None).unwrap();
@@ -1462,6 +1510,14 @@ fn a_repository_stored_in_a_form_we_cannot_read_is_refused() {
         fs::write(table.join("a"), "a").unwrap();
         git(&table, &["add", "."]);
         git(&table, &["commit", "-qm", "a"]);
+        git(&table, &["worktree", "add", "-q", "../leaf", "-b", "topic"]);
+        for folder in [&table, &desk.root().join("leaf")] {
+            assert_eq!(Repository::of(folder).unwrap().branch, None);
+        }
+        // Whatever its HEAD says, it is not the one that counts.
+        fs::write(table.join(".git/HEAD"), "ref: refs/heads/old\n").unwrap();
+        assert_eq!(Repository::of(&table).unwrap().branch, None);
+        fs::write(table.join(".git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
         assert!(refused(desk.project.fetch_base(&table, "main")).contains("reftable"));
         refused(desk.project.accept(&table, &branch(), &desk.base, None));
     }
@@ -2020,6 +2076,7 @@ impl There {
                 commit,
                 title: "Alarms".into(),
                 text: "They \"ring\".\n".into(),
+                onto: None,
             },
             git: git_dir,
             desk,
@@ -2413,6 +2470,184 @@ fn what_somebody_changed_in_between_is_said() {
         "{half:?}"
     );
     assert_eq!((there.branches(), there.posts()), (main, 0));
+}
+
+/// Orchard's own copy.
+fn bare_of(there: &There) -> PathBuf {
+    there.desk.root().join("private/project.git")
+}
+
+/// The same place after number 7 was opened, with the request for a later commit on top. Number 7
+/// has whatever the branch has, as at GitHub.
+fn a_later_one() -> (There, Request) {
+    let there = There::new();
+    there.send().unwrap();
+    there.desk.write("b.txt", "mine, better\n");
+    let before = there.one.commit.clone();
+    let commit = OneCommit {
+        parent: before.clone(),
+        title: "Alarms: later changes".into(),
+        ..one_commit(&there.desk)
+    };
+    let later = Request {
+        commit: there.desk.project.commit_to_send(&commit).unwrap(),
+        onto: Some(Onto { number: 7, before }),
+        ..there.one.clone()
+    };
+    let one = r#"{"number":7,"state":"STATE","merged_at":null,"head":{"sha":"SHA","repo":{"full_name":"tide/timer"}},"base":{"ref":"main","repo":{"full_name":"tide/timer"}}}"#;
+    fs::write(there.path("form"), one).unwrap();
+    fs::write(there.path("state"), "open").unwrap();
+    let script = format!(
+        "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\n\
+         now=$(git --git-dir='{}' rev-parse orchard/t1-alarms)\n\
+         one=$(sed \"s/SHA/$(cat head 2>/dev/null || echo $now)/; s/STATE/$(cat state)/\" form)\n\
+         case \"$*\" in\n\
+         *POST*) exit 1;;\n\
+         */commits*) echo \"[{{\\\"sha\\\":\\\"$(cat head 2>/dev/null || echo $now)\\\"}}]\";;\n\
+         *pulls/7) echo \"$one\";;\n\
+         *) echo \"[$one]\";;\nesac\n",
+        there.desk.root().display(),
+        there.git.display()
+    );
+    program(&there.path("gh"), &script);
+    (there, later)
+}
+
+#[test]
+fn a_later_commit_goes_onto_the_open_pull_request() {
+    let (mut there, later) = a_later_one();
+    let first = there.one.commit.clone();
+    there.one = later;
+    for _ in 0..2 {
+        assert_eq!(there.send(), Ok(ours(7)));
+    }
+    assert_eq!(there.posts(), 1, "only the one that opened it");
+    let has = git(
+        &there.git,
+        &["log", "-2", "--format=%H", "orchard/t1-alarms"],
+    );
+    let wanted = format!("{}\n{first}\n", there.one.commit);
+    assert_eq!(has, wanted);
+
+    // Only the answer to the push was lost, and Orchard was stopped. A look finds it.
+    let look = (there.desk.project).look(&there.one, Got::UNKNOWN, false);
+    assert_eq!(look.unwrap().found, Found::Ours(ours(7)));
+
+    // GitHub's pull request does not show it yet, and nobody knows whether it will. So that is no
+    // no, however the push ended, until enough time has passed.
+    fs::write(there.path("head"), first.as_str()).unwrap();
+    let look = |settled| there.desk.project.look(&there.one, Got::UNKNOWN, settled);
+    let found = look(false).unwrap();
+    assert_eq!(
+        (found.found, found.got),
+        (Found::Nothing, got(Known::Yes, Known::Maybe))
+    );
+    assert_eq!(look(true).unwrap().got, got(Known::Yes, Known::No));
+    // The answer can even be older than what it had before, or say that it is closed.
+    let main = git(&there.git, &["rev-parse", "main"]);
+    fs::write(there.path("head"), main.trim()).unwrap();
+    for state in ["open", "closed"] {
+        fs::write(there.path("state"), state).unwrap();
+        let half = there.desk.project.ask_for(&there.one, Got::NOTHING);
+        let half = half.unwrap_err();
+        assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
+        assert!(half.why.contains("does not show"), "{half:?}");
+        assert_eq!(look(false).unwrap().got, half.got);
+    }
+    let half = there.send_after(Got::UNKNOWN).unwrap_err();
+    assert_eq!(half.got.request, Known::Maybe, "{half:?}");
+    let found = look(true).unwrap();
+    assert_eq!(found.got, got(Known::Yes, Known::No));
+    assert!(found.says.unwrap().contains("does not have it"));
+    fs::write(there.path("state"), "open").unwrap();
+    fs::remove_file(there.path("head")).unwrap();
+
+    // Somebody takes it out again. It does not come back by itself.
+    let back = ["update-ref", "refs/heads/orchard/t1-alarms", first.as_str()];
+    git(&there.git, &back);
+    let half = there.send_after(got(Known::Yes, Known::No)).unwrap_err();
+    assert!(half.why.contains("took the later commit out"), "{half:?}");
+    let has = git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
+    assert_eq!(has.trim(), first.as_str());
+}
+
+#[test]
+fn nothing_goes_onto_a_pull_request_that_changed() {
+    // Somebody went on with the branch. The push alone has to see it too.
+    let (mut there, later) = a_later_one();
+    let first = there.one.commit.clone();
+    there.one = later;
+    let theirs = OneCommit {
+        parent: first.clone(),
+        title: "Theirs".into(),
+        ..one_commit(&there.desk)
+    };
+    let theirs = there.desk.project.commit_to_send(&theirs).unwrap();
+    let bare = bare_of(&there);
+    let to = format!("{theirs}:refs/heads/orchard/t1-alarms");
+    let pushes = |to: &str| git(&bare, &["push", "-q", there.git.to_str().unwrap(), to]);
+    pushes(&to);
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("something else"), "{half:?}");
+    let look = there.desk.project.look(&there.one, Got::NOTHING, true);
+    assert!(look.unwrap().says.unwrap().contains("something else"));
+    let has = || git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
+    assert_eq!(has().trim(), theirs.as_str());
+
+    // Somebody set the branch back between the look and the push, so only the push can see it. Git
+    // alone would take the commit, because it still comes after what is there.
+    let (mut there, later) = a_later_one();
+    there.one = later;
+    let moved = there.path("moved.git");
+    let (from, to) = (there.git.to_str().unwrap(), moved.to_str().unwrap());
+    git(&bare_of(&there), &["clone", "-q", "--bare", from, to]);
+    let back = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
+    git(&moved, &back);
+    let goes = format!("url.{to}.pushInsteadOf");
+    git(&bare_of(&there), &["config", &goes, from]);
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("could not be sent"), "{half:?}");
+    let [main, now] = ["main", "orchard/t1-alarms"].map(|name| git(&moved, &["rev-parse", name]));
+    assert_eq!(now, main);
+
+    // The push arrives, and then GitHub cannot be asked. That is no no either.
+    let (mut there, later) = a_later_one();
+    there.one = later;
+    let form = there.path("form");
+    there.hook("post-receive", &format!("rm '{}'", form.display()));
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
+
+    // It is merged or closed, or for another branch.
+    let (mut there, later) = a_later_one();
+    let first = there.one.commit.clone();
+    there.one = later;
+    let has = || git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
+    fs::write(there.path("state"), "closed").unwrap();
+    let half = there.send().unwrap_err();
+    assert!(half.why.contains("#7 at tide/timer was closed"), "{half:?}");
+    fs::write(there.path("state"), "open").unwrap();
+    let form = fs::read_to_string(there.path("form")).unwrap();
+    let other = form.replace(r#""ref":"main""#, r#""ref":"other""#);
+    fs::write(there.path("form"), &other).unwrap();
+    let half = there.send().unwrap_err();
+    assert!(half.why.contains("is for other now"), "{half:?}");
+    assert_eq!(half.got, Got::NOTHING);
+    assert_eq!(has().trim(), first.as_str());
+    fs::write(there.path("form"), form).unwrap();
+
+    // It is closed between the look and the push. Nobody knows at once whether it has the commit.
+    fs::write(there.path("head"), first.as_str()).unwrap();
+    let state = there.path("state");
+    there.hook(
+        "post-receive",
+        &format!("printf closed > '{}'", state.display()),
+    );
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe));
+    assert!(half.why.contains("does not show"), "{half:?}");
 }
 
 #[test]

@@ -31,10 +31,10 @@ call take_messages {}
 call request_help {\"kind\": \"clarification\", \"goal\": \"Test it\", \"situation\": \"One file.\", \"ask\": \"Where?\", \"blocking\": true, \"safeDefault\": \"Wait.\"}
 finish
 ";
-    /// Shows a file of the result. The second word is the address, the third another port.
+    /// Shows a file of the result, and prints what was asked for. The second word is the address, the third another port.
     const SERVE: &str = "const [at, port] = process.argv.slice(1);\
-        require('node:http').createServer((_, answer) => answer.end(require('node:fs')\
-        .readFileSync('quiet.txt'))).listen(+(port ?? process.env.PORT), at, \
+        require('node:http').createServer((ask, answer) => { console.log(ask.url); answer.end(\
+        require('node:fs').readFileSync('quiet.txt')); }).listen(+(port ?? process.env.PORT), at, \
         () => console.log('Ready.'))";
 
     fn serve(words: &[&str]) -> Value {
@@ -131,6 +131,18 @@ finish
             }
         }
 
+        fn until_printed(&self, words: &str) -> Value {
+            let began = Instant::now();
+            loop {
+                let now = self.orchard.get("/api/previews")[0].clone();
+                if now["output"] == words {
+                    return now;
+                }
+                assert!(began.elapsed().as_secs() < 30, "{now:#}");
+                sleep(Duration::from_millis(50));
+            }
+        }
+
         fn why(&self) -> String {
             let ended = self.until("ended", 30);
             // Nothing of it is left once the page says so.
@@ -212,6 +224,9 @@ finish
         assert!((21800..=21899).contains(&port), "{port}");
         assert!(text(&open["address"]).ends_with("/needs"));
         assert!(page(&open, "/needs").ends_with("Nothing rings.\n"));
+        // What the program prints comes while it is open. The owner has no terminal of it.
+        let open = shown.until_printed("Ready.\n/needs\n");
+        assert_eq!(open["state"], "open", "{open:#}");
 
         // The same tap finds it, and no other tap starts a second one.
         assert_eq!(orchard.tap(&path, &body)[0], open);
@@ -225,7 +240,7 @@ finish
         shown.stop();
         assert_eq!(shown.why(), "You stopped it.");
         let ended = orchard.get("/api/previews")[0].clone();
-        assert_eq!(ended["output"], "Ready.\n");
+        assert_eq!(ended["output"], "Ready.\n/needs\n");
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 
         // It is no evidence, and the next one has another name.

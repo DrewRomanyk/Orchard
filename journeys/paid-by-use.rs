@@ -16,7 +16,7 @@ use std::{
 use program::{Orchard, Place, phase, start, text};
 use serde_json::{Value, json};
 
-/// Takes only the newest token, and each for two requests. Remembers everything.
+/// Takes each token for some requests. Remembers everything.
 struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
@@ -46,6 +46,11 @@ impl Asked {
 
 impl Gateway {
     fn open() -> Self {
+        Self::that_takes(2)
+    }
+
+    /// Refuses a token after so many requests.
+    fn that_takes(most: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/anthropic", listener.local_addr().unwrap());
         let asked = Arc::<Mutex<Vec<Asked>>>::default();
@@ -69,11 +74,11 @@ impl Gateway {
                 let mut all = all.lock().unwrap();
                 let token = one.header("authorization").to_owned();
                 let used = all.iter().filter(|a| a.header("authorization") == token);
-                one.answered = match used.count() {
+                one.answered = match used.count() < most {
                     // Codex asks for this list at first. Many gateways have none.
                     _ if one.path.contains("/models") => 404,
-                    0 | 1 => 200,
-                    _ => 401,
+                    true => 200,
+                    false => 401,
                 };
                 let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
                     true => (
@@ -192,7 +197,7 @@ if args[:2] == ["auth", "status"]:
     sys.exit()
 here = os.path.dirname(os.path.abspath(__file__))
 settings = json.load(open(args[args.index("--settings") + 1]))
-json.dump({"args": args, "env": dict(env), "left": os.listdir(env["CLAUDE_CONFIG_DIR"])},
+json.dump({"args": args, "env": dict(env), "helper": settings["apiKeyHelper"], "left": os.listdir(env["CLAUDE_CONFIG_DIR"])},
           open(here + "/seen", "w"))
 def fresh():
     asked = subprocess.run(["/bin/sh", "-c", settings["apiKeyHelper"]], capture_output=True, text=True)
@@ -211,13 +216,17 @@ def ask(token, model):
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
         print(json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": "Refused: " + error.read().decode()}]}}))
-        return error.code
+            {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
+        return said
 token = fresh()
 for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
-    if ask(token, model) == 401:
+    if ask(token, model) != 200:
         token = fresh()
-        ask(token, model)
+        said = ask(token, model)
+        if said != 200:
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                              "result": "Failed to authenticate. API Error: 401 " + said}))
+            sys.exit(1)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Done"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -265,13 +274,17 @@ def ask(token):
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
         print(json.dumps({"type": "item.completed", "item": {"type": "error",
-            "message": "Refused: " + error.read().decode()}}))
-        return error.code
+            "message": "Refused: " + (said := error.read().decode())}}))
+        return said
 token = fresh()
 for _ in range(4):
-    if ask(token) == 401:
+    if ask(token) != 200:
         token = fresh()
-        ask(token)
+        said = ask(token)
+        if said != 200:
+            print(json.dumps({"type": "turn.failed", "error": {"message":
+                "unexpected status 401 Unauthorized: " + said}}))
+            sys.exit(1)
 print(json.dumps({"type": "turn.completed"}))
 # cmd-shim-target=/usr/bin/true
 "#;
@@ -448,7 +461,7 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
         install(&place);
         let runs = place.path("token-runs");
         let script = format!(
-            "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo made-up",
+            "echo >> '{0}'; [ $(wc -l < '{0}') -lt 3 ] || exit 8; echo $(echo made-up)",
             runs.display()
         );
         let gateway = Gateway::open();
@@ -467,6 +480,116 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
         assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
         host.stop();
     }
+}
+
+/// The reason of an end and each line of the log have a longest length. What a gateway repeats can be
+/// cut there in the middle of a token.
+#[test]
+fn no_part_of_a_long_token_is_shown_or_stored() {
+    for program in ["claude", "codex"] {
+        let (place, gateway) = (Place::lasting(), Gateway::that_takes(0));
+        install(&place);
+        let long = counts(&place) + "-$(printf %05000d 7)";
+        keep(&place, program, &gateway.address, &long);
+        let host = Orchard::start(&place);
+        let account = ready(&host);
+        let log = work(&host, &place, text(&account["id"]));
+        assert_eq!(gateway.asked().len(), 2);
+        assert!(gateway.asked()[1].header("authorization").len() > 5000);
+        // The last line is the reason.
+        let end = r#" {"error":"Bearer (a token)…."#;
+        assert!(log.trim_end().ends_with(end), "{log}");
+        let start = r#"Refused: {"error":"Bearer (a token)…"#;
+        assert_eq!(log.matches(start).count(), 2, "{log}");
+        assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
+        host.stop();
+        assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
+    }
+}
+
+#[test]
+fn a_run_that_ended_while_its_command_works_gets_no_token() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let (runs, go) = (place.path("token-runs"), place.path("go"));
+    let script = format!(
+        "echo >> '{0}'; while [ $(wc -l < '{0}') -gt 1 ] && [ ! -e '{1}' ]; do sleep 0.1; done; \
+         echo $(echo made-up-token)",
+        runs.display(),
+        go.display()
+    );
+    keep(&place, "claude", &gateway.address, &script);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    host.tap(&path, &body);
+    let asked = || fs::read_to_string(&runs).unwrap_or_default().len();
+    wait_for(|| asked() == 2);
+
+    // The helper of the run, from outside of it, so that a stop does not end it.
+    let seen = fs::read_to_string(place.path("tools/seen")).unwrap();
+    let helper = text(&serde_json::from_str::<Value>(&seen).unwrap()["helper"]).to_owned();
+    let run = helper.split('\'').rfind(|word| word.contains('/')).unwrap();
+    let copy = place.data().join("private/copy-of-the-run");
+    fs::copy(run, &copy).unwrap();
+    let helper = helper.replace(run, copy.to_str().unwrap());
+    let helper = || {
+        let mut sh = std::process::Command::new("/bin/sh");
+        sh.args(["-c", &helper]).output().unwrap()
+    };
+    let late = thread::scope(|scope| {
+        let late = scope.spawn(helper);
+        thread::sleep(std::time::Duration::from_secs(1));
+        let working = host.task(&task);
+        let working = phase(&working, "Implement");
+        let stop = json!({ "generation": working["run"]["generation"] });
+        host.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+        assert!(!late.is_finished(), "its command still works");
+        fs::write(&go, "").unwrap();
+        late.join().unwrap()
+    });
+    let said = String::from_utf8_lossy(&late.stderr).into_owned();
+    assert!(!late.status.success() && late.stdout.is_empty(), "{late:?}");
+    assert!(
+        said.contains("Orchard has no token for this run."),
+        "{said}"
+    );
+    host.stop();
+}
+
+fn wait_for(is_there: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if is_there() {
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("it never came")
+}
+
+#[test]
+fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
+    let (place, gateway) = (Place::lasting(), Gateway::open());
+    install(&place);
+    let began = place.path("began");
+    let script = format!("echo > '{}'; sleep 40; echo $(true)", began.display());
+    keep(&place, "claude", &gateway.address, &script);
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let task = host.add_task(&project, "Quiet hours");
+    let (path, mut body) = start(&host.task(&task), "Implement");
+    host.choose(&mut body, text(&account["id"]));
+    host.tap(&path, &body);
+    wait_for(|| began.exists());
+    let closes = std::time::Instant::now();
+    host.stop();
+    assert!(closes.elapsed().as_secs() < 8);
+    let left = place.processes(&[]);
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

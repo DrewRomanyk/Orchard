@@ -43,6 +43,7 @@
         "repository": "tide/timer"
       }
     ],
+    "mergedUnsure": true,
     "programsUnsure": true,
     "sends": {
       "author": "Kim <kim@example.com>",

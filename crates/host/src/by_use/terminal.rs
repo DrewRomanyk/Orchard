@@ -445,7 +445,7 @@ mod tests {
     fn nothing_runs_or_stays_without_a_yes_or_without_a_token() {
         let desk = Desk::new();
         let marker = desk.0.path().join("ran");
-        let script = format!("echo one > '{}'; echo one two", marker.display());
+        let script = format!("echo one > '{}'; echo one $((1 + 1))", marker.display());
         let maker = ["--address", "maker", "--"];
         let args = [&ADD[..4], &maker, &["sh", "-c", &script]].concat();
         for answer in ["", "\n", "n\n", "sure\n"] {
@@ -512,12 +512,16 @@ mod tests {
     fn a_token_that_stands_in_the_account_is_not_shown_and_not_saved() {
         let desk = Desk::new();
         let maker = ["--address", "maker", "--"];
-        for command in [&["echo", "secret-1"][..], &["sh", "-c", "echo secret-1"]] {
+        for command in [
+            &["echo", "secret-1"][..],
+            &["sh", "-c", "echo secret-1"],
+            &["bash", "-lc", "cd /; echo secret-1"],
+        ] {
             let (outcome, said) = desk.run(&[&ADD[..4], &maker, command].concat(), "y\n");
             let Err(Told::Usage(why)) = outcome else {
                 panic!("{outcome:?}")
             };
-            assert!(why.contains("is a fixed token") && !why.contains("secret-1"));
+            assert!(why.contains("a fixed token") && !why.contains("secret-1"));
             assert_eq!(said, "");
         }
         desk.setup(

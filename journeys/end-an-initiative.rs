@@ -1141,6 +1141,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         credit: "Made with Orchard".into(),
         at: 1,
         commit: "sent".into(),
+        onto: None,
     };
     let said = store.send(tap(), &undecided, &new, None).await?;
     check("send", said == Tapped::Refused(NO)).await?;
