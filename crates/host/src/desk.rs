@@ -365,6 +365,9 @@ told! {
         /// Only what is not reached.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         waits: Vec<WaitLine>,
+        /// Another task can wait until it is on, and only if there is one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flag: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         initiative: Option<Id>,
     }

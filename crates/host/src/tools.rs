@@ -147,8 +147,8 @@ impl Tool {
             Self::ReadPlan => About {
                 name: "read_plan",
                 roles: LEAD,
-                description: "Read what there is in your project: its open tasks with their phases \
-                    and what they wait for, the newest finished ones, the initiatives that can \
+                description: "Read what there is in your project: its open tasks with their phases, \
+                    their flag and what they wait for, the newest finished ones, the initiatives that can \
                     still get tasks, and the workflows and accounts that a new task could use. \
                     Call it when the owner asks what is left or what comes next, or when a \
                     question depends on another task. It shows this moment, so read it again \
