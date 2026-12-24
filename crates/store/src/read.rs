@@ -61,11 +61,23 @@ pub struct ProjectView {
     /// Where its work goes outside of this computer.
     pub upstream: Option<UpstreamView>,
     pub checks: Vec<ProjectCheck>,
+    pub how_to_try: Option<HowToTry>,
     /// Tasks under way that keep the checks from before the owner changed them, oldest first.
     pub older: Vec<OlderChecks>,
     /// Tasks with a phase that is not done, without those that were dropped.
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
+}
+
+/// How the owner tries a result of a project themselves. Never a check, and no evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HowToTry {
+    /// Program and arguments. Never a shell string.
+    pub command: Vec<String>,
+    /// The address to open there, from its first slash.
+    pub opens: String,
+    /// The owner's line beside it, such as what it does not show. Empty if there is none.
+    pub note: String,
 }
 
 /// A branch on GitHub, or on a GitHub of a company.
@@ -486,6 +498,28 @@ pub(crate) async fn upstream(
     }))
 }
 
+pub(crate) async fn how_to_try(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Option<HowToTry>> {
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT command,opens,note FROM how_to_try WHERE space=? AND project=?")
+            .bind(space)
+            .bind(project)
+            .fetch_optional(tx)
+            .await?;
+    let Some((command, opens, note)) = row else {
+        return Ok(None);
+    };
+    let command = from_json(&command)?;
+    Ok(Some(HowToTry {
+        command,
+        opens,
+        note,
+    }))
+}
+
 impl Store {
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
         type Row = (String, String, String, String, bool);
@@ -532,6 +566,7 @@ impl Store {
             projects.push(ProjectView {
                 older,
                 upstream: upstream(&mut tx, space, &id).await?,
+                how_to_try: how_to_try(&mut tx, space, &id).await?,
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
                 git: row.try_get("git")?,

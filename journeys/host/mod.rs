@@ -205,6 +205,7 @@ impl OwnerDesk for Desk {
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
+        tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
         tap try_check(TryCheck) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
         tap stop_trial(StopTrial) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];

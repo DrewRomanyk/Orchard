@@ -116,6 +116,18 @@ CREATE TABLE IF NOT EXISTS upstreams (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
+-- How the owner tries a result of the project themselves: a JSON list with a program and its arguments,
+-- the address that they open, and a line of theirs beside it.
+CREATE TABLE IF NOT EXISTS how_to_try (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    command TEXT NOT NULL CHECK (json_valid(command)),
+    opens TEXT NOT NULL CHECK (opens LIKE '/%'),
+    note TEXT NOT NULL,
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
 -- `snapshot` is the workflow as it was when the task was created. Nothing changes it later.
 CREATE TABLE IF NOT EXISTS tasks (
     space TEXT NOT NULL,
@@ -659,6 +671,14 @@ CREATE TRIGGER IF NOT EXISTS upstreams_insert AFTER INSERT ON upstreams BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS upstreams_delete AFTER DELETE ON upstreams BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS how_to_try_insert AFTER INSERT ON how_to_try BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS how_to_try_delete AFTER DELETE ON how_to_try BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 

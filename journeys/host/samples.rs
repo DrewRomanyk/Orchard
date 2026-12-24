@@ -473,7 +473,16 @@ pub fn project(lead: Option<Lead>) -> Project {
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         upstream: lead.as_ref().map(|_| upstream()),
+        how_to_try: lead.as_ref().map(|_| how_to_try()),
         lead,
+    }
+}
+
+pub fn how_to_try() -> HowToTry {
+    HowToTry {
+        command: ["pnpm", "exec", "vite"].map(s).into(),
+        opens: s("/needs"),
+        note: Some(s("This shows sample data.")),
     }
 }
 
@@ -761,6 +770,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1",
             "upstream": {"host": "github.com", "repository": "tide/timer", "branch": "next"},
             "was": {"host": "github.com", "repository": "tide/timer", "branch": "main"}}),
+        ),
+        (
+            "SetHowToTry",
+            json!({"requestId": "1", "howToTry": {"command": ["vite"], "opens": "/", "note": "n"},
+            "was": {"command": ["vite"], "opens": "/needs"}}),
         ),
         (
             "RenewChecks",

@@ -56,6 +56,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "CheckCommand",
         vec![json(&project(None).checks[0]), json(&with_loopback())],
     );
+    let silent = HowToTry {
+        note: None,
+        ..how_to_try()
+    };
+    add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
     add("OlderChecks", vec![json(&older_checks())]);
     let unread = Upstream {
         read_at: None,
@@ -394,6 +399,7 @@ fn the_host_reads_what_the_client_sends() {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
+            "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),

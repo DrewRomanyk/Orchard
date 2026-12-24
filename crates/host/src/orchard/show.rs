@@ -869,6 +869,23 @@ pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
     checks.into_iter().map(stored_check).collect()
 }
 
+/// The same whether it comes from the form or from the screen before it.
+pub fn stored_how_to_try(how: HowToTry) -> store::HowToTry {
+    store::HowToTry {
+        command: how.command,
+        opens: how.opens.trim().into(),
+        note: how.note.unwrap_or_default().trim().into(),
+    }
+}
+
+fn how_to_try(how: &store::HowToTry) -> HowToTry {
+    HowToTry {
+        command: how.command.clone(),
+        opens: how.opens.clone(),
+        note: Some(how.note.clone()).filter(|note| !note.is_empty()),
+    }
+}
+
 fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
     Upstream {
         host: of.host.clone(),
@@ -898,6 +915,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) 
         base: project.base.clone(),
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
+        how_to_try: project.how_to_try.as_ref().map(how_to_try),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {

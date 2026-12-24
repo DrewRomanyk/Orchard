@@ -19,7 +19,7 @@ use super::{
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
     lock, nothing_here, places, plans,
-    projects::{check_new, real_folder, repository_of},
+    projects::{check_how_to_try, check_new, real_folder, repository_of},
     runner,
     runs::Why,
     show::{self, Around},
@@ -649,6 +649,24 @@ impl OwnerDesk for Orchard {
         };
         did(self.store.change_project(tap, project, new, was).await?)?;
         self.forget_head(project);
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn set_how_to_try(&self, owner: &str, project: &str, set: SetHowToTry) -> Reply<Project> {
+        let new = set.how_to_try.map(show::stored_how_to_try);
+        if let Some(new) = &new {
+            check_how_to_try(new)?;
+        }
+        let was = set.was.map(show::stored_how_to_try);
+        let _turn = self.owner_turn.lock().await;
+        let set = self.store.set_how_to_try(
+            tap(owner, &set.request_id),
+            project,
+            new.as_ref(),
+            was.as_ref(),
+        );
+        did(set.await?)?;
         self.changed();
         self.full_project(project).await
     }

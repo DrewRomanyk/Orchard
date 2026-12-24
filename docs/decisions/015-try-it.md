@@ -76,7 +76,7 @@ So Orchard may simply pick a number and start. If the number is taken by then, t
 
 ## The smallest first version
 
-- **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
+- **A project has one optional command,** set by the owner like a check: a program, its arguments, the address to open, such as `/needs`, and if they want one line about what it does not show. It is a setting of its own beside the checks, because it is none: changing it touches no task and no result. The port is in `PORT`. Orchard's own page would be `vite --mode mock`, opened at `/needs#code=orchard-demo`. That was tried in a sandbox with one port and at `try-1.localhost`, and it answered in half a second.
 - **The tap on a result carries what was on screen:** the ID of the result, its commit and the command. If one changed, it is refused. If the result is replaced or decided while the try starts, the try ends, no link appears, and the page says why. Only the owner has this tap. No worker or Lead has a tool for it, and nothing starts it by itself.
 - **One at a time in the whole Orchard.** If one runs already, a second tap starts nothing. The page names the project and the result of the one that runs and offers "Stop". The same tap again, or a page that loads after a lost answer, finds the running one.
 - **It ends** with "Stop", after an hour, when the result is replaced or decided, and with Orchard. Then its copy is removed.
