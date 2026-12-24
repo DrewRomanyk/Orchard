@@ -64,6 +64,7 @@ pub fn order() -> Order<'static> {
             balanced: true,
         },
         reach: Reach::HostOnly,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 
@@ -218,6 +219,7 @@ impl Desk {
                 policy: order().policy,
                 signed_in,
                 before,
+                asks: &orchard_store::Asks::NOTHING,
             },
             publication: 1,
             newest: 1,

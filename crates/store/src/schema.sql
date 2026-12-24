@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS projects (
     lead_account TEXT,
     lead_starts_itself INTEGER NOT NULL DEFAULT 0 CHECK (lead_starts_itself IN (0, 1)),
     lead_questions INTEGER NOT NULL DEFAULT 0,
+    lead_model TEXT,
+    lead_effort TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, lead_account) REFERENCES accounts (space, id),
     CHECK (lead_account IS NOT NULL OR lead_starts_itself = 0)
@@ -299,7 +301,9 @@ GROUP BY h.space, h.artifact;
 -- What a worker ran on and how that ended. `base` is the commit it started from. The process is
 -- recorded before it is told to go. `aside_files` is NULL until the Host has looked for edits
 -- after the last save, and 0 if there were none. `publication` is 0 for a Lead. `owner_stopped` is
--- set with the tap, so whatever is reported later cannot turn it into another ending.
+-- set with the tap, so whatever is reported later cannot turn it into another ending. `asked_model`
+-- and `asked_effort` are what the owner chose, and not what answered. NULL is what the tool takes by
+-- itself. So it is wherever such a choice is kept.
 CREATE TABLE IF NOT EXISTS runs (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -318,6 +322,8 @@ CREATE TABLE IF NOT EXISTS runs (
     owner_stopped INTEGER NOT NULL DEFAULT 0 CHECK (owner_stopped IN (0, 1)),
     aside_files INTEGER CHECK (aside_files >= 0),
     aside_ref TEXT,
+    asked_model TEXT,
+    asked_effort TEXT,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
@@ -1143,6 +1149,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     -- Who was signed in to the tool, as a hash. Empty if the tool does not say.
     signed_in TEXT,
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
+    asked_model TEXT,
+    asked_effort TEXT,
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;

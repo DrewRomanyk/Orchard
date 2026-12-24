@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind, LogLine,
-    Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure, gateway, installed,
-    instructions_stay_inside, probe, spellings, takes_any_case, text,
+    Model, Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure, gateway,
+    installed, instructions_stay_inside, models, probe, spellings, takes_any_case, text,
 };
 use crate::{
     claude_names::STEERS,
@@ -30,6 +30,23 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
+
+/// Without the owner's own setup, and without anybody who could answer it.
+const ALONE: [&str; 13] = [
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-chrome",
+    "--no-session-persistence",
+    "--permission-mode",
+    "dontAsk",
+    "--permission-prompts",
+    "none",
+];
 
 /// Files of people and of other programs, and terminals, where the owner may type a password.
 #[cfg(not(target_os = "linux"))]
@@ -301,6 +318,16 @@ impl Adapter for Claude {
         }
     }
 
+    fn models(&self) -> Option<Vec<Model>> {
+        let settings = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
+        let more = ["--input-format", "stream-json", "--tools", ""];
+        let args = [&ALONE[..], &more, &["--settings", settings]].concat();
+        let command = probe::question(&self.program, &args, OWN, QUIET);
+        let limit = Duration::from_secs(10);
+        let answer = probe::answer_to(command, models::ASK_CLAUDE, 4 << 20, limit)?;
+        models::of_claude(&answer.out)
+    }
+
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
@@ -329,31 +356,15 @@ impl Adapter for Claude {
             Some(by_use) => {
                 settings["apiKeyHelper"] = helper(assignment)?.into();
                 let mut env = environment(assignment, &[]);
-                env.extend(through(by_use, &run.folder("claude")?));
+                let model = assignment.model.as_ref().unwrap_or(&by_use.model);
+                env.extend(through(by_use, model, &run.folder("claude")?));
                 env
             }
         };
         let settings = settings.to_string();
         let settings = run.write("claude-settings.json", settings.as_bytes())?;
-        let mut args: Vec<String> = [
-            "--print",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--restricted",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-chrome",
-            "--no-session-persistence",
-            "--permission-mode",
-            "dontAsk",
-            "--permission-prompts",
-            "none",
-            "--tools",
-            TOOLS,
-        ]
-        .map(Into::into)
-        .into();
+        let mut args: Vec<String> = ALONE.map(Into::into).into();
+        args.extend(["--tools".into(), TOOLS.into()]);
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
@@ -362,12 +373,12 @@ impl Adapter for Claude {
         for path in assignment.readable.iter().filter(|path| path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
-        let by_use = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = by_use.or(assignment.model.as_ref()) {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        if let Some(model) = assignment.model.as_ref().or(first) {
             args.extend(["--model".into(), model.clone()]);
         }
-        if let Some(effort) = assignment.effort {
-            args.extend(["--effort".into(), effort.as_str().into()]);
+        if let Some(effort) = &assignment.effort {
+            args.extend(["--effort".into(), effort.clone()]);
         }
         // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
         env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
@@ -411,7 +422,7 @@ const MODELS: [&str; 7] = [
 ];
 
 /// An empty settings folder keeps the owner's sign-in out, so their plan never pays instead.
-fn through(by_use: &ByUse, folder: &Path) -> Vec<(String, String)> {
+fn through(by_use: &ByUse, model: &str, folder: &Path) -> Vec<(String, String)> {
     let headers = by_use.headers.iter();
     let headers: Vec<_> = headers
         .map(|(name, value)| format!("{name}: {value}"))
@@ -423,7 +434,7 @@ fn through(by_use: &ByUse, folder: &Path) -> Vec<(String, String)> {
     if !headers.is_empty() {
         env.push(("ANTHROPIC_CUSTOM_HEADERS".into(), headers.join("\n")));
     }
-    env.extend(MODELS.map(|name| (name.into(), by_use.model.clone())));
+    env.extend(MODELS.map(|name| (name.into(), model.into())));
     env
 }
 

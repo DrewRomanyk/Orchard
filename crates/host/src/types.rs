@@ -288,6 +288,8 @@ sent! {
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
+        /// What its next run asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         run: Run,
         /// Why a question would skip the Lead now, in plain words.
         detail: String,
@@ -418,6 +420,8 @@ sent! {
         /// When the next of them starts, in a sentence.
         says: String,
         ;
+        /// What each of them asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
         stuck: String,
     }
@@ -637,6 +641,9 @@ sent! {
         /// from before an accepted result does not come back if that is reopened.
         taken_up: Vec<Message>,
         ;
+        /// What the owner chose last for a phase of this name in the project, for each account where
+        /// they chose anything.
+        chosen_before: Vec<ChosenBefore>,
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
         /// nobody can tell. Say it beside Start and Continue.
@@ -666,6 +673,8 @@ sent! {
         publication: i64,
         revision: i64,
         ;
+        /// Absent if the owner chose nothing.
+        asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
         /// log shows. Absent before the first time, and for a Lead. An open page hears of it once a
         /// minute at least. A long command gives no sign, and a tool that tries again after an
@@ -693,6 +702,8 @@ sent! {
         /// It worked. Otherwise the tool was only asked for it, and did not say which one worked.
         answered: bool,
     }
+
+    struct ChosenBefore { account_id: Id, asks: Asks, }
 
     struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
 
@@ -1006,6 +1017,27 @@ sent! {
         at: String,
         /// If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before.
         answered: bool,
+    }
+
+    /// What an account's tool says about its models. Orchard keeps no list of its own.
+    struct Models {
+        /// In the tool's order. Empty if nobody knows, and then `why` says so.
+        models: Vec<OfferedModel>,
+        ;
+        why: String,
+    }
+
+    struct OfferedModel {
+        /// What a run asks for.
+        name: String,
+        ;
+        /// What people call it.
+        title: String,
+        /// The full name that `name` stands for at the moment.
+        stands_for: String,
+        /// How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+        /// and empty if there is nothing to choose.
+        efforts: Vec<String>,
     }
 
     struct KeptAnswer {
@@ -1374,6 +1406,19 @@ pub struct HowToTry {
     pub note: Option<String>,
 }
 
+/// What the owner chose for a run, in the tool's own words. It takes its own default for what is
+/// absent. This is what it was asked for, and not what answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct Asks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// How hard it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1539,9 +1584,11 @@ received! {
         was: Option<LeadShown>,
         /// The generation of the Lead's run if one was going on.
         working: Option<i64>,
+        /// What it asks its tool for, from its next run on.
+        asks: Option<Asks>,
     }
 
-    struct LeadShown { account_id: Id, starts_itself: bool, }
+    struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
 
     struct NewTask {
         request_id: RequestId,
@@ -1588,6 +1635,7 @@ received! {
         signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
+        asks: Option<Asks>,
     }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
@@ -1604,6 +1652,7 @@ received! {
         newest: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
+        asks: Option<Asks>,
     }
 
     /// Nothing of the task starts by itself any more.
@@ -1637,6 +1686,7 @@ received! {
         /// What the next worker gets, as shown.
         earlier: Vec<Id>,
         waiting: Vec<Id>,
+        asks: Option<Asks>,
     }
 
     struct Continue {
@@ -1659,6 +1709,7 @@ received! {
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
+        asks: Option<Asks>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }
@@ -1905,6 +1956,7 @@ received! {
         /// `Account.kind` and `Account.signedIn` on screen.
         kind: AccountKind,
         signed_in: Option<String>,
+        asks: Option<Asks>,
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }

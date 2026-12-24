@@ -44,6 +44,7 @@ fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
         plan: 0,
         policy,
         reach,
+        asks: &orchard_store::Asks::NOTHING,
     }
 }
 

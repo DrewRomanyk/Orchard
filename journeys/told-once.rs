@@ -139,6 +139,7 @@ impl Desk {
             plan: 0,
             policy: OPEN,
             reach: Reach::HostOnly,
+            asks: &orchard_store::Asks::NOTHING,
         }
     }
 

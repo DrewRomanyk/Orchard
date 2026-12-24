@@ -179,6 +179,16 @@ export type AskTool = {
   requestId: string,
 };
 
+/**
+ * What the owner chose for a run, in the tool's own words. It takes its own default for what is
+ * absent. This is what it was asked for, and not what answered.
+ */
+export type Asks = {
+  model?: string,
+  /** How hard it thinks. */
+  effort?: string,
+};
+
 /** The flag of a task that exists and that a line of a Lead's list waits for. */
 export type AwaitedFlag = {
   taskId: string,
@@ -230,6 +240,7 @@ export type ByItself = {
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  asks?: Asks,
 };
 
 /** All of it replaces what was there. */
@@ -305,6 +316,11 @@ export type CheckCommand = {
 
 export type CheckState = "waiting" | "running" | "pass" | "fail" | "cancelled" | "skipped" | "unknown";
 
+export type ChosenBefore = {
+  accountId: string,
+  asks: Asks,
+};
+
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -357,6 +373,7 @@ export type Continue = {
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
+  asks?: Asks,
 };
 
 export type Corrected = {
@@ -676,6 +693,8 @@ export type Lead = {
   needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
+  /** What its next run asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   run?: Run,
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string,
@@ -702,6 +721,7 @@ export type LeadMessage = {
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
+  asks?: Asks,
 };
 
 export type LeadStatus = "idle" | "working" | "stopped";
@@ -749,6 +769,7 @@ export type LineStart = {
   /** `Account.kind` and `Account.signedIn` on screen. */
   kind: AccountKind,
   signedIn?: string,
+  asks?: Asks,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -785,6 +806,13 @@ export type Model = {
   name: string,
   /** It worked. Otherwise the tool was only asked for it, and did not say which one worked. */
   answered: boolean,
+};
+
+/** What an account's tool says about its models. Orchard keeps no list of its own. */
+export type Models = {
+  /** In the tool's order. Empty if nobody knows, and then `why` says so. */
+  models: Array<OfferedModel>,
+  why?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */
@@ -869,6 +897,20 @@ export type Note = {
   outdates?: string,
 };
 
+export type OfferedModel = {
+  /** What a run asks for. */
+  name: string,
+  /** What people call it. */
+  title?: string,
+  /** The full name that `name` stands for at the moment. */
+  standsFor?: string,
+  /**
+   * How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+   * and empty if there is nothing to choose.
+   */
+  efforts?: Array<string>,
+};
+
 export type OlderChecks = {
   taskId: string,
   title: string,
@@ -949,6 +991,11 @@ export type Phase = {
    * from before an accepted result does not come back if that is reopened.
    */
   takenUp: Array<Message>,
+  /**
+   * What the owner chose last for a phase of this name in the project, for each account where
+   * they chose anything.
+   */
+  chosenBefore?: Array<ChosenBefore>,
   blockedBy?: string,
   /**
    * Set if the next worker would start without a merge that this phase waited for, or if
@@ -1421,6 +1468,8 @@ export type Run = {
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /** Absent if the owner chose nothing. */
+  asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
    * log shows. Absent before the first time, and for a Lead. An open page hears of it once a
@@ -1671,6 +1720,8 @@ export type SetLead = {
   was?: LeadShown,
   /** The generation of the Lead's run if one was going on. */
   working?: number,
+  /** What it asks its tool for, from its next run on. */
+  asks?: Asks,
 };
 
 /** The whole plan beside the design. It replaces what was there. */
@@ -1731,6 +1782,7 @@ export type Start = {
   /** What the next worker gets, as shown. */
   earlier: Array<string>,
   waiting: Array<string>,
+  asks?: Asks,
 };
 
 /** The same for a design that is approved already. It takes the place of an earlier one. */
@@ -1747,6 +1799,7 @@ export type StartByItself = {
   newest: number,
   /** `Task.plan.version` on screen. */
   plan: number,
+  asks?: Asks,
 };
 
 /**
@@ -1781,6 +1834,8 @@ export type StartsItself = {
   holds: boolean,
   /** When the next of them starts, in a sentence. */
   says: string,
+  /** What each of them asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   /** It should have started and could not, in a sentence. Orchard tries again. */
   stuck?: string,
 };

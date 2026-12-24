@@ -615,10 +615,11 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 74] = [
+const DOES: [(&str, &str); 75] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
+    ("GET /api/accounts/:id/models", "models x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
@@ -789,6 +790,7 @@ fn sample_of(answer: &str) -> Value {
         "PullRequest" => json!(samples::pull_request()),
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
+        "Models" => json!(samples::models()),
         "ToolAnswer" => json!(samples::tool_answer()),
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),

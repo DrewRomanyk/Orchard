@@ -5,8 +5,14 @@ use orchard_core::{AccountKind, delivery::QUESTION};
 use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
-    Store, commands::Tap, leads::may_act, projects::kind_name, read::SaveView, sessions::Role,
-    values::new_id, workers::Worker,
+    Store,
+    commands::Tap,
+    leads::may_act,
+    projects::kind_name,
+    read::SaveView,
+    sessions::Role,
+    values::new_id,
+    workers::{Asks, Worker},
 };
 
 /// One tool call of a run. The bridge makes the ID and sends it again if it lost the reply.
@@ -63,6 +69,7 @@ pub struct Standing {
     pub files: String,
     /// This worker saved something itself.
     pub has_saved: bool,
+    pub asks: Asks,
 }
 
 /// Something a worker was handed.
@@ -320,11 +327,13 @@ impl Store {
             i64,
             String,
             Option<String>,
+            Option<String>,
+            Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
-            r.base, s.files
+            r.base, s.files, r.asked_model, r.asked_effort
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
                 (SELECT max(number) FROM saves o WHERE o.space=r.space AND o.phase=r.phase
@@ -337,7 +346,18 @@ impl Store {
         .fetch_optional(&self.0)
         .await?;
         Ok(row.map(
-            |(project, task, account, read_only, publication, after, base, files)| Standing {
+            |(
+                project,
+                task,
+                account,
+                read_only,
+                publication,
+                after,
+                base,
+                files,
+                model,
+                effort,
+            )| Standing {
                 project,
                 task,
                 account,
@@ -346,6 +366,7 @@ impl Store {
                 after,
                 has_saved: files.is_some(),
                 files: files.unwrap_or(base),
+                asks: Asks { model, effort },
             },
         ))
     }
