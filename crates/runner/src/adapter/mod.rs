@@ -160,6 +160,8 @@ pub enum Stream {
 pub enum LineKind {
     Said,
     Ran,
+    /// It looked at files with a tool of its own.
+    Read,
     Edited,
     Orchard,
     Problem,

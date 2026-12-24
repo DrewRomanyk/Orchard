@@ -490,9 +490,18 @@ impl Orchard {
         let mut ended = None;
         let mut lines = Vec::new();
         let mut gave_sign = false;
+        // The paths of the worker's own files are short in the log.
+        let folder = format!("{}/", self.places.work(worker).display());
         for event in batch.drain(..) {
             match event {
-                Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                Event::Line(line) => {
+                    let text = match line.kind {
+                        LineKind::Read | LineKind::Edited => line.text.replace(&folder, ""),
+                        // A command is shown as it ran.
+                        _ => line.text,
+                    };
+                    lines.push((log_kind(line.kind), text));
+                }
                 Event::Sign => gave_sign = true,
                 Event::Ended(end) => ended = Some(end),
             }
@@ -916,7 +925,7 @@ fn files(count: i64) -> String {
 pub(super) fn log_kind(kind: LineKind) -> LogKind {
     match kind {
         LineKind::Said => LogKind::Said,
-        LineKind::Ran => LogKind::Ran,
+        LineKind::Ran | LineKind::Read => LogKind::Ran,
         LineKind::Edited => LogKind::Edited,
         LineKind::Orchard => LogKind::Orchard,
         LineKind::Problem => LogKind::Problem,

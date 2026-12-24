@@ -1,4 +1,4 @@
-use std::{env, fs, path::Path, path::PathBuf, time::Duration};
+use std::{env, fs, iter::once, path::Path, path::PathBuf, time::Duration};
 
 use serde_json::{Map, Value, json};
 
@@ -31,16 +31,27 @@ const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_St
 /// time after the run, and no setting leaves them out.
 const HOOK: &str = include_str!("antigravity-hook.sh");
 
+/// What the hook says when it refuses.
+const REFUSED: &str = "Orchard does not allow this. Go on without it.";
+
 /// What the hook reads a call with. The first is part of macOS, the second a package on Linux.
 const HOOK_READERS: [&str; 2] = ["/usr/bin/plutil", "/usr/bin/jq"];
 
-/// Tools that stay in the folder and need no more than their name in the log.
-const LOCAL: &[&str] = &[
+/// Tools that look at files. The log says at which.
+const READS: &[&str] = &[
     "read_file",
     "view_file",
     "list_dir",
     "find_by_name",
     "grep_search",
+];
+
+/// Its own list of steps. It reaches nothing, but it is no tool that Orchard knows, so the hook
+/// refuses it. Models try it anyway and go on without it.
+const NOTES: &str = "update_steps";
+
+/// Tools that stay in the folder and need no more than their name in the log.
+const LOCAL: &[&str] = &[
     "command_status",
     "manage_task",
     "send_command_input",
@@ -518,8 +529,12 @@ fn tool(step: &Value) -> Vec<LogLine> {
     let input = &step["tool_info"]["parameters"];
     let error = at(step, "/tool_info/error/message");
     let own = name.strip_prefix("mcp_orchard_");
+    if name == NOTES && error.contains(REFUSED) {
+        return Vec::new();
+    }
     let line = match name {
-        _ if own.is_some() || name == "run_command" || LOCAL.contains(&name) => None,
+        _ if own.is_some() || name == "run_command" => None,
+        _ if LOCAL.contains(&name) || READS.contains(&name) => None,
         "write_file"
         | "edit_file"
         | "write_to_file"
@@ -533,7 +548,11 @@ fn tool(step: &Value) -> Vec<LogLine> {
         return reached_out(&what, input);
     }
     if !error.is_empty() {
-        return vec![LogLine::new(LineKind::Problem, format!("{name}: {error}"))];
+        let what = match READS.contains(&name) {
+            true => looked(name, input),
+            false => name.into(),
+        };
+        return vec![LogLine::new(LineKind::Problem, format!("{what}: {error}"))];
     }
     vec![match (own, name) {
         (Some(tool), _) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
@@ -541,6 +560,7 @@ fn tool(step: &Value) -> Vec<LogLine> {
             let output = at(step, "/tool_info/output");
             ran(at(input, "/CommandLine"), code(output), output)
         }
+        _ if READS.contains(&name) => LogLine::new(LineKind::Read, looked(name, input)),
         _ if LOCAL.contains(&name) => LogLine::new(LineKind::Ran, name),
         _ => {
             let path = match at(input, "/Path") {
@@ -550,6 +570,15 @@ fn tool(step: &Value) -> Vec<LogLine> {
             LogLine::new(LineKind::Edited, path)
         }
     }]
+}
+
+/// The tool with every short text it was given, because each has other names for a path or a
+/// search, and a later version may have more.
+fn looked(name: &str, input: &Value) -> String {
+    let given = input.as_object().into_iter().flatten();
+    let given = given.filter_map(|(_, value)| value.as_str());
+    let given = given.filter(|text| !text.is_empty() && text.chars().count() <= 300);
+    once(name).chain(given).collect::<Vec<_>>().join(" ")
 }
 
 /// The code is only given in words, on a line of its own.
@@ -586,6 +615,24 @@ fn result(result: &Value) -> Ending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_says_which_file_and_not_that_a_list_of_steps_was_refused() {
+        assert!(HOOK.contains(REFUSED));
+        let step = |name: &str, input: Value, error: &str| {
+            tool(&json!({ "tool_name": name, "tool_info": {
+                "parameters": input, "error": { "message": error },
+            } }))
+        };
+        let read = step("read_file", json!({ "Path": "/work/a.txt", "StartLine": 3 }), "");
+        assert_eq!(read, [LogLine::new(LineKind::Read, "read_file /work/a.txt")]);
+        let refused = format!("tool call denied by pre-tool hook: {REFUSED}");
+        assert_eq!(step(NOTES, json!({ "steps": "one" }), &refused), []);
+        // If it ran, the hook did not do its work. And whatever could reach out stays in the log.
+        assert!(step(NOTES, json!({}), "")[0].always);
+        let search = step("search_web", json!({ "query": "pomelo" }), &refused);
+        assert!(search[0].always && search[0].text.contains("pomelo"));
+    }
 
     #[test]
     fn a_hook_that_can_read_nothing_is_told_before_a_run() {
