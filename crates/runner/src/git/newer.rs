@@ -35,7 +35,7 @@ impl Project {
                 conflicts: vec![],
             }));
         }
-        if self.newest_there(work, newer)?.is_none() {
+        if self.common(work, newer)?.is_none() {
             return refused(
                 "Git finds no commit that both have, so Orchard cannot bring them together. If the \
                  history in your folder is cut off, run git fetch --unshallow there.",

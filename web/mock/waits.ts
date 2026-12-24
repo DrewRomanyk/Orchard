@@ -80,6 +80,13 @@ export function sentence(step: string, holds: Held[], title: (id: string) => str
   return `${step} waits until ${clause(holds, title, () => true)}.${unseen && ` Orchard cannot see whether ${unseen}. Say so once it is true.`}${never.join("")}${never.length ? ` Choose what ${step} waits for instead.` : ""}`;
 }
 
+/** When a step starts by itself. `after` is the phase before it, if that is not accepted yet. `later` are the ones after it that the owner approved too. */
+export function starts(step: string, account: string, after: string | undefined, holds: Held[], later: string[], title: (id: string) => string): string {
+  const once = and([after === undefined ? "" : `${after} is accepted`, clause(holds, title, () => true)].filter(Boolean));
+  const then = later.length ? ` Then ${and(later)} ${later.length === 1 ? "does too, as" : "do too, each as"} soon as it can.` : "";
+  return `${step} starts by itself with ${account}${once && ` once ${once}`}.${then}`;
+}
+
 const leadsTo = (step: Step, point: Point) => step === 0 || at(point) >= at(step === MERGING ? "merged" : "accepted");
 
 /** The shortest circle that a wait of `task` closes, as each task with its wait. */

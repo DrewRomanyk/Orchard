@@ -2486,6 +2486,11 @@ fn what_somebody_changed_in_between_is_said() {
     assert_eq!((there.branches(), there.posts()), (main, 0));
 }
 
+/// Orchard's own copy.
+fn bare_of(there: &There) -> PathBuf {
+    there.desk.root().join("private/project.git")
+}
+
 /// The same place after number 7 was opened, with the request for a later commit on top. Number 7
 /// has whatever the branch has, as at GitHub.
 fn a_later_one() -> (There, Request) {
@@ -2542,6 +2547,24 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
     let look = (there.desk.project).look(&there.one, Got::UNKNOWN, false);
     assert_eq!(look.unwrap().found, Found::Ours(ours(7)));
 
+    // GitHub's pull request does not show it yet, and nobody knows whether it will. So that is no
+    // no, however the push ended, until enough time has passed.
+    fs::write(there.path("head"), first.as_str()).unwrap();
+    let look = |settled| there.desk.project.look(&there.one, Got::UNKNOWN, settled);
+    let found = look(false).unwrap();
+    assert_eq!(
+        (found.found, found.got),
+        (Found::Nothing, got(Known::Yes, Known::Maybe))
+    );
+    assert_eq!(look(true).unwrap().got, got(Known::Yes, Known::No));
+    // One that is closed gets nothing any more.
+    fs::write(there.path("state"), "closed").unwrap();
+    let found = look(false).unwrap();
+    assert_eq!(found.got, got(Known::Yes, Known::No));
+    assert!(found.says.unwrap().contains("does not have it"));
+    fs::write(there.path("state"), "open").unwrap();
+    fs::remove_file(there.path("head")).unwrap();
+
     // Somebody takes it out again. It does not come back by itself.
     let back = ["update-ref", "refs/heads/orchard/t1-alarms", first.as_str()];
     git(&there.git, &back);
@@ -2563,7 +2586,7 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
         ..one_commit(&there.desk)
     };
     let theirs = there.desk.project.commit_to_send(&theirs).unwrap();
-    let bare = there.desk.root().join("private/project.git");
+    let bare = bare_of(&there);
     let to = format!("{theirs}:refs/heads/orchard/t1-alarms");
     let pushes = |to: &str| git(&bare, &["push", "-q", there.git.to_str().unwrap(), to]);
     pushes(&to);
@@ -2574,6 +2597,31 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
     assert!(look.unwrap().says.unwrap().contains("something else"));
     let has = || git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
     assert_eq!(has().trim(), theirs.as_str());
+
+    // Somebody set the branch back between the look and the push, so only the push can see it. Git
+    // alone would take the commit, because it still comes after what is there.
+    let (mut there, later) = a_later_one();
+    there.one = later;
+    let moved = there.path("moved.git");
+    let (from, to) = (there.git.to_str().unwrap(), moved.to_str().unwrap());
+    git(&bare_of(&there), &["clone", "-q", "--bare", from, to]);
+    let back = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
+    git(&moved, &back);
+    let goes = format!("url.{to}.pushInsteadOf");
+    git(&bare_of(&there), &["config", &goes, from]);
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("could not be sent"), "{half:?}");
+    let [main, now] = ["main", "orchard/t1-alarms"].map(|name| git(&moved, &["rev-parse", name]));
+    assert_eq!(now, main);
+
+    // The push arrives, and then GitHub cannot be asked. That is no no either.
+    let (mut there, later) = a_later_one();
+    there.one = later;
+    let form = there.path("form");
+    there.hook("post-receive", &format!("rm '{}'", form.display()));
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
 
     // It is merged or closed, or for another branch.
     let (mut there, later) = a_later_one();

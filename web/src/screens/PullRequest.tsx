@@ -36,7 +36,7 @@ export function PullRequestPart({ task, project, ...open }: Looking & { task: Ta
   if (sent) return <Card><Sent task={task} project={project} sent={sent} result={result} may={may} {...open} /></Card>;
   if (!may || !project) return null;
   if (!project.upstream) {
-    return <p className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
+    return <p id={HEAD} tabIndex={-1} className="text-muted-foreground">To open a pull request for this task from here, name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>.</p>;
   }
   if (open.looking) return <Card><Proposal task={task} project={project} look={open.look} /></Card>;
   return (
@@ -101,7 +101,7 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
     title: "the title that Orchard proposes", text: "the text that Orchard proposes", programsUnsure: "whether GitHub takes such files from you",
   });
   const leave = () => { look(undefined); focusOn(HEAD); };
-  if (value) return <Proposed task={task} of={value} shown={shown} again={sent?.resultId === value.sends.resultId} leave={leave} />;
+  if (value) return <Proposed task={task} of={value} shown={shown} again={sent?.resultId === value.sends.resultId && !sent.onto} leave={leave} />;
   if (!refusal) return <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub what is there. Nothing is sent.</p>;
   return (
     <>
@@ -200,10 +200,10 @@ function Conflicts({ of: { sends, conflicts, baseReadAt } }: { of: PullRequest }
     <div className="note">
       {conflicts ? (
         <>
-          <p><b>Since this task started, <Name of={sends.base} /> got other changes that do not fit together with it,</b> in {one ? "this file" : "these files"}:</p>
+          <p><b>{sends.onto ? <><Name of={sends.base} /> has</> : <>Since this task started, <Name of={sends.base} /> got</>} other changes that do not fit together with it,</b> in {one ? "this file" : "these files"}:</p>
           <ul className="pl-4.5">{conflicts.slice(0, MOST).map((name) => <li key={name}><Name of={name} /></li>)}</ul>
           {conflicts.length > MOST && <p>And in {count(conflicts.length - MOST, "more file")}.</p>}
-          <p>You can still send it: GitHub opens the pull request, but nobody can merge it there until somebody has decided what should become of {one ? "it" : "them"}. GitHub calls that a conflict.</p>
+          <p>You can still send it{sends.onto ? "" : ": GitHub opens the pull request"}, but nobody can merge {sends.onto ? <>#{sends.onto}</> : "it"} there until somebody has decided what should become of {one ? "it" : "them"}. GitHub calls that a conflict.</p>
         </>
       ) : <p><b>Nobody knows whether this fits together with <Name of={sends.base} />,</b> because git could not tell. You can still send it. If it does not fit, GitHub says so, and somebody has to solve that before the merge.</p>}
       <p className="text-sm text-muted-foreground">Orchard last read <Name of={sends.base} />: <When at={baseReadAt} />.</p>

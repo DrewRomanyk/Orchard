@@ -52,6 +52,17 @@ Give Orchard's own project these checks.
 
 The browser tests are left out too, because they need a browser and a local port.
 
+### Try a result in the browser
+
+In the settings of Orchard's own project, "Trying a result" gets these values. The page then runs with its mock, so it shows sample data and nothing that a result changed in the Host.
+
+| Field | Value |
+|---|---|
+| Command that serves the page | `sh -c 'node web/scripts/offline.mjs && cd web && exec node node_modules/vite/bin/vite.js --mode mock'` |
+| Address to open | `/#code=orchard-demo` |
+
+The code belongs in the address. With `/` alone, the page asks for a one-time code that no terminal shows you. The packages come from the [downloads you prepared](#prepare-the-downloads-once).
+
 ### When to run what
 
 Install the web packages once with `mise exec -- pnpm --dir web install --frozen-lockfile`. Then, outside Orchard's sandbox:

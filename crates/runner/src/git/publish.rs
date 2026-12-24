@@ -146,6 +146,15 @@ pub struct Half {
     pub why: String,
 }
 
+/// How an open pull request stands that should get our commit.
+struct Now {
+    opened: Opened,
+    has_ours: bool,
+    /// It has what was sent to it before, and nothing newer.
+    only_before: bool,
+    base: String,
+}
+
 struct NotOpened {
     error: crate::Error,
     /// GitHub said no, so there is none. Otherwise nobody knows.
@@ -258,6 +267,9 @@ impl Project {
     /// one came. If there is none yet, write down that the branch arrived and then call
     /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise.
     pub fn bring(&self, one: &Request, mut got: Got) -> std::result::Result<Option<Opened>, Half> {
+        if let Some(onto) = &one.onto {
+            return self.bring_onto(one, onto, got);
+        }
         // Until something new is known, what an earlier try left still counts.
         let half = |got, error: crate::Error| Half {
             got,
@@ -269,15 +281,36 @@ impl Project {
             Found::Ours(opened) => return Ok(Some(opened)),
             // Of one whose answer was lost, this proves nothing yet. See [`Project::look`].
             Found::Nothing => {}
-            Found::Another { number } if one.goes_onto(number) => {}
             other => {
                 let why = one.says(&other).unwrap_or_default();
                 return Err(Half { got, why });
             }
         }
-        if let Some(onto) = &one.onto {
-            one.still_takes(onto).map_err(|error| half(got, error))?;
+        self.push(one, &mut got).map_err(|error| half(got, error))?;
+        Ok(None)
+    }
+
+    /// Brings a later commit to the pull request that is known by its number. So nothing here
+    /// searches for one or adds a branch.
+    fn bring_onto(
+        &self,
+        one: &Request,
+        onto: &Onto,
+        mut got: Got,
+    ) -> std::result::Result<Option<Opened>, Half> {
+        let half = |got, error: crate::Error| Half {
+            got,
+            why: error.to_string(),
+        };
+        let now = one.asked(onto).map_err(|error| half(got, error))?;
+        if now.has_ours {
+            return Ok(Some(now.opened));
         }
+        if now.opened.stood != Stood::Open {
+            // It never gets a commit any more.
+            got.request = Known::No;
+        }
+        (one.still_takes(onto, &now)).map_err(|error| half(got, error))?;
         self.push(one, &mut got).map_err(|error| half(got, error))?;
         Ok(None)
     }
@@ -286,6 +319,20 @@ impl Project {
     /// arrive after this looked. So something that may be there is only missing if `settled`: the
     /// caller waited long enough.
     pub fn look(&self, one: &Request, got: Got, settled: bool) -> Result<Looked> {
+        let onto = one.onto.as_ref().map(|onto| one.asked(onto));
+        let onto = onto.transpose()?;
+        if let Some(now) = &onto
+            && now.has_ours
+        {
+            return Ok(Looked {
+                found: Found::Ours(now.opened.clone()),
+                got: Got {
+                    branch: Known::Yes,
+                    request: Known::Yes,
+                },
+                says: None,
+            });
+        }
         let missing = |before| match before {
             Known::Maybe if settled => Known::No,
             before => before,
@@ -295,6 +342,26 @@ impl Project {
             At::Ours | At::More => Known::Yes,
             At::Nothing | At::Before | At::Other => missing(got.branch),
         };
+        if let (Some(now), Some(onto)) = (onto, &one.onto) {
+            let open = now.opened.stood == Stood::Open;
+            return Ok(Looked {
+                found: Found::Nothing,
+                got: Got {
+                    branch,
+                    request: if open {
+                        missing(got.request)
+                    } else {
+                        Known::No
+                    },
+                },
+                says: match at {
+                    _ if !open => Some(one.too_late(onto.number, now.opened.stood)),
+                    At::Ours => None,
+                    At::Before if branch != Known::Yes => None,
+                    at => Some(one.somebody_changed(at)),
+                },
+            });
+        }
         let found = one.find(branch == Known::Yes)?;
         let request = match found {
             Found::Ours(_) => Known::Yes,
@@ -302,8 +369,7 @@ impl Project {
         };
         let says = match (&found, at) {
             (Found::Ours(_), _) | (_, At::Ours) => one.says(&found),
-            (_, At::Nothing) if branch != Known::Yes && one.onto.is_none() => one.says(&found),
-            (_, At::Before) if branch != Known::Yes => one.says(&found),
+            (_, At::Nothing) if branch != Known::Yes => one.says(&found),
             (_, at) => one.says(&found).or_else(|| Some(one.somebody_changed(at))),
         };
         Ok(Looked {
@@ -314,15 +380,24 @@ impl Project {
     }
 
     /// Adds the branch if there is none of this name, or a commit on top of what was sent to an open
-    /// pull request. Nothing that is there is ever changed or taken away, and what arrived once is not sent again: its pull request can be merged and its branch removed.
+    /// pull request. Nothing that is there is ever changed or taken away, and what arrived once is
+    /// not sent again: its pull request can be merged and its branch removed.
     fn push(&self, one: &Request, got: &mut Got) -> Result<()> {
+        // An open pull request follows its branch by itself. So whatever may be on the branch may be
+        // in it too, until it says so itself.
+        let arrived = |got: &mut Got, branch| {
+            got.branch = branch;
+            if one.onto.is_some() {
+                got.request = Known::Maybe;
+            }
+        };
         match self.branch_at(one)? {
             At::Ours => {
-                got.branch = Known::Yes;
+                arrived(got, Known::Yes);
                 return Ok(());
             }
             At::More => {
-                got.branch = Known::Yes;
+                arrived(got, Known::Yes);
                 return refused(one.somebody_changed(At::More));
             }
             At::Nothing if got.branch != Known::Yes && one.onto.is_none() => {}
@@ -342,24 +417,24 @@ impl Project {
             .arg(format!("{}:{branch}", one.commit))
             .run_within(SENDING, b"");
         let Err(error) = sent else {
-            got.branch = Known::Yes;
+            arrived(got, Known::Yes);
             return Ok(());
         };
         // Only the answer can be lost.
         match self.branch_at(one) {
             Ok(At::Ours) => {
-                got.branch = Known::Yes;
+                arrived(got, Known::Yes);
                 Ok(())
             }
             Ok(At::More) => {
-                got.branch = Known::Yes;
+                arrived(got, Known::Yes);
                 refused(one.somebody_changed(At::More))
             }
             Ok(At::Other) => refused(one.somebody_changed(At::Other)),
             looked => {
                 // Without a clear no, it can still arrive.
                 if looked.is_err() || !error.to_string().contains("rejected]") {
-                    got.branch = Known::Maybe;
+                    arrived(got, Known::Maybe);
                 }
                 refused(format!(
                     "The branch {} could not be sent to {}: {error}",
@@ -369,11 +444,14 @@ impl Project {
         }
     }
 
-    /// Opens the pull request for the branch that [`Project::bring`] left there, or looks whether the
-    /// open one has it. That only if the branch still has our commit. After that look somebody can change it within the same second, and then this
-    /// says what was opened.
+    /// Opens the pull request for the branch that [`Project::bring`] left there, but only if the
+    /// branch still has our commit. After that look somebody can change it within the same second,
+    /// and then this says what was opened. Or waits until the open one has a later commit.
     pub fn ask_for(&self, one: &Request, mut got: Got) -> std::result::Result<Opened, Half> {
         got.branch = Known::Yes;
+        if let Some(onto) = &one.onto {
+            return one.has_arrived(onto);
+        }
         let why = match self.branch_at(one) {
             Ok(At::Ours) => None,
             Ok(at) => Some(one.somebody_changed(at)),
@@ -381,9 +459,6 @@ impl Project {
         };
         if let Some(why) = why {
             return Err(Half { got, why });
-        }
-        if let Some(onto) = &one.onto {
-            return one.has_arrived(onto, got);
         }
         let NotOpened { error, refused } = match one.ask_to_open() {
             Ok(listed) => return one.as_opened(&listed, got),
@@ -465,7 +540,6 @@ impl Request {
         } = &self.place;
         match found {
             Found::Nothing | Found::Ours(_) => None,
-            Found::Another { number } if self.goes_onto(*number) => None,
             Found::Elsewhere { number, base } => Some(format!(
                 "Pull request #{number} at {repository} has this commit, but it is for {base} and \
                  not for {ours}."
@@ -477,26 +551,35 @@ impl Request {
         }
     }
 
-    fn goes_onto(&self, number: u64) -> bool {
-        self.onto.as_ref().is_some_and(|onto| onto.number == number)
-    }
-
-    /// Whether the pull request is still one that a later commit can go onto. What its branch has is
-    /// asked right before the push.
-    fn still_takes(&self, onto: &Onto) -> Result<()> {
-        let (number, repository) = (onto.number, &self.place.repository);
+    /// What the open pull request that should get our commit has now.
+    fn asked(&self, onto: &Onto) -> Result<Now> {
+        let number = onto.number;
         let one = match self.numbered(number)? {
             Ok(one) => one,
             Err(why) => return refused(why),
         };
-        match one.opened(&self.commit).stood {
-            Stood::Open => {}
-            stood => return refused(self.too_late(number, stood)),
+        let opened = one.opened(&self.commit);
+        let only_before = one.head.sha == onto.before.as_str();
+        Ok(Now {
+            // Somebody can have gone on with the branch.
+            has_ours: opened.as_sent || !only_before && self.has_ours(number)?,
+            only_before,
+            base: one.base.name,
+            opened,
+        })
+    }
+
+    /// Whether the pull request is still one that a later commit can go onto. What its branch has is
+    /// asked right before the push.
+    fn still_takes(&self, onto: &Onto, now: &Now) -> Result<()> {
+        let (number, repository) = (onto.number, &self.place.repository);
+        if now.opened.stood != Stood::Open {
+            return refused(self.too_late(number, now.opened.stood));
         }
-        if one.base.name != self.place.branch {
+        if now.base != self.place.branch {
             return refused(format!(
                 "Pull request #{number} at {repository} is for {} now, and not for {}.",
-                plain(one.base.name.as_bytes(), 200),
+                plain(now.base.as_bytes(), 200),
                 self.place.branch
             ));
         }
@@ -515,34 +598,30 @@ impl Request {
         )
     }
 
-    /// Our commit is on the branch now. GitHub can take a moment until its pull request has it.
-    fn has_arrived(&self, onto: &Onto, got: Got) -> std::result::Result<Opened, Half> {
+    /// Our commit is on the branch now. GitHub can take a moment until its pull request has it, and
+    /// until then nobody knows.
+    fn has_arrived(&self, onto: &Onto) -> std::result::Result<Opened, Half> {
         let number = onto.number;
         let half = |request, why| {
-            let got = Got { request, ..got };
+            let branch = Known::Yes;
+            let got = Got { branch, request };
             Err(Half { got, why })
         };
         for pause in ARRIVES {
             std::thread::sleep(pause);
-            let one = match self.numbered(number) {
-                Ok(Ok(one)) => one,
-                Ok(Err(why)) => return half(Known::Maybe, why),
+            let now = match self.asked(onto) {
+                Ok(now) => now,
                 Err(error) => return half(Known::Maybe, error.to_string()),
             };
-            let opened = one.opened(&self.commit);
-            if opened.as_sent {
-                return Ok(opened);
+            if now.has_ours {
+                return Ok(now.opened);
             }
-            if one.head.sha != onto.before.as_str() {
-                // Somebody went on with the branch right after the push.
-                return match self.has_ours(number) {
-                    Ok(true) => Ok(opened),
-                    Ok(false) => half(Known::No, self.somebody_changed(At::Other)),
-                    Err(error) => half(Known::Maybe, error.to_string()),
-                };
+            if now.opened.stood != Stood::Open {
+                return half(Known::No, self.too_late(number, now.opened.stood));
             }
-            if opened.stood != Stood::Open {
-                return half(Known::No, self.too_late(number, opened.stood));
+            if !now.only_before {
+                // Somebody put something else into the branch right after the push.
+                return half(Known::No, self.somebody_changed(At::Other));
             }
         }
         let why = format!("GitHub does not show the later commit in #{number} yet.");

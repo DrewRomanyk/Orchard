@@ -39,6 +39,15 @@ pub enum Begun {
     Fenced,
 }
 
+/// One worker whose work is in a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worked {
+    pub generation: i64,
+    pub account: String,
+    /// What it said of its result. `None` if it ended without one and another went on.
+    pub summary: Option<String>,
+}
+
 /// Where a worker stands. The next save builds on this.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
@@ -758,16 +767,9 @@ impl Store {
         if aside.is_some() {
             return Ok(aside);
         }
-        let mut from: Option<(i64, String)> = started_from(&mut tx, space, phase, of, None).await?;
+        let way = way_to(&mut tx, space, phase, of).await?;
         // Each worker starts from the last save before it. The first one of them started the work.
-        while let Some((generation, base)) = &from {
-            let before = started_from(&mut tx, space, phase, base, Some(*generation)).await?;
-            if before.is_none() {
-                break;
-            }
-            from = before;
-        }
-        let Some((_, first)) = from else {
+        let Some((_, first, _)) = way.into_iter().next() else {
             return Ok(None);
         };
         // An earlier save keeps the start that it had. This has to agree with `phase_facts`.
@@ -795,6 +797,59 @@ impl Store {
         .fetch_all(&self.0)
         .await
     }
+
+    /// Everybody whose work is in a commit of a phase, oldest first. `since` is an earlier commit of
+    /// the phase whose own work does not count. If the way does not lead over it, all of it counts.
+    pub async fn made_by(
+        &self,
+        space: &str,
+        phase: &str,
+        commit: &str,
+        since: Option<&str>,
+    ) -> Result<Vec<Worked>> {
+        let mut tx = self.0.begin().await?;
+        let mut way = way_to(&mut tx, space, phase, commit).await?;
+        if let Some(there) = way.iter().rposition(|(_, _, to)| Some(&**to) == since) {
+            way.drain(..=there);
+        }
+        let mut all = Vec::new();
+        for (generation, _, _) in way.iter().filter(|(_, base, to)| base != to) {
+            let (account, summary) = sqlx::query_as(
+                "SELECT r.account, (SELECT o.summary FROM results o WHERE o.space=r.space
+                    AND o.phase=r.phase AND o.generation=r.generation)
+                FROM runs r WHERE r.space=? AND r.phase=? AND r.generation=?",
+            )
+            .bind(space)
+            .bind(phase)
+            .bind(generation)
+            .fetch_one(&mut *tx)
+            .await?;
+            all.push(Worked {
+                generation: *generation,
+                account,
+                summary,
+            });
+        }
+        Ok(all)
+    }
+}
+
+/// Every worker on the way to a commit of a phase, oldest first: its generation, what it started
+/// from, and its save that the way leads over.
+async fn way_to(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    commit: &str,
+) -> Result<Vec<(i64, String, String)>> {
+    let mut way = Vec::new();
+    let (mut to, mut before) = (commit.to_owned(), None);
+    while let Some((generation, base)) = started_from(tx, space, phase, &to, before).await? {
+        way.push((generation, base.clone(), to));
+        (to, before) = (base, Some(generation));
+    }
+    way.reverse();
+    Ok(way)
 }
 
 /// The first worker, before generation `before`, that saved exactly this commit, and what it

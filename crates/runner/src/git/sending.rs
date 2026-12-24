@@ -227,12 +227,11 @@ impl Project {
         Ok(conflicts.is_empty() && tree == self.tree(there)?)
     }
 
-    /// The newest commit below `sent`, or `sent` itself, that `there` has. `None` if they have
-    /// nothing in common.
-    pub fn newest_there(&self, sent: &Commit, there: &Commit) -> Result<Option<Commit>> {
+    /// The newest commit that both have. `None` if they have nothing in common.
+    pub fn common(&self, one: &Commit, other: &Commit) -> Result<Option<Commit>> {
         let said = self
             .git()
-            .args(["merge-base", sent.as_str(), there.as_str()])
+            .args(["merge-base", one.as_str(), other.as_str()])
             .output(b"")?;
         match said.status.code() {
             Some(0) => Commit::parse(String::from_utf8_lossy(&said.stdout).trim()).map(Some),
