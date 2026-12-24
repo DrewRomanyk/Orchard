@@ -613,8 +613,10 @@ fn changes_are_counted_and_bounded() {
     let runs = fs::Permissions::from_mode(0o755);
     fs::set_permissions(desk.folder.join("many/99"), runs).unwrap();
     let changes = desk.project.changes(&desk.base, &desk.save()).unwrap();
-    assert_eq!((changes.files.len(), changes.more), (500, 103));
-    assert_eq!(changes.more_become, 1);
+    assert_eq!((changes.files.len(), changes.more.len()), (500, 103));
+    let last = changes.more.last().unwrap();
+    assert_eq!((&*last.path, last.added), ("many/99", 1));
+    assert_eq!(last.becomes, Some(Becomes::Program));
 }
 
 #[test]

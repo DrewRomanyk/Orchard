@@ -397,7 +397,7 @@ export class Mock {
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
       if (part === "lead" && more === "messages") return this.#talk(id).slice(-TALK);
-      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: 0 } satisfies Changes;
+      if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies Changes;
     }
     if (kind === "tasks") {
       if (!id) return summaries(w.tasks);
@@ -418,7 +418,7 @@ export class Mock {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: 0 };
+    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -599,7 +599,7 @@ export class Mock {
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...sends,
       },
       baseCommit: NEWEST,
-      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: 0 },
+      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: task.title, text: `${last.result.summary}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...before, ...more,
     };

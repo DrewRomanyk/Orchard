@@ -1007,11 +1007,17 @@ sent! {
         /// The commit that `of` names.
         to: String,
         files: Vec<FileChange>,
-        /// Files changed beyond the ones listed.
-        more: i64,
+        /// All others that changed, without what changed in them.
+        more: Vec<ChangedName>,
+    }
+
+    /// The same as in a `FileChange`.
+    struct ChangedName {
+        path: String,
+        added: i64,
+        removed: i64,
         ;
-        /// How many of those can be run from now on, or not any more, or are links.
-        more_become: i64,
+        becomes: FileKind,
     }
 
     struct FileChange {

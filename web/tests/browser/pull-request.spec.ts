@@ -25,7 +25,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   const task = accepted(orchard);
   const { mock } = orchard;
   const would = {
-    changes: { of: "sent" as const, from: "c0", to: "c1", files: mock.world.changes.get("b7c4410e9d2f")!, more: 12, moreBecome: 2 },
+    changes: { of: "sent" as const, from: "c0", to: "c1", files: mock.world.changes.get("b7c4410e9d2f")!, more: [{ path: "docs/one.md", added: 3, removed: 1 }, { path: "tools/run\u202E", added: 1, removed: 0, becomes: "program" as const }] },
     sends: { ...sends(), public: true, programs: [".github/workflows/check.yml"], notPassed: [{ name: "Recovery journey", state: "fail" as const }] },
     programsUnsure: true,
   };
@@ -36,7 +36,11 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   await expect(part).toContainText("tide/timer at github.com. Everybody can read it.");
   await expect(part).toContainText("Drew <drew@example.com> as your git says, for everybody to read");
   await expect(part).toContainText("list-journeys.mjs2 added, 0 removed, can be run now");
-  await expect(part).toContainText("12 more files changed and are not listed here. Your repository has all of them. 2 of them can be run from now on, or not any more, or became a link.");
+  const names = part.getByRole("group").filter({ hasText: "2 more files changed" });
+  await expect(names.getByRole("listitem")).toHaveCount(0);
+  await names.getByText("2 more files changed").click();
+  await expect(names).toContainText("1 of them can be run from now on, or not any more, or became a link");
+  await expect(names.getByRole("listitem")).toHaveText(["docs/one.md3 added, 1 removed", "tools/run[U+202E]1 added, 0 removed, can be run now"]);
   await expect(part).toContainText("GitHub can run this file as soon as it is there, before anybody merges:.github/workflows/check.yml");
   await expect(part).toContainText("did not say whether from yours");
   await expect(part).toContainText("1 check had not passed when you accepted it: Recovery journey (failed).");
@@ -274,7 +278,7 @@ test("what changed behind a refusal is still a change, and a new place or result
   mock.project("prj-orchard").upstream!.branch = "main";
   mock.changed([], ["prj-orchard"]);
   await expect(part).toContainText("could not be read");
-  mock.wouldSend = { sends: { ...sends(), base: "main", public: true, author: "Kim <kim@example.com>" }, changes: { of: "sent", from: "c0", to: "c1", files: [], more: 1 } };
+  mock.wouldSend = { sends: { ...sends(), base: "main", public: true, author: "Kim <kim@example.com>" }, changes: { of: "sent", from: "c0", to: "c1", files: [], more: [{ path: "a", added: 1, removed: 0 }] } };
   await part.getByRole("button", { name: "Look again" }).click();
   await expect(part).toContainText("Changed while you were here: who can read the repository, the branch it is for, the author and the files.");
   await expect(send).toHaveAccessibleDescription("Off until you have read what changed.");

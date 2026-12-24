@@ -789,7 +789,7 @@ impl Orchard {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
                         let changes = copy.changes(&last, &kept.commit)?;
-                        let files = changes.files.len() + changes.more;
+                        let files = changes.files.len() + changes.more.len();
                         Ok::<_, orchard_runner::Error>(SetAside {
                             reference: kept.reference,
                             files: i64::try_from(files.max(1)).unwrap_or(i64::MAX),
