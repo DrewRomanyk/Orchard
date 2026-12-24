@@ -151,6 +151,13 @@ tcp6 ::1.4001<->*.*,Listen,
         assert_eq!(parse(SAID, 4002), Some(vec![]));
     }
 
+    /// Its real number comes last, whatever it writes before that.
+    #[test]
+    fn a_name_that_pretends_to_be_another_program_changes_nothing() {
+        let named = SAID.replace("a.1,b.128,,", "a.1,,\nb.127,,.128,,");
+        assert_eq!(parse(&named, 4001), parse(SAID, 4001));
+    }
+
     #[test]
     fn what_cannot_be_read_is_not_nobody() {
         for (from, to) in [
@@ -158,6 +165,9 @@ tcp6 ::1.4001<->*.*,Listen,
             (",state,", ",something,"),
             ("a.1,b.128,,", "a"),
             ("a.1,b.128,,", "tcp6 *.4000<->*.128,,"),
+            // The system prints a line break in a name as it is.
+            ("a.1,b.128,,", "x\ny.128,,"),
+            ("a.1,b.128,,", "x.1,,\ntcp4 1:2<->*:*.128,,"),
             ("tcp6 ", "tcp8 "),
             ("::1.4001<->*.*", "::1"),
         ] {
