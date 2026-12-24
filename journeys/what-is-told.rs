@@ -455,6 +455,8 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         finish(&now, None, &["No phone"]).unwrap();
         let done = orchard.until_status(&task, name, "result");
         assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
+        // A check that starts or ends just now would make the decision outdated.
+        orchard.until_checked(&task, name);
         orchard.accept(&task, name, true);
     }
     let review = begin("Review");
