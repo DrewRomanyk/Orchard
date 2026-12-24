@@ -485,13 +485,14 @@ CREATE TABLE IF NOT EXISTS who_accepts (
 CREATE UNIQUE INDEX IF NOT EXISTS one_who_accepts ON who_accepts (space, project, workflow)
 WHERE ended_at IS NULL;
 
--- The setting that each task falls under, if it has one. Two workflows can have the same text, and then
--- the newest counts.
+-- The setting that each task falls under, if it has one. Two workflows can have the same text. Then only
+-- the newest can count, so an older one never comes back when the owner takes that back.
 CREATE VIEW IF NOT EXISTS counting_settings AS
-SELECT t.space, t.id AS task, max(w.number) AS number
+SELECT t.space, t.id AS task, w.number
 FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
-    AND w.snapshot = t.snapshot AND w.ended_at IS NULL
-GROUP BY t.space, t.id;
+    AND w.number = (SELECT max(n.number) FROM who_accepts n
+        WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
+WHERE w.ended_at IS NULL;
 
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,

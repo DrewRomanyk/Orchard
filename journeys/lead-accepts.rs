@@ -805,9 +805,16 @@ async fn a_newer_setting_for_the_same_text_takes_the_place_of_the_older() -> Res
         let lead = trial.lead_with(&result).await?;
         trial.built().await?;
         trial.allow_twin(who).await?;
-        trial.refused(&lead, &result, owner_has("")).await?;
-        let new = trial.desk.store.results_to_offer("home").await?;
+        assert_eq!(trial.yes(&lead, &result).await?, owner_has(""));
+        let store = &trial.desk.store;
+        let new = store.results_to_offer("home").await?;
         assert_eq!(new, [], "both are from before");
+
+        // Taking the newer one back does not bring the older one back to life.
+        done((store.take_back_who_accepts(tap(), &trial.project, &[2])).await?);
+        trial.refused(&lead, &result, owner_has("")).await?;
+        trial.built().await?;
+        assert_eq!(store.results_to_offer("home").await?, []);
     }
     Ok(())
 }
