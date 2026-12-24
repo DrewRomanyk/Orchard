@@ -176,9 +176,14 @@ impl Store {
         }
         if version == 13 {
             // Older data has no such table yet, and gets it with this.
-            let internal = "ALTER TABLE sendings ADD COLUMN internal INTEGER NOT NULL DEFAULT 0
-                CHECK (internal IN (0, 1))";
-            tx.execute(internal).await?;
+            tx.execute(sqlx::raw_sql(
+                "ALTER TABLE sendings ADD COLUMN internal INTEGER NOT NULL DEFAULT 0
+                    CHECK (internal IN (0, 1));
+                ALTER TABLE sendings ADD COLUMN merged_as TEXT;
+                ALTER TABLE sendings ADD COLUMN let_be INTEGER NOT NULL DEFAULT 0
+                    CHECK (let_be IN (0, 1));",
+            ))
+            .await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

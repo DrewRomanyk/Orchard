@@ -996,7 +996,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- request, and `stood` is how that one was then. `unsure_since` is in milliseconds, from when nobody
 -- knew.
 -- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
--- owns the repository if it was `internal`.
+-- owns the repository if it was `internal`. Nothing writes the last two yet: the commit that a merge
+-- made of it, and whether the owner let one be that did not get to the end.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1028,6 +1029,8 @@ CREATE TABLE IF NOT EXISTS sendings (
     seen TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
     internal INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1)),
+    merged_as TEXT,
+    let_be INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

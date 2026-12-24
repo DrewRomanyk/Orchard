@@ -756,7 +756,11 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     // version that did not ask whether the company can.
     let orchard = {
         orchard.stop();
-        place.sql("ALTER TABLE sendings DROP COLUMN internal; PRAGMA user_version = 13; UPDATE clock SET last=last");
+        place.sql(
+            "ALTER TABLE sendings DROP COLUMN internal; ALTER TABLE sendings DROP COLUMN merged_as;
+            ALTER TABLE sendings DROP COLUMN let_be; PRAGMA user_version = 13;
+            UPDATE clock SET last=last",
+        );
         Orchard::start(&place)
     };
     assert_eq!(orchard.task(&task)["pullRequest"], half);
