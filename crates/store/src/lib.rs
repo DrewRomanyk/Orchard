@@ -116,7 +116,11 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 18;
+const VERSION: i64 = JOINED;
+
+/// The version that brought the start of the work that can move. Whoever is merged takes the next
+/// free number, because data with a higher one would skip this step.
+const JOINED: i64 = 18;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -180,7 +184,7 @@ impl Store {
             // It moved a task up whenever its merge was read again.
             tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
         }
-        if (13..18).contains(&version) {
+        if (13..JOINED).contains(&version) {
             // Older data has no such table yet, and gets it with this. Not every 14 and 15 had all
             // of these, because they came one after the other.
             let there: Vec<String> =
@@ -210,7 +214,7 @@ impl Store {
             // It allowed no later one beside one that was opened.
             tx.execute("DROP INDEX IF EXISTS sent_once").await?;
         }
-        if version < 18 {
+        if version < JOINED {
             // Since then the start of the work can move.
             tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
         }
