@@ -129,10 +129,24 @@ function closes(line: string, fence: string): boolean {
   return end !== undefined && end[0] === fence[0] && end.length >= fence.length;
 }
 
+/**
+ * Code, `**strong**` and `*emphasis*`. A star is drawn as a star wherever it may belong to a pattern for files, such as
+ * `build/*, dist/*` or `*.js,*.ts`: it opens something only at the start, after a space or after an opening sign, and
+ * only before what a word can begin with.
+ */
+const INLINE = (() => {
+  const opens = String.raw`(?<=^|[\s(\[{“‘„«—–]|["'](?!\*+["']))`;
+  const first = String.raw`(?![\s*.,;:!?/\\|)\]}])`;
+  const last = String.raw`(?<=[^\s/\\])`;
+  const closes = String.raw`(?![\p{L}\p{N}_*/\\]|\.[\p{L}\p{N}_*])`;
+  const between = (stars: string) => `${opens}${stars}${first}([^*\\n]+?)${last}${stars}${closes}`;
+  return new RegExp(`\`([^\`\\n]+)\`|${between("\\*\\*")}|${between("\\*")}`, "gu");
+})();
+
 export function inline(text: string): Inline[] {
   const out: Inline[] = [];
   let from = 0;
-  for (const m of text.matchAll(/`([^`\n]+)`|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*|(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g)) {
+  for (const m of text.matchAll(INLINE)) {
     if (m.index > from) out.push({ kind: "text", value: text.slice(from, m.index) });
     if (m[1] !== undefined) out.push({ kind: "code", value: m[1] });
     else if (m[2] !== undefined) out.push({ kind: "strong", value: m[2] });

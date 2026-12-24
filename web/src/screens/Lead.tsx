@@ -6,7 +6,7 @@ import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, runWord } from "../ui/words.ts";
-import { RunsAs } from "./AskAgain.tsx";
+import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -117,13 +117,17 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
             <span><b>Nobody</b><small>Every question comes straight to you.</small></span>
           </label></li>
           {accounts.map((a) => (
-            <li key={a.id}><label>
-              <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
-              <span>
-                <b><Inert text={a.name} /></b>
-                <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
-              </span>
-            </label></li>
+            <li key={a.id}>
+              <label>
+                <input type="radio" name="lead" checked={chosen === a.id} disabled={notReady(a) !== undefined} onChange={() => setChosen(a.id)} />
+                <span>
+                  <b><Inert text={a.name} /></b>
+                  <small>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></small>
+                </span>
+              </label>
+              <Kept account={a} />
+              <AskAgain account={a} useful={!a.needsRestart && (a.kept !== undefined || (!a.available && !a.limit))} />
+            </li>
           ))}
         </ul>
       </fieldset>

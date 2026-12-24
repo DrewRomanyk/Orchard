@@ -13,20 +13,26 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await page.goto(`${real.url}#/projects/new`);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(real.repo);
-  await page.getByLabel("Branch new work starts from").fill("main");
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   if (!await page.getByLabel("Check name").count()) await page.getByRole("button", { name: "Add another check" }).click();
   await page.getByLabel("Check name").fill("Says something");
   await page.getByLabel("Command").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
+  await page.getByRole("link", { name: "Change the settings" }).click();
+  await page.getByText("If a check wants to download something").click();
+  await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
+  await page.goBack();
   await page.getByRole("main").getByRole("link", { name: "New task" }).click();
 
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
   await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Acceptance/);
+  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
   await page.getByRole("button", { name: "Create task" }).click();
   await page.getByRole("button", { name: "Approve r1" }).click();
-  await page.getByRole("tab", { name: "Overview" }).click();
+  // The page leads on from each decision, so nobody has to know where the next step is.
+  await expect(page.getByText("Approved. Implement is ready to start.")).toBeVisible();
+  await page.getByRole("button", { name: "Go to Implement" }).click();
 
   const start = page.getByRole("region", { name: "Start Implement" });
   await start.getByRole("radio", { name: /Stand-in/ }).check();
@@ -51,6 +57,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, real }) => {
   await accept.click();
   await expect(page.getByRole("button", { name: /Implement Done/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Verify Ready to start/ })).toBeVisible();
+  await expect(page.getByText("Verify is ready to start.")).toBeVisible();
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: real.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");

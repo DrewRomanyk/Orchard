@@ -19,6 +19,17 @@ use crate::types::Refusal;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Two steps of one start ask once.
 const JUST_NOW: Duration = Duration::from_secs(5);
+
+/// How new the answer has to be that somebody wants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wants {
+    /// The look once a minute.
+    InTurn,
+    /// For a start.
+    JustNow,
+    /// Read after they asked, because something is known now that an older answer cannot have.
+    Anew,
+}
 /// Asked once a minute, and less and less often while it fails.
 const LONGEST_PAUSE: Duration = Duration::from_secs(600);
 
@@ -58,8 +69,11 @@ pub struct Asked {
 }
 
 impl Asked {
-    fn is_due(&self, now: bool) -> bool {
-        let pause = pause(self.failed, now);
+    fn is_due(&self, wants: Wants) -> bool {
+        let pause = match wants {
+            Wants::Anew => return true,
+            wants => pause(self.failed, wants == Wants::JustNow),
+        };
         self.began.is_none_or(|began| began.elapsed() >= pause)
     }
 }
@@ -82,12 +96,14 @@ impl Orchard {
     pub(super) async fn ask_upstream_now(&self, project: &ProjectView) {
         if project.upstream.is_some() {
             let project = project.clone();
-            let ask = |orchard: Self| async move { orchard.ask_upstream(&project, true).await };
+            let ask = |orchard: Self| async move {
+                orchard.ask_upstream(&project, Wants::JustNow).await;
+            };
             let _ = timeout(PATIENCE, self.spawn(ask)).await;
         }
     }
 
-    pub(super) async fn ask_upstream(&self, project: &ProjectView, now_please: bool) {
+    pub(super) async fn ask_upstream(&self, project: &ProjectView, wants: Wants) {
         let Some(upstream) = &project.upstream else {
             return;
         };
@@ -98,7 +114,7 @@ impl Orchard {
         // Everybody who waited takes the first answer to a question that was asked after they came.
         // Otherwise each of them would wait once more for a host that does not answer.
         let meanwhile = asked.began.is_some_and(|began| began >= wanted);
-        if meanwhile || !asked.is_due(now_please) {
+        if meanwhile || !asked.is_due(wants) {
             return;
         }
         asked.began = Some(Instant::now());

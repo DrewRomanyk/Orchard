@@ -71,6 +71,7 @@
       }
     ],
     "openTasks": 1,
+    "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {
       "branch": "main",
@@ -145,6 +146,7 @@
       }
     ],
     "openTasks": 1,
+    "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {
       "branch": "main",
@@ -210,6 +212,7 @@
       }
     ],
     "openTasks": 1,
+    "prepared": "/data/orchard/prepared/pr-1",
     "repo": "/code/orchard",
     "upstream": {
       "branch": "main",

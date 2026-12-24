@@ -82,3 +82,21 @@ test("why it failed is read from the words of T3 Code", () => {
   }
   assert.deepEqual(endOf({ runId: "run-1", status: "cancelled" }, []), { is: "interrupted" });
 });
+
+test("a call of a tool is one line without what came back, also if T3 Code cut it off", () => {
+  const told = (toolName, output) => JSON.stringify({ toolName, input: {}, output });
+  const brief = told("orchard.get_brief", [{ type: "text", text: "The design. ".repeat(900) }]);
+  const failed = { status: "failed" }, no = [{ type: "text", text: "Save first." }];
+  const items = [
+    item(1, "dynamic_tool", brief), item(2, "dynamic_tool", brief.slice(0, 5000)),
+    item(3, "dynamic_tool", told("t3.t3_thread_list", [])),
+    item(4, "dynamic_tool", told("orchard.attach_evidence", no), failed),
+    item(5, "dynamic_tool", told("orchard.finish_phase", null), failed),
+    item(6, "dynamic_tool", "Something else"),
+  ];
+  assert.deepEqual(take(items, "run-1", true).lines.map(({ kind, text }) => [kind, text]), [
+    ["orchard", "orchard get_brief"], ["orchard", "orchard get_brief"],
+    ["ran", "t3 t3_thread_list"], ["problem", "orchard attach_evidence: Save first."],
+    ["problem", "orchard finish_phase failed."], ["ran", "Something else"],
+  ]);
+});
