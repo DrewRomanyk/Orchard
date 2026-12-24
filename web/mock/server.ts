@@ -165,6 +165,7 @@ export class Mock {
     const phase = found(task.phaseDetails.find((p) => p.id === phaseId));
     phase.waiting.push({ id: randomUUID(), kind, text, at: iso() });
     if (phase.status !== "working") phase.status = "continue";
+    if (phase.status === "continue" && task.stage === "done") task.stage = "open";
     task.updatedAt = iso();
   }
 
@@ -391,7 +392,7 @@ export class Mock {
     const open = tasks.filter((task) => task.stage === "open");
     return { ...one, warning: {
       results: tasks.flatMap((task) => task.phaseDetails.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [p.result.id] : []))),
-      open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: `“${task.title}” is cancelled. Its work so far is kept.` })),
+      open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: `“${task.title}” is dropped. Its work so far is kept.` })),
       unchecked: [],
       waitedForBy: [...new Set(open.flatMap((task) => task.waitedForBy))].filter((id) => !one.tasks.includes(id)),
     } };
@@ -870,6 +871,7 @@ export class Mock {
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;
       phase.status = "done";
+      if (task.phaseDetails.every((p) => p.status === "done")) task.stage = "done";
       return this.#unblock(task);
     }
     throw new Refused("not_found", "There is nothing at this address.");

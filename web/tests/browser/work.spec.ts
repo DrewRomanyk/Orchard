@@ -323,7 +323,7 @@ test("completing an initiative with open work names each task, stops their worke
   await page.getByText("Complete it now").click();
   const main = page.getByRole("main");
   await expect(main).toContainText("3 tasks are still open:");
-  await expect(main).toContainText("“Refuse late saves from a stopped worker” is cancelled. Its work so far is kept.");
+  await expect(main).toContainText("“Refuse late saves from a stopped worker” is dropped. Its work so far is kept.");
   await expect(main).toContainText(`This stops the work at:${working.title}`);
   await expect(main).toContainText("Elsewhere, these would wait in vain:Keep long logs readable");
   const button = page.getByRole("button", { name: "Complete it and drop 3 tasks" });

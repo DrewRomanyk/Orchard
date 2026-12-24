@@ -396,7 +396,7 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
 });
 
 test("nothing can be decided about a dropped task", async ({ page, orchard }) => {
-  for (const id of ["t-late", "t-guide"]) {
+  for (const id of ["t-late", "t-guide", "t-logs"]) {
     const task = orchard.mock.world.tasks.find((t) => t.id === id)!;
     task.stage = "dropped";
     task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
@@ -405,6 +405,7 @@ test("nothing can be decided about a dropped task", async ({ page, orchard }) =>
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
       await expect(page.getByRole("main")).toContainText("Dropped");
       await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
+      await expect(page.getByText("Let phases start by themselves")).toHaveCount(0);
     }
   }
 });

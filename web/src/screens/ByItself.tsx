@@ -52,7 +52,7 @@ export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] |
 }
 
 export const all = (task: Task): Chosen => ({ phaseIds: unstarted(task).map((p) => p.id) });
-export const canStart = (task: Task) => unstarted(task).length > 0;
+export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Which phases start by themselves and with which agent, and what that means. */
 export function Starting({ id, task, accounts, chosen, choose }: { id: string; task: Task; accounts: Account[] | undefined; chosen: Chosen; choose: (next: Chosen) => void }) {

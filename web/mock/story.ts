@@ -230,6 +230,7 @@ export function story(now = Date.now()): World {
       id: task.id, projectId: task.projectId ?? "prj-orchard", title: task.title, workflow: "Build and review",
       updatedAt: ago(Math.max(1, Math.round(task.age / 10))), outcome: task.outcome, design,
       phases: [], phaseDetails: task.phases, requests: task.requests ?? [], ...structuredClone(alone),
+      stage: task.phases.length > 0 && task.phases.every((p) => p.status === "done") ? "done" : "open",
     });
   };
 
