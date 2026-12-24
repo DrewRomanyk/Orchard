@@ -43,6 +43,12 @@ impl Ended {
     }
 }
 
+/// What it means that a tool never says who is signed in. The owner reads it before they approve, and
+/// as long as that holds.
+pub fn runs_as(name: &str) -> String {
+    format!("Orchard cannot tell who is signed in to {name}, so it runs as whoever that is then.")
+}
+
 /// Why it does not hold any more. `None` if it does.
 pub fn ended(since: Since) -> Option<Ended> {
     let reasons = [

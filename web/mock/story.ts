@@ -83,6 +83,7 @@ export function story(now = Date.now()): World {
   const accounts: Account[] = [
     {
       id: "acc-codex", name: "Codex", kind: "codex", available: true, budget: "no_limit", starts: "balanced",
+      runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
       pays: "Your ChatGPT plan. Each run uses its limits.",
       reach: "Its own copy of the repository. No network, and none of your other tools.",
     },
@@ -94,6 +95,7 @@ export function story(now = Date.now()): World {
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", available: false, why: "Signed out. Open Antigravity and sign in.",
       budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Its own copy of the repository.",
+      runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", available: true, budget: "no_limit", starts: "balanced",

@@ -408,9 +408,7 @@ pub fn initiative() -> Initiative {
         summary: initiative_line(InitiativeState::UnderWay),
         warning: CompletionWarning {
             results: vec![s("r-1")],
-            open: vec![warned(
-                "“Quiet hours” is cancelled. Its work so far is kept.",
-            )],
+            open: vec![warned("“Quiet hours” is dropped. Its work so far is kept.")],
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },
@@ -551,6 +549,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
 }
 
