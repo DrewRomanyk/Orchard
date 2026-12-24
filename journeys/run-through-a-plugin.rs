@@ -373,6 +373,56 @@ fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
     shop.host.stop();
 }
 
+/// What the owner writes when they send a result back is the next worker's order. It gets all of it
+/// before it can finish, and before the results of checks.
+#[test]
+fn a_note_on_a_returned_result_reaches_the_next_worker_whole() {
+    let script = r#"
+write quiet.txt TODO say when.
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+
+== run 2
+call get_brief {}
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+call take_messages {}
+hang
+"#;
+    let shop = Workshop::new("yes", script);
+    let task = shop.begin();
+    let done = shop.host.until_checked(&task, "Implement");
+    let (path, mut back) = decide(&done, "Implement", "send_back");
+    let points = (1..=400).map(|n| format!("{n}. Ring at {n} \u{2026} \"loud\".\n"));
+    let note = format!("Two things.\n\n{}The end.", points.collect::<String>());
+    back["note"] = note.as_str().into();
+    shop.host.tap(&path, &back);
+    shop.until_clean();
+    let view = shop.host.until_status(&task, "Implement", "continue");
+    // That agent had its own logins, so the owner says that they looked at what it did.
+    let (path, mut goes_on) = resume(&view, "Implement");
+    goes_on["reviewed"] = true.into();
+    shop.on_it((path, goes_on));
+
+    shop.until_said(&task, "orchard take_messages: ");
+    let log = shop.log(&task);
+    let refused = log.find("A message came for you that you have not read");
+    assert!(refused < log.find("orchard take_messages: "), "{log}");
+    assert!(refused.is_some(), "{log}");
+    let view = shop.host.task(&task);
+    let told = call(
+        &shop.place,
+        phase(&view, "Implement"),
+        "take_messages",
+        &json!({}),
+    )
+    .unwrap();
+    let told = told["messages"].as_array().unwrap();
+    let kinds: Vec<_> = told.iter().map(|m| text(&m["kind"])).collect();
+    assert_eq!(kinds, ["note", "check", "check"], "checks are older");
+    assert_eq!(told[0]["text"], *note);
+    shop.host.stop();
+}
+
 /// The shell of a product knows nothing of what the project pins.
 #[test]
 fn the_brief_of_a_run_through_a_plugin_says_where_the_programs_are() {
