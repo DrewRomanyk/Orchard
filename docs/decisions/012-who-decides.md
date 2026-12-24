@@ -172,7 +172,7 @@ The owner chooses the command of a check. What it runs lies in the repository, s
 - **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow. Only the name counts, in any case. So `cd web && ./check.sh` needs nobody who understands a shell, and a file with the same name in another folder asks once too often.
 - **The Lead and the page name** every changed test, script and setting, as far as its name says so. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** a script that the named one calls, a file in a folder that the command names (`bats checks/`), one that a tool finds by itself, a test with an unusual name, and code that behaves differently while it is tried. `make check` with a changed `Makefile` and `npm test` with a changed `package.json` are such cases: the Lead and the page name these files, and the owner is not asked. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
+**This stays open:** a script that the named one calls, a file in a folder that the command names (`bats checks/`), one that the command names in another way (`python -m tools.check`, `make -fcheck.mk`), one that a tool finds by itself, a test with an unusual name, and code that behaves differently while it is tried. `make check` with a changed `Makefile` and `npm test` with a changed `package.json` are such cases: the Lead and the page name these files, and the owner is not asked. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
 
 ## Ready, merge and deploy
 
