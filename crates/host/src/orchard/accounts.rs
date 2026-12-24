@@ -13,7 +13,7 @@ use orchard_store::{AccountView, Reach};
 
 use super::{fault, sentence, show};
 use crate::{
-    by_use::{ByUse, Program},
+    by_use::{BY_USE, ByUse, Program},
     data::temporary_around,
     secret::hash,
     types::{Account, AccountKind, KeptAnswer, Starts, UsageLimit},
@@ -314,6 +314,12 @@ impl Tools {
 
     fn known(&self, id: &str, why: impl FnOnce(&Known) -> Option<String>) -> Option<String> {
         match self.find(id) {
+            // It stays in the list, because earlier work names it.
+            None if id.starts_with(BY_USE) => Some(
+                "It was not among your accounts when Orchard started. `orchard account list` shows \
+                 those."
+                    .into(),
+            ),
             None => Some("This Orchard was started without it.".into()),
             // It is part of this program, so there is nothing to ask.
             Some(Tool {

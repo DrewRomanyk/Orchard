@@ -593,6 +593,26 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
 }
 
 #[test]
+fn an_account_that_the_owner_took_away_says_so() {
+    let place = Place::lasting();
+    install(&place);
+    keep(&place, "codex", "https://gateway.example", "true");
+    let host = Orchard::start(&place);
+    ready(&host);
+    host.stop();
+    fs::write(place.data().join("private/accounts.json"), "[]").unwrap();
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    assert_eq!(account["available"], false);
+    assert_eq!(account["pays"], "");
+    assert!(
+        text(&account["why"]).starts_with("It was not among your accounts when Orchard started."),
+        "{account:#}"
+    );
+    host.stop();
+}
+
+#[test]
 fn accounts_that_do_not_fit_take_no_other_away() {
     let place = Place::lasting();
     install(&place);

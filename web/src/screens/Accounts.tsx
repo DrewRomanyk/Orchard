@@ -16,6 +16,9 @@ export function AccountsPage() {
     <div className="page">
       <Title name="Accounts">Accounts</Title>
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
+      <p className="quiet">
+        Is your work paid by use, or does it go through a company gateway? Add an account for that in a terminal, with <code>orchard account add</code>, then restart Orchard. The page cannot do it, because such an account has a command that Orchard runs as you.
+      </p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
@@ -51,7 +54,8 @@ function Row({ account }: { account: Account }) {
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
       <AskAgain account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />
-      <Facts rows={[
+      {/* One that is gone has nothing to say, but earlier work still names it. */}
+      {account.pays !== "" && <Facts rows={[
         ["Who pays", <Inert text={account.pays} />],
         ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
         ["Starts", account.plugin !== undefined ? "Only when you tap, each time. Nothing starts by itself on it."
@@ -59,10 +63,10 @@ function Row({ account }: { account: Account }) {
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
           : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
         ["Budget", budgetWord[account.budget]],
-      ]} />
+      ]} />}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <RiskOf account={account} />
-      {account.budget === "not_set" && account.plugin === undefined && (
+      {account.pays !== "" && account.budget === "not_set" && account.plugin === undefined && (
         <>
           <p className="quiet">
             You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work.

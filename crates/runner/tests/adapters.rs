@@ -1432,8 +1432,9 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     };
     let past = |name: &str| {
         let why = format!(
-            "{name} is set up here to go through gateway.example. Orchard does not support that \
-             yet, so it starts nothing with {name}"
+            "{name} is set up here to go through gateway.example. A run on your plan would go past \
+             that, so Orchard starts none. Add an account for the gateway in a terminal, with \
+             `orchard account add`"
         );
         Some((why, false))
     };

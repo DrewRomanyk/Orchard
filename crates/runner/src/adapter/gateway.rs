@@ -35,11 +35,20 @@ impl Goes {
             // For a plan, `other` says that it is not signed in with that.
             Self::ToItsMaker | Self::WithAnother(_) => other,
             Self::Elsewhere(place) => {
+                // The name of a proxy or of a cloud provider has a space in it.
+                let is_gateway = place.as_ref().is_none_or(|place| !place.contains(' '));
                 let place = place.unwrap_or_else(|| "another address".into());
-                Some(WhyNot::definite(format!(
-                    "{name} is set up here to go through {place}. Orchard does not support that \
-                     yet, so it starts nothing with {name}"
-                )))
+                let hope = match is_gateway {
+                    true => {
+                        ". A run on your plan would go past that, so Orchard starts none. Add an \
+                         account for the gateway in a terminal, with `orchard account add`"
+                    }
+                    false => {
+                        ". Orchard does not support that yet, so it starts nothing on your plan"
+                    }
+                };
+                let text = format!("{name} is set up here to go through {place}{hope}");
+                Some(WhyNot::definite(text))
             }
             Self::Silent => other.or_else(|| Some(WhyNot::slow(name))),
             // Asking again does not help against an old version or a broken settings file.
@@ -482,8 +491,18 @@ mod tests {
             claude_said(&format!("Anthropic base URL: {secret}")).why_not("Claude Code", None);
         assert_eq!(
             why.unwrap().text,
-            "Claude Code is set up here to go through gateway.example. Orchard does not \
-             support that yet, so it starts nothing with Claude Code"
+            "Claude Code is set up here to go through gateway.example. A run on your plan would go \
+             past that, so Orchard starts none. Add an account for the gateway in a terminal, with \
+             `orchard account add`"
         );
+        for place in ["Amazon Bedrock", "the proxy 127.0.0.1:9999"] {
+            assert_eq!(
+                at(place).why_not("Claude Code", None).unwrap().text,
+                format!(
+                    "Claude Code is set up here to go through {place}. Orchard does not support \
+                     that yet, so it starts nothing on your plan"
+                )
+            );
+        }
     }
 }

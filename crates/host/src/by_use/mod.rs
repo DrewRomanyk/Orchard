@@ -87,6 +87,9 @@ const SECRET: [&str; 13] = [
     "token",
 ];
 
+/// How the ID of each of them begins.
+pub const BY_USE: &str = "by-use-";
+
 /// The names of accounts that are there anyway, in small letters.
 const TAKEN: [&str; 4] = ["claude code", "codex", "antigravity", "stand-in"];
 
@@ -95,7 +98,7 @@ impl ByUse {
     pub fn id(&self) -> String {
         let bill = (&self.name, self.program, &self.address);
         let bill = serde_json::to_string(&bill).expect("text is JSON");
-        format!("by-use-{}", &hash(&bill)[..12])
+        format!("{BY_USE}{}", &hash(&bill)[..12])
     }
 
     /// What a run of it gets. The first model does the work.
