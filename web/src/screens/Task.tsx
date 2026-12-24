@@ -161,7 +161,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 {beside !== "design" && <Button variant="outline" onClick={() => { reading.current = undefined; show("design", edit ? { rev: publication.revision } : {}); }}>Open r{publication.revision}</Button>}
               </section>
             )}
-            {["open", "on_its_way"].includes(task.stage) && <More title="Drop this task">{() => <Drop task={task} />}</More>}
+            {["open", "on_its_way"].includes(task.stage) && <More title="What dropping means">{() => <Drop task={task} />}</More>}
             {project && !project.lead && <p className="text-muted-foreground">This project has no Lead, so questions come straight to you.</p>}
             </div>
             {phase && <TaskSide phase={phase} project={project} />}
@@ -201,7 +201,7 @@ function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
   // Nobody can decide anything about a dropped task. The card above says so.
   const dropped = task.stage === "dropped";
-  const open = dropped ? [] : mine.filter((r) => r.state === "open");
+  const open = mine.filter((r) => r.state === "open");
   const named = mine.find((r) => r.id === question && r.state !== "open");
   const older = mine.filter((r) => r.state !== "open" && r !== named).reverse();
   const begins = !dropped && ["ready", "stopped", "continue"].includes(phase.status);
