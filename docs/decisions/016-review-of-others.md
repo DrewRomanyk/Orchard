@@ -24,7 +24,8 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 |---|---|---|
 | What git sends, and the changed files on the disk, each | 200 MB | GitHub takes no file above 100 MB, so two of the largest fit. Orchard's own number. |
 | New commits | 10,000, and 8 MB for all that they say | Git reads each as a whole to see how they hang together, and a few with endless texts would fill the memory. Orchard's own number. |
-| One commit, folder or file | 128 MB of memory while it arrives | A few MB can unpack to any size, and git does that before anybody can ask how large it is. GitHub's largest file fits. |
+| All commits, folders and files that git sends at once | 1,000,000 | Even a list of them takes memory. Orchard's own number. |
+| One commit, folder or file | 128 MB of memory while it arrives | A few MB can unpack to any size, and git does that before anybody can ask how large it is. GitHub's largest file fits. Git holds a few of them at once, so all together can be a few hundred MB. It would hold as many again for each thread, so it gets one. |
 | Changed files | 3,000 | GitHub's own list ends there |
 | Folders inside of each other, and the length of a path | 100, and 1,024 characters | No Mac takes a longer path |
 | Files and folders in all folders that changed | 200,000, and 64 MB for their lists | A few hundred bytes of folders inside of each other can stand for more files than there is time or memory for, or for no file at all. Orchard's own number. |
@@ -68,7 +69,7 @@ The project lead made them.
 
 ## Left out
 
-Sending anything back to GitHub, which is step 3 of the issue. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves.
+Sending anything back to GitHub, which is step 3 of the issue. Comments and checks from there. Other repositories, and other kinds than pull requests. Reviews that start by themselves. A disk without hard links: there the look ends with the system's own error.
 
 ## Steps
 

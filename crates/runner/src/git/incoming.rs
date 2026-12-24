@@ -4,7 +4,8 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -29,8 +30,12 @@ const TEXT: usize = 20_000;
 /// together, and one can have a text of any length.
 const MOST_COMMITS: usize = 10_000;
 const LARGEST_COMMITS: u64 = 8 * 1024 * 1024;
-/// The most memory that git may take at once while something arrives, which is one commit, folder or
-/// file. A little of what was sent can stand for any size. GitHub's largest file fits.
+/// Commits, folders and files of all commits together, in what git sends at once. Listing them takes
+/// about 100 bytes each.
+const MOST_PIECES: u32 = 1_000_000;
+/// The most memory that git may take for one commit, folder or file while it arrives. A little of
+/// what was sent can stand for any size. GitHub's largest file fits. Git holds a few of them at
+/// once, and as many again for each thread.
 const LARGEST_PIECE: &str = "128m";
 const FETCHING: Duration = Duration::from_secs(60);
 /// For everything that is looked up in what arrived. It ends in a moment, so this is for what nobody
@@ -255,7 +260,7 @@ impl Project {
         }
         let packs = there.dir.join("objects/pack");
         // The branch first, so that the second pack is only what the pull request brings.
-        let mut known = Vec::new();
+        let mut new = Vec::new();
         for (wanted, what) in [
             (format!("{branch}:{NOW}"), format!("The branch {onto}")),
             (
@@ -263,7 +268,7 @@ impl Project {
                 format!("The commit {commit} of the pull request"),
             ),
         ] {
-            known = files_in(&packs, "idx")?;
+            let known = files_in(&packs, "idx")?;
             let had = size(&packs);
             let fits = || match size(&packs) > had + largest {
                 true => refused(too_large(largest)),
@@ -274,6 +279,7 @@ impl Project {
                 .env(PIECES, LARGEST_PIECE)
                 // Always as one pack, never as loose files.
                 .set("fetch.unpackLimit", "1")
+                .set("pack.threads", "1")
                 .args(FETCH)
                 .arg("--")
                 .arg(&place.address)
@@ -291,9 +297,10 @@ impl Project {
                     said(&fetched.stderr, 300)
                 )));
             }
+            new = files_in(&packs, "idx")?;
+            new.retain(|index| !known.contains(index));
+            few_enough(&new, MOST_PIECES)?;
         }
-        let mut new = files_in(&packs, "idx")?;
-        new.retain(|index| !known.contains(index));
         there.commits_fit(&new)?;
         let met = (there.git())
             .args(["merge-base", THEIRS, NOW])
@@ -696,6 +703,23 @@ fn not_open(number: u64, stood: &str) -> String {
     format!("Pull request #{number} is {stood} already. Orchard reads only open ones.")
 }
 
+/// Each index is small and already on the disk, but a list of what is in it can fill the memory.
+fn few_enough(indexes: &[PathBuf], most: u32) -> Result<()> {
+    for index in indexes {
+        // A pack begins with a word, its version and the number of what is in it.
+        let mut head = [0; 12];
+        fs::File::open(index.with_extension("pack"))?.read_exact(&mut head)?;
+        let [.., a, b, c, d] = head;
+        if u32::from_be_bytes([a, b, c, d]) > most {
+            return refused(format!(
+                "The pull request, or the branch it is for, brings more than {most} commits, folders \
+                 and files at once. Orchard does not read such a one."
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Of what git wrote there so far, also of a pack that is not whole yet.
 fn size(packs: &Path) -> u64 {
     let files = fs::read_dir(packs).into_iter().flatten().flatten();
@@ -1034,6 +1058,23 @@ mod tests {
             let receive = receive.args(["index-pack", "--stdin"]);
             assert_eq!(receive.output(&pack).unwrap().status.success(), arrives);
         }
+    }
+
+    #[test]
+    fn a_pack_says_how_much_is_in_it() {
+        let there = There::new();
+        // A commit, its folder and three files.
+        let pack = there
+            .git()
+            .args(["pack-objects", "--revs", "--stdout", "--quiet"]);
+        let pack = pack.run(there.base.as_str().as_bytes()).unwrap();
+        let receive = there.copy.git().args(["index-pack", "--stdin", "--keep"]);
+        let name = receive.word(&pack).unwrap();
+        let name = name.rsplit('\t').next().unwrap();
+        let index = there.at(&format!("copy/objects/pack/pack-{name}.idx"));
+        few_enough(std::slice::from_ref(&index), 5).unwrap();
+        let why = few_enough(&[index], 4).unwrap_err().to_string();
+        assert!(why.contains("more than 4 commits"), "{why}");
     }
 
     /// Git shows, checks out and lists each of these in another way.
