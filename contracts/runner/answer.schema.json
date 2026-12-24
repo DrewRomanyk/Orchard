@@ -203,6 +203,7 @@
       "required": ["model", "effort", "tokens", "context", "agents", "commands"],
       "properties": {
         "model": { "description": "The one that answered, not the one that was asked for.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "asked": { "description": "The model that was asked for. Only from a runner that cannot always say which one answered.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "effort": { "description": "The one that was applied, not the one that was asked for.", "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
         "tokens": { "description": "Of the whole run so far.", "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
         "context": {

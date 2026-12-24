@@ -171,10 +171,13 @@ fn not_installed(pinned: &str) -> String {
     format!("{pinned}: the project pins it, but it is not installed here")
 }
 
-/// What the tools of this project have beyond the usual path and variables, for a shell.
+/// What the tools of this project have before the usual path and beyond the usual variables, for a
+/// shell. Also what Orchard has itself, because whoever starts it can have given it the same
+/// programs, and the shell knows nothing of that.
 fn pinned(tools: &Toolbox, (path, env): (&str, &[(String, String)])) -> Option<String> {
-    let usual: Vec<_> = env::split_paths(path).collect();
-    let own = env::split_paths(&tools.path).filter(|folder| !usual.contains(folder));
+    let all: Vec<_> = env::split_paths(&tools.path).collect();
+    let usual = env::split_paths(path).filter(|folder| folder.is_absolute());
+    let own = &all[..all.len().saturating_sub(usual.count())];
     let own = env::join_paths(own).ok()?.into_string().ok()?;
     let mut sets: Vec<String> = (tools.env.iter().filter(|one| !env.contains(one)))
         .map(|(name, value)| format!("{name}={}", quoted(value)))
@@ -272,5 +275,9 @@ mod tests {
         let said = String::from_utf8(said.stdout).unwrap();
         assert_eq!(said, "1.95.0 /it's/pnpm 12:/rust/bin:/usr/bin\n");
         assert!(!first.contains("OPENSSL"));
+        // Orchard was started with one of them itself, as `mise exec` does.
+        let own = "/it's/pnpm 12:/usr/bin:/bin";
+        tools.path = format!("/it's/pnpm 12:/rust/bin:{own}");
+        assert_eq!(pinned(&tools, (own, usual.1)), Some(first));
     }
 }
