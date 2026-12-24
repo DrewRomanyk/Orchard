@@ -629,7 +629,8 @@ sent! {
         /// workflow says.
         earlier: Vec<Id>,
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
-        /// because nobody has to do anything about it. The worker still hears of it.
+        /// because nobody has to do anything about it. The worker still hears of it. What somebody
+        /// said comes before the results of checks.
         waiting: Vec<Message>,
         /// What the owner or the Lead said since the last accepted result and a worker marked as
         /// handled, oldest first. The brief has it, so the next worker can still read it. What is

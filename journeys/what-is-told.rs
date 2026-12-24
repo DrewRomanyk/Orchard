@@ -96,10 +96,12 @@ finish
 fn a_note_that_a_worker_took_up_stays_readable_until_a_result_is_accepted() {
     let (_place, orchard, _, task) = a_task(
         r#"
+call get_brief {}
 call finish_phase {"summary": "Done", "gaps": []}
 finish
 
 == run 2
+call get_brief {}
 call take_messages {}
 call save_progress {"note": "Point 1 of the note goes against the design.", "handled": "$ids"}
 call request_help {"kind": "decision", "goal": "Choose", "situation": "The note says so.", "ask": "Which counts?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "The note", "consequence": "The bell rings."}, {"label": "The design", "consequence": "It stays quiet."}], "recommendation": "The note", "safeDefault": "Wait."}
@@ -148,6 +150,18 @@ finish
         brief.contains("takenUp") && brief.contains("Only once."),
         "{heard}"
     );
+    // The first worker had nothing to repair. The others read before all else that they have.
+    let briefs = |heard: &str| -> Vec<String> {
+        let all = heard.split("orchard get_brief: ").skip(1);
+        let start = |one: &str| one.trim_start_matches(['{', '\n', ' ']).to_owned();
+        all.map(start).collect()
+    };
+    let told = briefs(&heard);
+    let sent_back =
+        "\"returned\": \"The owner sent the last result of this phase back. Their note is in";
+    assert!(told[0].starts_with("\"project\""), "{}", told[0]);
+    assert!(told[1].starts_with(&format!("{sent_back} take_messages")));
+    assert!(told[2].starts_with(&format!("{sent_back} `takenUp`")));
 
     // The answer stays readable too, and an accepted result settles both.
     let taken = said(&done, "takenUp");
@@ -155,6 +169,15 @@ finish
     assert_eq!((taken.len(), &*taken[1].0), (2, "decision"), "{taken:?}");
     let accepted = orchard.accept(&task, BUILD, false);
     assert!(said(&accepted, "takenUp").is_empty());
+
+    reopen(&orchard, &accepted, BUILD);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    let done = orchard.until_status(&task, BUILD, "result");
+    let told = briefs(&orchard.log_text(phase(&done, BUILD)));
+    let again = "\"returned\": \"The owner had accepted the last result of this phase, and opened \
+                 the phase again. Their note is in take_messages";
+    assert!(told[3].starts_with(again), "{}", told[3]);
 }
 
 #[test]
@@ -1007,6 +1030,40 @@ fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
     let brief = call(&place, phase(&view, BEHAVIOR), "get_brief", &json!({})).unwrap();
     let handed_on = json!([{ "claim": "Safe", "method": "Read it", "observed": "One case" }]);
     assert_eq!(brief["earlier"][0]["evidence"], handed_on);
+}
+
+/// The next worker starts from other work then, so a note on the old result is not its order.
+#[test]
+fn a_brief_does_not_speak_of_a_returned_result_whose_base_was_reopened() {
+    let done = "call finish_phase {\"summary\": \"Read it\", \"gaps\": []}\nfinish\n";
+    let finish = format!("call take_messages {{}}\n{done}");
+    let (place, orchard, task) = a_review(std::slice::from_ref(&finish));
+    let hangs = format!("{finish}\n== run 2\nhang\n");
+    place.script("challenge-the-behavior", &hangs);
+    let result = |name| orchard.until_status(&task, name, "result");
+    orchard.start_phase(&task, EVIDENCE);
+    result(EVIDENCE);
+    orchard.accept(&task, EVIDENCE, false);
+    orchard.start_phase(&task, BEHAVIOR);
+    let (path, mut back) = decide(&result(BEHAVIOR), BEHAVIOR, "send_back");
+    back["note"] = "Look closer.".into();
+    orchard.tap(&path, &back);
+    let view = orchard.until_status(&task, BEHAVIOR, "continue");
+    let (first, second) = (phase(&view, EVIDENCE), phase(&view, BEHAVIOR));
+    let saves = json!([{ "phaseId": second["id"], "number": second["save"]["number"] }]);
+    let again = json!({
+        "resultId": first["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+        "saves": saves, "note": "Look again.",
+    });
+    orchard.tap(&at(first, "reopen"), &again);
+    orchard.until_status(&task, EVIDENCE, "continue");
+    orchard.resume(&task, EVIDENCE);
+    result(EVIDENCE);
+    orchard.accept(&task, EVIDENCE, false);
+    orchard.until_status(&task, BEHAVIOR, "continue");
+    let view = orchard.resume(&task, BEHAVIOR);
+    let brief = call(&place, phase(&view, BEHAVIOR), "get_brief", &json!({})).unwrap();
+    assert!(brief.get("returned").is_none(), "{brief:#}");
 }
 
 /// A worker decides by these what to repair, so each has to speak of its own commit and output.
