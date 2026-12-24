@@ -5,6 +5,7 @@
 //! right after it is done, always in an order that [`repair`] can finish after a crash.
 
 mod accounts;
+mod attached;
 mod beforehand;
 mod brief;
 mod bundles;
@@ -36,7 +37,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, ProjectView, Store, Worker};
+use orchard_store::{AccountView, PluginAccount, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -74,6 +75,8 @@ pub struct Options {
     pub packs: Vec<PathBuf>,
     /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
     pub bundles: Vec<PathBuf>,
+    /// Plugins that start agents. None of their accounts is used before the owner confirms it.
+    pub runners: Vec<PathBuf>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -97,6 +100,9 @@ pub struct Parts {
     tools: Tools,
     programs: programs::Programs,
     plugins: plugins::Plugins,
+    attached: Vec<Arc<attached::Attached>>,
+    refused_plugins: Vec<orchard_packs::Invalid>,
+    confirmed: Mutex<Vec<PluginAccount>>,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change.
     owner_turn: tokio::sync::Mutex<()>,
@@ -208,13 +214,17 @@ impl Orchard {
         for (id, name, plan, balanced) in tools.all() {
             store.know_account(SPACE, id, name, plan, balanced).await?;
         }
-        Ok(Self(Arc::new(Parts {
+        let (attached, refused_plugins) = attached::load(&options, &places, &store).await?;
+        let orchard = Self(Arc::new(Parts {
             store,
             places,
             options,
             tools,
             programs: programs::Programs::default(),
             plugins: plugins::Plugins::default(),
+            attached,
+            refused_plugins,
+            confirmed: Mutex::default(),
             owner_turn: tokio::sync::Mutex::default(),
             live: runs::Live::default(),
             not_finished: Mutex::default(),
@@ -231,7 +241,13 @@ impl Orchard {
             news: Notify::new(),
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
-        })))
+        }));
+        for one in &orchard.attached {
+            let started = one.clone();
+            orchard.attach(&one.id, move || started.start());
+        }
+        orchard.read_confirmed().await?;
+        Ok(orchard)
     }
 
     /// The Host listens now, so workers can reach it. Call [`Orchard::repair`] before this.
@@ -361,6 +377,9 @@ impl Orchard {
     }
 
     fn ask_tools(&self, when: Ask) {
+        if when == Ask::Often {
+            self.spawn(|orchard| async move { orchard.ask_plugins().await });
+        }
         for id in self.tools.to_ask(when) {
             self.begin_to_ask(id, when);
         }
@@ -401,7 +420,8 @@ impl Orchard {
     /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
-        if self.tools.is_fresh(id) {
+        // A plugin looks itself who is signed in and who pays, before it starts anything.
+        if self.of_plugin(id).is_some() || self.tools.is_fresh(id) {
             return Ok(());
         }
         self.ask_right_now(id).await

@@ -1087,6 +1087,15 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
+    // The test calls the tools itself, so it can be faster than the Host, which still notes the
+    // process of the worker. That changes the task too.
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+
     let (seen, kept) = (orchard.task(task), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
@@ -1406,6 +1415,26 @@ impl Taps<'_> {
 const QUICK: &str = "call take_messages {}\n\
      call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
 
+/// The owner agrees to a plugin and then to an account that it offers.
+fn tap_a_plugin(taps: &mut Taps, place: &Place) {
+    let orchard = taps.orchard;
+    let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
+    let agree = json!({ "needs": plugin["needs"] });
+    let path = "/api/plugins/fake/agree";
+    taps.tap("POST /api/plugins/:id/agree", path, &agree);
+    let signed_in = place.data().join("private/plugins/fake/sign-in");
+    fs::write(signed_in, "s3cret").unwrap();
+    let is_ready = |plugin: &Value| {
+        let account = &plugin["accounts"][0];
+        !account.is_null() && account["why"].is_null()
+    };
+    let offered = plugin_when(orchard, "described", is_ready)["accounts"][0].clone();
+    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
+    let path = "/api/plugins/fake/accounts";
+    let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
+    assert!(confirmed["accounts"][0]["account"].is_string());
+}
+
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
 fn end_work(taps: &mut Taps, project: &str, task: &str) {
     let orchard = taps.orchard;
@@ -1520,11 +1549,13 @@ finish
 "#,
     );
     place.script("lead", "call get_brief {}\nhang\n");
+    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
     };
+    tap_a_plugin(&mut taps, &place);
     let new = json!({
         "name": "Bells", "repo": place.repo(), "git": place.repo().join(".git"), "base": "main",
         "checks": [{ "name": "Has a README", "command": ["test", "-s", "README.md"] }],

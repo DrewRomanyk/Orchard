@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Quote, Summary, Wait, When } from "../ui/parts.tsx";
+import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { isRunning, short } from "../ui/words.ts";
@@ -121,12 +121,7 @@ function Checks({ phase }: { phase: Phase }) {
             {checks.map((c) => (
               <li key={c.name} className="py-1.75">
                 <CheckLine check={c} />
-                {c.output && (
-                  <details open={["fail", "cancelled", "unknown"].includes(c.state)}>
-                    <Summary>Output</Summary>
-                    <pre><Inert text={c.output} /></pre>
-                  </details>
-                )}
+                {c.output && <Output text={c.output} state={c.state} />}
               </li>
             ))}
           </ul>

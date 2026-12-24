@@ -120,6 +120,7 @@ test("tabs work with the arrow keys, and the chosen one is in sight with large t
 test("the overview asks for the approval of a design only while one waits, and then leads to it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-guide");
   const waits = page.getByRole("region", { name: "The design is not approved yet" });
+  await expect(page.getByText("The design is not approved yet")).toHaveCount(1);
   await waits.getByRole("button", { name: "Read r1" }).click();
   await expect(page.getByRole("tab", { name: "Design", selected: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Design", exact: true })).toBeFocused();

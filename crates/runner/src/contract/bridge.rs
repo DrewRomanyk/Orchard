@@ -58,7 +58,8 @@ impl Ask for Bridge {
         let unreadable = |why: &str| NoAnswer::Unreadable(why.into());
         let mut line = serde_json::to_vec(request).map_err(|e| unreadable(&e.to_string()))?;
         line.push(b'\n');
-        let mut call = Call::start(self).map_err(|error| NoAnswer::Died(error.to_string()))?;
+        let mut call =
+            Call::start(self).map_err(|error| NoAnswer::NotStarted(error.to_string()))?;
         let (said, status) = call.run(&line, limit)?;
         let ended = status.map_err(|error| NoAnswer::Died(error.to_string()))?;
         // Also after an answer, because nobody knows what it still wanted to do.

@@ -34,7 +34,12 @@ impl Subscription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionRoute {
     PersonalSubscription(Subscription),
-    Managed { allow_automatic: bool },
+    Managed {
+        allow_automatic: bool,
+    },
+    /// A program of others starts the agent and may not be able to prove that nothing is left. So
+    /// each run needs its own tap, also where the owner approved others beforehand.
+    Plugin,
 }
 
 /// The tools Orchard can run work with, each with its own sign-in.
@@ -130,9 +135,16 @@ impl RoutePolicy {
         let may_start_itself = match self.route {
             ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
             ExecutionRoute::Managed { .. } => true,
+            ExecutionRoute::Plugin => false,
         };
         match (self.route, trigger) {
-            (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
+            (
+                ExecutionRoute::PersonalSubscription(_) | ExecutionRoute::Plugin,
+                Trigger::SharedJob,
+            ) => Disposition::Block,
+            (ExecutionRoute::Plugin, trigger) if trigger != Trigger::OwnerRequest => {
+                Disposition::Inbox
+            }
             (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
                 Disposition::Inbox
             }
@@ -228,6 +240,24 @@ mod tests {
             assert_eq!(on(plan, Budget::NotSet), Disposition::Inbox);
             assert_eq!(on(plan, Budget::Spent), Disposition::Block);
         }
+    }
+
+    #[test]
+    fn each_run_through_a_plugin_needs_its_own_tap() {
+        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger);
+        assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
+        // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
+        for by in [
+            Trigger::LeadQuestion,
+            Trigger::Replacement,
+            Trigger::ApprovedStart,
+            Trigger::ChosenComment,
+            Trigger::ExternalMessage,
+            Trigger::FollowUp,
+        ] {
+            assert_eq!(on(by), Disposition::Inbox, "{by:?}");
+        }
+        assert_eq!(on(Trigger::SharedJob), Disposition::Block);
     }
 
     #[test]

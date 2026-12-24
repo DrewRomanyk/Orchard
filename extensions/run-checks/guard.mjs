@@ -10,5 +10,7 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, () => {
 
 const [program, ...args] = process.argv.slice(2);
 const check = spawn(program, args, { stdio: ["ignore", 1, 4] });
-check.on("error", ({ message }) => process.send({ message }));
+check.on("error", ({ code, message }) => process.send({
+  message: `Could not run. ${code === "ENOENT" ? `There is no program with this name: ${program}` : message}`,
+}));
 check.on("exit", (code) => process.send({ code }));

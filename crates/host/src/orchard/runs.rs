@@ -289,7 +289,7 @@ impl Orchard {
         let (task, phase, answer) = self.names(&standing, worker).await?;
         let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
         let adapter = adapter.ok_or_else(|| {
-            let why = self.tools.why_not(account).unwrap_or_default();
+            let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
         })?;
         let mut assignment = self.assignment(worker, &standing).await?;
@@ -997,6 +997,7 @@ async fn a_refused_call_still_reached_orchard() {
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
+        runners: vec![],
         own_pack: PathBuf::new(),
         run_checks: PathBuf::new(),
         path: String::new(),
