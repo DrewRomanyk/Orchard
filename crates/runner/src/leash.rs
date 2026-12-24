@@ -35,6 +35,8 @@ mod linux;
 mod mac;
 #[cfg(target_os = "linux")]
 use linux as system;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{LEASH_END, Leash, hold};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
 

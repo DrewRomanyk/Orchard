@@ -114,6 +114,7 @@ This is what Orchard refuses. [refused-rooms.json](refused-rooms.json) has a cas
 | Orchard's data and private folders, also the runner's own one | They hold the tokens of other runs and what the runner signs in with |
 | The folder of another plugin | It can hold what that plugin knows, and none of it is this one's business |
 | `/proc`, `/sys`, `/dev`, `/run` and `/var/run` | A service behind a socket there would work for the agent outside the room |
+| `/tmp`, `/etc`, `/etc/hosts` and `/usr` as a whole | Every room has its own there, and this would cover it. Something inside can be named. |
 | A path through a link, or to something that is not there | It could lead elsewhere at the next start |
 | Anything to write | See above. What an agent leaves there would also reach the next run. |
 | A variable | It could hold a sign-in, and the owner would have to read it to agree |
