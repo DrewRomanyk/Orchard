@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Kind, LONGEST_CALL, LineKind, LogLine, Reader,
-    Stream, Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
+    Stream, Trouble, WhyNot, at, check, environment, failure, for_commands, gateway, installed,
     instructions_stay_inside, probe, ran, started_by, text,
 };
 use crate::{
@@ -176,6 +176,7 @@ impl Adapter for Codex {
             // An API key would bill someone other than the plan the owner was shown.
             Some(_) => Some(WhyNot::definite("Codex is not signed in with ChatGPT")),
         };
+        let why_not = gateway::of_codex(&self.program).why_not("Codex", why_not);
         Availability {
             version: Some(version),
             why_not,
