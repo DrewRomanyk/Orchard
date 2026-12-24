@@ -14,7 +14,7 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    PluginRun, Store,
+    Named, PluginRun, Store,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
@@ -27,6 +27,17 @@ use crate::{
     values::{FACTS, PhaseFacts, from_json},
     workers::{Asks, Worker},
 };
+
+/// The models of the run `r`, as JSON. NULL if none was named and Orchard looked after it itself.
+macro_rules! models {
+    () => {
+        "(SELECT CASE WHEN count(*) > 0 OR EXISTS (SELECT 1 FROM plugin_runs o
+                WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+            THEN json_group_array(json_array(model,answered)) END FROM (SELECT * FROM run_models m
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation ORDER BY m.rowid))
+        AS models"
+    };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountView {
@@ -145,6 +156,9 @@ pub struct RunView {
     pub automatic: bool,
     /// What the owner chose for it, and not what answered.
     pub asks: Asks,
+    /// What the tool or the plugin named, in that order. Nothing if Orchard looked after the run
+    /// itself and the tool named none.
+    pub models: Option<Vec<Named>>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -1031,11 +1045,13 @@ async fn lead(
         balanced: true,
     };
     let skip = lead.may_take(tx, open, lead.questions).await?.err();
-    let run = sqlx::query(
-        "SELECT r.*, 0 AS revision, w.stopped, w.automatic
+    let run = sqlx::query(concat!(
+        "SELECT r.*, 0 AS revision, w.stopped, w.automatic, ",
+        models!(),
+        "
         FROM runs r JOIN workers w USING(space,phase,generation)
-        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
-    )
+        WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
+    ))
     .bind(space)
     .bind(&lead.phase)
     .fetch_optional(&mut *tx)
@@ -1119,8 +1135,21 @@ impl RunView {
             stopped: row.try_get("stopped")?,
             automatic: row.try_get("automatic")?,
             asks: Asks::from(row)?,
+            models: named(row.try_get("models")?)?,
         })
     }
+}
+
+fn named(models: Option<&str>) -> Result<Option<Vec<Named>>> {
+    let Some(models) = models else {
+        return Ok(None);
+    };
+    let models: Vec<(String, u8)> = from_json(models)?;
+    let models = models.into_iter().map(|(model, answered)| Named {
+        model,
+        answered: answered == 1,
+    });
+    Ok(Some(models.collect()))
 }
 
 impl ResultView {
@@ -1214,15 +1243,17 @@ async fn phase_summaries(
     task: Option<&str>,
     look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
-    let rows = sqlx::query(
-        "SELECT r.*, b.revision, w.stopped, w.automatic
+    let rows = sqlx::query(concat!(
+        "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+        models!(),
+        "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
         WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
         AND r.generation=(SELECT max(n.generation) FROM workers n
-            WHERE n.space=r.space AND n.phase=r.phase)",
-    )
+            WHERE n.space=r.space AND n.phase=r.phase)"
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
@@ -1419,11 +1450,15 @@ async fn by_phase<T>(
     Ok(found)
 }
 
-const RUNS: &str = "SELECT r.*, b.revision, w.stopped, w.automatic
+const RUNS: &str = concat!(
+    "SELECT r.*, b.revision, w.stopped, w.automatic, ",
+    models!(),
+    "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
-    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC";
+    WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC"
+);
 
 /// An accepted result keeps its checks when another list takes their place.
 const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS item

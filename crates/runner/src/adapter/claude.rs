@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    Adapter, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind, LogLine,
+    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind, LogLine,
     Model, Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure, gateway,
     installed, instructions_stay_inside, models, probe, spellings, takes_any_case, text,
 };
@@ -445,6 +445,10 @@ struct ClaudeReader {
     category: String,
     resets: Option<Reset>,
     trouble: Trouble,
+    /// The full name of the model that it asks for.
+    asked: String,
+    model: Option<Answered>,
+    is_news: bool,
 }
 
 impl Reader for ClaudeReader {
@@ -457,7 +461,10 @@ impl Reader for ClaudeReader {
             }
         };
         match (at(&event, "/type"), at(&event, "/subtype")) {
-            ("system", "init") => strangers(&event),
+            ("system", "init") => {
+                self.asked = at(&event, "/model").into();
+                strangers(&event)
+            }
             ("system", "api_retry") => vec![LogLine::new(
                 LineKind::Problem,
                 format!(
@@ -471,6 +478,7 @@ impl Reader for ClaudeReader {
                     // It recovered, so an earlier limit does not explain what comes later.
                     self.resets = None;
                 }
+                self.name(at(&event, "/message/model"));
                 blocks(&event).filter_map(did).collect()
             }
             ("user", _) => blocks(&event).filter_map(went_wrong).collect(),
@@ -490,12 +498,28 @@ impl Reader for ClaudeReader {
         }
     }
 
+    fn answered(&mut self) -> Option<Answered> {
+        let news = std::mem::take(&mut self.is_news);
+        self.model.clone().filter(|_| news)
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }
 }
 
 impl ClaudeReader {
+    fn name(&mut self, model: &str) {
+        // Claude Code wrote such a message itself, for example about a request that failed.
+        if model == "<synthetic>" {
+            return;
+        }
+        let named = Answered::new(&self.asked, model);
+        if named.is_some() && named != self.model {
+            (self.model, self.is_news) = (named, true);
+        }
+    }
+
     fn result(&mut self, event: &Value) -> Ending {
         let said = at(event, "/result");
         if event["stop_reason"] == "refusal" {

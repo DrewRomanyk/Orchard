@@ -1479,6 +1479,11 @@ export type Run = {
    * nobody has read all of it yet.
    */
   closing?: boolean,
+  /**
+   * Those that a plugin named, in that order. None if it named none. Absent for a run that
+   * Orchard looked after itself.
+   */
+  models?: Array<Model>,
 };
 
 export type RunChecks = {

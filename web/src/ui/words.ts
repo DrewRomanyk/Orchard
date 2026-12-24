@@ -151,6 +151,21 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
+/** Which model worked. Never a guess: a tool can be asked for one and use another. */
+export function modelWord({ models, asks }: Run): string | undefined {
+  const names = (answered: boolean) => (models ?? []).filter((one) => one.answered === answered).map((one) => one.name);
+  const [worked, asked] = [names(true), names(false)];
+  const row = (all: string[]) => all.join(", then ");
+  if (worked.length) {
+    const others = asked.filter((name) => !worked.includes(name));
+    return others.length ? `Asked for the model ${row(others)}, but ${row(worked)} answered` : `Model: ${row(worked)}`;
+  }
+  // What a tool or a plugin names is more exact than the short name that the owner chose.
+  if (!asked.length && asks?.model !== undefined) asked.push(asks.model);
+  if (asked.length) return `Asked for the model ${row(asked)}. Nobody said which one answered`;
+  return models && "Model not known";
+}
+
 /** Nothing more comes into its log. The last lines of an agent can still be on their way once it ended. */
 export const isOver = (run: Run) => run.endedAt !== undefined && !run.closing;
 

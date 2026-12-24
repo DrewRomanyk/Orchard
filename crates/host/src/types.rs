@@ -691,6 +691,15 @@ sent! {
         /// True while something of an ended one may still run. Its log can still grow until then, so
         /// nobody has read all of it yet.
         closing: bool,
+        /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
+        /// if Orchard looked after the run itself, and the tool named none.
+        models: Vec<Model>,
+    }
+
+    struct Model {
+        name: String,
+        /// It worked. Otherwise the tool was only asked for it.
+        answered: bool,
     }
 
     struct ChosenBefore { account_id: Id, asks: Asks, }

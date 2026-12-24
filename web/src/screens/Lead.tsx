@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { accountName, count, runWord } from "../ui/words.ts";
+import { accountName, count, modelWord, runWord } from "../ui/words.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -55,6 +55,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
           : "It has used its questions. The next ones come to you."],
         ...(run ? [["Last run", <>
           {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
+          {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
           {run.detail && <>. <Inert text={run.detail} /></>}
         </>] as [string, ReactNode]] : []),
       ]} />
