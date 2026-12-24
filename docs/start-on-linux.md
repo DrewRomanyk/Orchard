@@ -6,11 +6,11 @@ You need a normal user who may use `sudo`, and `ssh` from the laptop to the mach
 
 ## 1. Install what is missing
 
-A compiler, git, `jq`, which Antigravity needs, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
+A compiler, git, `jq`, which Antigravity needs, `socat`, without which Claude Code's own sandbox does not start, and the sandbox that checks run in. Ubuntu lets nobody build such a sandbox until an administrator allows it for this one program, which the last two commands do.
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential curl git jq bubblewrap apparmor-profiles
+sudo apt install -y build-essential curl git jq socat bubblewrap apparmor-profiles
 sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
