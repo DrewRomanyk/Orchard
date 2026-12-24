@@ -240,6 +240,7 @@ export type ByItself = {
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  asks?: Asks,
 };
 
 /** All of it replaces what was there. */
@@ -765,6 +766,7 @@ export type LineStart = {
   /** `Account.kind` and `Account.signedIn` on screen. */
   kind: AccountKind,
   signedIn?: string,
+  asks?: Asks,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -1768,6 +1770,7 @@ export type StartByItself = {
   newest: number,
   /** `Task.plan.version` on screen. */
   plan: number,
+  asks?: Asks,
 };
 
 /**
@@ -1802,6 +1805,8 @@ export type StartsItself = {
   holds: boolean,
   /** When the next of them starts, in a sentence. */
   says: string,
+  /** What each of them asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   /** It should have started and could not, in a sentence. Orchard tries again. */
   stuck?: string,
 };

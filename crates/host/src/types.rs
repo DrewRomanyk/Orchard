@@ -418,6 +418,8 @@ sent! {
         /// When the next of them starts, in a sentence.
         says: String,
         ;
+        /// What each of them asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
         stuck: String,
     }
@@ -1609,6 +1611,7 @@ received! {
         signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
+        asks: Option<Asks>,
     }
 
     /// The same for a design that is approved already. It takes the place of an earlier one.
@@ -1625,6 +1628,7 @@ received! {
         newest: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
+        asks: Option<Asks>,
     }
 
     /// Nothing of the task starts by itself any more.
@@ -1927,6 +1931,7 @@ received! {
         /// `Account.kind` and `Account.signedIn` on screen.
         kind: AccountKind,
         signed_in: Option<String>,
+        asks: Option<Asks>,
     }
 
     struct DeclineProposal { request_id: RequestId, proposal: i64, }

@@ -383,6 +383,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             number: one.number,
             account_id: one.account.clone(),
             phase_ids: one.phases.clone(),
+            asks: asks::shown(&one.asks),
             by: one.by.clone(),
             at: moment(one.at),
             holds: one.ended.is_none(),

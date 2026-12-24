@@ -34,7 +34,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` | `revision` `startsItself`, which also carries what the page knew about it |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` `asks` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
 | `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` `asks` |

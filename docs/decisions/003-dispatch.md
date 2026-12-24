@@ -45,7 +45,7 @@ A Lead that the owner started may start any workers for its project, including C
 
 ### Which models a tool offers
 
-Orchard keeps no list of models, because such a list gets old. It asks the tool, and only when the owner opens a page that shows the answer. No request goes to a model. The answer counts until the version of the tool or the sign-in changes. Codex does not say who is signed in, so there it counts for an hour.
+Orchard keeps no list of models, because such a list gets old. It asks the tool, and only when the owner opens a page that shows the answer, or when a choice is about to be used. No request goes to a model. The answer counts until the version of the tool or the sign-in changes. Codex does not say who is signed in, so there it counts for an hour.
 
 - **Claude Code** answers the first question that programs around it ask, `initialize`, and then ends because no task follows. It runs with the closed settings of a worker.
 - **Codex** has `codex debug models`. It is meant for finding faults, so it may go one day. Signed in, it first asks OpenAI for a newer list.
@@ -59,7 +59,7 @@ Orchard keeps no list of models, because such a list gets old. It asks the tool,
 - **A name that is not in the list goes to the tool as it is,** because a list can be older than a model. An effort that the tool's list does not give to the model starts nothing. Codex would pass on any word, and Claude Code would go on without it.
 - **A plugin** gets a model or one of three efforts if it says that it can choose them.
 - **What was asked for is kept with the run.** It is no proof of what answered.
-- **Not built yet:** a choice for work that starts by itself, and for the Lead. Both take what the tool takes by itself.
+- **Not built yet:** a choice for the Lead. It takes what the tool takes by itself.
 
 A test looks at the installed programs: `cargo test -p orchard-runner --test real real_tools_say -- --ignored --nocapture`.
 
@@ -85,7 +85,8 @@ The owner can approve that phases of a task start by themselves, with the approv
 - **It is asked once more before the agent starts,** as for every start, because preparing can take minutes. If the answer is another one, or somebody else is signed in than when the start was recorded, no agent starts. A stop counts until the very end. The phase then needs a tap, see [issue 136](https://github.com/DrewRomanyk/Orchard/issues/136).
 - **It is for whoever was signed in.** Claude Code says who that is, and Orchard keeps a hash of it, never the address. If it is somebody else, or if it does not say who, the approval ends. Without that answer none can be given on a Claude subscription. Codex and Antigravity never say it, so there the sentence names the limit.
 - **"Ask me first" does not reach back.** Once a worker has begun, the owner stops it there, as after a tap. A late approval brings nothing back that was taken back since. It carries the number of the newest approval and whether that still held, and the page gets both also once all of it has started.
-- **Budget and model are the ones of the moment it starts,** as with a tap. A budget counts from when it is changed, and the model is whatever the tool uses.
+- **The budget is the one of the moment it starts,** as with a tap. It counts from when it is changed.
+- **The approval names the model and the effort,** or that the tool takes what it takes by itself. It is one choice for all its phases, and in a Lead's list one for each account. The tool's list is looked at once with the approval and once before the start. If it no longer has the model or the effort, nothing starts and the owner reads why. While the tool gives no list, exactly the approved name goes to it, and it can refuse. A name that is in no list needs a tap on Start, because nobody looks on when a mistake in it fails.
 - **Not through a plugin.** Each run there needs its own tap. The approval is refused, and so is the start. `core` has that as the route `Plugin`.
 - **Not built yet:** one tap for a whole list of tasks, and the Lead's tool that proposes such a list.
 

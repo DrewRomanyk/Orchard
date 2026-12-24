@@ -89,3 +89,53 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
   expect(orchard.sent().map((one) => one.body.asks)).toEqual([{ model: "gpt-large", effort: "high" }, { model: "gpt-large", effort: "low" }]);
 });
+
+test("what starts by itself is asked for exactly what the owner approved, or nothing starts", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.world.accounts.find((one) => one.id === "acc-codex")!.budget = "no_limit";
+  await orchard.open("tasks/t-logs");
+  const offer = page.locator("details").filter({ hasText: /themselves/ }).first();
+  await offer.getByText("Let phases start by themselves").click();
+  await offer.getByRole("radio", { name: /Codex/ }).check();
+  const chosen = offer.getByRole("region", { name: "Model and effort" });
+  await expect(chosen).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+  await chosen.getByText("Choose the model and the effort").click();
+  await expect(chosen.getByRole("radio", { name: /GPT Large/ })).toBeVisible();
+  // A mistake in a name would only be noticed while nobody looks on.
+  await expect(chosen.getByRole("radio", { name: /Another one/ })).toHaveCount(0);
+  await chosen.getByRole("radio", { name: /GPT Large/ }).check();
+  await chosen.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "high", exact: true }).check();
+  await expect(chosen).toContainText("If Codex does not list this model any more by then, nothing starts and you read why.");
+  await audit(page);
+  await page.getByRole("button", { name: "Let them start by themselves" }).click();
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await expect(itself).toContainText("Asks forgpt-large with high effort");
+  const asks = { model: "gpt-large", effort: "high" };
+  expect(orchard.sent()[0]!.body.asks).toEqual(asks);
+
+  const task = mock.task("t-logs");
+  mock.offers.set("acc-codex", [{ name: "gpt-new", efforts: ["low"] }]);
+  mock.startApproved(task);
+  await expect(itself).toContainText("It could not start yet: Codex does not list the model gpt-large. You can still try it with a tap on Start.");
+  expect(task.phaseDetails[0]!.run).toBeUndefined();
+  mock.offers.set("acc-codex", [{ name: "gpt-large", efforts: ["high"] }]);
+  mock.startApproved(task);
+  await expect(page.getByRole("region", { name: "Worker of Build" })).toContainText("gpt-large with high effort");
+});
+
+test("the owner chooses the model for what a list of the Lead starts by itself", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.proposes();
+  await orchard.open("projects/prj-orchard/proposal");
+  const starts = page.getByRole("group", { name: "Starts with Codex" });
+  await expect(starts).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+  await starts.getByText("Choose the model and the effort").click();
+  await starts.getByRole("radio", { name: /GPT Small/ }).check();
+  await expect(starts).toContainText(`${asksFor} gpt-small, with the effort that Codex takes by itself.`);
+  await audit(page);
+  await page.getByRole("button", { name: "Accept all 3 tasks" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(orchard.sent().at(-1)!.body.starts).toMatchObject([{ key: "format", accountId: "acc-codex", asks: { model: "gpt-small" } }]);
+  const made = mock.world.tasks.find((task) => task.title === "Write a month as CSV")!;
+  expect(made.startsItself?.asks ?? made.phaseDetails[0]!.run?.asks).toEqual({ model: "gpt-small" });
+});

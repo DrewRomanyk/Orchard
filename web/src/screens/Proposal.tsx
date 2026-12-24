@@ -13,6 +13,7 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, list as both } from "../ui/words.ts";
 import { Kept, RunsAs } from "./AskAgain.tsx";
+import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -251,6 +252,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, "title");
   const declining = useChange();
+  const choosing = useAsks(`list ${number}`);
   const lines = tasks.flatMap((line) => {
     const accountId = starter(line);
     return line.starts && accountId !== null ? [{ line, accountId, phases: line.starts.phases }] : [];
@@ -266,7 +268,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
   const [approved, drafts] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
   const stuck = accounts && lines.flatMap(({ line, accountId }) => {
     const account = accounts.find((a) => a.id === accountId);
-    const why = account ? whyNotItself(account) : "Its account is not here any more.";
+    const why = account ? whyNotItself(account) ?? notNamed(choosing.of(accountId)) : "Its account is not here any more.";
     return why === undefined ? [] : [`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`];
   })[0];
   const all = tasks.length === 1 ? "Accept this task" : `Accept all ${tasks.length} tasks`;
@@ -297,6 +299,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
             ]} />
             <Limit account={account} />
             <Kept account={account} />
+            <ChooseAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />
           </div>
         );
       })}
@@ -307,22 +310,22 @@ function Decide({ list, project, accounts, starter, unread, change }: {
           proposal: was.list.number, base: was.base, flags: was.flags,
           starts: lines.flatMap(({ line, accountId }) => {
             const on = was.accounts.find((a) => a.id === accountId);
-            return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on) }] : [];
+            return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
           }),
-        }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), focus: "title" })}>{all}</Act>
-      <Decline list={list} change={declining} off={change.busy && "Off while the list is being accepted."} />
+        }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{all}</Act>
+      <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
     </section>
   );
 }
 
-function Decline({ list, change, off }: { list: Proposal; change: ReturnType<typeof useChange>; off: string | false }) {
+function Decline({ list, draft, change, off }: { list: Proposal; draft: string; change: ReturnType<typeof useChange>; off: string | false }) {
   const shown = useShown({ number: list.number }, { number: "the list, because the Lead sent a new one" });
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3">
       <p>You take all of it or nothing. If something should be different, decline the list and <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>. It can send a new one.</p>
       <Act change={change} shown={shown} off={off} onAct={(was) =>
         void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
-          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), focus: "title",
+          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
         })}>Decline the list</Act>
     </div>
   );

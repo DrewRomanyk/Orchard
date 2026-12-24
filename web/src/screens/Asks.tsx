@@ -58,10 +58,21 @@ export function InWords({ asks: { model, effort }, account }: { asks: Asks; acco
   return <>the model and effort that <Inert text={account} /> takes by itself</>;
 }
 
-/** What is chosen, always in sight, and behind a tap everything that could be. */
-export function ChooseAsks({ phase, account, asking, onAsk }: { phase: Phase; account: Account; asking: Asking; onAsk: (next: Asking) => void }) {
+interface Choose {
+  /** Different for each place on the page. */
+  group: string;
+  account: Account;
+  asking: Asking;
+  onAsk: (next: Asking) => void;
+  /** It starts while nobody looks on. A wrong name would fail then, so it has to be in the tool's list if there is one. */
+  alone?: boolean;
+}
+
+/** What is chosen, always in sight, and behind a tap everything that could be. `phase` is where the owner chose before. */
+export function ChooseAsks({ phase, ...choose }: Choose & { phase?: Phase | undefined }) {
+  const { account, asking, onAsk, alone } = choose;
   if (account.kind === "stand_in") return null;
-  const before = phase.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
+  const before = phase?.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
   return (
     <section aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
       <p>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
@@ -70,15 +81,17 @@ export function ChooseAsks({ phase, account, asking, onAsk }: { phase: Phase; ac
           <span>As before: <InWords asks={before} account={account.name} /></span>
         </Button>
       )}
-      <More title="Choose the model and the effort">{() => <Offered group={phase.id} account={account} asking={asking} onAsk={onAsk} />}</More>
+      {alone && asking.asks.model && <p className="text-sm text-muted-foreground">If <Inert text={account.name} /> does not list this model any more by then, nothing starts and you read why.</p>}
+      <More title="Choose the model and the effort">{() => <Offered {...choose} />}</More>
     </section>
   );
 }
 
-function Offered({ group, account, asking, onAsk }: { group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void }) {
+function Offered(choose: Choose) {
+  const { account } = choose;
   return (
     <Wait of={useRead(paths.read.models(account.id))} what={`what ${account.name} offers`}>
-      {({ models, why }) => <Pick {...{ group, account, asking, onAsk, models }} {...(why !== undefined && { why })} />}
+      {({ models, why }) => <Pick {...choose} models={models} {...(why !== undefined && { why })} />}
     </Wait>
   );
 }
@@ -86,11 +99,10 @@ function Offered({ group, account, asking, onAsk }: { group: string; account: Ac
 /** Every tool has these. */
 const USUAL = ["low", "medium", "high"];
 
-function Pick({ group, account, asking: { asks, other }, onAsk, models, why }: {
-  group: string; account: Account; asking: Asking; onAsk: (next: Asking) => void; models: Model[]; why?: string;
-}) {
+function Pick({ group, account, asking: { asks, other }, onAsk, alone, models, why }: Choose & { models: Model[]; why?: string }) {
   const listed = models.find((one) => one.name === asks.model);
-  const writes = other || (asks.model !== undefined && !listed);
+  const canWrite = !alone || models.length === 0;
+  const writes = canWrite && (other || (asks.model !== undefined && !listed));
   // Without a model it can be any of them, so any effort that one of them has can be asked for.
   const all = [...new Set(models.flatMap((one) => one.efforts ?? []))];
   const effortsOf = (model: Model | undefined) => model?.efforts ?? (all.length ? all : USUAL);
@@ -107,13 +119,15 @@ function Pick({ group, account, asking: { asks, other }, onAsk, models, why }: {
       <fieldset>
         <legend className="font-semibold">Which model?</legend>
         <Choices>
-          <Choice group={`model ${group}`} checked={!writes && !listed} onChoose={() => take(undefined)} title={<>What <Inert text={account.name} /> takes by itself</>} />
+          <Choice group={`model ${group}`} checked={!writes && asks.model === undefined} onChoose={() => take(undefined)} title={<>What <Inert text={account.name} /> takes by itself</>} />
           {models.map((one) => (
             <Choice key={one.name} group={`model ${group}`} checked={!writes && one === listed} onChoose={() => take(one)} title={<Name model={one} />} />
           ))}
-          <Choice group={`model ${group}`} checked={writes} onChoose={() => onAsk({ asks: { ...asks, model: "" }, other: true })} title="Another one">
-            The name goes to <Inert text={account.name} /> as you write it, and it can refuse it.
-          </Choice>
+          {canWrite && (
+            <Choice group={`model ${group}`} checked={writes} onChoose={() => onAsk({ asks: { ...asks, model: "" }, other: true })} title="Another one">
+              The name goes to <Inert text={account.name} /> as you write it, and it can refuse it.
+            </Choice>
+          )}
         </Choices>
       </fieldset>
       {writes && (

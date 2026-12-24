@@ -49,6 +49,39 @@ impl Orchard {
         let offered = blocking(move || orchard.tools.models(&account)).await?;
         misfit(&offered.models, asks).map_or(Ok(()), |why| Err(no(why)))
     }
+
+    /// The same for work that starts while nobody looks on. A name that is not in the tool's list
+    /// could be a mistake then, so it starts only with a tap. Without a list nobody knows, and the
+    /// tool decides.
+    pub(super) async fn has_what_is_asked(&self, account: &str, asks: &store::Asks) -> Reply<()> {
+        self.can_ask(account, asks).await?;
+        let Some(name) = &asks.model else {
+            return Ok(());
+        };
+        let (orchard, id) = (self.clone(), account.to_owned());
+        // Its answer was kept a moment ago.
+        let offered = blocking(move || orchard.tools.models(&id)).await?;
+        if offered.models.is_empty() || offered.models.iter().any(|model| model.name == *name) {
+            return Ok(());
+        }
+        let by = self.account(account).await?.name;
+        Err(no(format!(
+            "{by} does not list the model {name}. You can still try it with a tap on Start."
+        )))
+    }
+
+    /// The same for the tap that approves such work. One that was made before only shows what it did.
+    pub(super) async fn can_ask_alone(
+        &self,
+        tap: store::Tap<'_>,
+        account: &str,
+        asks: &store::Asks,
+    ) -> Reply<()> {
+        if *asks == store::Asks::NOTHING || self.store.was_made(tap).await? {
+            return Ok(());
+        }
+        self.has_what_is_asked(account, asks).await
+    }
 }
 
 /// Why the plugin cannot be asked for this.

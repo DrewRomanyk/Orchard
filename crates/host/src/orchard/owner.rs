@@ -900,9 +900,16 @@ impl OwnerDesk for Orchard {
         accept: AcceptProposal,
     ) -> Reply<Vec<Proposal>> {
         let (own, packs) = self.all_packs().await?;
+        let tap = tap(owner, &accept.request_id);
+        // This can ask a tool, so it comes before the lock. What it says comes in its turn.
+        let mut asks = BTreeMap::new();
+        for one in &accept.starts {
+            let what = asks::asked(one.asks.as_ref());
+            let can = self.can_ask_alone(tap, &one.account_id, &what).await;
+            asks.insert(&*one.key, (what, can));
+        }
         let _turn = self.owner_turn.lock().await;
         let view = self.proposal_of(project, accept.proposal).await?;
-        let tap = tap(owner, &accept.request_id);
         // The same tap again only shows what it did.
         let made = self.store.was_made(tap).await?;
         if !made {
@@ -934,6 +941,11 @@ impl OwnerDesk for Orchard {
                     return Err(Refusal::new(Problem::Blocked, why));
                 }
                 self.same_person(&account.id, &one.signed_in)?;
+                if let Some((_, Err(why))) = asks.get(&*one.key) {
+                    let why = lists::cannot_start(&line.title, why);
+                    let why = format!("Nothing was created. {why}");
+                    return Err(Refusal::new(Problem::Blocked, why));
+                }
             }
             let policy = self.tools.policy(&account);
             chosen.push((one, policy));
@@ -957,6 +969,8 @@ impl OwnerDesk for Orchard {
             let why = "A task of the list is named twice.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let asks = asks.into_iter().map(|(line, (what, _))| (line, what));
+        let asks = asks.filter(|(_, what)| *what != store::Asks::NOTHING);
         let today = view.workflows.keys().filter_map(|id| {
             let kept = packs.iter().find_map(|pack| brief::kept(pack, id, &own))?;
             Some((id.clone(), kept.text))
@@ -967,6 +981,7 @@ impl OwnerDesk for Orchard {
         let screen = Accept {
             number: accept.proposal,
             starts: &starts,
+            asks: &asks.collect(),
             accounts: &accounts,
             base: &accept.base,
             flags: &flags,
@@ -1050,8 +1065,13 @@ impl OwnerDesk for Orchard {
     }
 
     async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &approval.request_id);
+        let starts = approval.starts_itself.as_ref();
+        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        if let Some(starts) = starts {
+            self.can_ask_alone(tap, &starts.account_id, &asks).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
         let stops = approval.stops.into_iter();
         let stops: Vec<_> = stops.map(|w| (w.phase_id, w.generation)).collect();
@@ -1059,7 +1079,8 @@ impl OwnerDesk for Orchard {
             Some(starts) => {
                 let (account, phases) = (&starts.account_id, &starts.phase_ids);
                 let (before, who) = (&starts.before, &starts.signed_in);
-                Some(self.by_itself(tap, account, phases, before, who).await?)
+                let starts = self.by_itself(tap, account, phases, before, who, &asks);
+                Some(starts.await?)
             }
             None => None,
         };
@@ -1085,10 +1106,12 @@ impl OwnerDesk for Orchard {
     }
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, &new.phase_ids);
-        let starts = self.by_itself(tap, account, phases, &new.before, &new.signed_in);
+        let asks = asks::asked(new.asks.as_ref());
+        self.can_ask_alone(tap, account, &asks).await?;
+        let _turn = self.owner_turn.lock().await;
+        let starts = self.by_itself(tap, account, phases, &new.before, &new.signed_in, &asks);
         let shown = StartsByItself {
             starts: starts.await?,
             publication: new.publication,

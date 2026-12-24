@@ -55,7 +55,7 @@ impl Asks {
 
     /// What a tap says, with this. A tap without a choice is stored as it always was, so that it can
     /// come again after an update.
-    fn with(&self, what: String) -> String {
+    pub(crate) fn with(&self, what: String) -> String {
         match *self == Self::NOTHING {
             true => what,
             false => json(&(what, self)),

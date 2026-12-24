@@ -196,7 +196,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}
-      {account && <ChooseAsks phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {account && <ChooseAsks group={phase.id} phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;

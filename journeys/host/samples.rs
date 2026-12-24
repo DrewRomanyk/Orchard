@@ -892,7 +892,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
-            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false}}}),
+            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -961,7 +962,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
             "ByItself",
-            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false}}),
+            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false},
+            "asks": asks()}),
         ),
         (
             "AwaitedFlag",
@@ -971,7 +973,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks()}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -1034,11 +1036,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}]}),
+            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
         ),
         (
             "LineStart",
-            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1"}),
+            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
         ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
@@ -1256,6 +1258,7 @@ pub fn full_task() -> Task {
             number: 3,
             account_id: s("codex"),
             phase_ids: vec![s("p-1")],
+            asks: Some(asks()),
             by: s("Drew"),
             at: s(AT),
             holds: true,

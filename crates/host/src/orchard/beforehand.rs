@@ -79,6 +79,7 @@ impl Orchard {
         may_spend(&account)?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
+        self.has_what_is_asked(&one.account, &one.asks).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -93,7 +94,7 @@ impl Orchard {
                 &ready.account,
                 0,
                 ready.view.summary.plan.version,
-                &store::Asks::NOTHING,
+                &one.asks,
             )
         };
         let who = self.tools.who(&ready.account.id);
@@ -128,6 +129,7 @@ impl Orchard {
         phases: &'a [Id],
         before: &StartsShown,
         signed_in: &'a Option<String>,
+        asks: &'a store::Asks,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
         if self.of_plugin(account).is_some() {
@@ -151,6 +153,7 @@ impl Orchard {
                 number: before.number,
                 holds: before.holds,
             },
+            asks,
         })
     }
 }

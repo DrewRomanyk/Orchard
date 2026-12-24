@@ -12,7 +12,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
+import { all, canStart, Starting, starting, startingFacts, startingNames, useStartingAsks, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import { Next, nextOf } from "./Next.tsx";
@@ -174,6 +174,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     leftOut: leftOut(task),
   };
   const [itself, setItself] = useState<ReturnType<typeof all>>();
+  const choosing = useStartingAsks(task);
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
   const shown = useShown(known && now, {
@@ -213,18 +214,18 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
       {canStart(task) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-y border-border py-1.5">
           <Tick checked={itself !== undefined} onTick={(yes) => setItself(yes ? all(task) : undefined)}>Then let phases start by themselves</Tick>
-          {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} />}
+          {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} choosing={choosing} />}
         </div>
       )}
-      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts))} onAct={(was) => {
+      <Act look="go" change={change} shown={shown} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts, choosing))} onAct={(was) => {
         setRefused(false);
         void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
           revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
           stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-          ...(itself && { startsItself: starting(was, itself)! }),
+          ...(itself && { startsItself: starting(was, itself, choosing)! }),
         }, {
           say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
-          shows: paths.read.task(task.id), focus: [APPROVED, heading], refused: () => setRefused(true),
+          shows: paths.read.task(task.id), sent: choosing.draft, focus: [APPROVED, heading], refused: () => setRefused(true),
         });
       }}>Approve r{revision}{itself && " and let agents start"}</Act>
       {itself && refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or take away the tick and approve.</p>}

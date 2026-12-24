@@ -95,6 +95,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         holds: false,
         says: s("It does not start by itself any more, because its design changed."),
         stuck: None,
+        asks: None,
         ..full_task().starts_itself.unwrap()
     };
     add("StartsItself", vec![json(&over), json(&starts)]);
