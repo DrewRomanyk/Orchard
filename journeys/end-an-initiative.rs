@@ -443,7 +443,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     let open = [&all.rolling, &all.runs].map(|task| &*warning.open[task].says);
     let expected = [
         "“Rolling” is merged and stays merged. Its flag stays on for 10%.",
-        "“Runs” is cancelled. Its work so far is kept.",
+        "“Runs” is dropped. Its work so far is kept.",
     ];
     assert_eq!(open, expected);
     assert_eq!(warning.open.len(), 2);

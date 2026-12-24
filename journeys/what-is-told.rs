@@ -2103,7 +2103,7 @@ fn a_waiting_task_says_what_for_in_every_place() {
     let open = one["warning"]["open"].as_array().unwrap();
     assert_eq!(open.len(), 3);
     assert_eq!(open[0]["taskId"], json!(older));
-    let kept = "“Open older data” is cancelled. Its work so far is kept.";
+    let kept = "“Open older data” is dropped. Its work so far is kept.";
     assert_eq!(open[0]["says"], kept);
     assert_eq!(orchard.try_get("/api/initiatives/i99").unwrap().0, 404);
 
@@ -2174,7 +2174,7 @@ fn completing_stops_the_work_and_says_when_it_is_over() {
     let shown = orchard.get(&it);
     assert_eq!(shown["running"].as_array().unwrap().len(), 2);
     let told = &shown["warning"]["open"][0]["says"];
-    assert_eq!(told, "“Alarms” is cancelled. Its work so far is kept.");
+    assert_eq!(told, "“Alarms” is dropped. Its work so far is kept.");
     let ended = orchard.tap(&format!("{it}/complete"), &completing(&shown));
     let states = ["completing", "completed"];
     assert!(states.contains(&text(&ended["state"])), "{ended}");
