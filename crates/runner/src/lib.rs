@@ -17,6 +17,7 @@ pub mod leash;
 pub mod limits;
 mod port;
 mod private;
+pub mod room;
 mod run;
 mod sandbox;
 mod serve;

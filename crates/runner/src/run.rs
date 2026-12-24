@@ -26,15 +26,12 @@ use crate::{
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
+    room::{Fits, Room},
     text::plain,
 };
 
 /// A longer line of output is skipped, and the log says so.
 const LONGEST_LINE: usize = 16 * 1024 * 1024;
-/// Lines about what left this computer, which a full log still takes. A run that sends more ends.
-const MOST_SENT_OUT: usize = 2_000;
-/// Later lines are read, so the ending is still found, but not kept.
-const MOST_LINES: usize = 5_000;
 /// How often at most it is said that the tool still writes something.
 const SIGNS: Duration = Duration::from_secs(5);
 pub(crate) const LONGEST_TEXT: usize = 4_000;
@@ -476,8 +473,8 @@ struct Log {
     events: Sender<Event>,
     /// The worker's own.
     folder: PathBuf,
-    kept: usize,
-    sent_out: usize,
+    room: Room,
+    /// It sent out more than the log can hold.
     overrun: bool,
     signed: Option<Instant>,
 }
@@ -488,8 +485,7 @@ impl Log {
             reader,
             events,
             folder,
-            kept: 0,
-            sent_out: 0,
+            room: Room::default(),
             overrun: false,
             signed: None,
         }
@@ -503,32 +499,30 @@ impl Log {
         for line in self.reader.line(stream, line) {
             if !line.always {
                 self.write(line.kind, &line.shown(&self.folder));
-            } else if self.sent_out < MOST_SENT_OUT {
-                self.sent_out += 1;
+            } else {
                 let text = plain(line.text.as_bytes(), LONGEST_TEXT);
-                self.send(Event::Line(LogLine { text, ..line }));
-            } else if !self.overrun {
-                self.overrun = true;
-                let last = "It sent out more than the log can hold. The rest is not shown.";
-                self.send(Event::Line(LogLine::must_see(last)));
+                match self.room.take(&text, true) {
+                    Fits::Yes => self.send(Event::Line(LogLine { text, ..line })),
+                    Fits::Last(said) => {
+                        self.overrun = true;
+                        self.send(Event::Line(said));
+                    }
+                    Fits::No => {}
+                }
             }
         }
     }
 
     fn write(&mut self, kind: LineKind, text: &str) {
         let text = plain(text.trim_end().as_bytes(), LONGEST_TEXT);
-        if text.is_empty() || self.kept > MOST_LINES {
+        if text.is_empty() {
             return;
         }
-        self.kept += 1;
-        let line = match self.kept > MOST_LINES {
-            true => LogLine::new(
-                LineKind::Orchard,
-                "The log is full. Later output is not kept.",
-            ),
-            false => LogLine::new(kind, text),
-        };
-        self.send(Event::Line(line));
+        match self.room.take(&text, false) {
+            Fits::Yes => self.send(Event::Line(LogLine::new(kind, text))),
+            Fits::Last(said) => self.send(Event::Line(said)),
+            Fits::No => {}
+        }
     }
 
     fn send(&self, event: Event) {
@@ -558,7 +552,7 @@ mod tests {
     fn a_tool_gives_signs_without_a_line_and_with_a_full_log_but_not_too_many() {
         let (send, events) = std::sync::mpsc::channel();
         let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
-        log.kept = MOST_LINES + 1;
+        log.room = Room::with(0, 0, true);
         let signs = |log: &mut Log| {
             log.read(Stream::Out, b"...");
             events
