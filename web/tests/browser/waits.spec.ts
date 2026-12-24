@@ -51,6 +51,7 @@ test("a task that is held back says by which others and why, and those say it to
 
 const UNSEEN = "Build starts from next, and Orchard cannot see whether “List every journey in one index” is in it.";
 const BEHIND = "Review starts from the work of Build, and Orchard cannot see whether “List every journey in one index” is in it.";
+const HINT = "If you bring the merge into the base branch first, the worker gets that code.";
 
 test("a start says which merged code the worker may not get, and holds if that is news", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -65,7 +66,7 @@ test("a start says which merged code the worker may not get, and holds if that i
   const [build] = mock.task("t-logs").phaseDetails;
   build!.startsWithout = { says: UNSEEN, asksFirst: true };
   mock.changed(["t-logs"]);
-  await expect(start.getByText(UNSEEN, { exact: true })).toBeVisible();
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toBeVisible();
   await expect(start).toContainText("Changed while you were here: which merged code it may not get");
   await expect(start.getByRole("button", { name: /^Start with/ })).toHaveAccessibleDescription(/Off until you have read what changed/);
   await audit(page);
@@ -78,10 +79,10 @@ test("that the merge came into the work after all is no news to read", async ({ 
   build!.startsWithout = { says: UNSEEN, asksFirst: true };
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await expect(start.getByText(UNSEEN, { exact: true })).toBeVisible();
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toBeVisible();
   delete build!.startsWithout;
   mock.changed(["t-logs"]);
-  await expect(start.getByText(UNSEEN, { exact: true })).toHaveCount(0);
+  await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toHaveCount(0);
   await expect(start).not.toContainText("Changed while you were here");
 });
 

@@ -180,7 +180,13 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Facts rows={what(account, task, phase)} />
       {account && <RunsAs account={account} />}
       <Plan task={task} />
-      {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
+      {phase.startsWithout && (
+        <p className="note">
+          <Inert text={phase.startsWithout.says} />
+          {/* Only a first worker starts from the base branch. Whatever goes on from earlier work does not get it by that. */}
+          {!last && phase.id === task.phaseDetails[0]?.id && " If you bring the merge into the base branch first, the worker gets that code."}
+        </p>
+      )}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
