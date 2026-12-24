@@ -1,0 +1,74 @@
+import { expect, test, type Orchard } from "./orchard.ts";
+
+function pending({ mock }: Orchard) {
+  const account = mock.world.accounts.find((a) => a.id === "acc-claude")!;
+  Object.assign(account, { available: false, asking: true, why: "Still checking." });
+  return mock.project("prj-pack").lead!;
+}
+
+const question = /Is a change to a public contract/;
+const retry = { name: "Ask Claude Code again" };
+
+for (const state of ["pending", "working", "missing", "restart", "settled"]) {
+  test(`Lead account retry on a worker question when ${state}`, async ({ page, orchard }) => {
+    const lead = pending(orchard);
+    const account = orchard.mock.world.accounts.find((a) => a.id === lead.accountId)!;
+    if (state === "working") lead.status = "working";
+    if (state === "missing") lead.accountId = "missing";
+    if (state === "restart") account.needsRestart = true;
+    if (state === "settled") delete account.asking;
+    await orchard.open("tasks/t-council");
+    const card = page.getByRole("article", { name: question });
+    await expect(card.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
+    const again = card.getByRole("button", { name: /^Ask .* again$/ });
+    if (state === "pending") await expect(again).toHaveAccessibleName(retry.name);
+    else await expect(again).toHaveCount(0);
+  });
+}
+
+test("an unanswered retry leaves the question and draft alone", async ({ page, orchard }) => {
+  pending(orchard);
+  orchard.mock.toolsHang = true;
+  await orchard.open("tasks/t-council");
+  const card = page.getByRole("article", { name: question });
+  await card.getByRole("radio", { name: /None of these/ }).check();
+  const draft = card.getByRole("textbox", { name: "Your answer in your own words" });
+  await draft.fill("Keep this draft");
+  orchard.mock.slow = 400;
+  await card.getByRole("button", retry).click();
+  await expect(card.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
+  await expect(card.getByText(/^Asked at .*: Claude Code has not answered yet\./)).toBeVisible();
+  await expect(card.getByRole("button", retry)).toBeVisible();
+  await expect(draft).toHaveValue("Keep this draft");
+  expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
+});
+
+test("readiness keeps the receipt and still requires review and a separate Lead request", async ({ page, orchard }) => {
+  const lead = pending(orchard);
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(lead, {
+    status: "stopped", needsReview: true,
+    run: { generation: 3, accountId: lead.accountId, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
+  });
+  orchard.mock.world.logs.set("lead prj-pack", [{ n: 1, at, kind: "ran", text: "gh pr list" }]);
+  orchard.mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
+  await orchard.open("tasks/t-council");
+  const card = page.getByRole("article", { name: question });
+  const again = card.getByRole("button", retry);
+  await again.click();
+  await expect(again).toHaveCount(0);
+  await expect(card.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeVisible();
+  const ask = card.getByRole("button", { name: "Ask the Lead" });
+  await expect(ask).toHaveAttribute("aria-disabled", "true");
+  await card.getByText("The log of its last run").click();
+  await expect(card.getByText("gh pr list")).toBeVisible();
+  await card.getByRole("button", { name: "Go to the end" }).click();
+  await card.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
+  expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
+  await ask.click();
+  await expect(card).toContainText("The Lead is looking at it.");
+  expect(orchard.sent()[1]).toMatchObject({
+    path: "/api/requests/req-cost/ask-lead",
+    body: { accountId: "acc-claude", signedIn: "somebody-1", reviewed: true, generation: 3 },
+  });
+});
