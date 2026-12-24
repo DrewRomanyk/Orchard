@@ -193,6 +193,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             take: s("git …"),
             remove: s("git …"),
         }),
+        review: decision.map(|kind| Reviewed {
+            word: match kind {
+                ResultVerdict::Accepted => ReviewWord::Clear,
+                ResultVerdict::SentBack => ReviewWord::Findings,
+            },
+            generation: 1,
+        }),
     }
 }
 

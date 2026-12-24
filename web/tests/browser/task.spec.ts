@@ -627,3 +627,22 @@ test("a device that slept says nothing about a worker before it hears of the Hos
   await expect(page.getByText("Orchard is not answering.")).toHaveCount(0);
   await expect(worker.getByText(/No sign/)).toHaveCount(0, { timeout: 1 });
 });
+
+test("the word of a review stands with who said it, and not as a check", async ({ page, orchard }) => {
+  const [review] = orchard.mock.phase("t-index-review");
+  await orchard.open("tasks/t-index?phase=t-index-review");
+  const result = page.getByRole("article", { name: "Result of Review" });
+  await expect(result).toContainText("The review says: clear. It found nothing that has to be repaired before going on.");
+  await expect(result).toContainText("Claude Code said this. Nobody said which model. It is no check of Orchard.");
+  await expect(result.getByRole("listitem").filter({ hasText: "clear" })).toHaveCount(0);
+
+  // A later run is no answer to who said it.
+  review.history = [{ ...review.run!, models: [{ name: "opus-made-up", answered: true }] }];
+  review.run = { ...review.run!, generation: 2, accountId: "acc-codex" };
+  review.result = { ...review.result!, gaps: ["The third command fails."], review: { word: "findings", generation: 1 } };
+  await page.reload();
+  await expect(result).toContainText("The review says: findings.");
+  await expect(result).toContainText("Claude Code said this. Model: opus-made-up. It is no check of Orchard.");
+  await expect(result).toContainText("What the review found or could not check");
+  await audit(page);
+});

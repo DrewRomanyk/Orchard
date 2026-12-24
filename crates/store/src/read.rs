@@ -10,6 +10,7 @@ use orchard_core::{
     phase::{Status, status},
     point::{Point, Stage},
     question::{Kind, State},
+    review::Word,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -181,6 +182,8 @@ pub struct ResultView {
     pub revision: i64,
     pub summary: String,
     pub gaps: Vec<String>,
+    /// How it ended if it is a review.
+    pub review: Option<Word>,
     pub at: String,
     pub decision: Option<Decision>,
 }
@@ -294,6 +297,8 @@ pub struct PhaseView {
     /// What must be shown before it counts as finished.
     pub proof: String,
     pub read_only: bool,
+    /// It is the independent review.
+    pub review: bool,
     pub skills: Vec<String>,
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
@@ -1219,6 +1224,9 @@ impl ResultView {
             revision: row.try_get("revision")?,
             summary: row.try_get("summary")?,
             gaps: from_json(row.try_get("gaps")?)?,
+            review: row
+                .try_get::<Option<&str>, _>("review")?
+                .and_then(Word::named),
             at: row.try_get("at")?,
             decision,
         })
@@ -1589,7 +1597,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
-        "SELECT f.*, p.purpose, p.proof, p.read_only, p.skills, s.note AS save_note, s.at AS save_at,
+        "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
         w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
@@ -1630,6 +1638,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
             read_only: row.try_get("read_only")?,
+            review: row.try_get("review")?,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
             needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),

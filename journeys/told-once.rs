@@ -97,6 +97,7 @@ impl Desk {
             purpose: "",
             proof: "",
             read_only,
+            review: false,
             skills: &[],
         };
         let task = NewTask {
@@ -335,7 +336,10 @@ async fn a_change_that_did_not_commit_has_no_receipt() -> Result<()> {
     .await?;
     let finish = call("1", "finish_phase");
     desk.one.begin_call(&worker, finish, "{}").await?;
-    let cut = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]).await;
+    let cut = desk
+        .one
+        .finish(&worker, saving(0, "c1"), "Done", &[], None)
+        .await;
     assert!(cut.is_err());
     assert_eq!(desk.two.made(&worker, "1").await?, None);
 
@@ -347,7 +351,7 @@ async fn a_change_that_did_not_commit_has_no_receipt() -> Result<()> {
         Begun::New
     );
     let Finished::Proposed(result) = (desk.one)
-        .finish(&worker, saving(0, "c1"), "Done", &[])
+        .finish(&worker, saving(0, "c1"), "Done", &[], None)
         .await?
     else {
         panic!("not proposed")
@@ -500,7 +504,9 @@ async fn a_check_result_that_nobody_took_does_not_hold_up_a_finish() -> Result<(
     let untaken = "SELECT count(*) FROM deliveries WHERE state='pending'";
     let untaken: i64 = sqlx::query_scalar(untaken).fetch_one(&desk.raw).await?;
     assert_eq!(untaken, 1);
-    let finished = desk.one.finish(&worker, saving(1, "c1"), "Louder", &[]);
+    let finished = desk
+        .one
+        .finish(&worker, saving(1, "c1"), "Louder", &[], None);
     assert!(matches!(finished.await?, Finished::Proposed(_)));
     Ok(())
 }
@@ -572,7 +578,7 @@ async fn an_accepted_phase_hears_how_a_check_ended_now() -> Result<()> {
             commit: "c1",
             name: "test",
         };
-        let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]);
+        let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[], None);
         let Finished::Proposed(result) = finished.await? else {
             panic!("not proposed")
         };
@@ -600,7 +606,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     let desk = Desk::open().await?;
     let build = desk.phases[0].clone();
     let worker = desk.start(0, "base").await?;
-    let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[]);
+    let finished = desk.one.finish(&worker, saving(0, "c1"), "Done", &[], None);
     let Finished::Proposed(result) = finished.await? else {
         panic!("not proposed")
     };
@@ -649,7 +655,9 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     let next = desk.one.resume(tap(), &build, shown, order);
     let worker = done(next.await?).worker;
     desk.one.lease(&worker, OPEN).await?;
-    let finished = desk.one.finish(&worker, saving(1, "c2"), "Louder", &[]);
+    let finished = desk
+        .one
+        .finish(&worker, saving(1, "c2"), "Louder", &[], None);
     let Finished::Proposed(second) = finished.await? else {
         panic!("not proposed")
     };
@@ -700,7 +708,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
 
     // A read-only phase has no commit of its own to give.
     let review = desk.start(1, "c2").await?;
-    let finished = desk.one.finish(&review, saving(0, "c2"), "Fine", &[]);
+    let finished = desk.one.finish(&review, saving(0, "c2"), "Fine", &[], None);
     let Finished::Proposed(result) = finished.await? else {
         panic!("not proposed")
     };

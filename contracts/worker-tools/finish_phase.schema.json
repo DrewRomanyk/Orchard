@@ -13,6 +13,10 @@
       "description": "Everything missing, failed, untested or uncertain, one per entry. A command of the project that failed belongs here too, with its cause if you know it, also when you think that your work did not cause it. Empty only if there is none.",
       "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50, "uniqueItems": true
     },
+    "review": {
+      "description": "Only if your brief has `review`, and required then. `clear` if nothing has to be repaired before going on: `gaps` is empty then, and something small stands in `summary`. Otherwise `findings`, with each one in `gaps`, also what you could not check.",
+      "enum": ["clear", "findings"]
+    },
     "handled": {
       "description": "IDs of the messages from take_messages that this work dealt with.",
       "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true

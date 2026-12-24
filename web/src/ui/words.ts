@@ -151,6 +151,11 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
+/** What works on an account, whatever the owner called it. */
+export const toolWord: Record<Account["kind"], string> = {
+  codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", stand_in: "The stand-in",
+};
+
 /** Which model worked. Never a guess: a tool can be asked for one and use another. */
 export function modelWord({ models, asks }: Run): string | undefined {
   const names = (answered: boolean) => (models ?? []).filter((one) => one.answered === answered).map((one) => one.name);

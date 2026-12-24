@@ -432,6 +432,35 @@ fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
     shop.host.stop();
 }
 
+#[test]
+fn a_review_through_a_plugin_needs_its_word_too() {
+    let shop = Workshop::new("yes", WORKS);
+    let task = shop.begin();
+    let read = "call finish_phase {\"summary\": \"Read it\", \"gaps\": []}\n";
+    let word = read.replace("[]", "[], \"review\": \"clear\"");
+    for (name, next) in [("Implement", read), ("Verify", &format!("{read}{word}"))] {
+        shop.host.until_status(&task, name, "result");
+        let accepted = shop.host.accept(&task, name, true);
+        shop.until_clean();
+        // This plugin plays the same script in each phase.
+        shop.place.script("implement", &format!("{next}finish\n"));
+        let after = if name == "Implement" {
+            "Verify"
+        } else {
+            "Review"
+        };
+        shop.on_it(start(&accepted, after));
+    }
+    let done = shop.host.until_status(&task, "Review", "result");
+    let review = phase(&done, "Review");
+    let expected = json!({ "word": "clear", "generation": 1 });
+    assert_eq!(review["result"]["review"], expected);
+    shop.until_clean();
+    let log = shop.host.log_text(review);
+    assert!(log.contains("`review` is missing"), "{log}");
+    shop.host.stop();
+}
+
 /// What the owner writes when they send a result back is the next worker's order. It gets all of it
 /// before it can finish, and before the results of checks.
 #[test]

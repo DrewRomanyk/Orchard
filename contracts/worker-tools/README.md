@@ -19,6 +19,10 @@ No field names a sender, a recipient, a phase or a kind of authority. The Host t
 
 The listed schema is simpler than the contract, because model providers refuse references and conditions. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
 
+## The word of a review
+
+A phase that its workflow marks as the [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review) needs `review` in `finish_phase`, and its brief says so. `clear` means that nothing has to be repaired before going on, and goes only with empty `gaps`. Something small can stand in `summary`. `findings` needs at least one gap. For every other phase `review` is refused. A schema cannot see which phase it is, so these are [rules of the Host](../../crates/core/src/review.rs). Whatever does not fit proposes nothing, and the run goes on.
+
 ## The plan
 
 A Lead reads its project with `read_plan`: the open tasks with their phases, their flag and what they wait for, the newest finished ones, the initiatives that can still get tasks, and the workflows and accounts that a new task could use. It has every ID that [a list of new tasks](../proposal/README.md) has to name. An account of a plugin is left out, because nothing starts by itself there. It never says who is signed in.

@@ -331,6 +331,7 @@ impl Team {
             purpose: "",
             proof: "It is quiet",
             read_only: false,
+            review: false,
             skills: &[],
         };
         let task = NewTask {
@@ -499,7 +500,7 @@ impl Team {
         self.one.lease(worker, OPEN).await?;
         match self
             .one
-            .finish(worker, saving(after, files), "", &[])
+            .finish(worker, saving(after, files), "", &[], None)
             .await?
         {
             Finished::Proposed(id) => Ok(id),
@@ -985,7 +986,7 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
     ] {
         let asked = team.one.ask(&worker, wrong, &asking("A?"), OPEN).await?;
         assert_eq!(asked, Asked::NotSaved(why));
-        let finished = team.one.finish(&worker, wrong, "", &[]).await?;
+        let finished = team.one.finish(&worker, wrong, "", &[], None).await?;
         assert!(matches!(finished, Finished::NotSaved(_)));
     }
     // Neither can repeating an old save, which would skip what a new one checks.
@@ -1003,7 +1004,7 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
             team.one.act(&saver, "comment", "Hi").await?;
         }
         let old = saving(after, ["c1", "c2", "c3"][after as usize]);
-        let finished = team.one.finish(&saver, old, "", &[]).await?;
+        let finished = team.one.finish(&saver, old, "", &[], None).await?;
         assert_eq!(finished, Finished::NotSaved(why));
         let asked = team.one.ask(&saver, old, &asking("A?"), OPEN).await?;
         assert!(matches!(asked, Asked::NotSaved(_)), "{asked:?}");
@@ -1168,11 +1169,11 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     }
     let gaps = ["Ramps".to_string()];
     let save = saving(1, "c1");
-    let finished = team.one.finish(&worker, save, "Built", &gaps).await?;
+    let finished = team.one.finish(&worker, save, "Built", &gaps, None).await?;
     let Finished::Proposed(result) = finished else {
         panic!()
     };
-    let again = team.two.finish(&worker, save, "Built", &gaps).await?;
+    let again = team.two.finish(&worker, save, "Built", &gaps, None).await?;
     assert_eq!(again, Finished::Already(result.clone()));
     assert_eq!(attach(&worker).await?, Attached::Fenced);
     let view = team.phase(build).await?;
@@ -1343,6 +1344,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             purpose: "",
             proof: "It is quiet",
             read_only: true,
+            review: false,
             skills: &["review".into()],
         }],
     };
@@ -2011,7 +2013,7 @@ async fn a_crash_while_asking_or_finishing_leaves_all_or_nothing() -> Result<()>
     cuts(
         fresh_worker,
         async |_, host, _, worker, _| {
-            let finished = host.finish(worker.unwrap(), saving(0, "c1"), "", &[]);
+            let finished = host.finish(worker.unwrap(), saving(0, "c1"), "", &[], None);
             match finished.await? {
                 Finished::Proposed(_) => Ok(true),
                 Finished::Already(_) => Ok(false),
@@ -2348,7 +2350,10 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     let question = asking("E?");
     let asked = team.one.ask(&lead, saving(0, "x"), &question, OPEN);
     assert_eq!(asked.await?, wrong);
-    let finished = team.one.finish(&lead, saving(0, "x"), "", &[]).await?;
+    let finished = team
+        .one
+        .finish(&lead, saving(0, "x"), "", &[], None)
+        .await?;
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
     let attached = team.one.attach(&lead, "", "", "").await?;
     assert_eq!(attached, Attached::WrongRole);
@@ -3549,7 +3554,7 @@ async fn proposed_after_an_interpretation(team: &Team, files: &str) -> Result<(S
         handled,
         ..saving(1, files)
     };
-    match team.one.finish(&next, saving, "", &[]).await? {
+    match team.one.finish(&next, saving, "", &[], None).await? {
         Finished::Proposed(result) => Ok((id, result)),
         other => panic!("{other:?}"),
     }
@@ -4204,7 +4209,7 @@ async fn a_repeated_end_of_a_run_has_to_bring_the_same_save() -> Result<()> {
     // The same files again are a save of their own, and only the last one ended the run.
     team.one.save(&next, saving(1, "c")).await?;
     let result = team.finish(&next, 2, "c").await?;
-    let finish = |saving| team.two.finish(&next, saving, "", &[]);
+    let finish = |saving| team.two.finish(&next, saving, "", &[], None);
     let same = saving(2, "c");
     assert_eq!(finish(same).await?, Finished::Already(result));
     let earlier = Saving { after: 1, ..same };
@@ -4262,7 +4267,11 @@ async fn a_worker_cannot_finish_past_a_message_it_never_got() -> Result<()> {
     let build = &team.phases[0];
     let worker = team.start(build).await?;
     let unread = Finished::NotSaved(Progress::Unread);
-    let finish = async |after| team.one.finish(&worker, saving(after, "c1"), "", &[]).await;
+    let finish = async |after| {
+        team.one
+            .finish(&worker, saving(after, "c1"), "", &[], None)
+            .await
+    };
 
     done(
         team.one

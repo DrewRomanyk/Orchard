@@ -3,5 +3,5 @@ call get_brief {}
 call take_messages {}
 run git show --stat
 call save_progress {"note": "Read the change.", "handled": "$ids"}
-call finish_phase {"summary": "One thing to look at: a negative number of seconds shows a wrong time. If that matters, reopen Implement with a note.", "gaps": ["Read only the change, not the whole project."]}
+call finish_phase {"summary": "One thing to look at. If it matters, reopen Implement with a note.", "gaps": ["A negative number of seconds shows a wrong time.", "Read only the change, not the whole project."], "review": "findings"}
 finish

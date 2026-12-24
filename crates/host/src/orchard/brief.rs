@@ -302,6 +302,12 @@ fn own_pack(folder: &Path) -> Reply<Pack> {
     Ok(pack)
 }
 
+const REVIEW: &str = "This phase is the independent review. Its result ends with one word in \
+    `review` of finish_phase: `clear` if nothing has to be repaired before going on, otherwise \
+    `findings`. Name each finding in `gaps`, and also what you could not check. `clear` goes only \
+    with empty `gaps`, so something small that can stay stands in `summary` then. The word is \
+    yours, and Orchard does not test it.";
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and Settings says why.
@@ -371,6 +377,7 @@ impl Orchard {
                 purpose: LEAD_PURPOSE.into(),
                 proof: LEAD_PROOF.into(),
                 read_only: false,
+                review: None,
                 design: None,
                 last_save,
                 base_commit: None,
@@ -406,6 +413,7 @@ impl Orchard {
             purpose: phase.purpose.clone(),
             proof: phase.proof.clone(),
             read_only: phase.read_only,
+            review: phase.review.then(|| REVIEW.into()),
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),

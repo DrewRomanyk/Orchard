@@ -145,6 +145,7 @@ impl Desk {
             purpose: "",
             proof: "",
             read_only: false,
+            review: false,
             skills: &[],
         };
         let task = NewTask {
@@ -348,7 +349,10 @@ impl Desk {
             note: "",
             handled: &[],
         };
-        let finished = self.store.finish(&handed.worker, saving, "", &[]).await?;
+        let finished = self
+            .store
+            .finish(&handed.worker, saving, "", &[], None)
+            .await?;
         let Finished::Proposed(result) = finished else {
             panic!("{finished:?}")
         };

@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check, Phase, PhaseResult, Project, ResultDecision, SeenCheck, Task } from "../api/types.ts";
+import type { Account, Check, Phase, PhaseResult, Project, ResultDecision, Reviewed, SeenCheck, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -9,7 +9,7 @@ import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
-import { checkWord, count, list, modelWord, short } from "../ui/words.ts";
+import { accountName, checkWord, count, list, modelWord, short, toolWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
@@ -85,6 +85,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           {!overtaken && phase.run && modelWord(phase.run) && <span><Inert text={modelWord(phase.run)!} /></span>}
         </p>
       </div>
+      {result.review && <Review review={result.review} phase={phase} accounts={view.accounts} />}
       <Said by="The worker’s summary"><Doc text={result.summary} top={5} /></Said>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <p className="font-semibold">Checks Orchard ran on this commit</p>
@@ -102,8 +103,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       {/* Right below the checks, because a green one says nothing about these. */}
       {result.gaps.length ? (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
-          {waits && <p><b>The worker did not show everything.</b> A check above may cover this, or nothing does.</p>}
-          <Said by="Gaps the worker names"><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
+          {waits && !result.review && <p><b>The worker did not show everything.</b> A check above may cover this, or nothing does.</p>}
+          <Said by={result.review ? "What the review found or could not check" : "Gaps the worker names"}><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
           {waits && result.testIt && (
             <p><Button variant="link" className="h-auto px-0" onClick={() => { setTesting(true); focusOn(`test-${phase.id}`); }}>See how to test it yourself</Button></p>
           )}
@@ -125,6 +126,24 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       <TryIt result={result} phase={phase} view={view} waits={waits} />
       {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </article>
+  );
+}
+
+/** What one worker says. It has no color, because it must not look like a check that passed. */
+function Review({ review, phase, accounts }: { review: Reviewed; phase: Phase; accounts: Account[] | undefined }) {
+  const run = [phase.run, ...phase.history].find((one) => one?.generation === review.generation);
+  const account = accounts?.find((one) => one.id === run?.accountId);
+  const model = run && modelWord(run);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      <p>{review.word === "clear"
+        ? <><b>The review says: clear.</b> It found nothing that has to be repaired before going on.</>
+        : <><b>The review says: findings.</b> Something has to be repaired or could not be checked. It stands below.</>}</p>
+      <p className="text-sm text-muted-foreground">
+        {account ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
+        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard.
+      </p>
+    </div>
   );
 }
 

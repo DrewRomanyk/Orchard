@@ -41,6 +41,13 @@ pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
 
+/// A review that found nothing.
+pub const CLEAR: &str = r#"
+call take_messages {}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+finish
+"#;
+
 /// A folder with the owner's repository, scripts for the stand-ins and Orchard's data.
 pub struct Place {
     dir: TempDir,
@@ -61,6 +68,7 @@ impl Place {
         fs::create_dir_all(place.repo()).unwrap();
         fs::create_dir_all(place.scripts()).unwrap();
         place.script("default", "crash 3");
+        place.script("review", CLEAR);
         let repo = place.repo();
         fs::write(repo.join("README.md"), "Bells\n").unwrap();
         fs::write(repo.join("todo.sh"), "! grep -r TODO --include='*.txt' .\n").unwrap();

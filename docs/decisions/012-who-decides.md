@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, and [going on without a phase](#going-on-without-a-phase).** Nothing acts on a suggestion, so today the owner decides everything. Claude and GPT-6.3 Astra read this first version, and their points are in it.
+Proposed on 2026-12-23 for [issue 107](https://github.com/DrewRomanyk/Orchard/issues/107). Drew decided the direction: the owner may let the Lead decide, and that is a setting. Everything else here is a proposal. **Built are only that a workflow can write down a suggestion, [going on without a phase](#going-on-without-a-phase) and [the word of a review](#the-word-of-a-review).** Nothing acts on a suggestion or on that word, so today the owner decides everything. [The first version](#the-first-version) says what comes next and in which order. Claude and GPT-6.3 Astra read this first version, and their points are in it.
 
 ## Three choices
 
@@ -57,13 +57,27 @@ A phase can name these for the Lead. They are always about exactly the commit of
 | Condition | Holds if |
 |---|---|
 | `checks_passed` | The project has at least one check, and every one passed |
-| `independent_review` | The phase that the workflow [marks as the review](#what-makes-a-review-independent), after the last change, ended with "nothing found" |
+| `independent_review` | The phase that the workflow [marks as the review](#what-makes-a-review-independent), after the last change, ended with [`clear`](#the-word-of-a-review) |
 
 - **Unknown is not a yes.** A condition that failed, is missing, still runs or is about another commit sends the decision to the owner.
 - **A no is stronger than a later yes about the same commit.** Otherwise a Lead could ask until somebody agrees. **A repair ends it:** what was found on commit A says nothing about commit B. A clear review of B is enough, and an old one of A is not.
-- **A review needs a word that Orchard can read.** Today it ends with free text. So the review has to end with `clear` or `findings`. It is the reviewer's word: Orchard knows who said it and about which commit, not if it is true.
+- **A review needs a word that Orchard can read,** see [below](#the-word-of-a-review).
 - **A phase cannot ask for a review of its own changes,** because the review comes after it. The reader of a pack refuses that.
 - **The owner's conditions are not in the file.** The owner may still accept with a failed check, as today, so `needs` beside `owner` is refused.
+
+### The word of a review
+
+A phase that its workflow marks with `review` has to end with one word:
+
+| Word | Meaning | Its gaps |
+|---|---|---|
+| `clear` | Nothing has to be repaired before going on. Something small can stand in the summary. | None |
+| `findings` | Something has to be repaired, or could not be checked | At least one, and each finding is one |
+
+- **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page shows it with the tool and the model that said it, and never as a check that passed.
+- **Orchard refuses a result without it,** and one whose gaps do not fit. The run goes on and can hand it in again. A phase without the mark cannot have the word.
+- **It counts for tasks made since then.** An older task keeps its review as it was, also with a workflow that had the mark.
+- **It gives nobody a right.** The owner still decides about the result of the review.
 
 ### What makes a review independent
 
@@ -137,7 +151,30 @@ They fit in as a list after the last phase, each with its own choice and conditi
 - Each change of a pack asks again, once in every project that handed something over.
 - How often normal work reaches the owner is not known. Three made-up tasks went the way they should, on paper only.
 
+## The first version
+
+Chosen on 2026-12-24 by the project lead. Drew has not confirmed the fourth choice yet. Four pull requests, in this order:
+
+1. **The word of a review.** Built.
+2. **The setting of a project, and the record of each decision.** Still nobody but the owner decides. The page shows who accepts each phase, with the suggestion of the workflow beside it.
+3. **The tool of the Lead:** yes, no with a note, or hand it up with a recommendation.
+4. **A fourth choice, "the checks",** so that it can be left out.
+
+| Question | For now |
+|---|---|
+| What can be handed over | Only accepting a result. A design stays with the owner. |
+| To whom | Only "The Lead, and you when it is unsure". "The Lead" without doubts comes after it was counted what reaches the owner. |
+| Does a result start a Lead? | By the [rule for questions](003-dispatch.md): on another account if the owner allowed it, and never on a Claude plan. There it decides while it runs, or after "Ask the Lead". Otherwise the result goes to the owner. |
+| What does a yes start? | Nothing. The next phase needs a tap, or a start that the owner [approved beforehand](003-dispatch.md#approving-a-task-may-start-it-later). |
+
+**"The checks" means that Orchard accepts a result by itself** if every check passed and the result names no gap. Accepting before the review only says "good enough to be reviewed", and this costs no run of a model. It is off everywhere until the owner sets it for one phase of one workflow in one project, and nothing recommends it by a tick that is already there. It is never offered for a phase marked as the review or for the last phase of a task, because what is accepted there can be sent. It never holds if the project has no check, if nobody has seen one of them run, or if one was skipped.
+
+**What the setting keeps:** the project, the exact workflow, the choice and conditions of each phase, its number, who set it and when, and when it was taken back. What each decision keeps is [above](#the-host-enforces-it).
+
 ## Open, for Drew
+
+**May "the checks" be a choice at all?** It is a right that nobody had before, so nothing of it is built before the other three.
+
 
 **May the Lead be started for such a decision?** Decision 003 lets a worker's question start a Lead, but never on a Claude subscription. If a decision is treated the same way, a Lead on Claude decides only while it runs, and everything else reaches the owner after all. Proposed: the tap that approves a task to [start by itself](003-dispatch.md#approving-a-task-may-start-it-later) also covers one start of the Lead for each result that it decides, if that tap named it with the account. It ends with that approval. Until Drew agrees, the rule for questions holds, and the owner can tap "Ask the Lead".
 
@@ -155,6 +192,6 @@ They fit in as a list after the last phase, each with its own choice and conditi
 ## Steps
 
 1. This decision, and the suggestion in the [format of a pack](../../contracts/pack/README.md#who-decides).
-2. The word `clear` or `findings` at the end of a review, and the rules above in `core`.
-3. The setting of a project, the tool of the Lead, what is kept, and the page. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back. The journey for it is what a private setup wants to try first: accepted by the Lead, taken back, the same case at the owner, with a restart of Orchard in between, an old check delivered twice and a review replaced on the same commit.
+2. The word `clear` or `findings` at the end of a review. Built.
+3. The setting of a project, the tool of the Lead, what is kept, and the page, as [the first version](#the-first-version) says. **Done when** a project lets its Lead accept a passed and reviewed result, the page shows that the Lead did it and why, and the same case goes to the owner after the setting was taken back. The journey for it is what a private setup wants to try first: accepted by the Lead, taken back, the same case at the owner, with a restart of Orchard in between, an old check delivered twice and a review replaced on the same commit.
 4. Ready and merge, together with the first [connector](010-private-extensions.md) that can do them. Deploy after that.

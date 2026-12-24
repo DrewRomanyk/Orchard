@@ -34,6 +34,8 @@ pub struct NewPhase<'a> {
     /// What must be shown before it counts as finished.
     pub proof: &'a str,
     pub read_only: bool,
+    /// It is the independent review, so its result needs a [`Word`](orchard_core::review::Word).
+    pub review: bool,
     pub skills: &'a [String],
 }
 
@@ -302,7 +304,7 @@ pub(crate) async fn insert(
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,skills) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -313,6 +315,7 @@ pub(crate) async fn insert(
         .bind(phase.purpose)
         .bind(phase.proof)
         .bind(phase.read_only)
+        .bind(phase.review)
         .bind(json(phase.skills))
         .execute(&mut *tx)
         .await?;

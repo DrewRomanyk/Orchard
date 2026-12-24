@@ -12,6 +12,7 @@ pub mod point;
 pub mod question;
 #[cfg(test)]
 mod random;
+pub mod review;
 pub mod stack;
 pub mod wait;
 

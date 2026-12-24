@@ -1058,6 +1058,7 @@ impl OwnerDesk for Orchard {
                 purpose: &phase.purpose,
                 proof: &phase.proof,
                 read_only: phase.read_only,
+                review: phase.review == Some(true),
                 skills: &phase.skills,
             })
             .collect();
