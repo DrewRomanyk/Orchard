@@ -92,7 +92,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 ### An account that is paid by use
 
-**Asked for by Drew in [issue 22](https://github.com/DrewRomanyk/Orchard/issues/22). So far work starts on one of Claude Code. One of Codex can be kept, and no work starts on it.**
+**Asked for by Drew in [issue 22](https://github.com/DrewRomanyk/Orchard/issues/22). Work starts on one of either tool.**
 
 Such an account belongs to one tool, Claude Code or Codex. It has the address of a gateway or none for the maker's own, the models as they are called there, headers that are no secret, and a command that prints a fresh token.
 
@@ -103,17 +103,16 @@ Such an account belongs to one tool, Claude Code or Codex. It has the address of
 
 **How a run uses it**
 
-- **The Host gets the token, and the tool asks the Host.** The tool could run the command itself. Then the command would stand in a file or an argument of each run, and would run once for each of them. So the tool gets a small helper of Orchard's that proves its run, as `orchard mcp` does. The Host runs the command, hands the answer to the run that asked, and writes it nowhere: no log, no page, no evidence, no arguments. The tool asks its helper again when a token has ended, so the run goes on.
+- **The Host gets the token, and the tool asks the Host.** The tool could run the command itself. Then the command would stand in a file or an argument of each run, and would run once for each of them. So the tool gets a small helper of Orchard's that proves its run, as `orchard mcp` does. The Host runs the command, hands the answer to the run that asked, and writes it nowhere: no log, no page, no evidence, no arguments. If a gateway repeats a token in an error, the log says "(a token)" there. The tool asks its helper again when a token has ended, so the run goes on.
 - **Each run gets an empty settings folder of its own.** So a plan that the owner is signed in with never steps in and pays, and no token of it reaches a gateway.
-- **Only the first model of the account does work,** also the small work that Claude Code does on the side. Choosing another one is not built yet.
-- **"To no other address" is shown by a test and not enforced.** [The test](../../journeys/paid-by-use.rs) runs the real Claude Code where every other address in the world is a trap. The tool itself runs outside of the sandbox of its commands, so another version of it could do something else. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about enforcing it.
-- **Settings that an organization manages win over the account.** If they send Claude Code somewhere else, nothing starts, and the owner reads where it would go.
+- **Only the first model of the account does work,** also the small work that Claude Code does on the side. Codex does not know names of a gateway, says so once in each log, and uses its settings for an unknown model. Choosing another model is not built yet.
+- **"To no other address" is shown by a test and not enforced.** [A test](../../journeys/paid-by-use.rs) runs each real tool where every other address in the world is a trap. The tool itself runs outside of the sandbox of its commands, so another version of it could do something else. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about enforcing it.
+- **Settings that an organization manages win over the account.** If they send the tool somewhere else, nothing starts, and the owner reads where it would go.
 - **An approval beforehand ends** if the address, the models, a header or the command change.
 
 **Not built yet**
 
-- The same for Codex.
-- **Such an account will follow the row "API key" above,** also with Claude Code, because the terms of the providers for plans do not speak about it. So far every start asks, as on a Claude subscription. A comment, a restart after a failure or a question to the Lead will be able to start it, once the owner chose Balanced and a budget. It will ask at first, because every run costs money. A shared job and a message from somebody unknown will still never start it by themselves.
+- **Such an account will follow the row "API key" above,** also with Claude Code, because the terms of the providers for plans do not speak about it. So far each one follows the row of its tool's plan, so every start of Claude Code asks. One of Codex asks until the owner chose Balanced and a budget. Then the same holds for Claude Code: a comment, a restart after a failure or a question to the Lead can start it, once the owner chose that. It will ask at first, because every run costs money. A shared job and a message from somebody unknown will still never start it by themselves.
 
 ### What the providers say
 

@@ -1,8 +1,8 @@
-//! Tokens for runs. Orchard keeps none: whoever asks at the same moment shares one, and then it is
-//! gone from here.
+//! Tokens for runs. Whoever asks at the same moment shares one, and nobody gets it later. Orchard
+//! writes none down. It only remembers the last ones while it runs, to know them in what a tool says.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
@@ -17,12 +17,17 @@ use super::{Token, new_token};
 /// Nobody can sign in anywhere meanwhile, because the owner may be away.
 const LIMIT: Duration = Duration::from_secs(60);
 
+/// More than all runs of a day use at the same time.
+const REMEMBERED: usize = 200;
+
 type Asked = OnceCell<Result<Token, String>>;
 
 #[derive(Default)]
 pub struct Tokens {
     /// By command. Only while somebody waits for it.
     asked: Mutex<HashMap<Vec<String>, Weak<Asked>>>,
+    /// The newest is the last.
+    given: Mutex<VecDeque<Token>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -47,7 +52,27 @@ impl Tokens {
                 .await
                 .unwrap_or_else(|_| Err("The command for the token was lost.".into()))
         });
-        answer.await.clone()
+        let answer = answer.await.clone();
+        if let Ok(token) = &answer {
+            let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
+            // A shorter one is no secret, and would be found in any text.
+            if token.text().len() >= 8 && !given.contains(token) {
+                given.push_back(token.clone());
+            }
+            if given.len() > REMEMBERED {
+                given.pop_front();
+            }
+        }
+        answer
+    }
+
+    /// The text without any token. A gateway can repeat the one that it refuses, and the tool then
+    /// prints that.
+    pub fn hide(&self, text: &str) -> String {
+        let given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
+        given.iter().rev().fold(text.into(), |text: String, token| {
+            text.replace(token.text(), "(a token)")
+        })
     }
 
     /// Ends every command that runs. There are no tokens any more.
@@ -84,7 +109,23 @@ mod tests {
             .lock()
             .unwrap()
             .retain(|_, one| one.strong_count() > 0);
-        assert!(tokens.asked.lock().unwrap().is_empty(), "none is kept");
+        assert!(
+            tokens.asked.lock().unwrap().is_empty(),
+            "nobody gets it later"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_text_shows_a_token_that_was_given() {
+        let folder = tempfile::tempdir().unwrap();
+        let tokens = Tokens::default();
+        let command = counting(folder.path(), "printf made-up-");
+        for _ in 0..=REMEMBERED {
+            tokens.fresh(&command).await.unwrap();
+        }
+        let hidden = tokens.hide("No made-up-201, made-up-2 or 'made-up-3'.");
+        assert_eq!(hidden, "No (a token), (a token) or '(a token)'.");
+        assert_eq!(tokens.given.lock().unwrap().len(), REMEMBERED);
     }
 
     #[tokio::test]

@@ -80,7 +80,8 @@ impl Gateway {
                         "text/event-stream",
                         stream_of(&one.body, &next.lock().unwrap()),
                     ),
-                    false => ("application/json", "{}".into()),
+                    // Some gateways repeat a token that they refuse.
+                    false => ("application/json", json!({ "error": token }).to_string()),
                 };
                 let answer = format!(
                     "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
@@ -209,6 +210,8 @@ def ask(token, model):
     try:
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Refused: " + error.read().decode()}]}}))
         return error.code
 token = fresh()
 for model in [args[args.index("--model") + 1], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]] * 2:
@@ -261,6 +264,8 @@ def ask(token):
     try:
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
+        print(json.dumps({"type": "item.completed", "item": {"type": "error",
+            "message": "Refused: " + error.read().decode()}}))
         return error.code
 token = fresh()
 for _ in range(4):
@@ -410,12 +415,12 @@ fn a_run_reaches_only_the_gateway(program: &str, path: &str) {
     assert_eq!(seen["env"].get("OPENAI_API_KEY"), None);
     assert!(!place.path("tools/loud").exists());
     host.stop();
-    for (name, secret) in [("a token", "made-up-token"), ("one in the log", "Bearer ")] {
-        let found = holding(&place.data(), secret);
-        assert_eq!(found, [""; 0], "{name}");
-    }
+    assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
     assert!(!seen.to_string().contains("made-up-token"));
-    assert!(!log.contains("made-up-token"));
+    assert!(
+        log.contains(r#"Refused: {"error":"Bearer (a token)"}"#),
+        "{log}"
+    );
 }
 
 #[test]
