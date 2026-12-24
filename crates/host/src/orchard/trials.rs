@@ -15,7 +15,7 @@ use orchard_store::ProjectCheck;
 use super::{
     Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, owner::sent_before, show,
 };
-use crate::types::{Changed, CheckState, Problem, Refusal, Trial, TryCheck};
+use crate::types::{CheckState, Problem, Refusal, Trial, TryCheck};
 
 /// Older ones are forgotten.
 const KEPT: usize = 32;
@@ -67,7 +67,7 @@ impl Orchard {
             let stop = stop.clone();
             trials.insert(0, One { trial, stop });
         }
-        self.tell_trials(project);
+        self.tell_project(project);
         let (project, check) = (project.to_owned(), show::stored_check(body.check));
         self.spawn(|orchard| async move {
             let ended = orchard.run_trial(&project, &id, base, check, stop.clone());
@@ -125,17 +125,7 @@ impl Orchard {
             set(&mut one.trial);
         }
         drop(trials);
-        self.tell_trials(project);
-    }
-
-    /// The store knows nothing about trials, so it cannot tell the page.
-    fn tell_trials(&self, project: &str) {
-        if let Some(outside) = self.outside.get() {
-            outside.feed.changed(Changed {
-                tasks: vec![],
-                projects: vec![project.into()],
-            });
-        }
+        self.tell_project(project);
     }
 }
 

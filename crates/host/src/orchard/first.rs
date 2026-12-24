@@ -56,11 +56,11 @@ impl Orchard {
         match by {
             StartedBy::Tap => {
                 let asked = self.ask_before_start(account);
-                let (head, asked) = tokio::join!(self.look_and_read(&view, position), asked);
+                let (head, asked) = tokio::join!(self.look_and_read(&view, position, by), asked);
                 asked.and(head)
             }
             StartedBy::Itself => {
-                let head = self.look_and_read(&view, position).await?;
+                let head = self.look_and_read(&view, position, by).await?;
                 // Before the tool, so that it is not asked for nothing again and again.
                 let (view, position) = self.phase_in_task(phase).await?;
                 let start = head.as_ref().and_then(|head| head.commit.as_ref().ok());
@@ -89,8 +89,13 @@ impl Orchard {
 
     /// The merges come first. If one is found that came after the page, the base branch is read
     /// after it, and the commit on the page is an older one.
-    async fn look_and_read(&self, view: &TaskView, position: usize) -> Reply<Option<Head>> {
-        self.look_before_start(view).await?;
+    async fn look_and_read(
+        &self,
+        view: &TaskView,
+        position: usize,
+        by: StartedBy,
+    ) -> Reply<Option<Head>> {
+        self.look_before_start(view, by).await?;
         if view.phases[position].base.is_some() {
             return Ok(None);
         }

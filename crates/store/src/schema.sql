@@ -116,6 +116,18 @@ CREATE TABLE IF NOT EXISTS upstreams (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
+-- How the owner tries a result of the project themselves: a JSON list with a program and its arguments,
+-- the address that they open, and a line of theirs beside it.
+CREATE TABLE IF NOT EXISTS how_to_try (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    command TEXT NOT NULL CHECK (json_valid(command)),
+    opens TEXT NOT NULL CHECK (opens LIKE '/%'),
+    note TEXT NOT NULL,
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
 -- `snapshot` is the workflow as it was when the task was created. Nothing changes it later.
 CREATE TABLE IF NOT EXISTS tasks (
     space TEXT NOT NULL,
@@ -662,6 +674,14 @@ CREATE TRIGGER IF NOT EXISTS upstreams_delete AFTER DELETE ON upstreams BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 
+CREATE TRIGGER IF NOT EXISTS how_to_try_insert AFTER INSERT ON how_to_try BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS how_to_try_delete AFTER DELETE ON how_to_try BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -991,9 +1011,14 @@ CREATE TABLE IF NOT EXISTS members (
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
 -- `branch_there` and `request_there` say what arrived there, as far as anybody knows, and `yes` stays
--- also if somebody removed it. `seen` is what a look found that somebody else did with it. `as_sent`
--- is 0 if somebody went on with the branch before Orchard saw the pull request, and `stood` is how
--- that one was then. `unsure_since` is in milliseconds, from when nobody knew.
+-- also if somebody removed it. `seen` is what a look found that somebody else did with it, or why it
+-- could not look. `as_sent` is 0 if somebody went on with the branch, and `stood` is how the pull
+-- request was when Orchard asked last. `merged_as` is the commit that has the work since the merge,
+-- as the place says, unless something else than ours was merged. `unsure_since` is in milliseconds,
+-- from when nobody knew.
+-- Everybody could read it when the owner agreed if it was `public`, and everybody in the company that
+-- owns the repository if it was `internal`. `let_be` is 1 if the owner left one as it is that did not
+-- get to the end, until they send it on.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1024,6 +1049,9 @@ CREATE TABLE IF NOT EXISTS sendings (
     unsure_since INTEGER,
     seen TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
+    internal INTEGER NOT NULL DEFAULT 0 CHECK (internal IN (0, 1)),
+    merged_as TEXT,
+    let_be INTEGER NOT NULL DEFAULT 0 CHECK (let_be IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

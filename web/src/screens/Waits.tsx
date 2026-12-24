@@ -8,9 +8,9 @@ import { useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 
 /** All tasks, once they are here, if anything has to be known about others. */
-const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
+export const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
 
-const ToTask = ({ id, title }: { id: string; title: string }) => <a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a>;
+export const ToTask = ({ id, title }: { id: string; title: string }) => <a className="text-primary" href={href(["tasks", id])}><Inert text={title} /></a>;
 
 /** A sentence of the Host, in which the title of the other task leads there. */
 function Sentence({ says, on, title }: { says: string; on: string; title: string | undefined }) {

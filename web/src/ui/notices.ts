@@ -32,10 +32,11 @@ export function placeOf(item: InboxItem): string {
 
 /**
  * The Host's ID stays when a phase needs something else. A second result, stop or design can take the place
- * of the first while this page hears nothing, so their time counts too, or the text that names the revision.
+ * of the first while this page hears nothing, so their time counts too, or the text that names the revision. The ID of
+ * a pull request has the try in it.
  */
-function thingOf({ kind, taskId, phaseId, requestId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" ? at : kind === "approve_design" ? detail : "";
+function thingOf({ id, kind, taskId, phaseId, requestId, at, detail }: InboxItem): string {
+  const which = kind === "result" || kind === "stopped" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? "", which]);
 }
 
@@ -48,7 +49,7 @@ const line = (text: string) => {
 };
 
 /** Everything that needs the owner now. */
-export function needsOf({ items, leads }: Pick<Inbox, "items" | "leads">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+export function needsOf({ items, leads, proposals }: Pick<Inbox, "items" | "leads" | "proposals">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
   const inProject = (what: string, id: string) => [what, ...projects.filter((one) => one.id === id).map((one) => line(one.name))].join(" · ");
   return [
     ...items.filter(({ section }) => section === "needs_you").map((item) => ({
@@ -57,6 +58,12 @@ export function needsOf({ items, leads }: Pick<Inbox, "items" | "leads">, initia
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
       body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
       to: placeOf(item),
+    })),
+    ...proposals.map((id) => ({
+      thing: JSON.stringify(["list", id]),
+      title: inProject("New tasks", id),
+      body: "The Lead proposes a list of new tasks",
+      to: href(["projects", id, "proposal"]),
     })),
     ...leads.map((id) => ({
       thing: JSON.stringify(["lead", id]),

@@ -261,14 +261,18 @@ pub(crate) fn finish(
     let mut stopped = stop(meanwhile)?;
     // The list is not read in one moment, so a program that goes on in another one can be missed.
     for _ in 0..LOOKS {
-        let table = Table::read()?;
+        let Ok(table) = Table::read() else {
+            // What is known must not get lost.
+            stopped.confirmed = false;
+            break;
+        };
         if table.began_after(&recorded.started) {
             break;
         }
         let mut may = strangers(&table, &recorded.started, &record.above);
         may.retain(|id| !stopped.left.contains(id));
         stopped.left.extend(may);
-        stopped.confirmed = stopped.left.is_empty() && !table.is_incomplete();
+        stopped.confirmed &= stopped.left.is_empty() && !table.is_incomplete();
         if !stopped.confirmed {
             break;
         }

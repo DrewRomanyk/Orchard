@@ -39,6 +39,8 @@ pub struct Around {
     pub stuck: BTreeMap<String, (String, String)>,
     /// What a phase would start without, by phase.
     pub without: BTreeMap<String, StartsWithout>,
+    /// Why nobody knows how a pull request stands now, by the ID of the record.
+    pub unasked: BTreeMap<String, String>,
 }
 
 impl Around {
@@ -348,7 +350,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
-        pull_request: view.sending.as_ref().map(sent),
+        pull_request: view
+            .sending
+            .as_ref()
+            .map(|one| sent(one, around.unasked.get(&one.id))),
     }
 }
 
@@ -368,29 +373,35 @@ pub fn left(all: &[store::LeftBranch]) -> Vec<LeftBranch> {
     all.iter().map(shown).collect()
 }
 
-fn sent(one: &store::SendingView) -> SentPullRequest {
+/// What a program says about its failure has no full stop.
+fn ended(why: &str) -> String {
+    let end = if why.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{why}{end}")
+}
+
+pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number,
-            as_sent,
-            stood,
+            number, as_sent, ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
-                    "Somebody changed {} there before Orchard saw #{number}. So it has something \
-                     else than what you sent.",
+                    "Somebody changed {} there. So #{number} has something else than what you \
+                     sent.",
                     what.branch
                 )
             });
-            let stood = match stood {
-                store::Stood::Open => None,
-                store::Stood::Closed => Some(format!("#{number} was closed when Orchard saw it.")),
-                store::Stood::Merged => Some(format!("#{number} was merged when Orchard saw it.")),
-            };
-            let says: Vec<_> = changed.into_iter().chain(stood).collect();
-            (SendingState::Opened, Some(*number), some(&says.join(" ")))
+            let unasked =
+                unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
+            let says: Vec<_> = changed.into_iter().chain(unasked).collect();
+            let says = (!says.is_empty()).then(|| says.join(" "));
+            (SendingState::Opened, Some(*number), says)
         }
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
@@ -410,10 +421,10 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                 ),
                 (_, None) => format!("Nobody knows whether anything of it is at {there}."),
             };
+            let first = ended(why);
             // The look after a try can find the same as the try.
-            let seen = seen.as_str();
-            let news = (!seen.is_empty() && !why.contains(seen)).then_some(seen);
-            let says: Vec<_> = [Some(&**why), news, Some(&has)]
+            let news = (!seen.is_empty() && !why.contains(&**seen)).then_some(&**seen);
+            let says: Vec<_> = [Some(&*first), news, Some(&*has)]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -423,6 +434,19 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     SentPullRequest {
         shown: sending(one),
         state,
+        result_id: what.result.clone(),
+        changed: matches!(
+            &one.state,
+            store::SendingState::Opened { as_sent: false, .. }
+        ),
+        stands: match &one.state {
+            store::SendingState::Opened { stood, .. } => Some(match stood {
+                store::Stood::Open => Stands::Open,
+                store::Stood::Closed => Stands::Closed,
+                store::Stood::Merged => Stands::Merged,
+            }),
+            _ => None,
+        },
         // Put together here, so that no answer from outside leads the owner anywhere else.
         address: number.map(|n| format!("https://{}/{}/pull/{n}", what.host, what.repository)),
         number,
@@ -433,6 +457,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
         commit: what.commit.clone(),
         title: what.title.clone(),
         sent_at: moment(what.at * 1000),
+        let_be: one.let_be,
         left: left(&one.left),
         problem,
     }
@@ -845,7 +870,7 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
-fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+pub fn check_command(check: &store::ProjectCheck) -> CheckCommand {
     CheckCommand {
         name: check.name.clone(),
         command: check.command.clone(),
@@ -863,6 +888,23 @@ pub fn stored_check(check: CheckCommand) -> store::ProjectCheck {
 
 pub fn stored_checks(checks: Vec<CheckCommand>) -> Vec<store::ProjectCheck> {
     checks.into_iter().map(stored_check).collect()
+}
+
+/// The same whether it comes from the form or from the screen before it.
+pub fn stored_how_to_try(how: HowToTry) -> store::HowToTry {
+    store::HowToTry {
+        command: how.command,
+        opens: how.opens.trim().into(),
+        note: how.note.unwrap_or_default().trim().into(),
+    }
+}
+
+fn how_to_try(how: &store::HowToTry) -> HowToTry {
+    HowToTry {
+        command: how.command.clone(),
+        opens: how.opens.clone(),
+        note: Some(how.note.clone()).filter(|note| !note.is_empty()),
+    }
 }
 
 fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
@@ -894,6 +936,7 @@ pub fn project(project: &store::ProjectView, needs_review: bool, asked: &Asked) 
         base: project.base.clone(),
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
+        how_to_try: project.how_to_try.as_ref().map(how_to_try),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
         lead: project.lead.as_ref().map(|lead| Lead {
@@ -937,6 +980,16 @@ pub fn plan(kind: Plan) -> AccountKind {
         Plan::Codex => AccountKind::Codex,
         Plan::Antigravity => AccountKind::Antigravity,
         Plan::Claude => AccountKind::Claude,
+    }
+}
+
+/// The same the other way round.
+pub fn kind(shown: AccountKind) -> Plan {
+    match shown {
+        AccountKind::StandIn => Plan::StandIn,
+        AccountKind::Codex => Plan::Codex,
+        AccountKind::Antigravity => Plan::Antigravity,
+        AccountKind::Claude => Plan::Claude,
     }
 }
 
@@ -1062,7 +1115,11 @@ pub fn other_name(branch: &str, result: &str) -> String {
 
 /// Everything that waits for the owner or goes on without them, newest first. Nothing about a
 /// task that was dropped.
-pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
+pub fn inbox(
+    tasks: &[store::TaskSummary],
+    around: &Around,
+    half_sent: &[(String, store::SendingView)],
+) -> Vec<InboxItem> {
     let tasks = tasks.iter().filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = tasks.clone().flat_map(|task| about(task, around)).collect();
     for given in around.owed.iter().filter(|given| !given.problem.is_empty()) {
@@ -1079,8 +1136,38 @@ pub fn inbox(tasks: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
             ..item(task)
         });
     }
+    for (id, one) in half_sent {
+        let task = tasks.clone().find(|task| task.id == *id);
+        let Some(task) = task.filter(|task| may_go_on(task)) else {
+            continue;
+        };
+        items.push(InboxItem {
+            // Another try that ends like this one is news.
+            id: format!("{}:{}", one.id, one.tries),
+            section: Section::NeedsYou,
+            kind: InboxKind::PullRequest,
+            detail: sent(one, None).problem.unwrap_or_default(),
+            at: moment(one.what.at * 1000),
+            ..item(task)
+        });
+    }
     items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
     items
+}
+
+/// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
+fn may_go_on(task: &store::TaskSummary) -> bool {
+    let last = task.phases.last().and_then(|phase| phase.result.as_ref());
+    let merged = last.is_some_and(|last| is_merged(&task.plan.words, &last.id));
+    task.plan.stage == Stage::OnItsWay && !merged
+}
+
+/// The newest word counts, because a merge can be taken back.
+pub fn is_merged(words: &[store::WordView], result: &str) -> bool {
+    let mut about = words.iter().rev().filter(|word| word.result == result);
+    about
+        .find(|word| word.point == Reached::Merged)
+        .is_some_and(|word| word.reached)
 }
 
 fn item(task: &store::TaskSummary) -> InboxItem {
@@ -1235,6 +1322,31 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_word_says_whether_a_result_is_merged() {
+        let word = |result: &str, point, reached| store::WordView {
+            by: store::Speaker::Repository,
+            point,
+            reached,
+            result: result.into(),
+            flag: None,
+            at: 0,
+            read_at: 0,
+            fresh: true,
+            on_for: None,
+            proof: String::new(),
+        };
+        let (yes, no) = (
+            word("r", Reached::Merged, true),
+            word("r", Reached::Merged, false),
+        );
+        assert!(!is_merged(&[], "r"));
+        assert!(is_merged(&[no.clone(), yes.clone()], "r"));
+        assert!(!is_merged(&[yes.clone(), no], "r"));
+        assert!(is_merged(&[yes, word("r", Reached::FlagSome, false)], "r"));
+        assert!(!is_merged(&[word("other", Reached::Merged, true)], "r"));
+    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {

@@ -52,6 +52,9 @@ function stepsOf(task: Task): { steps: [value: string, name: string][]; at: numb
   };
 }
 
+/** Every point but these comes after the merge. */
+const BEFORE_MERGE: Point[] = ["design_approved", "accepted"];
+
 /** The very same wait, whatever its reason is. */
 const samePoint = (one: Listed, other: Listed) => one.on === other.on && one.until === other.until && stepValue(one) === stepValue(other);
 
@@ -111,7 +114,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
         {waits.map((wait, i) => {
           const other = all.find((one) => one.id === wait.on);
           return (
-            <One key={i} id={`${id}-${i}`} wait={wait} other={other} project={other && !own(other) ? projects.find((one) => one.id === other.projectId) : undefined}
+            <One key={i} id={`${id}-${i}`} wait={wait} other={other} first={task.phaseDetails[0]?.name} project={other && !own(other) ? projects.find((one) => one.id === other.projectId) : undefined}
               // A step that is over holds back the next one all the same, so it is only shown where it was set before.
               steps={steps.filter(([value], place) => place >= at || value === stepValue(wait))}
               set={(part) => set(waits.map((one, place) => (place === i ? { ...one, ...part } : one)))}
@@ -150,8 +153,8 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   );
 }
 
-function One({ id, wait, other, project, steps, set, move, remove }: {
-  id: string; wait: Listed; other: TaskSummary | undefined; project: Project | undefined; steps: [value: string, name: string][];
+function One({ id, wait, other, first, project, steps, set, move, remove }: {
+  id: string; wait: Listed; other: TaskSummary | undefined; first: string | undefined; project: Project | undefined; steps: [value: string, name: string][];
   set: (part: Partial<Listed>) => void; move: (to: ReturnType<typeof stepFrom>) => void; remove: () => void;
 }) {
   return (
@@ -177,6 +180,9 @@ function One({ id, wait, other, project, steps, set, move, remove }: {
           )}
         </Field>
       </div>
+      {!project && wait.phase !== undefined && wait.phase !== first && !BEFORE_MERGE.includes(wait.until) && (
+        <p className="text-muted-foreground"><Inert text={wait.phase} /> goes on from the work before it. If that does not have the merged code, you read so beside Start, and it does not start by itself.</p>
+      )}
       <Field label="Why (optional)">
         {(ids) => <input {...ids} value={wait.why} autoComplete="off" onChange={(e) => set({ why: e.target.value })} />}
       </Field>

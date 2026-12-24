@@ -6,6 +6,17 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+/** All tasks of the list on screen, or nothing. */
+export type AcceptProposal = {
+  requestId: string,
+  proposal: number,
+  /** Both from `Proposal`. If one is another one now, the tap is outdated. */
+  base: string,
+  flags: Array<AwaitedFlag>,
+  /** Each line that starts by itself. The others ask the owner first. */
+  starts: Array<LineStart>,
+};
+
 export type AcceptRisk = {
   requestId: string,
   /** False takes it back. It still counts for the runs that are there now. */
@@ -55,6 +66,11 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /**
+   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
+   * sends it back with every tap that starts something, now or later. It never shows it.
+   */
+  signedIn?: string,
   /**
    * Present if the tool does not say who is signed in. The owner has to read it before
    * anything starts on it, by a tap or by itself.
@@ -145,6 +161,8 @@ export type AskLead = {
   requestId: string,
   version: number,
   accountId: string,
+  /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
+  signedIn?: string,
   /** The Lead's newest generation on screen, or 0. */
   generation: number,
   /** That run was still going on, so the question goes to it and nothing starts. */
@@ -157,6 +175,13 @@ export type AskLead = {
 /** Changes nothing, so there is nothing to compare. */
 export type AskTool = {
   requestId: string,
+};
+
+/** The flag of a task that exists and that a line of a Lead's list waits for. */
+export type AwaitedFlag = {
+  taskId: string,
+  /** Absent if it has none any more. */
+  flag?: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -193,6 +218,8 @@ export type Bundles = {
 export type ByItself = {
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
 };
@@ -223,6 +250,14 @@ export type Changed = {
   projects: Array<string>,
 };
 
+/** The same as in a `FileChange`. */
+export type ChangedName = {
+  path: string,
+  added: number,
+  removed: number,
+  becomes?: FileKind,
+};
+
 /** Says itself what it compares, so files can never be shown under another commit's name. */
 export type Changes = {
   /** The commit or set-aside ref that was asked for, exactly as asked. */
@@ -231,10 +266,8 @@ export type Changes = {
   /** The commit that `of` names. */
   to: string,
   files: Array<FileChange>,
-  /** Files changed beyond the ones listed. */
-  more: number,
-  /** How many of those can be run from now on, or not any more, or are links. */
-  moreBecome?: number,
+  /** All others that changed, without what changed in them. */
+  more: Array<ChangedName>,
 };
 
 export type Check = {
@@ -299,6 +332,8 @@ export type ConfirmAccount = {
 export type Continue = {
   requestId: string,
   accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   publication: number,
   /** `Task.plan.version` on screen. */
   plan: number,
@@ -327,6 +362,11 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+};
+
+export type DeclineProposal = {
+  requestId: string,
+  proposal: number,
 };
 
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
@@ -508,6 +548,19 @@ export type HelpRequest = {
 
 export type HelpState = "open" | "answered" | "closed";
 
+/**
+ * How the owner tries a result of the project themselves, in a browser. It is no check and proves
+ * nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
+ */
+export type HowToTry = {
+  /** Program and arguments. Never a shell string. */
+  command: Array<string>,
+  /** The address to open there, from its first slash, such as `/needs`. */
+  opens: string,
+  /** The owner's line beside the link, such as what it does not show. */
+  note?: string,
+};
+
 export type Inbox = {
   items: Array<InboxItem>,
   /**
@@ -522,6 +575,11 @@ export type Inbox = {
    * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
    */
   leads: Array<string>,
+  /**
+   * The projects in which a list of new tasks waits for the owner.
+   * `GET /api/projects/:id/proposals` has it.
+   */
+  proposals: Array<string>,
 };
 
 export type InboxItem = {
@@ -537,7 +595,8 @@ export type InboxItem = {
   requestId?: string,
 };
 
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch";
+/** `pull_request` is one that did not get to the end. It waits for Finish or for another one. */
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request";
 
 export type Initiative = {
   warning: CompletionWarning,
@@ -639,10 +698,29 @@ export type LeadShown = {
 
 export type LeadStatus = "idle" | "working" | "stopped";
 
+/**
+ * Leaves one as it is that did not get to the end. It changes nothing at GitHub, and the owner
+ * can still finish it.
+ */
+export type LeavePullRequest = {
+  requestId: string,
+  shown: SendingShown,
+  /** How far it came, as it was on screen. */
+  problem: string,
+};
+
 export type LeftBranch = {
   host: string,
   repository: string,
   branch: string,
+};
+
+export type LineStart = {
+  key: string,
+  accountId: string,
+  /** `Account.kind` and `Account.signedIn` on screen. */
+  kind: AccountKind,
+  signedIn?: string,
 };
 
 export type LogKind = "said" | "ran" | "edited" | "orchard" | "problem";
@@ -975,6 +1053,39 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
 
 /**
+ * A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
+ * it stops.
+ */
+export type Preview = {
+  id: string,
+  projectId: string,
+  /** The name of the project. */
+  project: string,
+  taskId: string,
+  /** Of the task. */
+  title: string,
+  phaseId: string,
+  resultId: string,
+  commit: string,
+  howToTry: HowToTry,
+  state: PreviewState,
+  /** Only while it is open. Open it in a tab of its own, without `opener`. */
+  address?: string,
+  /** Why it ended, in plain words. */
+  why?: string,
+  /** The end of what it printed, once it ended. */
+  output?: string,
+};
+
+/**
+ * - `starting`: there is no link yet, or Orchard has to look again whose program answers.
+ * - `open`: `address` leads to the page.
+ * - `stopping`: Orchard ends its programs and removes its copy.
+ * - `ended`: nothing of it runs any more, unless `why` says so.
+ */
+export type PreviewState = "starting" | "open" | "stopping" | "ended";
+
+/**
  * `outdated` means that what was on screen is no longer current.
  * `busy` means that the same can work in a moment.
  */
@@ -996,6 +1107,8 @@ export type Project = {
   openTasks: number,
   /** Where its work goes outside of this computer. Absent means nowhere. */
   upstream?: Upstream,
+  /** Absent if the owner did not say how. */
+  howToTry?: HowToTry,
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
@@ -1003,6 +1116,93 @@ export type Project = {
    * project's changed since. Absent if there are none.
    */
   olderChecks?: Array<OlderChecks>,
+};
+
+/** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
+export type Proposal = {
+  number: number,
+  projectId: string,
+  /** The account that the Lead ran on. */
+  accountId: string,
+  at: string,
+  state: ProposalState,
+  why: string,
+  tasks: Array<ProposalLine>,
+  /** They will test each line with `approves`, so accepting the list approves them too. */
+  checks: Array<CheckCommand>,
+  /** The project's base branch and the flags that lines wait for, both as they are now. */
+  base: string,
+  flags: Array<AwaitedFlag>,
+  decision?: ProposalDecision,
+};
+
+/** Who decided about a list, and what allowed them to. */
+export type ProposalDecision = {
+  /** The person. */
+  by: string,
+  /** Their role, `owner`. */
+  role: string,
+  /** `own_tap`. */
+  permission: string,
+  at: string,
+};
+
+export type ProposalLine = {
+  /** Its name inside the list. */
+  key: string,
+  title: string,
+  outcome: string,
+  workflow: ProposalWorkflow,
+  /** Markdown. */
+  design: string,
+  /** Accepting the list approves this design too. Otherwise it becomes a draft. */
+  approves: boolean,
+  waits: Array<ProposalWait>,
+  initiativeId?: string,
+  flag?: string,
+  /**
+   * While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
+   * and absent for a line that asks them first.
+   */
+  starts?: ProposalStarts,
+  /** The task that it became. */
+  taskId?: string,
+};
+
+/** Phases by name. The owner chooses the account, or that the line asks them first. */
+export type ProposalStarts = {
+  accountId: string,
+  phases: Array<string>,
+};
+
+/** `open` waits for the owner. A newer list of the Lead takes its place. */
+export type ProposalState = "open" | "accepted" | "declined";
+
+export type ProposalWait = {
+  /** The whole sentence is Orchard's. It also says so if this is reached. */
+  says: string,
+  why: string,
+  /**
+   * It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
+   * for nothing else can start right after the tap.
+   */
+  reached: boolean,
+  /** The other task if it exists already. */
+  on?: string,
+  /** The other line of the list. */
+  onNew?: string,
+};
+
+/** Two packs can each have a workflow with the same name, so the name alone says too little. */
+export type ProposalWorkflow = {
+  id: string,
+  /** The name that a person reads. */
+  name: string,
+  pack: string,
+  /** As they were when the Lead sent the list. The tap is refused if they are others now. */
+  phases: Array<WorkflowPhase>,
+  /** Absent if the pack is not there any more. */
+  packFrom?: PackFrom,
 };
 
 export type Publication = {
@@ -1248,8 +1448,8 @@ export type SendingShown = {
 };
 
 /**
- * `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
- * the pull request is now.
+ * `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
+ * `stands` says how it is now.
  */
 export type SendingState = "sending" | "half" | "opened";
 
@@ -1261,6 +1461,8 @@ export type Sends = {
   repository: string,
   /** Everybody can read it. */
   public: boolean,
+  /** Everybody in the company that owns it can read it, and nobody else. */
+  internal: boolean,
   /** The branch it is for. */
   base: string,
   branch: string,
@@ -1274,7 +1476,7 @@ export type Sends = {
   /** The last line of the commit. The rest is the title. */
   credit: string,
   /**
-   * The changed files that GitHub itself can run. Sending may also start programs that the task
+   * The changed files that GitHub itself can run, without those that are gone. Sending may also start programs that the task
    * does not change, with the repository's secrets and before anybody merges.
    */
   programs: Array<string>,
@@ -1287,6 +1489,8 @@ export type SentPullRequest = {
   /** Send it back with Finish. */
   shown: SendingShown,
   state: SendingState,
+  /** The accepted result that it has. The task can have a later one. */
+  resultId: string,
   host: string,
   repository: string,
   base: string,
@@ -1295,23 +1499,41 @@ export type SentPullRequest = {
   commit: string,
   title: string,
   sentAt: string,
+  /** The owner left it as it is, so it does not wait for them any more. */
+  letBe: boolean,
   /**
    * Branches of earlier ones that this one took the place of. They can still be there, and
    * Orchard removes none.
    */
   left: Array<LeftBranch>,
+  /**
+   * It was opened, and somebody put something else into it since. Then only a merge commit
+   * shows that the work is in.
+   */
+  changed: boolean,
   number?: number,
   /** Where to read it. */
   address?: string,
-  /** How far it came and why not further, or what else is in it, in a sentence. */
+  /**
+   * How it was when Orchard asked last. Present if it was opened. Whether the work is in the
+   * base branch is another question, and the words of the plan answer it.
+   */
+  stands?: Stands,
+  /**
+   * How far it came and why not further, or what else is in it, or why nobody knows how it
+   * stands now, in sentences.
+   */
   problem?: string,
 };
 
 export type Session = {
   signedIn: boolean,
   owner?: string,
-  /** Send as `X-Orchard-CSRF` with every change. */
-  csrf?: string,
+  /**
+   * Only in the answer to signing in. Keep it and send it as `X-Orchard-Page-Key` with every
+   * request. The cookie alone opens nothing.
+   */
+  pageKey?: string,
   /** Only stand-ins work here, and everything is gone when Orchard stops. */
   demo?: boolean,
 };
@@ -1326,6 +1548,15 @@ export type SetBudget = {
   budget: BudgetChoice,
   /** The setting on screen before the change. */
   was: Budget,
+};
+
+/** Starts nothing. */
+export type SetHowToTry = {
+  requestId: string,
+  /** Absent takes it away. */
+  howToTry?: HowToTry,
+  /** `Project.howToTry` as it was on screen. */
+  was?: HowToTry,
 };
 
 export type SetLead = {
@@ -1380,9 +1611,13 @@ export type SkillText = {
   text: string,
 };
 
+export type Stands = "open" | "closed" | "merged";
+
 export type Start = {
   requestId: string,
   accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   publication: number,
   /** `Task.plan.version` on screen. */
   plan: number,
@@ -1400,6 +1635,8 @@ export type StartByItself = {
   requestId: string,
   accountId: string,
   phaseIds: Array<string>,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
   publication: number,
@@ -1407,6 +1644,20 @@ export type StartByItself = {
   newest: number,
   /** `Task.plan.version` on screen. */
   plan: number,
+};
+
+/**
+ * Starts the project's program from this result, on this computer only. Not a change, so a
+ * repeat after a restart of Orchard starts it again.
+ */
+export type StartPreview = {
+  requestId: string,
+  resultId: string,
+  commit: string,
+  /** `Project.howToTry` as it was on screen. */
+  howToTry: HowToTry,
+  /** The one that `GET /api/previews` showed. Absent if there was none. */
+  newest?: string,
 };
 
 export type Starts = "ask" | "balanced";
@@ -1452,6 +1703,11 @@ export type StopCheck = {
   commit: string,
   name: string,
   attempt: number,
+};
+
+export type StopPreview = {
+  requestId: string,
+  previewId: string,
 };
 
 export type StopTrial = {
@@ -1712,6 +1968,8 @@ export type WriteToLead = {
   text?: string,
   /** The Lead's account, which this may start. */
   accountId: string,
+  /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
+  signedIn?: string,
   /** The Lead's newest generation on screen, or 0, and whether it was at work. */
   generation: number,
   working: boolean,

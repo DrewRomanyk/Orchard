@@ -15,9 +15,11 @@ mod group;
 pub mod guard;
 pub mod leash;
 pub mod limits;
+mod port;
 mod private;
 mod run;
 mod sandbox;
+mod serve;
 pub mod stand_in;
 mod text;
 mod toolbox;
@@ -30,14 +32,16 @@ pub use adapter::{
 pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
-    Aside, Becomes, Branch, Changes, Chosen, Commit, FileChange, Found, Got, Half, Kept, Known,
-    LeftOut, Looked, Name, Newer, OneCommit, Opened, Place, Project, Reason, Repository, Request,
-    SignIn, Stood, Upstream, Written, author, park, remove,
+    Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got, Half,
+    Kept, Known, LeftOut, Looked, Name, Newer, OneCommit, Opened, Place, Programs, Project, Reason,
+    Repository, Request, SignIn, Stood, Upstream, Written, author, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;
+pub use port::{Listening, free_port};
 pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
-pub use sandbox::{CheckRoom, Sandbox};
+pub use sandbox::{CheckRoom, Network, Sandbox};
+pub use serve::Served;
 pub use text::plain;
 pub use toolbox::{Outcome, Toolbox, Tried, Where, before_mise, mise_trust, try_programs};

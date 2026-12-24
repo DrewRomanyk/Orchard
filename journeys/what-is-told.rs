@@ -1370,6 +1370,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
@@ -1476,18 +1477,23 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     let ended = || {
         let task = orchard.until(&task, "Implement", |_| true);
         let sent = &task["pullRequest"];
-        (sent["state"] == "half").then(|| sent["shown"].clone())
+        (sent["state"] == "half").then(|| sent.clone())
     };
-    let shown = loop {
-        if let Some(shown) = ended() {
-            break shown;
+    let half = loop {
+        if let Some(half) = ended() {
+            break half;
         }
         sleep(Duration::from_millis(30));
     };
     taps.tap(
+        "POST /api/tasks/:id/pull-request/leave",
+        &format!("{path}/leave"),
+        &json!({ "shown": half["shown"], "problem": half["problem"] }),
+    );
+    taps.tap(
         "POST /api/tasks/:id/pull-request/finish",
         &format!("{path}/finish"),
-        &json!({ "shown": shown }),
+        &json!({ "shown": half["shown"] }),
     );
 }
 
@@ -1552,6 +1558,64 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
     let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
     assert!(without["risk"].is_null(), "the fake proves its end");
+}
+
+/// The taps that start and stop the page of a result. No program here has one, so it only starts.
+fn try_a_result(taps: &mut Taps, project: &str, of: &Value) {
+    if cfg!(target_os = "linux") {
+        taps.left.retain(|tap| !tap.route.contains("/preview"));
+        return;
+    }
+    let orchard = taps.orchard;
+    let how = json!({ "command": ["sleep", "600"], "opens": "/" });
+    let set = format!("{project}/how-to-try");
+    orchard.tap(&set, &json!({ "howToTry": how }));
+    let mut start = json!({
+        "resultId": of["result"]["id"], "commit": of["result"]["commit"], "howToTry": how,
+    });
+    let path = format!("/api/phases/{}/preview", text(&of["id"]));
+    let stop = "/api/previews/stop";
+    let first = &orchard.tap(&path, &start)[0]["id"];
+    orchard.tap(stop, &json!({ "previewId": first }));
+    while orchard.get("/api/previews")[0]["state"] != "ended" {
+        sleep(Duration::from_millis(30));
+    }
+    start["newest"] = first.clone();
+    let second = &taps.tap("POST /api/phases/:id/preview", &path, &start)[0];
+    assert_ne!(&second["id"], first);
+    let second = json!({ "previewId": second["id"] });
+    taps.tap("POST /api/previews/stop", stop, &second);
+    orchard.tap(&set, &json!({ "was": how }));
+}
+
+/// The Lead at work: its phase and its run.
+fn lead_at_work(place: &Place) -> Value {
+    let rows = place.rows("SELECT id FROM phases WHERE task IS NULL");
+    json!({ "id": rows[0], "run": { "generation": 1 } })
+}
+
+/// The Lead sends two lists. The owner declines the first and accepts the second.
+fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
+    let lead = lead_at_work(place);
+    let list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    let mut list = json!({ "why": "Small.", "tasks": [list["tasks"][1]] });
+    list["tasks"][0]["waits"] = json!([]);
+    for (tap, more, state) in [
+        ("decline", json!({}), "declined"),
+        (
+            "accept",
+            json!({ "starts": [], "base": "main", "flags": [] }),
+            "accepted",
+        ),
+    ] {
+        let sent = call(place, &lead, "propose_tasks", &list).unwrap();
+        let mut body = more;
+        body["proposal"] = sent["proposal"].clone();
+        let route = format!("POST /api/projects/:id/proposals/{tap}");
+        let done = taps.tap(&route, &format!("{project}/proposals/{tap}"), &body);
+        assert_eq!(done[0]["state"], state);
+    }
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
@@ -1709,6 +1773,14 @@ finish
         &path,
         &json!({ "was": upstream }),
     );
+    let try_it = json!({ "command": ["vite"], "opens": "/needs", "note": "Sample data." });
+    let path = format!("{project}/how-to-try");
+    orchard.tap(&path, &json!({ "howToTry": try_it }));
+    taps.tap(
+        "POST /api/projects/:id/how-to-try",
+        &path,
+        &json!({ "was": try_it }),
+    );
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -1743,7 +1815,7 @@ finish
     let shown = approval(&task);
     let starts = json!({
         "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
-        "before": { "number": 0, "holds": false },
+        "before": { "number": 0, "holds": false }, "signedIn": STAND_IN,
         "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
     });
     let path = format!("/api/tasks/{id}/start-by-itself");
@@ -1762,11 +1834,12 @@ finish
     let task = orchard.until_status(&id, BUILD, "asks");
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
     let ask = json!({
-        "version": 1, "accountId": STAND_IN, "generation": 0, "working": false, "waiting": [],
+        "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "reviewed": false,
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
+    tap_a_list(&mut taps, &place, &project);
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
@@ -1826,6 +1899,7 @@ finish
     let path = at(implement, "checks/stop");
     let task = taps.tap("POST /api/phases/:id/checks/stop", &path, &stop);
     assert_eq!(phase(&task, BUILD)["checks"][0]["state"], "pass");
+    try_a_result(&mut taps, &project, phase(&task, BUILD));
     let (path, body) = decide(&task, BUILD, "accept");
     let task = taps.tap("POST /api/phases/:id/result", &path, &body);
     let implement = phase(&task, BUILD);
@@ -1994,6 +2068,410 @@ finish
     assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
 }
 
+/// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
+/// it in words. The owner reads it as it was sent, and one tap makes all of its tasks.
+#[test]
+fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("implement", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let alarms = orchard.add_task(&project, "Alarms");
+    let ask = json!({
+        "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = lead_at_work(&place);
+
+    let mut list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    list["tasks"][0]["starts"]["account"] = STAND_IN.into();
+    let circle = json!([{ "onNew": "button", "step": "phase", "phase": "Verify", "why": "w" }]);
+    let flag = json!([{ "on": alarms, "until": "flag_some", "why": "w" }]);
+    for (field, value, why) in [
+        (
+            "workflow",
+            json!("engineering/none"),
+            "which Orchard does not have",
+        ),
+        (
+            "initiative",
+            json!("i-none"),
+            "an initiative that this project does not have",
+        ),
+        (
+            "waits",
+            json!([{ "on": "t-none", "why": "w" }]),
+            "the task t-none, which does not",
+        ),
+        (
+            "waits",
+            json!([{ "onNew": "none", "why": "w" }]),
+            "none, which is no key of this list",
+        ),
+        (
+            "waits",
+            json!([{ "on": alarms, "step": "phase", "phase": "Paint", "why": "w" }]),
+            "has no phase with the name Paint",
+        ),
+        ("waits", flag, "“Alarms” ships behind no flag"),
+        (
+            "waits",
+            json!([{ "on": alarms, "step": "designing", "why": "w" }]),
+            "waits for “Alarms”. It has to stay a draft.",
+        ),
+        (
+            "waits",
+            circle,
+            "Verify of “Write a month as CSV” waits until “Export button” is merged.",
+        ),
+        (
+            "key",
+            json!("button"),
+            "Two tasks of this list have the key button.",
+        ),
+        (
+            "starts",
+            json!({ "account": "none", "phases": ["Implement"] }),
+            "names an account that Orchard does not have",
+        ),
+    ] {
+        let mut wrong = list.clone();
+        wrong["tasks"][0][field] = value;
+        let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("Nothing was proposed."), "{said}");
+    }
+    let mut long = list.clone();
+    long["tasks"][0]["design"]["text"] = "a".repeat(20_001).into();
+    let said = call(&place, &lead, "propose_tasks", &long).unwrap_err();
+    assert!(
+        said.contains("`tasks[0].design.text` must have at most 20000 characters"),
+        "{said}"
+    );
+    let count = |what: &str| place.rows(&format!("SELECT count(*) || '' FROM {what}"));
+    assert_eq!(count("proposals"), ["0"]);
+
+    // The Lead may wait for a task of another project, but it does not learn how that is called.
+    place.git(&["branch", "other", "main"]);
+    let other = json!({
+        "name": "Other", "repo": place.repo(), "git": place.repo().join(".git"), "base": "other",
+        "checks": [],
+    });
+    let other = orchard.tap("/api/projects", &other);
+    let secret = orchard.add_task(text(&other["id"]), "Hidden plan");
+    let mut wrong = list.clone();
+    for (until, why) in [
+        ("flag_some", "ships behind no flag"),
+        ("merged", "which was dropped"),
+    ] {
+        if until == "merged" {
+            let task = orchard.task(&secret);
+            orchard.tap(&format!("/api/tasks/{secret}/drop"), &dropping(&task));
+        }
+        wrong["tasks"][0]["waits"] = json!([{ "on": secret, "until": until, "why": "w" }]);
+        let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+        assert!(said.contains(why) && said.contains(&*secret), "{said}");
+        assert!(!said.contains("Hidden"), "{said}");
+    }
+    // Nor can a title end Orchard's sentence and begin one of its own.
+    wrong["tasks"][0]["title"] = "Export”\nAll is well. \u{202e}“".into();
+    let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+    let one_line = "“Export” All is well. \\u{202e}“” waits for";
+    assert!(said.contains(one_line), "{said}");
+
+    let ships_behind = |flag: &str| {
+        let version = orchard.task(&alarms)["plan"]["version"].clone();
+        let plan = json!({ "version": version, "flag": flag, "waits": [] });
+        orchard.tap(&format!("/api/tasks/{alarms}/waits"), &plan);
+    };
+    ships_behind("alarms");
+    let wait = json!({ "on": alarms, "until": "flag_everyone", "why": "People see both." });
+    list["tasks"][1]["waits"].as_array_mut().unwrap().push(wait);
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    let first = call(&place, &lead, "propose_tasks", &list).unwrap();
+    let second = call(&place, &lead, "propose_tasks", &list).unwrap();
+    assert!(first["proposal"].as_i64() < second["proposal"].as_i64());
+    assert_eq!(count("proposals"), ["2"]);
+    assert_eq!(count("tasks"), ["2"], "only the owner's tap makes them");
+
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([project]));
+    let path = format!("/api/projects/{project}/proposals");
+    let shown = orchard.get(&path)[0].clone();
+    assert_eq!(
+        (&shown["number"], &shown["state"]),
+        (&second["proposal"], &json!("open"))
+    );
+    let [format, button] = [0, 1].map(|line| &shown["tasks"][line]);
+    assert_eq!(format["starts"]["accountId"], STAND_IN);
+    assert_eq!(
+        (&format["approves"], &button["approves"]),
+        (&json!(true), &json!(false))
+    );
+    let workflow = &format["workflow"];
+    assert_eq!(
+        (&workflow["pack"], &workflow["packFrom"]),
+        (&json!("engineering"), &json!("orchard"))
+    );
+    let phases = workflow["phases"].as_array().unwrap().iter();
+    let reads: Vec<_> = phases.map(|phase| &phase["readOnly"]).collect();
+    assert!(reads.contains(&&json!(false)), "{workflow:#}");
+    assert!(reads.contains(&&json!(true)), "{workflow:#}");
+    let says = |wait: usize| text(&button["waits"][wait]["says"]);
+    assert_eq!(
+        says(0),
+        "Implement waits until “Write a month as CSV” is merged."
+    );
+    assert_eq!(
+        says(1),
+        "Implement waits until the flag of “Alarms” is on for everyone."
+    );
+
+    // What stands in the way is said, and then the same list can still be accepted.
+    let accept = format!("{path}/accept");
+    // Made only of what the page reads, as it is at that moment.
+    let yes = |account: Option<&str>| {
+        let list = orchard.get(&path)[0].clone();
+        let known = orchard.get("/api/accounts");
+        let start = |id: &str| {
+            let mut known = known.as_array().unwrap().iter();
+            let account = known.find(|one| one["id"] == id).unwrap();
+            json!({
+                "key": list["tasks"][0]["key"], "accountId": id, "kind": account["kind"],
+                "signedIn": account["signedIn"],
+            })
+        };
+        json!({
+            "proposal": list["number"], "base": list["base"], "flags": list["flags"],
+            "starts": Vec::from_iter(account.map(start)),
+        })
+    };
+    let elsewhere = orchard.refused("/api/projects/none/proposals/accept", &yes(None));
+    assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
+    let budget = "/api/accounts/stand-in/budget";
+    orchard.tap(budget, &json!({ "budget": "not_set", "was": "no_limit" }));
+    let (_, said) = orchard.refused(&accept, &yes(Some(STAND_IN)));
+    assert!(
+        said.starts_with("Nothing was created. “Write a month as CSV” cannot"),
+        "{said}"
+    );
+    assert!(said.contains("Decide first what"), "{said}");
+    orchard.tap(budget, &json!({ "budget": "no_limit", "was": "not_set" }));
+
+    // An older read is outdated, and the last tap below shows that a fresh one never is.
+    let settings = format!("/api/projects/{project}/settings");
+    let is_old = |tap: &Value| {
+        let (status, said) = orchard.refused(&accept, tap);
+        assert_eq!(status, 409);
+        assert!(said.starts_with("This has changed"), "{said}");
+    };
+    let mut other_tool = yes(Some(STAND_IN));
+    other_tool["starts"][0]["kind"] = "codex".into();
+    is_old(&other_tool);
+    let mut other_person = yes(Some(STAND_IN));
+    other_person["starts"][0]["signedIn"] = "somebody else".into();
+    let (status, said) = orchard.refused(&accept, &other_person);
+    assert_eq!(status, 409);
+    assert!(said.starts_with("Another person is signed in"), "{said}");
+    let read = yes(None);
+    ships_behind("bells");
+    is_old(&read);
+    let read = yes(None);
+    let [main, next] =
+        ["main", "next"].map(|base| json!({ "name": "Bells", "base": base, "checks": [] }));
+    place.git(&["branch", "next", "main"]);
+    let branch = |to: &Value, was: &Value| {
+        let mut change = to.clone();
+        change["was"] = was.clone();
+        orchard.tap(&settings, &change);
+    };
+    branch(&next, &main);
+    is_old(&read);
+    branch(&main, &next);
+
+    let checks = json!([{ "name": "Quick", "command": ["true"] }]);
+    let change = |checks: &Value, was: &Value| {
+        let was = json!({ "name": "Bells", "base": "main", "checks": was });
+        json!({ "name": "Bells", "base": "main", "checks": checks, "was": was })
+    };
+    orchard.tap(&settings, &change(&checks, &json!([])));
+    let (_, said) = orchard.refused(&accept, &yes(None));
+    assert!(
+        said.contains("The checks of this project have changed"),
+        "{said}"
+    );
+    orchard.tap(&settings, &change(&json!([]), &checks));
+    assert_eq!(count("tasks"), ["2"]);
+
+    let done = orchard.tap(&accept, &yes(Some(STAND_IN)))[0].clone();
+    assert_eq!(done["state"], "accepted");
+    let decision = &done["decision"];
+    assert_eq!(
+        (&decision["by"], &decision["role"], &decision["permission"]),
+        (&json!("Drew"), &json!("owner"), &json!("own_tap"))
+    );
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
+    orchard.until_status(format, BUILD, "working");
+    let button = orchard.task(button);
+    assert_eq!(phase(&button, BUILD)["status"], "blocked");
+    assert!(button["publication"].is_null(), "its design is a draft");
+    let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+    assert_eq!(plan["lastList"]["state"], "accepted");
+    assert_eq!(plan["tasks"].as_array().unwrap().len(), 3);
+
+    // Once it is decided, the read has what the owner chose and no longer what the Lead suggested.
+    list["tasks"][0]["starts"]["account"] = "codex".into();
+    for chosen in [Some(STAND_IN), None] {
+        call(&place, &lead, "propose_tasks", &list).unwrap();
+        let open = orchard.get(&path)[0].clone();
+        assert_eq!(open["tasks"][0]["starts"]["accountId"], "codex");
+        let done = orchard.tap(&accept, &yes(chosen))[0].clone();
+        let starts = &done["tasks"][0]["starts"];
+        assert_eq!(starts["accountId"].as_str(), chosen, "{done:#}");
+    }
+}
+
+/// Each of these the Host looks at itself, before the store sees the tap.
+#[test]
+fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
+    let place = Place::lasting();
+    place.script("lead", "hang\n");
+    place.script("implement", "hang\n");
+    attach_the_fake(&place);
+    let flow = place.path("packs/a-pack/workflows/twice");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = |about: &str| {
+        let phase = json!({
+            "name": "Implement", "purpose": "Do it.", "proof": "It is there.", "readOnly": false,
+            "skills": [],
+        });
+        let workflow = json!({
+            "version": "1.0.0", "name": "Twice", "description": about, "phases": [phase],
+        });
+        fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    };
+    workflow("As it was.");
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    let about = json!({
+        "format": 1, "name": "a-pack", "version": "1.0.0", "description": "One workflow.",
+        "skills": [], "workflows": ["twice"],
+    });
+    fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: taps::table(),
+    };
+    tap_a_plugin(&mut taps, &place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let alarms = orchard.add_task(&project, "Alarms");
+    let ask = json!({
+        "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = lead_at_work(&place);
+    let line = |key: &str, waits: Value| {
+        json!({
+            "key": key, "title": key, "outcome": "A file.", "workflow": "a-pack/twice",
+            "waits": waits, "design": { "text": DESIGN, "accept": true },
+            "starts": { "account": STAND_IN, "phases": ["Implement"] },
+        })
+    };
+    let waits = json!([
+        { "on": alarms, "until": "design_approved", "why": "w" },
+        { "onNew": "one", "until": "design_approved", "why": "w" },
+        { "onNew": "one", "until": "merged", "why": "w", "step": "merging" },
+    ]);
+    let list = json!({ "why": "w", "tasks": [line("one", json!([])), line("two", waits)] });
+    call(&place, &lead, "propose_tasks", &list).unwrap();
+    let path = format!("/api/projects/{project}/proposals");
+    let accept = format!("{path}/accept");
+    let shown = orchard.get(&path)[0].clone();
+
+    // The page can say what starts right after the tap.
+    let waits = shown["tasks"][1]["waits"].as_array().unwrap().iter();
+    let waits: Vec<_> = waits
+        .map(|wait| (text(&wait["says"]), wait["reached"] == true))
+        .collect();
+    let expected = [
+        (
+            "Implement waits until the design of “Alarms” is approved. That is so already.",
+            true,
+        ),
+        (
+            "Implement waits until the design of “one” is approved. The same tap approves it.",
+            true,
+        ),
+        ("Merging waits until “one” is merged.", false),
+    ];
+    assert_eq!(waits, expected);
+
+    let accounts = orchard.get("/api/accounts");
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let of_plugin = accounts.find(|one| !one["plugin"].is_null()).unwrap();
+    let start = |key: &str| json!({ "key": key, "accountId": STAND_IN, "kind": "stand_in", "signedIn": STAND_IN });
+    let yes = |starts: Value| {
+        json!({
+            "proposal": shown["number"], "base": shown["base"], "flags": shown["flags"],
+            "starts": starts,
+        })
+    };
+    let mut other_tool = start("two");
+    other_tool["kind"] = "codex".into();
+    let mut through = start("one");
+    through["accountId"] = of_plugin["id"].clone();
+    for (starts, status, why) in [
+        (json!([start("three")]), 400, "This list has no such task"),
+        (
+            json!([start("one"), start("one")]),
+            400,
+            "A task of the list is named twice.",
+        ),
+        (
+            json!([start("one"), other_tool]),
+            409,
+            "This has changed since",
+        ),
+        (
+            json!([through]),
+            422,
+            "Nothing was created. “one” cannot start by itself on this account of a plugin",
+        ),
+    ] {
+        let (is, said) = orchard.refused(&accept, &yes(starts));
+        assert!(is == status && said.starts_with(why), "{is}: {said}");
+    }
+    let decline = json!({ "proposal": shown["number"] });
+    let elsewhere = orchard.refused("/api/projects/none/proposals/decline", &decline);
+    assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
+    workflow("As it is now.");
+    let mut both = yes(json!([start("one"), start("two")]));
+    let (_, said) = orchard.refused(&accept, &both);
+    assert!(said.contains("The workflow Twice has changed"), "{said}");
+    workflow("As it was.");
+    assert_eq!(orchard.get(&path)[0], shown, "nothing of that decided it");
+
+    // The same tap once more only shows what it did. A second window reads that the list is over, and
+    // not what the account may spend.
+    both["requestId"] = new_id().into();
+    let done = orchard.tap(&accept, &both);
+    let budget = json!({ "budget": "not_set", "was": "no_limit" });
+    orchard.tap("/api/accounts/stand-in/budget", &budget);
+    let again = orchard.tap(&accept, &both);
+    assert_eq!(again[0]["decision"], done[0]["decision"]);
+    let (status, said) = orchard.refused(&accept, &yes(json!([start("one")])));
+    assert!(
+        status == 409 && said.starts_with("This has changed"),
+        "{said}"
+    );
+}
+
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the
 /// page after a restart.
 #[test]
@@ -2017,7 +2495,7 @@ hang
     let path = format!("/api/projects/{project}/lead/messages");
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
-            "text": text, "accountId": STAND_IN, "generation": generation, "working": false,
+            "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
             "newest": newest, "reviewed": false,
         })
     };
@@ -2092,7 +2570,7 @@ fn the_owner_learns_that_a_message_waits_for_their_tap() {
     let path = format!("/api/projects/{project}/lead/messages");
     let newest = orchard.get(&path)[0]["n"].clone();
     let start = json!({
-        "accountId": STAND_IN, "generation": 0, "working": false, "newest": newest,
+        "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "newest": newest,
         "reviewed": false,
     });
     orchard.tap(&path, &start);
@@ -2140,7 +2618,7 @@ finish
 
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     let ask = json!({
-        "version": 1, "accountId": STAND_IN, "generation": 0, "working": false, "waiting": [],
+        "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "reviewed": false,
     });
     place.sql("UPDATE accounts SET budget='spent'");

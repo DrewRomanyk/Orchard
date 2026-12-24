@@ -252,7 +252,7 @@ test("every tap that starts an agent says if nobody can tell who is signed in", 
   await start.getByRole("radio", { name: "Claude Code" }).check();
   mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");
   mock.changed();
-  await expect(start).toContainText("Changed while you were here: what Claude Code costs or may do");
+  await expect(start).toContainText("Changed while you were here: who is signed in to Claude Code");
   await expect(start).toContainText("Orchard cannot tell who is signed in to Claude Code");
 
   await page.goto(`${orchard.url}#/tasks/t-names`);

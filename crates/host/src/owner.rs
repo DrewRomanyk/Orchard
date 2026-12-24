@@ -86,6 +86,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/lead/notes", lead_notes, id),
         show!("/api/projects/{id}/feedback", feedback, id),
         show!("/api/projects/{id}/trials", trials, id),
+        show!("/api/previews", previews),
+        show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/pull-request", pull_request, id),
@@ -149,10 +151,19 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.add_project(&by.owner, new).await.map(Json)
             },
         ),
+        change(
+            "/api/previews/stop",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
+                app.desk.stop_preview(&by.owner, stop).await.map(Json)
+            },
+        ),
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
+        tap!("/api/projects/{id}/how-to-try", set_how_to_try),
         tap!("/api/projects/{id}/trials", try_check),
         tap!("/api/projects/{id}/trials/stop", stop_trial),
+        tap!("/api/projects/{id}/proposals/accept", accept_proposal),
+        tap!("/api/projects/{id}/proposals/decline", decline_proposal),
         tap!("/api/projects/{id}/tasks", add_task),
         tap!("/api/projects/{id}/lead", set_lead),
         tap!("/api/projects/{id}/lead/stop", stop_lead),
@@ -167,6 +178,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/stop", stop),
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/result", decide_result),
+        tap!("/api/phases/{id}/preview", start_preview),
         tap!("/api/phases/{id}/reopen", reopen),
         tap!("/api/phases/{id}/branch", add_branch),
         tap!("/api/phases/{id}/checks", run_checks),
@@ -190,14 +202,15 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/take-up", take_up),
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
         tap!("/api/tasks/{id}/pull-request/finish", finish_pull_request),
+        tap!("/api/tasks/{id}/pull-request/leave", leave_pull_request),
     ]
 }
 
-fn session(visitor: Option<&Visitor>, demo: bool) -> Json<Session> {
+fn session(visitor: Option<&Visitor>, page_key: Option<String>, demo: bool) -> Json<Session> {
     Json(Session {
         signed_in: visitor.is_some(),
         owner: visitor.map(|v| v.owner.clone()),
-        csrf: visitor.map(|v| v.csrf.clone()),
+        page_key,
         demo: visitor.filter(|_| demo).map(|_| true),
     })
 }
@@ -206,7 +219,7 @@ async fn who<D: OwnerDesk>(
     State(app): Host<D>,
     visitor: Option<Extension<Visitor>>,
 ) -> Json<Session> {
-    session(visitor.as_deref(), app.demo)
+    session(visitor.as_deref(), None, app.demo)
 }
 
 async fn sign_in<D: OwnerDesk>(
@@ -216,15 +229,12 @@ async fn sign_in<D: OwnerDesk>(
 ) -> Result<Response, Refusal> {
     if let Some(visitor) = visitor {
         app.door.spend(&code);
-        return Ok(session(Some(&visitor), app.demo).into_response());
+        return Ok(session(Some(&visitor), None, app.demo).into_response());
     }
-    let (token, visitor) = app.door.sign_in(&code)?;
-    let cookie = set_cookie(app.port, &token);
-    Ok((
-        [(header::SET_COOKIE, cookie)],
-        session(Some(&visitor), app.demo),
-    )
-        .into_response())
+    let began = app.door.sign_in(&code)?;
+    let cookie = set_cookie(app.port, &began.token);
+    let session = session(Some(&began.visitor), Some(began.page_key), app.demo);
+    Ok(([(header::SET_COOKIE, cookie)], session).into_response())
 }
 
 async fn sign_out<D: OwnerDesk>(

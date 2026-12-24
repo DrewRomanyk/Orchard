@@ -30,13 +30,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             json(&Session {
                 signed_in: false,
                 owner: None,
-                csrf: None,
+                page_key: None,
                 demo: None,
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
-                csrf: Some(s("c")),
+                page_key: Some(s("c")),
                 demo: Some(true),
             }),
         ],
@@ -56,6 +56,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "CheckCommand",
         vec![json(&project(None).checks[0]), json(&with_loopback())],
     );
+    let silent = HowToTry {
+        note: None,
+        ..how_to_try()
+    };
+    add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
+    let previews = all(PreviewState::ALL, |state| json(&preview(state)));
+    add("Preview", previews);
     add("OlderChecks", vec![json(&older_checks())]);
     let unread = Upstream {
         read_at: None,
@@ -155,8 +162,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             initiatives: 1,
             plugins: 1,
             leads: vec!["project-1".into()],
+            proposals: vec!["project-1".into()],
         })],
     );
+    add(
+        "Proposal",
+        all(ProposalState::ALL, |state| json(&proposal(state))),
+    );
+    let lines = [proposal_line(false), proposal_line(true)];
+    add("ProposalLine", lines.iter().map(json).collect());
+    let waits = [
+        proposal_wait(Some(s("t-1")), None),
+        proposal_wait(None, Some(s("format"))),
+    ];
+    add("ProposalWait", waits.iter().map(json).collect());
+    add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
+    add("ProposalWorkflow", workflows.into());
+    let decision = proposal(ProposalState::Accepted).decision;
+    add("ProposalDecision", vec![json(&decision)]);
     let mut accounts = all(AccountKind::ALL, |k| {
         account(k, Budget::Left, Starts::Ask, true)
     });
@@ -230,10 +254,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&file(None)), json(&file(Some(s("+x"))))],
     );
     let all_listed = Changes {
-        more: 0,
-        more_become: None,
+        more: vec![],
         ..changes()
     };
+    let name = |becomes| ChangedName {
+        becomes,
+        ..changes().more.remove(0)
+    };
+    add(
+        "ChangedName",
+        vec![json(&name(None)), json(&name(Some(FileKind::Link)))],
+    );
     add("Changes", vec![json(&changes()), json(&all_listed)]);
     let fine = PullRequest {
         title_problem: None,
@@ -332,6 +363,7 @@ const PARTS: &[&str] = &[
     "WorkflowPhase",
     "SignIn",
     "Stop",
+    "StopPreview",
     "StopTrial",
     "Take",
     "UpstreamAt",
@@ -395,6 +427,8 @@ fn the_host_reads_what_the_client_sends() {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
+            "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
@@ -415,6 +449,9 @@ fn the_host_reads_what_the_client_sends() {
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
+            "LineStart" => reads::<LineStart>(name, &body, required),
+            "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
             "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
@@ -433,12 +470,14 @@ fn the_host_reads_what_the_client_sends() {
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
+            "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
+            "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             other => panic!("{other} is not read"),
         }
     }

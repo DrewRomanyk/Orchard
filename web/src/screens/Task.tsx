@@ -18,8 +18,10 @@ import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
+import { Merged } from "./Merged.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
+import { PullRequestPart } from "./PullRequest.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Beside, Shown, SHOWS, type Show } from "./Shown.tsx";
 import { Head, Phases } from "./TaskHead.tsx";
@@ -158,7 +160,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             )}
             {held && <WaitsFor task={task} first />}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
+            <Merged task={task} />
             <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">

@@ -26,7 +26,7 @@ use std::{
 
 use orchard_runner::{
     Adapter, Assignment, Attempt, CheckRoom, Chosen, Codex, Commit, GuardCommand, McpCommand, Name,
-    Project, Repository, RunFolder, Sandbox, Toolbox,
+    Network, Project, Repository, RunFolder, Sandbox, Toolbox,
 };
 use own_program::own;
 use serde_json::Value;
@@ -141,7 +141,7 @@ impl Bench {
             sandbox: Sandbox::try_out(&self.private).unwrap(),
             readable: tools.readable,
             files: tools.files,
-            loopback: false,
+            network: Network::Closed,
             path: tools.path,
             env: tools.env,
         };

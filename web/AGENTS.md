@@ -1,6 +1,6 @@
 # Web client
 
-The page people use. It shows what the Host says and asks the Host to change things. It has no authority. After the session ends it keeps only what the owner chose in the settings.
+The page people use. It shows what the Host says and asks the Host to change things. It has no authority. After the session ends it keeps only what the owner chose in the settings. Its half of the sign-in is in [`key.ts`](src/api/key.ts) and goes along with every request.
 
 ## Nested Context
 

@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use orchard_core::question::Refused;
 use orchard_runner::Commit;
 use orchard_store::{
-    Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call, Choice, Finished,
-    LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
-    Worker as Holder,
+    self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
+    Choice, Finished, LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving,
+    Standing, Wording, Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, runner,
+    Orchard, Reply, SPACE, brief, fault, lists, runner,
     runs::{Why, left_out},
     show,
 };
@@ -71,6 +71,7 @@ fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
         id: workflow.id,
         name: workflow.name,
         description: workflow.description,
+        design_template: workflow.design_template,
         phases: phases.collect(),
     }
 }
@@ -610,7 +611,16 @@ impl WorkerDesk for Orchard {
         let initiatives = self.store.initiatives(SPACE).await?;
         let (_, packs) = self.all_packs().await?;
         let accounts = self.store.accounts(SPACE).await?;
+        let last = self.store.newest_proposal(SPACE, &project).await?;
         Ok(ProjectPlan {
+            last_list: last.map(|view| SentList {
+                proposal: view.number,
+                state: lists::state(&view),
+                why: view.list.why,
+                titles: (view.list.tasks.into_iter())
+                    .map(|line| line.title)
+                    .collect(),
+            }),
             tasks: (open.into_iter())
                 .map(|task| {
                     let flag = flags.remove(&*task.id);
@@ -649,6 +659,34 @@ impl WorkerDesk for Orchard {
                 })
                 .collect(),
         })
+    }
+
+    async fn propose_tasks(
+        &self,
+        worker: &Worker,
+        call: &str,
+        list: ProposeTasks,
+    ) -> Reply<ListProposed> {
+        let lead = holder(worker);
+        let _call = self.live.arrives(&lead).ok_or_else(over)?;
+        // The list keeps the call itself, so there is nothing to begin.
+        let (own, packs) = self.all_packs().await?;
+        let workflows = lists::workflows(&list, &own, &packs);
+        let list = lists::list(list, &workflows)?;
+        let proposed = self.store.propose(&lead, call, &list, &workflows).await?;
+        let proposal = match proposed {
+            store::Proposed::Open(number) => number,
+            store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
+            store::Proposed::Misfit(why) => {
+                let project = self.standing(&lead).await?.project;
+                let tasks = self.store.task_lines(SPACE, None).await?;
+                let tasks = lists::known_to_lead(&project, tasks);
+                return Err(lists::not_proposed(&why, &list, &workflows, &tasks));
+            }
+            store::Proposed::Fenced | store::Proposed::WrongRole => return Err(over()),
+        };
+        self.changed();
+        Ok(ListProposed { proposal })
     }
 
     async fn save_progress(&self, worker: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {

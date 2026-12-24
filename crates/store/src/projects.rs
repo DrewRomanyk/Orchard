@@ -9,7 +9,7 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
-    read::{UpstreamView, upstream},
+    read::{HowToTry, UpstreamView, how_to_try, upstream},
     values::{json, new_id},
 };
 
@@ -280,6 +280,55 @@ impl Store {
             .bind(&new.host)
             .bind(&new.repository)
             .bind(&new.branch)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner says how they try a result of the project, or takes that away. `was` is what the
+    /// screen showed. It starts nothing.
+    pub async fn set_how_to_try(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: Option<&HowToTry>,
+        was: Option<&HowToTry>,
+    ) -> Result<Tapped<()>> {
+        let words = |one: Option<&HowToTry>| one.map(|h| json(&(&h.command, &h.opens, &h.note)));
+        let what = json(&("how to try", project, words(new), words(was)));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM projects WHERE space=? AND id=?)")
+                .bind(tap.space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !known {
+            return Ok(Refusal::Missing.into());
+        }
+        if how_to_try(&mut tx, tap.space, project).await?.as_ref() != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        sqlx::query("DELETE FROM how_to_try WHERE space=? AND project=?")
+            .bind(tap.space)
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(new) = new {
+            sqlx::query(
+                "INSERT INTO how_to_try(space,project,command,opens,note) VALUES (?,?,?,?,?)",
+            )
+            .bind(tap.space)
+            .bind(project)
+            .bind(json(&new.command))
+            .bind(&new.opens)
+            .bind(&new.note)
             .execute(&mut *tx)
             .await?;
         }

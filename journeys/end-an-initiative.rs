@@ -931,9 +931,11 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 72] = [
+const STILL: [(&str, &str); 75] = [
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
+    ("looked", "what GitHub says of a tap from before"),
+    ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -952,6 +954,7 @@ const STILL: [(&str, &str); 72] = [
     ("create_project", "about a project"),
     ("change_project", "about a project"),
     ("set_upstream", "about a project"),
+    ("set_how_to_try", "about a project"),
     ("set_lead", "about a project"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
@@ -1125,6 +1128,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         host: "github.com".into(),
         repository: "tide/timer".into(),
         public: false,
+        internal: false,
         base: "main".into(),
         branch: "orchard/x".into(),
         parent: "base".into(),
@@ -1140,6 +1144,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send", said == Tapped::Refused(NO)).await?;
     let said = store.send_on(tap(), &undecided, ("s1", 1)).await?;
     check("send_on", said == Tapped::Refused(NO)).await?;
+    let said = store.leave_sending(tap(), &undecided, ("s1", 1), None);
+    check("leave_sending", said.await? == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;

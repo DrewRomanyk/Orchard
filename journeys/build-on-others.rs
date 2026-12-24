@@ -28,9 +28,14 @@ fn scripts(place: &Place) {
 }
 
 fn waits_for(orchard: &Orchard, task: &str, other: &str) {
+    waits_for_all(orchard, task, &[other]);
+}
+
+fn waits_for_all(orchard: &Orchard, task: &str, others: &[&str]) {
     let version = orchard.task(task)["plan"]["version"].clone();
-    let wait = json!({ "on": other, "step": "phase", "phase": "Implement", "until": "merged" });
-    let plan = json!({ "version": version, "waits": [wait] });
+    let wait = |on| json!({ "on": on, "step": "phase", "phase": "Implement", "until": "merged" });
+    let waits: Vec<_> = others.iter().map(wait).collect();
+    let plan = json!({ "version": version, "waits": waits });
     orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
 }
 
@@ -174,18 +179,9 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
         let plan = json!({ "version": version, "waits": waits });
         orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
     };
-    let by_itself = |task: &str, names: &[&str]| {
-        let shown = orchard.task(task);
-        let ids: Vec<_> = names
-            .iter()
-            .map(|name| &phase(&shown, name)["id"])
-            .collect();
-        let ask = json!({
-            "accountId": STAND_IN, "phaseIds": ids, "publication": 1,
-            "newest": 1, "plan": shown["plan"]["version"],
-            "before": { "number": 0, "holds": false },
-        });
-        orchard.tap(&format!("/api/tasks/{task}/start-by-itself"), &ask);
+    let let_start = |task: &str, names: &[&str]| {
+        let (path, body) = by_itself(&orchard, &orchard.task(task), STAND_IN, names);
+        orchard.tap(&path, &body);
     };
     let without = |task: &str, name: &str| {
         let shown = orchard.task(task);
@@ -217,7 +213,7 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     branch_of(&orchard, &place, &bells);
     set_waits(&bells, "Verify", &[&alarms, &chimes]);
     set_waits(&doors, "Implement", &[&alarms, &chimes]);
-    by_itself(&bells, &["Verify", "Review"]);
+    let_start(&bells, &["Verify", "Review"]);
     assert_eq!(without(&bells, "Verify"), Value::Null, "it still waits");
 
     // One is merged. The other one is squashed, so only the owner knows.
@@ -259,7 +255,7 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     until("the base branch is read", || {
         without(&doors, "Implement") == asks(from_main)
     });
-    by_itself(&doors, &["Implement", "Verify", "Review"]);
+    let_start(&doors, &["Implement", "Verify", "Review"]);
     is_stuck(&doors, from_main);
 
     // Their tap answers it for the phases that build on that start.
@@ -512,7 +508,10 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
     scopes("");
     let (_, sent) = shown();
     assert_eq!(sent["sends"]["public"], false);
+    assert_eq!(sent["sends"]["internal"], false);
     assert_eq!(sent["programsUnsure"], true);
+    says(json!({ "visibility": "internal" }));
+    assert_eq!(shown().1["sends"]["internal"], true);
 
     // A task that changed nothing, and one that was dropped.
     let ask = |task: &str| {
@@ -578,7 +577,7 @@ fn a_pull_request_is_shown_before_anything_is_sent() {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `refuses`, `broken` and `slow` change how it answers.
+/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
 const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -586,7 +585,8 @@ case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
     private=true; [ ! -e public ] || private=false
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"permissions\":{\"push\":true}}";;
+    who=private; [ ! -e internal ] || who=internal
+    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
     while [ -e slow ]; do sleep 0.05; done
@@ -594,10 +594,17 @@ case "$*" in
     [ ! -e broken ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
-    one="{\"number\":7,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}"
+    number=$(cat number 2>/dev/null || echo 7)
+    one="{\"number\":$number,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;
+*pulls/*)
+    asked="$*"; one="${asked##*pulls/}"
+    [ ! -e "silent-$one" ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
+    [ ! -e "gone-$one" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    [ ! -e "$one" ] || all="$one"
+    sed 's/^\[//; s/\]$//' "${all-all}";;
 *) cat all;;
 esac
 "#;
@@ -724,6 +731,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
     );
     assert_eq!(open["address"], "https://github.com/tide/timer/pull/7");
     assert!(open["problem"].is_null(), "{open}");
+    assert_eq!(open["stands"], "open");
+    assert_eq!(open["resultId"], shown["sends"]["resultId"]);
 
     let asked = std::fs::read_to_string(github.join("asked")).unwrap();
     assert_eq!(asked.matches("POST").count(), 2, "one that failed, and one");
@@ -797,6 +806,154 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
 }
 
 #[test]
+fn a_squash_is_seen_by_the_commit_that_github_names_for_it() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    let orchard = Orchard::start(&place);
+    let (project, alarms) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{alarms}/pull-request");
+    let shown = orchard.get(&path);
+    let send = json!({ "sends": shown["sends"], "title": "Alarms", "text": "Mine" });
+    orchard.tap(&path, &send);
+    let open = ended(&orchard, &alarms, 1);
+    assert_eq!(open["stands"], "open", "{open}");
+
+    // A start of something that waits for it looks at once.
+    let bells = orchard.add_task(&project, "Bells");
+    waits_for(&orchard, &bells, &alarms);
+    let sees = |what: &str, seen: &dyn Fn(&Value) -> bool| {
+        until(what, || {
+            let (path, body) = start(&orchard.task(&bells), "Implement");
+            orchard.try_tap(&path, &body).unwrap();
+            seen(&orchard.task(&alarms))
+        });
+        orchard.task(&alarms)
+    };
+    let all = github.join("all");
+    let listed = std::fs::read_to_string(&all).unwrap();
+    std::fs::write(&all, "nothing").unwrap();
+    let task = sees("nobody can be asked", &|task| {
+        !task["pullRequest"]["problem"].is_null()
+    });
+    let problem = text(&task["pullRequest"]["problem"]);
+    assert!(problem.contains("cannot ask how it stands now"), "{task}");
+
+    // They squash it, and remove the branch.
+    let mine = place.path("mine");
+    let (from, to) = (there.to_str().unwrap(), mine.to_str().unwrap());
+    place.git(&["clone", "--quiet", from, to]);
+    let branch = text(&open["branch"]);
+    let theirs = format!("origin/{branch}");
+    git(&mine, &["merge", "--quiet", "--squash", &theirs]);
+    git(&mine, &["commit", "--quiet", "-m", "Alarms (#7)"]);
+    let gone = format!(":{branch}");
+    git(&mine, &["push", "--quiet", "origin", "main", &gone]);
+    let squashed = git(&mine, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    // One with something else in it proves nothing, whatever became of it.
+    let sent = text(&open["commit"]);
+    let names = |head: &str, merged: &str| {
+        let mut one = serde_json::from_str::<Value>(&listed).unwrap()[0].clone();
+        one["head"]["sha"] = head.into();
+        one["state"] = "closed".into();
+        one["merged_at"] = serde_json::from_str(merged).unwrap();
+        one["merge_commit_sha"] = squashed.as_str().into();
+        std::fs::write(&all, json!([one]).to_string()).unwrap();
+    };
+    names(&"1".repeat(40), "null");
+    let task = sees("it is closed", &|task| {
+        task["pullRequest"]["stands"] == "closed"
+    });
+    let problem = text(&task["pullRequest"]["problem"]);
+    assert!(
+        problem.contains("something else than what you sent"),
+        "{task}"
+    );
+    assert!(!problem.contains("cannot ask"), "{task}");
+    assert_eq!(task["pullRequest"]["changed"], true);
+    assert_eq!(task["stage"], "on_its_way");
+
+    names(sent, "\"2026-01-01T00:00:00Z\"");
+    let task = sees("the squash is seen", &|task| task["stage"] == "done");
+    assert_eq!(task["pullRequest"]["stands"], "merged");
+    let words = task["plan"]["words"].as_array().unwrap();
+    let proof = text(&words.last().unwrap()["proof"]);
+    let wanted = format!("has {squashed}, which GitHub names for the merge of pull request #7");
+    assert!(proof.ends_with(&wanted), "{proof}");
+}
+
+#[test]
+fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
+    let place = Place::new();
+    let (_, github) = made_up_github(&place);
+    let orchard = Orchard::start(&place);
+    let (project, alarms) = finished_task(&orchard, &place);
+    let bells = orchard.add_task(&project, "Bells");
+    orchard.accept_all(&bells);
+    for (task, number) in [(&alarms, "7"), (&bells, "8")] {
+        std::fs::write(github.join("number"), number).unwrap();
+        // The list that is looked through for one of the same branch.
+        std::fs::write(github.join("all"), "[]").unwrap();
+        let path = format!("/api/tasks/{task}/pull-request");
+        let sends = orchard.get(&path)["sends"].clone();
+        orchard.tap(
+            &path,
+            &json!({ "sends": sends, "title": "It", "text": "Mine" }),
+        );
+        assert_eq!(ended(&orchard, task, 1)["number"].to_string(), number);
+        std::fs::copy(github.join("all"), github.join(number)).unwrap();
+    }
+    let now = |number: &str, was: &str, is: &str| {
+        let one = std::fs::read_to_string(github.join(number)).unwrap();
+        assert!(one.contains(was), "{one}");
+        std::fs::write(github.join(number), one.replace(was, is)).unwrap();
+    };
+    let chimes = orchard.add_task(&project, "Chimes");
+    let try_start = || {
+        let (path, body) = start(&orchard.task(&chimes), "Implement");
+        orchard.try_tap(&path, &body).unwrap();
+    };
+    let sent = |task: &str| orchard.task(task)["pullRequest"].clone();
+
+    // It does not wait for the first one, which would get no answer.
+    waits_for(&orchard, &chimes, &bells);
+    std::fs::write(github.join("silent-7"), "").unwrap();
+    now("8", "open", "closed");
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "closed");
+
+    // Now it does, and that one is gone. The other one can be asked all the same.
+    waits_for_all(&orchard, &chimes, &[&alarms, &bells]);
+    std::fs::rename(github.join("silent-7"), github.join("gone-7")).unwrap();
+    now("8", "closed", "open");
+    // Nobody asks twice within these.
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "open");
+    let problem = sent(&alarms)["problem"].clone();
+    assert!(
+        text(&problem).contains("There is no tide/timer"),
+        "{problem}"
+    );
+
+    // The owner says that one is merged, and drops the other one. Nobody asks about them again.
+    let shown = orchard.task(&alarms);
+    let say = json!({
+        "resultId": accepted(&shown), "newest": 0, "point": "merged", "reached": true,
+        "note": "By hand.",
+    });
+    orchard.tap(&format!("/api/tasks/{alarms}/points"), &say);
+    let drop = dropping(&orchard.task(&bells));
+    orchard.tap(&format!("/api/tasks/{bells}/drop"), &drop);
+    std::fs::remove_file(github.join("asked")).unwrap();
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert!(sent(&alarms)["problem"].is_null());
+    let asked = std::fs::read_to_string(github.join("asked")).unwrap_or_default();
+    assert!(!asked.contains("pulls/"), "{asked}");
+}
+
+#[test]
 fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() {
     let place = Place::new();
     let (there, github) = made_up_github(&place);
@@ -819,8 +976,31 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         send
     };
 
+    // What the owner hears of it under "Needs you".
+    let rows = |orchard: &Orchard| {
+        let items = orchard.get("/api/inbox")["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        let ours = items.filter(|item| item["kind"] == "pull_request");
+        ours.cloned().collect::<Vec<_>>()
+    };
+    let row = |orchard: &Orchard, half: &Value| {
+        let [row] = &rows(orchard)[..] else {
+            panic!("{half}");
+        };
+        assert_eq!(
+            (&row["taskId"], &row["section"]),
+            (&json!(task), &json!("needs_you"))
+        );
+        assert_eq!(row["detail"], half["problem"]);
+        row["id"].clone()
+    };
+
     // The tap is written down, and then nothing about the task can be read for a while.
     let first = orchard.get(&path);
+    assert!(
+        rows(&orchard).is_empty(),
+        "nobody has to send accepted work"
+    );
     answers("refuses", true);
     hold.on();
     std::thread::scope(|scope| {
@@ -837,6 +1017,27 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         problem.contains("no pull request for main has this commit"),
         "{half}"
     );
+    let first_row = row(&orchard, &half);
+    // It is known what is there, so a look that fails has nothing to add.
+    let all = github.join("all");
+    let hide = || std::fs::rename(&all, github.join("away")).unwrap();
+    let show = || std::fs::rename(github.join("away"), &all).unwrap();
+    let cannot_look = |orchard: &Orchard| {
+        let (code, why) = orchard.try_get(&path).unwrap();
+        assert_ne!(code, 200, "{why}");
+        text(&why["message"]).to_owned()
+    };
+    let problem_of = |orchard: &Orchard| orchard.task(&task)["pullRequest"]["problem"].clone();
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    // Its result was taken back, so there is nothing to finish now.
+    let result = text(&half["resultId"]);
+    let superseded = |yes| format!("UPDATE results SET superseded={yes} WHERE id='{result}'");
+    place.sql(&superseded(1));
+    assert!(rows(&orchard).is_empty());
+    place.sql(&superseded(0));
 
     // Only the commit that the owner agreed to goes on.
     let finish = format!("{path}/finish");
@@ -850,10 +1051,31 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         text(&half["commit"])
     ));
     let half = orchard.task(&task)["pullRequest"].clone();
+    assert_ne!(
+        row(&orchard, &half),
+        first_row,
+        "another try that failed is news"
+    );
 
-    // The owner agreed to send it to a repository that only a few could read.
-    answers("public", true);
+    let waited = place.path("waited");
+    // The owner agreed to send it to a repository that only a few could read. The data is of a
+    // version that did not ask whether the company can.
+    let orchard = {
+        orchard.stop();
+        place.sql(
+            "ALTER TABLE sendings DROP COLUMN internal; ALTER TABLE sendings DROP COLUMN merged_as;
+            ALTER TABLE sendings DROP COLUMN let_be; PRAGMA user_version = 13;
+            UPDATE clock SET last=last",
+        );
+        Orchard::start_as(&place, Some(("ORCHARD_WAITED", waited.to_str().unwrap())))
+    };
+    assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
+    answers("internal", true);
+    let (code, why) = orchard.refused(&finish, &shown);
+    assert!(code == 422 && why.contains("in the company"), "{why}");
+    answers("internal", false);
+    answers("public", true);
     let (code, why) = orchard.refused(&finish, &shown);
     assert!(code == 422 && why.contains("Everybody can read"), "{why}");
 
@@ -861,6 +1083,11 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let second = orchard.get(&path);
     assert_eq!(second["instead"], half["shown"]);
     assert_eq!(second["sends"]["public"], true);
+    // What the owner wrote for the first one is still theirs.
+    assert_eq!(
+        (&second["title"], &second["text"]),
+        (&json!("Alarms"), &json!("Mine"))
+    );
     assert_ne!(second["sends"]["branch"], first["sends"]["branch"]);
     // The first branch stays there, and the owner has to hear about it.
     let branches = |all: &Value| {
@@ -883,9 +1110,58 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let mut third = send(&second);
     third["instead"] = half["shown"].clone();
     assert_eq!(orchard.refused(&path, &third).0, 422);
+    assert!(rows(&orchard).is_empty(), "it can still arrive by itself");
 
     answers("broken", false);
+    hide();
+    cannot_look(&orchard);
+    assert_eq!(
+        problem_of(&orchard),
+        half["problem"],
+        "it is too early to say why"
+    );
+    assert!(rows(&orchard).is_empty());
+
+    // The time of day says that it was long ago, but it can jump.
     place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    let (code, why) = orchard.try_get(&path).unwrap();
+    let why = text(&why["message"]);
+    assert!(code == 422 && why.contains("in 10 minutes"), "{why}");
+    hide();
+
+    // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why. Nobody
+    // is called before Orchard has looked, such as after a night with the computer closed.
+    std::fs::write(&waited, "").unwrap();
+    assert!(rows(&orchard).is_empty());
+    let why = cannot_look(&orchard);
+    let waits = orchard.task(&task)["pullRequest"].clone();
+    assert!(text(&waits["problem"]).contains(&why), "{waits}");
+    row(&orchard, &waits);
+    // They leave it as it is, but only what they read.
+    let leave = format!("{path}/leave");
+    let left = |problem: &Value| json!({ "shown": waits["shown"], "problem": problem });
+    assert_eq!(orchard.refused(&leave, &left(&half["problem"])).0, 409);
+    row(&orchard, &waits);
+    let alone = orchard.tap(&leave, &left(&waits["problem"]))["pullRequest"].clone();
+    assert_eq!(
+        (&alone["letBe"], &alone["problem"]),
+        (&json!(true), &waits["problem"])
+    );
+    assert!(rows(&orchard).is_empty());
+    cannot_look(&orchard);
+    assert!(rows(&orchard).is_empty(), "it stays so");
+    assert_eq!(problem_of(&orchard), waits["problem"], "it is said once");
+    // They try it once more after all, and it fails again. That waits for them like the first time.
+    let finish = format!("{path}/finish");
+    orchard.tap(&finish, &json!({ "shown": waits["shown"] }));
+    let half = ended(&orchard, &task, 2);
+    assert_eq!(half["letBe"], false);
+    cannot_look(&orchard);
+    row(&orchard, &orchard.task(&task)["pullRequest"]);
+    show();
     let old = format!("refs/heads/{}", text(&first["sends"]["branch"]));
     git(&there, &["update-ref", "-d", &old]);
     let third = orchard.get(&path);
@@ -895,6 +1171,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     let opened_view = ended(&orchard, &task, 1);
     assert_eq!(opened_view["state"], "opened", "{opened_view}");
     assert_eq!(branches(&opened_view["left"]), one(&second));
+    assert!(rows(&orchard).is_empty());
 
     // An answer can come late. One about an earlier try, or about one that was opened, is no news.
     orchard.stop();
@@ -918,6 +1195,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             number,
             as_sent: true,
             stood: Stood::Open,
+            merged_as: None,
         };
         let there = |request| There {
             branch: Some(true),
@@ -930,6 +1208,29 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         };
         says(1, &opened(8), true).await;
         assert!(matches!(state().await, SendingState::Half { .. }));
+        // Two looks can overlap. The one that ends late knows nothing newer.
+        let unsure = There {
+            branch: Some(true),
+            request: None,
+        };
+        let sent = store.sent("home", (id, 2), &half, unsure);
+        sent.await.unwrap();
+        let view = async || {
+            store
+                .task("home", &task)
+                .await
+                .unwrap()
+                .unwrap()
+                .sending
+                .unwrap()
+        };
+        let was = view().await;
+        assert!(store.looked("home", &was, there(false), "").await.unwrap());
+        assert!(!store.looked("home", &was, unsure, "Late").await.unwrap());
+        assert_eq!(
+            (view().await.there, view().await.unsure_since),
+            (there(false), None)
+        );
         says(2, &opened(9), true).await;
         says(2, &half, false).await;
         assert_eq!(state().await, opened(9));
@@ -1326,7 +1627,10 @@ fn what_the_owner_approved_starts_one_after_the_other() {
             .iter()
             .map(|name| &phase(&shown, name)["id"])
             .collect();
-        json!({ "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown) })
+        json!({
+            "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown),
+            "signedIn": STAND_IN,
+        })
     };
     let approve = |task: &str, names: &[&str]| {
         let approval = approval(&orchard.task(task));
@@ -1410,7 +1714,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.task(&doors);
     let body = json!({
         "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
-        "newest": 1, "plan": 0, "before": before(&shown),
+        "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
     let number = &shown["startsItself"]["number"];
@@ -1447,11 +1751,12 @@ fn before(task: &Value) -> Value {
 }
 
 /// What a tap sends that lets phases start by themselves on `account`.
-fn by_itself(task: &Value, account: &str, names: &[&str]) -> (String, Value) {
+fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
     let approval = approval(task);
     let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
     let mut body = json!({
         "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+        "signedIn": orchard.signed_in(account),
     });
     for part in ["publication", "newest", "plan"] {
         body[part] = approval[part].clone();
@@ -1494,7 +1799,7 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     // The tool said a moment ago that it is ready, and that is all that Orchard knows.
     for task in [&alarms, &bells] {
         assert_eq!(ask(&orchard)["available"], true);
-        let (path, body) = by_itself(&orchard.task(task), "codex", &["Verify"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(task), "codex", &["Verify"]);
         let shown = orchard.tap(&path, &body);
         let says = text(&shown["startsItself"]["says"]);
         assert!(
@@ -1548,7 +1853,12 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
     budget("no_limit", "not_set");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Verify", "Review"]);
+    let (path, body) = by_itself(
+        &orchard,
+        &orchard.task(&task),
+        STAND_IN,
+        &["Verify", "Review"],
+    );
     let says = "Verify starts by itself with Stand-in once Implement is accepted. Then Review does \
                 too, as soon as it can.";
     assert_eq!(orchard.tap(&path, &body)["startsItself"]["says"], says);
@@ -1596,7 +1906,25 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     let task = orchard.add_task(&project, "Alarms");
     orchard.start_phase(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Verify"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Verify"]);
+    assert!(!body["signedIn"].to_string().contains("anna"), "{body}");
+    // Somebody else signs in while the page still shows the first one.
+    let asks = || orchard.tap("/api/accounts/claude/ask", &json!({}));
+    is("ben");
+    asks();
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 409);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    let mut with_the_design = approval(&orchard.task(&task));
+    with_the_design["startsItself"] = json!({
+        "accountId": "claude", "phaseIds": body["phaseIds"], "before": body["before"],
+        "signedIn": body["signedIn"],
+    });
+    let approve = format!("/api/tasks/{task}/approve");
+    let (_, why) = orchard.refused(&approve, &with_the_design);
+    assert!(why.starts_with("Another person is signed in"), "{why}");
+    is("anna");
+    asks();
     let shown = orchard.tap(&path, &body);
     let once = "Verify starts by itself with Claude Code once Implement is accepted.";
     assert_eq!(shown["startsItself"]["says"], once);
@@ -1628,7 +1956,7 @@ fn no_agent_starts_on_a_sign_in_that_changed_while_it_was_prepared() {
     let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "codex".into();
+    orchard.choose(&mut body, "codex");
     let ran = place.path("ran");
     says(&format!(
         "echo \"$1\" >> '{}'\necho Logged in using an API key",
@@ -1668,7 +1996,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
     let task = orchard.add_task(&project, "Alarms");
-    let (path, body) = by_itself(&orchard.task(&task), "claude", &["Implement"]);
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "claude", &["Implement"]);
     hold.on();
     orchard.tap(&path, &body);
     hold.until_there();
@@ -1698,7 +2026,7 @@ fn a_stop_counts_until_the_agent_starts() {
     let shown = orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "codex".into();
+    orchard.choose(&mut body, "codex");
     hold.on();
     let shown = orchard.tap(&path, &body);
     hold.until_there();
@@ -1731,7 +2059,7 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {
         let task = orchard.add_task(&project, title);
         waits_for(&orchard, &task, &first);
-        let (path, body) = by_itself(&orchard.task(&task), STAND_IN, &["Implement"]);
+        let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Implement"]);
         orchard.tap(&path, &body);
         task
     });
