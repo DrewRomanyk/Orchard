@@ -1880,7 +1880,7 @@ finish
     });
     let other = orchard.tap("/api/projects", &other);
     let other = text(&other["id"]);
-    orchard.add_task(&other, "Theirs");
+    orchard.add_task(other, "Theirs");
     orchard.tap(&format!("/api/projects/{other}/initiatives"), &new);
     let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
     let ids = |list: &str| {
@@ -1902,10 +1902,10 @@ finish
     assert_eq!(plan["tasks"][1]["phases"][0]["status"], "asks");
     let workflows = ids("workflows");
     assert!(
-        workflows.contains(&"engineering/build-a-change".into()),
+        workflows.contains(&"engineering/build-a-change"),
         "{workflows:?}"
     );
-    assert!(ids("accounts").contains(&STAND_IN.into()), "{plan:#}");
+    assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
 }
 
 /// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
