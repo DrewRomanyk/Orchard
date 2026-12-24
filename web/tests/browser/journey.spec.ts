@@ -340,7 +340,7 @@ test("send a result back with a note", async ({ page, orchard }) => {
   await expect(stands.getByRole("listitem")).toHaveText(["1.in the refusal", "2.in the test"]);
   await expect(stands.locator("code")).toHaveText("refusal");
   await expect(page.getByText("Use the word “stopped”:")).toHaveCount(1);
-  await expect(result).toContainText("The next worker gets the note first. It stands below.");
+  await expect(result).toContainText("The note stands below.");
   // After that worker took it, it stands with the decision.
   const [phase, task] = orchard.mock.phase("t-late-build");
   phase.waiting = [];
@@ -560,6 +560,34 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   await lead.getByRole("button", { name: "Stop the Lead" }).click();
   await expect(lead).toContainText("Stopped");
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/projects/prj-orchard/lead/stop", body: { generation: 4 } });
+});
+
+test("the outcome stays the same in a design that was edited, until the owner writes there", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new");
+  const design = page.getByLabel("Design", { exact: true });
+  const outcome = page.getByLabel("Outcome");
+  const edit = async (from: string, to: string) => design.fill((await design.inputValue()).replace(from, to));
+  // Edited while there is no outcome yet. Then other workflows are looked at: one has another hint, one has no such section.
+  await page.getByRole("radio", { name: /Build and review/ }).check();
+  const before = await design.inputValue();
+  await edit("## Acceptance", "## Acceptance\n\nMine.");
+  await page.getByRole("radio", { name: /Follow up/ }).check();
+  await outcome.fill("Bells rest.");
+  await expect(design).toHaveValue(/## Outcome\n\nBells rest\.\n\n## [^]*Mine\./);
+  await page.getByRole("radio", { name: /Investigate/ }).check();
+  await outcome.fill("Bells sleep.\n\n# At night");
+  await expect(design).toHaveValue(/## Outcome\n\nBells sleep\.\n\n# At night\n\n## [^]*Mine\./);
+  await outcome.fill("");
+  await expect(design).toHaveValue(before.replace("## Acceptance", "## Acceptance\n\nMine."));
+
+  // The owner's own words stay, also if the field says the same for a moment.
+  await outcome.fill("Bells rest.");
+  await edit("Bells rest.", "Nothing rings.");
+  await outcome.fill("Nothing rings.");
+  await outcome.fill("Nothing rings at night.");
+  await expect(design).toHaveValue(/## Outcome\n\nNothing rings\.\n\n## /);
+  await outcome.fill("");
+  await expect(design).toHaveValue(/## Outcome\n\nNothing rings\.\n\n## /);
 });
 
 test("write a task from a workflow, then approve its first design", async ({ page, orchard }) => {

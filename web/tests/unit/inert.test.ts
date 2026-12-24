@@ -83,6 +83,16 @@ test("the parts of Markdown that designs use", () => {
   ]);
 });
 
+test("a pattern for files keeps its stars", () => {
+  const asWritten = [
+    "build/*, dist/*", "src/**, lib/**", "Delete build/* and dist/*?", "**/*.ts, **/*.js", "*.js,*.ts", "*.js, *.ts", "*.tmp*", "rm *, ls *",
+    "build-*, dist-*", "a*, b*", "*a*/b", "*a*.log", "*tmp/*", "\"*\", \"*\"", "(*.js|*.ts)", "src/**/*.ts and test/**/*.ts", "2 * 3 * 4", "a**b**c", "**kwargs, **rest",
+  ];
+  for (const value of asWritten) assert.deepEqual(inline(value), [{ kind: "text", value }], value);
+  const strong = (text: string) => inline(text).filter((part) => part.kind !== "text").map(({ kind, value }) => `${kind} ${value}`);
+  assert.deepEqual(strong("**Now:** (*maybe*) “**both**”, \"*one*\"\n*two*. **Grüße**!"), ["strong Now:", "em maybe", "strong both", "em one", "em two", "strong Grüße"]);
+});
+
 test("only a closing fence ends a block of code", () => {
   const code = (text: string) => blocks(text).filter((b) => b.kind === "code").map((b) => b.text);
   assert.deepEqual(code("```\nSafe\n``` RELEASE\nEnd\n```"), ["Safe\n``` RELEASE\nEnd"]);

@@ -19,6 +19,26 @@ test("the head names no agent for a phase that nobody has started", async ({ pag
   await expect(page.locator("#main header p").first()).toHaveText("Build: result readyCodex");
   await page.getByRole("button", { name: /^Accept commit/ }).click();
   await expect(page.locator("#main header p").first()).toHaveText("Review: ready to start");
+  // It waits for its start, and nobody has worked on it.
+  const [review, task] = orchard.mock.phase("t-late-review");
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: [review.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
+  orchard.mock.changed([task.id], []);
+  await expect(page.getByRole("region", { name: "Starts by itself" })).toBeVisible();
+  await expect(page.locator("#main header p").first()).not.toContainText(/ready to start|Codex|Claude/);
+});
+
+test("what a worker asks stands there word for word, and a long block of code whole", async ({ page, orchard }) => {
+  const [request, task] = orchard.mock.request(orchard.mock.world.tasks.flatMap((t) => t.requests).find((r) => r.state === "open" && r.with === "owner")!.id);
+  request.situation = "I would delete build/*, dist/* and src/**, lib/**.\n- **not** `keep`";
+  await orchard.open(`tasks/${task.id}`);
+  await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
+
+  const { result } = orchard.mock.phase("t-late-build")[0];
+  result!.summary = `Look:\n\`\`\`\n${Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n")}\nThis deletes everything.\n\`\`\``;
+  await orchard.open("tasks/t-late");
+  const code = page.getByRole("group", { name: "The worker’s summary" }).locator("pre");
+  await expect(code).toContainText("This deletes everything.");
+  expect(await code.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 });
 
 test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {

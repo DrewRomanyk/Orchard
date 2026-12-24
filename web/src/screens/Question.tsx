@@ -58,7 +58,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
       )}
       <Said by={reworded ? "The Lead asks" : "The worker asks"}>
         <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1} className="text-lg font-semibold"><Inert text={r.ask} /></h4>
-        <Doc text={r.situation} top={5} />
+        <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
@@ -93,7 +93,7 @@ function Original({ own, open }: { own: Asked; open: boolean }) {
   return (
     <Said by="The worker asked it like this">
       <p><b><Inert text={own.ask} /></b></p>
-      <Doc text={own.situation} top={5} />
+      <p><Inert text={own.situation} /></p>
       <Reading asked={own} byLead={false} open={open} />
     </Said>
   );

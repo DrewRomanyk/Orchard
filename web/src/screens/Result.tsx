@@ -111,7 +111,7 @@ function Decided({ result, phase, view: { task, open } }: { result: PhaseResult;
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by <Inert text={d.by} />, <When at={d.at} /></span></p>
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
-      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The next worker gets the note first. It stands below.</p> : <Said by="With the note"><Doc text={d.note} top={5} /></Said>)}
+      {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by="With the note"><Doc text={d.note} top={5} /></Said>)}
       {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
       {/* What a worker of this phase does now stands right below. */}
       {next && (next.id !== phase.id || begins(next)) && <Next id={`next-${phase.id}`} task={task} phase={next} open={open} />}
