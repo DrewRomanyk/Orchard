@@ -104,6 +104,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
  * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
+ * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
+ * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read
+ * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed
  *
  * Every POST body except the sign-in also carries `requestId`, made by the client for one tap.

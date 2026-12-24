@@ -24,7 +24,8 @@ use orchard_runner::{Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
 
-/// Where Apple's shims for git and cc remember the real tools. Git has run by now, so it exists.
+/// Where Apple's shims for git and cc remember the real tools, one entry for each home that they see.
+/// Git has run by now, so it exists.
 #[cfg(target_os = "macos")]
 fn shim_cache() -> std::path::PathBuf {
     let dir = Command::new("/usr/bin/getconf")
@@ -38,17 +39,27 @@ fn shim_cache() -> std::path::PathBuf {
         .unwrap()
 }
 
-/// A changed entry would make the owner's own git start another program.
+/// A changed entry would make the owner's own git start another program. The owner's programs change
+/// this file at any time, so this looks for a home that nobody but this check has.
 #[cfg(target_os = "macos")]
 #[test]
 fn apples_shims_work_without_the_owners_cache() {
     let room = Room::new();
     let cache = shim_cache();
-    let before = fs::read(&cache).unwrap();
+    let home = room.room.scratch.join("home");
+    fs::create_dir(&home).unwrap();
+    let noted = |cache: &Path| {
+        let home = home.to_str().unwrap().as_bytes();
+        let all = fs::read(cache).unwrap();
+        all.windows(home.len()).any(|part| part == home)
+    };
     assert!(!room.sh(&format!("cat '{}'", cache.display())));
     assert!(!room.sh(&format!("printf '' >> '{}'", cache.display())));
-    assert!(room.sh("/usr/bin/git --version && /usr/bin/cc --version"));
-    assert_eq!(fs::read(&cache).unwrap(), before);
+    let shims = "/usr/bin/git --version && /usr/bin/cc --version";
+    assert!(room.sh(&format!("export HOME='{}'; {shims}", home.display())));
+    // They did note it, in the cache of this check.
+    assert!(noted(&room.room.scratch.join("xcrun_db")));
+    assert!(!noted(&cache));
 }
 
 /// A terminal like the one the owner types a sign-in code or a password into.

@@ -131,11 +131,14 @@ impl Orchard {
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
     /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
-    /// screen.
+    /// screen. For an account of a plugin it is about the confirmation that was on screen.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
-        let now = self.tools.who(account);
-        if now == *shown {
+        if self.mark_of(account) == *shown {
             return Ok(());
+        }
+        if self.of_plugin(account).is_some() {
+            let why = "You confirmed this account again since this page showed it.";
+            return Err(outdated(why));
         }
         if shown.is_some() {
             return Err(outdated("Another person is signed in to this account now."));

@@ -38,7 +38,7 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
-    starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined,
+    starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {

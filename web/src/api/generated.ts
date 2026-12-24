@@ -72,8 +72,9 @@ export type Account = {
   /** Only on an account that is paid by use. `SetStarts` sends it back. */
   byUse?: PaidByUse,
   /**
-   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
-   * sends it back with every tap that starts something, now or later. It never shows it.
+   * A mark of who is signed in, if the tool says so. It is another one for another person. On an
+   * account of a plugin it is a mark of what the owner confirmed. The page sends it back with
+   * every tap that starts something, now or later. It never shows it.
    */
   signedIn?: string,
   /**
@@ -97,6 +98,12 @@ export type AgreeToPlugin = {
   requestId: string,
   /** From the plugin on screen, so it gets nothing that the owner did not see. */
   needs: string,
+};
+
+export type AllowReader = {
+  requestId: string,
+  /** The owner's own words for it. One line of at most 100 characters. */
+  name: string,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -1539,6 +1546,25 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+/**
+ * A connected tool: any tool that the owner lets read what needs them and how every project
+ * stands. It can change nothing. Whoever can read the file that `command` names can do the same.
+ */
+export type Reader = {
+  id: string,
+  name: string,
+  allowedAt: string,
+  /** What its tool starts: a program and its arguments, for no shell. */
+  command: Array<string>,
+  /**
+   * Its file has no credential that counts, because Orchard could not write it at its last
+   * start or somebody changed it. It reads nothing until the owner connects it again.
+   */
+  cutOff: boolean,
+  /** Absent if it did not read since Orchard started. Nobody writes that down. */
+  lastUsedAt?: string,
+};
+
 /** Any refusal. Nothing changed. Show `message`, then load the state again. */
 export type Refusal = {
   error: Problem,
@@ -2142,6 +2168,10 @@ export type SuggestedWho = "lead_when_sure" | "lead";
 export type Take = {
   requestId: string,
   version: number,
+};
+
+export type TakeBackReader = {
+  requestId: string,
 };
 
 export type TakeUpTask = {
