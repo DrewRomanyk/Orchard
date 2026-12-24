@@ -570,6 +570,23 @@ async fn the_word_of_the_owner_counts_before_that_of_the_lead() -> Result<()> {
     done((store.note(tap(), &phase, "Quieter", 1, receiver)).await?);
     refused(&lead, &result, owner_has("")).await?;
 
+    // A dropped task takes no answer, and a new result of one is offered to nobody.
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let (other, unseen) = trial.built().await?;
+    for task in [&task, &other] {
+        trial.desk.drop(task).await?;
+    }
+    assert_eq!(store.results_to_offer("home").await?, []);
+    let touched = nothing();
+    let offered = store.offer_result("home", &unseen, &touched, order().policy);
+    assert!(!offered.await?);
+    let up = store.hand_up_result(&lead, &result, "No", order().policy);
+    assert_eq!(up.await?, owner_has(""));
+    let taken = store.take_result(tap(), &result).await?;
+    assert_eq!(taken, Tapped::Refused(Refusal::Dropped));
+    refused(&lead, &result, owner_has("")).await?;
+
     // The right is taken back, and given again. That is another right.
     let (_, result) = trial.built().await?;
     let lead = trial.lead_with(&result).await?;

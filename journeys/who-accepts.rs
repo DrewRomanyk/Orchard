@@ -1,5 +1,5 @@
-//! The owner sets who accepts each phase of a workflow in a project, and takes it back. Nothing acts
-//! on it yet: whatever is set, the owner decides about every result.
+//! The owner sets who accepts each phase of a workflow in a project, and takes it back. What
+//! the Lead may do with it is in `lead-accepts.rs`. The owner may always decide themselves.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
