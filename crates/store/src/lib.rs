@@ -15,6 +15,7 @@ mod plugins;
 mod projects;
 mod proposals;
 mod read;
+mod readers;
 mod rebuild;
 mod requests;
 mod results;
@@ -52,6 +53,7 @@ pub use proposals::{
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::*;
+pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
