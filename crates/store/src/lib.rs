@@ -1,4 +1,5 @@
 mod actions;
+mod beforehand;
 mod board;
 mod checks;
 mod commands;
@@ -22,6 +23,7 @@ mod words;
 mod workers;
 
 pub use actions::{Act, Outcome as ActionOutcome};
+pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -60,7 +62,7 @@ pub struct Store(SqlitePool);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {

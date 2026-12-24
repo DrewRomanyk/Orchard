@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from fake import PLUGIN, Fake, Refused
 
@@ -559,5 +560,22 @@ class Answers(unittest.TestCase):
         self.assertEqual((len(left), server.poll(), other.wait(5)), (2, None, -9))
 
 
+def side_by_side():
+    """Each test has a T3 Code and folders of its own, and mostly waits for the plugin."""
+    def run(test):
+        result = unittest.TestResult()
+        test.run(result)
+        return result.errors + result.failures
+
+    tests = list(unittest.defaultTestLoader.loadTestsFromTestCase(Answers))
+    with ThreadPoolExecutor(4) as pool:
+        wrong = [one for found in pool.map(run, tests) for one in found]
+    for test, why in wrong:
+        print(f"FAIL {test}\n{why}", file=sys.stderr)
+    print(f"{len(tests)} tests, {len(wrong)} failures")
+    return bool(wrong) or not tests
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # With names of tests, or -v, it runs them one after another.
+    sys.exit(side_by_side()) if len(sys.argv) == 1 else unittest.main()
