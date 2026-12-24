@@ -12,7 +12,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { all, canStart, Starting, starting, startingNames, useStartingFacts, whyNotStarting } from "./ByItself.tsx";
+import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
@@ -160,7 +160,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...useStartingFacts(task, accounts),
+    ...startingFacts(task, accounts),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
