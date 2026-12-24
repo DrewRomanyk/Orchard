@@ -37,6 +37,30 @@ function group(label: string, all: Hit[], most = MOST): Hits[] {
   return [{ label: all.length > most ? `${label}, the first ${most} of ${all.length}` : label, hits: all.slice(0, most) }];
 }
 
+const wordsOf = (query: string) => fold(query).split(/\s+/).filter(Boolean);
+
+/** 0 fits best: the name starts with what was typed. Undefined does not fit. */
+function rankFor(words: string[], name: string, more = ""): number | undefined {
+  const [own, all] = [fold(name), fold(`${name} ${more}`)];
+  if (!words.every((word) => all.includes(word))) return undefined;
+  return own.startsWith(words.join(" ")) ? 0 : words.every((word) => own.includes(word)) ? 1 : 2;
+}
+
+const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
+  .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
+  .sort((a, b) => a.at - b.at).map(({ one }) => one);
+
+/** Of these tasks alone, to choose one of them. Without words it is all of them, in the order they come. */
+export function findTasks(query: string, projects: Project[], tasks: TaskSummary[]): { label: string; tasks: { task: TaskSummary; beside: string | undefined }[] }[] {
+  const names = new Map(projects.map((project) => [project.id, project.name]));
+  const words = wordsOf(query);
+  const fits = best(tasks, (task) => rankFor(words, task.title, names.get(task.projectId)));
+  return fits.length === 0 ? [] : [{
+    label: fits.length > MOST ? `Tasks, the first ${MOST} of ${fits.length}` : "Tasks",
+    tasks: fits.slice(0, MOST).map((task) => ({ task, beside: names.get(task.projectId) })),
+  }];
+}
+
 /**
  * What fits the words, in any order and also in the middle of others. A task is found by its project too.
  * Without words it is what needs the owner and what they can start.
@@ -56,22 +80,14 @@ export function find(query: string, { projects = [], tasks = [], initiatives, st
     ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
     [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
   ];
-  const words = fold(query).split(/\s+/).filter(Boolean);
+  const words = wordsOf(query);
   if (!words.length) {
     const needs = tasks.flatMap((task) => { const state = states?.get(task.id); return state && !isQuiet(state) ? [{ task, state }] : []; })
       .sort((a, b) => byUrgency(a.state, b.state));
     return [...group("Needs you", needs.map(({ task }) => hit(task))), ...group("Start", start.map(([one]) => one))];
   }
 
-  /** 0 fits best: the name starts with what was typed. Undefined does not fit. */
-  const rank = (name: string, more = ""): number | undefined => {
-    const [own, all] = [fold(name), fold(`${name} ${more}`)];
-    if (!words.every((word) => all.includes(word))) return undefined;
-    return own.startsWith(words.join(" ")) ? 0 : words.every((word) => own.includes(word)) ? 1 : 2;
-  };
-  const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
-    .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
-    .sort((a, b) => a.at - b.at).map(({ one }) => one);
+  const rank = (name: string, more?: string) => rankFor(words, name, more);
   // Only for a project that the words name too, or "settings" alone would find those of every project.
   const settings = projects.filter(({ name }) => rank(name) === undefined && words.some((word) => fold(name).includes(word)));
   // The project one is in needs no name.
