@@ -10,17 +10,17 @@ Decided while building the MVP Host, not yet accepted by Drew. The rules are in 
 
 - **A table of its own.** A draft is no task and no message. A Lead that starts for a worker's question also reads the messages that wait for it, so a draft among them would reach a Lead without any tap.
 - **A tap of its own, off at first.** Whoever connected a tool was told that it can only read. The permission goes back on the same page, and what the tool left before stays.
-- **Few, and not for ever.** Five drafts of one tool can wait. One that nobody opens for 30 days is thrown away, and so are all of a tool that is taken back. The text goes with the draft. What stays is that it was there, so the repeat of a call never leaves a second one.
+- **Few, and not for ever.** Five drafts of one tool can wait. One that nobody opens for 30 days is thrown away, and so are all of a tool that is taken back. The text goes with the draft. What stays is that it was there, so the repeat of a call never leaves a second one, and is told when the first has ended.
 - **Another project is no obstacle.** The project can be paused by the time the owner reads the draft. A paused project asks for nothing, so its drafts only count in its pause. The form says so, and another project can be picked.
 
 The risks, and what is done about each:
 
 - **A worker writes its own next task.** This is the main one. The tool reads what workers wrote, and a worker can ask it for a draft that gives more freedom or money than the owner meant. A filter would promise more than it holds. So no tap accepts a draft from a list, nothing in the form is folded or cut, hidden characters are spelled out and links are plain text. The form says that this tool also reads text by workers. What the design says about Money, Permissions, Personal data and Release is shown beside it and decides nothing. The new task still needs its design approved, and starts by a tap like any other.
-- **Where it comes from gets lost after the tap.** Then the text looks like the owner's own. So the task says for good which tool wrote its first text. The brief of each of its workers says it too, and that only the approved design is an order.
+- **Where it comes from gets lost after the tap.** Then the text looks like the owner's own. So the task says for good which tool wrote its first text. The brief of each of its workers says it too, and that only the approved design is an order. A Lead reads the same with a question of such a worker, because it answers from that design. The plan with all titles does not say it.
 - **Tools talk to each other.** Two connected tools could use drafts as a letter box that the owner never looks into. So no tool can read a draft, its own neither. `what_needs_me` only says how many wait.
 - **Any program that runs as the owner can use the tool's file.** It could read before, and with the permission it can leave drafts too. The page says that beside the permission.
 
-Later, and not built: a draft of an answer to a question, and a message to a Lead. Both reach a run sooner than a task does, and a Lead would then have to be told each time that a tool wrote the text.
+Later, and not built: a draft of an answer to a question, and a message to a Lead. Both reach a run sooner than a task does, and a Lead would then have to be told with each of them that a tool wrote the text.
 
 **A name of its own.** A browser sends a cookie to every port of a name, so any local web server at `localhost` or `127.0.0.1` would receive Orchard's. The owner's side therefore answers only at exactly `http://orchard.localhost:<port>`, and its cookie names no domain, so it stays with that name. At another local name there is only a page that points to the right one. Workers use `127.0.0.1` and nothing else. The Host listens on `127.0.0.1` and `::1` with one port and refuses to start if either is taken, because a browser tries both for the name.
 

@@ -446,6 +446,7 @@ impl Orchard {
                     looking = Some(self.spawn(look));
                 }
                 self.forget_old_tool_logs().await;
+                self.throw_away_old_drafts().await;
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",

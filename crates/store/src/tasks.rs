@@ -71,14 +71,9 @@ pub struct Published {
 }
 
 impl Store {
-    /// Create a task with its phases and the first revision of its design. Nothing starts.
-    pub async fn create_task(&self, tap: Tap<'_>, new: NewTask<'_>) -> Result<Tapped<String>> {
-        self.create_task_of(tap, new, None).await
-    }
-
-    /// The same. If the owner began with the draft of a connected tool, that ends with it, whatever
-    /// they changed of it.
-    pub async fn create_task_of(
+    /// Create a task with its phases and the first revision of its design. Nothing starts. If the
+    /// owner began with the `draft` of a connected tool, that ends with it, whatever they changed.
+    pub async fn create_task(
         &self,
         tap: Tap<'_>,
         new: NewTask<'_>,

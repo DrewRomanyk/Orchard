@@ -221,7 +221,7 @@ pub(super) fn needs_words(what: &str, text: &str) -> Reply<()> {
 }
 
 /// Counts as a browser does, so that the page can say the same before the tap.
-fn fits(what: &str, text: &str, most: usize) -> Reply<()> {
+pub(super) fn fits(what: &str, text: &str, most: usize) -> Reply<()> {
     let long = text.encode_utf16().count();
     if long <= most {
         return Ok(());
@@ -1188,7 +1188,7 @@ impl OwnerDesk for Orchard {
             phases: &phases,
         };
         let _turn = self.owner_turn.lock().await;
-        let done = self.store.create_task_of(tap, task, new.draft);
+        let done = self.store.create_task(tap, task, new.draft);
         let id = match did(done.await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };
