@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LineKind, LogLine, Reader,
     Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
-    instructions_stay_inside, probe, spellings, text,
+    instructions_stay_inside, probe, spellings, takes_any_case, text,
 };
 use crate::{error::Result, run::Launch, toolbox::tool_folders};
 
@@ -35,6 +35,25 @@ const CLOSED: &[&str] = &[
     "/usr/local/var",
     "/dev/tty*",
     "/dev/ptmx",
+];
+
+/// What steers the next run.
+const STEERS: [&str; 2] = [".claude", ".mcp.json"];
+
+/// What Claude Code's sandbox forbids at the top of the folder by itself, as of its package
+/// 0.0.84.
+#[cfg(target_os = "linux")]
+const FORBIDDEN: [&str; 10] = [
+    ".bash_profile",
+    ".bashrc",
+    ".gitconfig",
+    ".gitmodules",
+    ".idea",
+    ".profile",
+    ".ripgreprc",
+    ".vscode",
+    ".zprofile",
+    ".zshrc",
 ];
 
 /// Instead of loading the project's instructions, it reads them with its own confined tool.
@@ -145,6 +164,23 @@ impl Claude {
         Ok((closed, open))
     }
 
+    /// Its sandbox puts an empty file in the place of each forbidden name while a command runs, and
+    /// `git add .` fails at those. A save does not read this list, so it hides no edit.
+    #[cfg(target_os = "linux")]
+    fn let_git_pass(folder: &std::path::Path) -> Result<()> {
+        use std::fs;
+        let git = folder.join(".git");
+        if !fs::symlink_metadata(&git).is_ok_and(|git| git.is_dir()) {
+            return Ok(());
+        }
+        let names = STEERS.iter().chain(&FORBIDDEN);
+        let lines: String = names.map(|name| format!("/{name}\n")).collect();
+        let why = "# Claude Code's sandbox puts empty files here while a command runs.\n";
+        fs::create_dir_all(git.join("info"))?;
+        fs::write(git.join("info/exclude"), format!("{why}{lines}"))?;
+        Ok(())
+    }
+
     fn settings(&self, assignment: &Assignment) -> Result<Value> {
         // Two slashes start an absolute path in a permission rule.
         let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
@@ -164,11 +200,13 @@ impl Claude {
         // Its sandbox opens this again if it is there, whatever else is closed.
         #[cfg(target_os = "linux")]
         deny_write.push("/tmp/claude".into());
-        // What steers the next run. The disk takes many spellings for each.
-        for name in [".claude", ".mcp.json"]
-            .iter()
-            .flat_map(|name| spellings(name))
-        {
+        // Each name that is not there gets an empty file on Linux while a command runs, so there are
+        // no more names than the disk needs.
+        let any_case = takes_any_case(&assignment.folder);
+        for name in STEERS.iter().flat_map(|name| match any_case {
+            true => spellings(name),
+            false => vec![(*name).to_owned()],
+        }) {
             deny.push(format!("Edit(/{folder}/{name})"));
             deny.push(format!("Edit(/{folder}/{name}/**)"));
             deny_write.push(format!("{folder}/{name}"));
@@ -248,6 +286,8 @@ impl Adapter for Claude {
         let assignment = &check(assignment)?;
         let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
         instructions_stay_inside(&assignment.folder, &names)?;
+        #[cfg(target_os = "linux")]
+        Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
         let tools = tool_folders(&env::home_dir().unwrap_or_default());
         let others = assignment

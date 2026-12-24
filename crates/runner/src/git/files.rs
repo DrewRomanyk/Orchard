@@ -132,7 +132,8 @@ impl Project {
                 }
             }
             let name = staged.len().to_string();
-            match root.copy(path, &stage.join(&name))? {
+            let was_empty = old.is_some_and(|old| old.size == 0);
+            match root.copy(path, &stage.join(&name), was_empty)? {
                 Found::File { mode, size } => {
                     let Some(rest) = room.checked_sub(size) else {
                         return refused(format!(
@@ -416,7 +417,7 @@ impl Root {
             .all(|p| self.stat(Path::new(OsStr::from_bytes(p))).is_ok())
     }
 
-    fn copy(&mut self, path: &[u8], to: &Path) -> Result<Found> {
+    fn copy(&mut self, path: &[u8], to: &Path, was_empty: bool) -> Result<Found> {
         // Git lists a folder with its own `.git` as `name/`.
         if path.ends_with(b"/") {
             return Ok(Found::Folder);
@@ -430,14 +431,20 @@ impl Root {
             Err(error) => return Ok(missing(error)),
         };
         match FileType::from_raw_mode(stat.st_mode) {
-            FileType::RegularFile => self.copy_file(path, name, to),
+            FileType::RegularFile => self.copy_file(path, name, to, was_empty),
             FileType::Symlink => self.copy_link(path, name, to),
             FileType::Directory => Ok(Found::Folder),
             _ => Ok(Found::LeftOut(Reason::NotAFile)),
         }
     }
 
-    fn copy_file(&mut self, path: &Path, name: &OsStr, to: &Path) -> Result<Found> {
+    fn copy_file(
+        &mut self,
+        path: &Path,
+        name: &OsStr,
+        to: &Path,
+        was_empty: bool,
+    ) -> Result<Found> {
         let opened = self
             .parent(path)
             .and_then(|parent| rustix::fs::openat(parent, name, FILE, Mode::empty()));
@@ -449,6 +456,9 @@ impl Root {
         let facts = from.metadata()?;
         if !facts.is_file() {
             return Ok(Found::LeftOut(Reason::NotAFile));
+        }
+        if !was_empty && holds_a_place(path, &facts) {
+            return Ok(Found::Nothing);
         }
         let mut copy = File::create_new(to)?;
         let copied = io::copy(&mut from.take(LARGEST + 1), &mut copy)?;
@@ -498,6 +508,15 @@ impl Root {
             Err(_) => Submodule::Kept(Reason::Unreadable),
         }
     }
+}
+
+/// Whether this is what bubblewrap puts in the place of a file that a command must not make. It is
+/// there while the command runs, and longer if somebody ended that by force. Claude Code's sandbox
+/// chooses the names, so they are not known here.
+fn holds_a_place(path: &Path, facts: &fs::Metadata) -> bool {
+    let mode = std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o7777;
+    let at_the_top = path.components().count() == 1;
+    cfg!(target_os = "linux") && at_the_top && facts.len() == 0 && mode == 0o444
 }
 
 fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {

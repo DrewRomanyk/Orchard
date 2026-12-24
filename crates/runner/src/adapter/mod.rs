@@ -488,6 +488,18 @@ fn reached_out(what: &str, given: &serde_json::Value) -> Vec<LogLine> {
         .collect()
 }
 
+/// Whether the disk takes `.GIT` for `.git` in a folder. If there is no `.git`, nobody can tell, and
+/// the answer is yes, because that closes more.
+fn takes_any_case(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let file = |name| fs::metadata(folder.join(name)).map(|file| (file.dev(), file.ino()));
+    match (file(".git"), file(".GIT")) {
+        (Ok(one), Ok(other)) => one == other,
+        (Ok(_), Err(error)) => error.kind() != std::io::ErrorKind::NotFound,
+        (Err(_), _) => true,
+    }
+}
+
 /// Every way to write a name that the disk takes for the same one.
 fn spellings(name: &str) -> Vec<String> {
     name.chars().fold(vec![String::new()], |all, c| {

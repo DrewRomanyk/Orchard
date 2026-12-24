@@ -221,6 +221,53 @@ fn the_claude_command_line_and_settings() {
     assert_eq!(settings["permissions"]["deny"][0], rule);
 }
 
+/// Every name that is not there gets an empty file while a command runs, so there are only as many
+/// as the disk needs. Git in the worker's folder passes over them.
+#[test]
+fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let assignment = assignment(&dir);
+    let work = &assignment.folder;
+    let root = dir.path().canonicalize().unwrap();
+    let forbidden = || {
+        claude().prepare(&assignment).unwrap();
+        let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        let rules = settings["sandbox"]["filesystem"]["denyWrite"].clone();
+        let rules: Vec<PathBuf> = serde_json::from_value(rules).unwrap();
+        let ours = rules.iter().filter_map(|path| path.strip_prefix(work).ok());
+        let mut ours: Vec<_> = ours.map(|name| name.to_str().unwrap().to_owned()).collect();
+        ours.sort();
+        ours
+    };
+    // Without `.git` nobody can tell what the disk does.
+    let all = forbidden();
+    assert!(all.len() > 200 && all.contains(&".CLAUDE".into()));
+
+    let init = Command::new("git").args(["init", "-q"]).arg(work).status();
+    assert!(init.unwrap().success());
+    let same = fs::metadata(work.join(".GIT")).is_ok();
+    match same {
+        true => assert_eq!(forbidden(), all),
+        false => assert_eq!(forbidden(), [".claude", ".mcp.json"]),
+    }
+    if same || cfg!(not(target_os = "linux")) {
+        return;
+    }
+    for name in [".claude", ".mcp.json", ".bashrc", ".idea"] {
+        fs::write(work.join(name), "").unwrap();
+    }
+    fs::write(work.join("mine"), "").unwrap();
+    let mut status = Command::new("git");
+    status.arg("-C").arg(work).args(["status", "--short"]);
+    let status = status.output().unwrap();
+    assert_eq!(String::from_utf8(status.stdout).unwrap(), "?? mine\n");
+
+    // Stands for a disk that takes both names for one.
+    std::os::unix::fs::symlink(".git", work.join(".GIT")).unwrap();
+    assert_eq!(forbidden(), all);
+}
+
 /// Its sandbox starts it again. Where that cannot work, every command would fail and say nothing.
 #[cfg(target_os = "linux")]
 #[test]
