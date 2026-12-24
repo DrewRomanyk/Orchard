@@ -858,7 +858,7 @@ CREATE TRIGGER IF NOT EXISTS results_update AFTER UPDATE ON results BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
     INSERT INTO changes (space, project) SELECT space, project FROM phases
-        WHERE space = new.space AND id = new.phase;
+        WHERE space = new.space AND id = new.phase AND project IS NOT NULL;
 END;
 
 CREATE TRIGGER IF NOT EXISTS checks_update AFTER UPDATE ON checks BEGIN

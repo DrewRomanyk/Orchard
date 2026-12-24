@@ -1924,8 +1924,12 @@ async fn whole(file: &Path) -> Result<Whole> {
     Ok((number, rows, made.into_iter().collect()))
 }
 
-/// Gives data the table of phases that it had up to number 21, where each had a project.
-async fn with_older_phases(file: &Path, made: &BTreeMap<String, String>) -> Result<()> {
+/// Gives data the table of phases in which each had a project, and the number of a version.
+async fn with_older_phases(
+    file: &Path,
+    made: &BTreeMap<String, String>,
+    number: i64,
+) -> Result<()> {
     let table = made["phases"].replace("project TEXT,", "project TEXT NOT NULL,");
     let table = table.replace(",\n    CHECK (project IS NOT NULL OR task IS NULL)", "");
     let owners = made["phase_owners"].replace("coalesce(project, '')", "project");
@@ -1938,7 +1942,7 @@ async fn with_older_phases(file: &Path, made: &BTreeMap<String, String>) -> Resu
     sqlx::raw_sql(&format!(
         "DROP INDEX one_lead; DROP VIEW phase_owners;
         ALTER TABLE phases RENAME TO newer; {table}; INSERT INTO phases SELECT * FROM newer;
-        DROP TABLE newer; {}; {owners}; PRAGMA user_version = 21;",
+        DROP TABLE newer; {}; {owners}; PRAGMA user_version = {number};",
         made["one_lead"]
     ))
     .execute(&mut one)
@@ -1969,9 +1973,9 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     desk.accept_all(&accepted).await?;
     let new = whole(&desk.file).await?;
     assert!(new.1["phases"].len() > 9 && new.1["runs"].len() > 3 && new.1["results"].len() > 3);
-    with_older_phases(&desk.file, &new.2).await?;
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
     let old = whole(&desk.file).await?;
-    assert_eq!((old.0, &old.1), (21, &new.1));
+    assert_eq!((old.0, &old.1), (new.0 - 1, &new.1));
 
     let steps = [
         ("phases renamed", false),
@@ -2010,7 +2014,13 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
         assert_eq!(whole(&file).await?, new, "after {step}");
     }
 
-    // What refers to a phase that is not there would be lost for good, so nothing happens.
+    // A build that was never merged can have used the number. The table says what it needs.
+    with_older_phases(&desk.file, &new.2, new.0).await?;
+    Store::open(&desk.file).await?.close().await;
+    assert_eq!(whole(&desk.file).await?, new);
+
+    // A reference that was broken before is no reason not to start, and stays as it is.
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
     let mut one = SqliteConnectOptions::new()
         .filename(&desk.file)
         .foreign_keys(false)
@@ -2019,17 +2029,27 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     sqlx::query("UPDATE workers SET phase='gone' WHERE rowid=(SELECT max(rowid) FROM workers)")
         .execute(&mut one)
         .await?;
-    one.close().await?;
-    let refused = Store::open(&desk.file).await.err().unwrap().to_string();
-    assert!(
-        refused.contains("`workers`") && refused.contains("`phases`"),
-        "{refused}"
-    );
-    let number: i64 = sqlx::query_scalar("PRAGMA user_version")
-        .fetch_one(&desk.raw)
+    let broken = "SELECT count(*) FROM pragma_foreign_key_check";
+    let before: i64 = sqlx::query_scalar(broken).fetch_one(&mut one).await?;
+    Store::open(&desk.file).await?.close().await;
+    let after: i64 = sqlx::query_scalar(broken).fetch_one(&mut one).await?;
+    assert!(before > 0 && before == after, "{before}, {after}");
+
+    // It would forget a column that it does not know, so nothing happens.
+    with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
+    sqlx::query("ALTER TABLE phases ADD COLUMN color TEXT NOT NULL DEFAULT 'red'")
+        .execute(&mut one)
         .await?;
-    assert_eq!(number, 21);
-    Ok(())
+    let refused = Store::open(&desk.file).await.err().unwrap().to_string();
+    assert!(refused.contains("`color`"), "{refused}");
+    let red = "SELECT count(*) FROM phases WHERE color='red'";
+    let red: i64 = sqlx::query_scalar(red).fetch_one(&mut one).await?;
+    assert_eq!(red, new.1["phases"].len() as i64);
+    let number: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut one)
+        .await?;
+    assert_eq!(number, new.0 - 1);
+    one.close().await
 }
 
 /// Nothing makes one yet. Whoever does finds a place for it, and nobody takes it for a Lead.
@@ -2090,12 +2110,17 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         .await?;
     assert_eq!(changes, [("home".into(), String::new(), String::new())]);
 
-    // A Lead's limits are not its own.
-    sqlx::raw_sql("UPDATE runs SET started_at='2000-01-01T00:00:00.000Z' WHERE phase='one'")
-        .execute(&desk.raw)
-        .await?;
-    assert_eq!(store.hand_up_overdue("home").await?, []);
-    assert!(store.is_active(&worker).await?);
+    // Nothing makes a result for it, but the triggers can bear one.
+    sqlx::raw_sql(
+        "INSERT INTO saves(space,phase,number,generation,files,handled,note)
+        VALUES ('home','one',9,1,'files','','');
+        INSERT INTO results(space,id,phase,generation,publication,save,files,summary,gaps)
+        VALUES ('home','r','one',1,1,9,'files','','[]');
+        UPDATE results SET superseded=1 WHERE id='r'; DELETE FROM results WHERE id='r';
+        DELETE FROM saves WHERE phase='one';",
+    )
+    .execute(&desk.raw)
+    .await?;
 
     // What only a Lead does is refused, and its end gives nobody's questions away.
     let list = List {
@@ -2116,6 +2141,42 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     assert!(store.end_run(&worker, Ending::Finished, "", None).await?);
     assert_eq!(store.projects("home").await?, projects);
     assert_eq!(store.tasks("home").await?, tasks);
+    Ok(())
+}
+
+/// A Lead's limits are not for a run beside it that belongs to no project.
+#[tokio::test]
+async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (shown, says) = (TalkShown::default(), Some("Plan it."));
+    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
+    sqlx::raw_sql(
+        "INSERT INTO phases(space,id,position,name,purpose,proof,read_only,skills)
+        VALUES ('home','one',0,'','','',0,'[]');
+        INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+        VALUES ('home','one',1,'active',0,0);
+        INSERT INTO runs(space,phase,generation,account,publication,base)
+        VALUES ('home','one',1,'codex',0,'base');
+        UPDATE runs SET started_at='2000-01-01T00:00:00.000Z';
+        DELETE FROM run_deadlines;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let alone = Worker {
+        phase: "one".into(),
+        ..lead.clone()
+    };
+    assert_eq!(
+        store.hand_up_overdue("home").await?,
+        std::slice::from_ref(&lead)
+    );
+    assert!(!store.is_active(&lead).await?);
+    assert!(store.is_active(&alone).await? && store.is_active(&begun).await?);
     Ok(())
 }
 

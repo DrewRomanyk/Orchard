@@ -120,10 +120,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`].
-const VERSION: i64 = NO_PROJECT;
-
-/// The version that allows a phase without a project. See [`rebuild::phases`].
-const NO_PROJECT: i64 = 22;
+const VERSION: i64 = 22;
 
 /// The version that brought the start of the work that can move. Whoever is merged takes the next
 /// free number, because data with a higher one would skip this step.
@@ -394,17 +391,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // Since then the start of the work can move.
         tx.execute("DROP VIEW IF EXISTS phase_facts").await?;
     }
-    if version < NO_PROJECT {
-        // Since then they know that a phase can be without a project.
-        for old in [
-            "DROP VIEW IF EXISTS phase_owners",
-            "DROP TRIGGER IF EXISTS kept_insert",
-            "DROP TRIGGER IF EXISTS feedback_insert",
-        ] {
-            tx.execute(old).await?;
-        }
-        rebuild::phases(&mut tx).await?;
-    }
+    rebuild::phases(&mut tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;

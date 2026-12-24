@@ -46,7 +46,9 @@ Every run belongs to a row in `phases`, and each of those needed a project. Now 
 SQLite cannot loosen a column, so the table is made anew. This is the first time in Orchard:
 
 - All of it is one transaction. A program that dies at any step leaves the old data or the new one, and nothing in between.
-- Before the end it checks everything that refers to a phase. If something refers to one that is missing, Orchard does not start, says so and changes nothing.
+- It copies every column that the old table has. If the new one lacks one of them, Orchard does not start, says so and changes nothing.
+- It compares what referred to something missing before and after. If the rebuild itself lost a reference, Orchard does not start either. A reference that was broken before stays as it is.
+- The table itself says whether it has to be made anew, and not the number of the data.
 - Orchard from before does not open the data afterwards, as after every change of its number.
 
 ## Steps
