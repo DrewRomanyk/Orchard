@@ -14,7 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::few_processes;
+use common::{
+    few_processes,
+    own_program::{self, own},
+};
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
     LineKind, LogLine, McpCommand, Name, Recorded, Run, RunFolder, Seen, StandIn, State, Stream,
@@ -30,7 +33,7 @@ const SECOND: Duration = Duration::from_secs(1);
 
 fn guard() -> GuardCommand {
     GuardCommand {
-        program: env!("CARGO_BIN_EXE_orchard-guard").into(),
+        program: own(env!("CARGO_BIN_EXE_orchard-guard")),
         args: Vec::new(),
     }
 }
@@ -67,7 +70,7 @@ impl Stage {
         }
         fs::write(self.path("script"), script).unwrap();
         let adapter = StandIn {
-            program: env!("CARGO_BIN_EXE_orchard-stand-in").into(),
+            program: own(env!("CARGO_BIN_EXE_orchard-stand-in")),
             args: Vec::new(),
             script: self.path("script"),
         };
@@ -830,4 +833,36 @@ fn the_token_is_private_and_nowhere_else() {
     }
     run.write_token("another").unwrap();
     assert_eq!(fs::read_to_string(&token).unwrap(), "another");
+}
+
+/// Cargo removes a program and puts it there again while other tests start it.
+#[test]
+fn a_test_keeps_its_program_when_cargo_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("a-tool");
+    let there = |text: &str| {
+        fs::write(dir.path().join("new"), text).unwrap();
+        fs::rename(dir.path().join("new"), &program).unwrap();
+    };
+    let mine = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            sleep(SECOND / 5);
+            there("mine");
+        });
+        own(program.to_str().unwrap())
+    });
+    fs::remove_file(&program).unwrap();
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+    there("of another build");
+    assert_eq!(own(program.to_str().unwrap()), mine);
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+
+    // What a test that ended left goes away. What another still uses stays.
+    let all = dir.path().join("all");
+    let (ended, lock) = own_program::folder(&all).unwrap();
+    drop(lock);
+    let (used, _lock) = own_program::folder(&all).unwrap();
+    assert!(!ended.exists());
+    let (_, _another) = own_program::folder(&all).unwrap();
+    assert!(used.exists());
 }
