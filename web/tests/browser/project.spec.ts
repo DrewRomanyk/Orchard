@@ -333,3 +333,36 @@ test("a refused branch stays as it was typed", async ({ page, orchard }) => {
   await expect(page.getByRole("alert")).toBeFocused();
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("nowhere");
 });
+
+test("the owner says where the project is on GitHub, and reads why it cannot be read", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  const connect = page.getByRole("button", { name: "Read this branch" });
+  await expect(connect).toHaveAccessibleDescription("Enter the repository.");
+  await page.getByLabel("Repository on GitHub").fill("timer");
+  await expect(connect).toHaveAccessibleDescription("Write it as owner/name, or paste its address.");
+  await page.getByLabel("Repository on GitHub").fill("https://github.com/tide/timer.git");
+  await page.getByLabel("Branch you merge into").fill("nowhere");
+  await connect.click();
+  await expect(page.getByText("The branch nowhere at github.com/tide/timer could not be read")).toBeVisible();
+  await page.getByLabel("Branch you merge into").fill("next");
+  await audit(page);
+  await connect.click();
+  const part = page.getByRole("region", { name: "On GitHub" });
+  await expect(part).toContainText("Orchard reads the branch next of github.com/tide/timer.");
+  await expect(part).toContainText("Last read");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/upstream", body: { upstream: { host: "github.com", repository: "tide/timer", branch: "next" } } });
+
+  Object.assign(project(orchard).upstream!, { problem: "Could not resolve host: github.com", problemSince: "2026-12-21T09:00:00Z" });
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(part).toContainText("It cannot be read since");
+  await expect(part).toContainText("Until then it goes by what it read last.");
+  await audit(page);
+  const apart = "main in your folder is at aaaaaaaaaaaa, and next at github.com/tide/timer is at bbbbbbbbbbbb. Each has commits that the other has not.";
+  delete project(orchard).upstream!.problemSince;
+  project(orchard).upstream!.problem = apart;
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(part).toContainText(apart);
+  await expect(part).not.toContainText("It cannot be read");
+  await part.getByRole("button", { name: "Stop reading it" }).click();
+  await expect(page.getByLabel("Repository on GitHub")).toHaveValue("");
+});

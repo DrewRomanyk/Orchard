@@ -42,12 +42,13 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
   return { accountId, phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
 }
 
+const PLUGIN = "Nothing starts by itself on an account of a plugin.";
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
   return !unstarted(task).some((p) => chosen.phaseIds.includes(p.id)) ? "Choose a phase first."
     : !account ? "Choose an agent first."
-    : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
+    : account.plugin !== undefined ? PLUGIN : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
     : account.budget === "spent" ? "This account’s budget is used up." : undefined);
 }
 
@@ -77,8 +78,8 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
           : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
           <Choices>
             {accounts.map((a) => (
-              <Choice key={a.id} group={`itself ${id}`} checked={a.id === chosen.accountId} disabled={notReady(a) !== undefined} onChoose={() => choose({ ...chosen, accountId: a.id })} title={<Inert text={a.name} />}>
-                {a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} />
+              <Choice key={a.id} group={`itself ${id}`} checked={a.id === chosen.accountId} disabled={a.plugin !== undefined || notReady(a) !== undefined} onChoose={() => choose({ ...chosen, accountId: a.id })} title={<Inert text={a.name} />}>
+                {a.plugin !== undefined ? PLUGIN : <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
               </Choice>
             ))}
           </Choices>

@@ -57,6 +57,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&project(None).checks[0]), json(&with_loopback())],
     );
     add("OlderChecks", vec![json(&older_checks())]);
+    let unread = Upstream {
+        read_at: None,
+        problem: None,
+        problem_since: None,
+        ..upstream()
+    };
+    add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
@@ -306,6 +313,7 @@ const PARTS: &[&str] = &[
     "Stop",
     "StopTrial",
     "Take",
+    "UpstreamAt",
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
@@ -365,6 +373,7 @@ fn the_host_reads_what_the_client_sends() {
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),

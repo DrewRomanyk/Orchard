@@ -12,6 +12,7 @@ use super::{
     Orchard, Reply, brief,
     merges::{PATIENCE, no_answer},
     owner::refused,
+    projects::Head,
 };
 use crate::types::*;
 
@@ -35,13 +36,13 @@ pub(super) struct Ready {
 
 impl Orchard {
     /// What only the repositories and the tool know. This can take long, so call it before any
-    /// lock. Gives where the base branch is now, for [`Self::ready_to_start`].
+    /// lock. Gives where new work starts now, for [`Self::ready_to_start`].
     pub(super) async fn look_before_first(
         &self,
         phase: &str,
         account: &str,
         by: StartedBy,
-    ) -> Reply<Option<String>> {
+    ) -> Reply<Option<Head>> {
         let (view, position) = self.phase_in_task(phase).await?;
         // What is known already comes first, so that no tool is asked for nothing.
         told(&view, position)?;
@@ -67,20 +68,21 @@ impl Orchard {
 
     /// The merges come first. If one is found that came after the page, the base branch is read
     /// after it, and the commit on the page is an older one.
-    async fn look_and_read(&self, view: &TaskView, position: usize) -> Reply<Option<String>> {
+    async fn look_and_read(&self, view: &TaskView, position: usize) -> Reply<Option<Head>> {
         self.look_before_start(view).await?;
         if view.phases[position].base.is_some() {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
+        self.ask_upstream_now(&project).await;
         let (orchard, name) = (self.clone(), project.name.clone());
         // It goes on without us if it takes long, and the next try may find it done.
-        let read = tokio::spawn(async move { orchard.read_head(&project).await });
+        let read = tokio::spawn(async move { orchard.read_heads(&project).await });
         let read = timeout(PATIENCE, read)
             .await
             .map_err(|_| no_answer(&name))?;
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
-        read.map_err(failed)?.map(Some)
+        read.map_err(failed).map(Some)
     }
 
     /// Everything again under the owner's turn, without waiting for anybody. `head` is from
@@ -89,13 +91,24 @@ impl Orchard {
         &self,
         phase: &str,
         account: &str,
-        head: Option<String>,
+        head: Option<Head>,
     ) -> Reply<Ready> {
         let (view, position) = self.phase_in_task(phase).await?;
         let account = self.usable(account).await?;
         let base = view.phases[position].base.clone();
         // Only a first phase starts at the base branch.
-        let base = base.or(head.filter(|_| position == 0));
+        let base = match head.filter(|_| base.is_none() && position == 0) {
+            Some(head) => {
+                let project = self.project_view(&view.summary.project).await?;
+                if (&head.base, &head.upstream) != (&project.base, &project.upstream) {
+                    let why = "Where this project's work starts was changed a moment ago. Look \
+                               again and then start.";
+                    return Err(Refusal::new(Problem::Outdated, why));
+                }
+                Some(head.commit?)
+            }
+            None => base,
+        };
         let base = base.ok_or_else(|| refused(No::PhaseBlocked(Blocker::PreviousPhase)))?;
         let earlier = told(&view, position)?;
         Ok(Ready {

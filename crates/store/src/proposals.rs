@@ -536,7 +536,17 @@ async fn flags_of(
 }
 
 async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Option<ProposalView>> {
-    type Row = (String, String, i64, String, String, String, String, String, String);
+    type Row = (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    );
     let row: Option<Row> = sqlx::query_as(
         "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base
         FROM proposals l JOIN projects j ON j.space=l.space AND j.id=l.project
@@ -773,8 +783,9 @@ async fn fits(
             return Ok(line.unfit(Unfit::Wait(why)));
         }
         let reached = |wait: &LineWait| match &wait.on {
-            On::Task(id) => (look.find(id))
-                .is_some_and(|other| other.reads(wait.until) == Reading::Reached),
+            On::Task(id) => {
+                (look.find(id)).is_some_and(|other| other.reads(wait.until) == Reading::Reached)
+            }
             // The same tap approves it. Every such line is looked at here.
             On::New(key) => wait.until == Point::DesignApproved && lines[&**key].accept,
         };

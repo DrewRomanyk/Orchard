@@ -20,7 +20,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Aim, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Proposed,
-    Refusal, Settings, StartsOn, Store, Suggested, Plan, TalkShown, Tap, Tapped, Unfit, Worker, Workflow,
+    Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, Worker, Workflow,
     WorkflowPhase,
 };
 use sqlx::Result;
@@ -175,12 +175,7 @@ impl Desk {
         self.accepts_with(tap, number, &starts()).await
     }
 
-    async fn accepts_with(
-        &self,
-        tap: Tap<'_>,
-        number: i64,
-        starts: &Starts,
-    ) -> Result<Accepted> {
+    async fn accepts_with(&self, tap: Tap<'_>, number: i64, starts: &Starts) -> Result<Accepted> {
         let screen = Screen {
             starts: starts.clone(),
             ..Screen::of(&self.store, number).await?
@@ -513,8 +508,8 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         tasks: vec![],
         ..example()
     };
-    let empty = store.propose(&lead, "empty", &nothing, &workflows());
-    assert_eq!(empty.await?, Proposed::Empty);
+    let empty = (store.propose(&lead, "empty", &nothing, &workflows())).await?;
+    assert_eq!(empty, Proposed::Empty);
     assert!(desk.is_open(good).await?);
 
     // Only a Lead that is at work proposes.
@@ -602,9 +597,9 @@ async fn a_design_that_still_waits_stays_a_draft() -> Result<()> {
         list
     };
     let early = list(true, Point::Merged);
-    let refused = desk.store.propose(&lead, "early", &early, &workflows());
+    let refused = (desk.store.propose(&lead, "early", &early, &workflows())).await?;
     let (line, why) = ("button".into(), Unfit::DesignWaits(new("format")));
-    assert_eq!(refused.await?, Proposed::Misfit(Misfit { line, why }));
+    assert_eq!(refused, Proposed::Misfit(Misfit { line, why }));
 
     for (accept, until) in [(false, Point::Merged), (true, Point::DesignApproved)] {
         let call = format!("accept {accept}");
@@ -640,12 +635,7 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     let store = &desk.store;
     let there = desk.ready("There").await?;
     let flag = async |name| -> Result<()> {
-        let version = desk.plan(&there).await?.version;
-        let plan = Plan {
-            flag: Some(name),
-            ..plan(version, &[])
-        };
-        done(store.set_plan(tap(), &there, plan).await?.unwrap());
+        done(desk.set(&there, Some(name), &[]).await?.unwrap());
         Ok(())
     };
     flag("one").await?;
@@ -742,18 +732,18 @@ async fn a_crash_during_the_tap_leaves_all_or_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Number 10 had no lists.
+/// Number 11 had no lists.
 #[tokio::test]
-async fn data_of_number_10_gets_the_lists() -> Result<()> {
+async fn data_of_number_11_gets_the_lists() -> Result<()> {
     let mut desk = Desk::open().await?;
     let before = "DROP TABLE proposal_tasks; DROP TABLE proposal_decisions; DROP TABLE proposals;
-        PRAGMA user_version = 10;";
+        PRAGMA user_version = 11;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     let lead = desk.lead().await?;
     desk.restart().await?;
     let version = sqlx::query_scalar("PRAGMA user_version");
     let version: i64 = version.fetch_one(&desk.raw).await?;
-    assert!(version > 10, "an Orchard of number 10 would open this");
+    assert!(version > 11, "an Orchard of number 11 would open this");
     let number = desk.sends(&lead, "c1", &example()).await?;
     done(desk.accepts(tap(), number).await?.unwrap());
     Ok(())
