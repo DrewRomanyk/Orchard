@@ -110,6 +110,11 @@ impl WhyNot {
 /// happens. By itself Codex waits for 1 minute, Antigravity for 3 and Claude Code for hours.
 pub const LONGEST_CALL: u64 = 15 * 60;
 
+/// How many characters of an answer from Orchard an agent gets whole. By itself Codex cuts the middle
+/// out of 40,000 bytes, and Claude Code puts 50,000 characters into a file. More than this cannot be
+/// asked of Claude Code.
+pub const LONGEST_ANSWER: usize = 500_000;
+
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
 /// Its arguments can be read by other programs, so the token itself must not be in them.
 #[derive(Debug, Clone)]
