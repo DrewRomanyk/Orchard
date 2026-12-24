@@ -933,6 +933,8 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
         Reason::TooLarge => "it is larger than 50 MB",
         Reason::Unreadable => "it could not be read",
         Reason::NotAFile => "it is not an ordinary file",
+        Reason::HoldsAPlace => "it is empty and read-only, as a sandbox leaves it for a while",
+        Reason::Steers => "a Mac or Windows can take it for settings of Claude Code",
     };
     let other = left.other.iter();
     other

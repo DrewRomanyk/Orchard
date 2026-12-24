@@ -13,7 +13,10 @@ use rustix::{
 };
 
 use super::{Commit, Git, Project};
-use crate::error::{Result, failed, refused};
+use crate::{
+    claude_names::{is_another_spelling, is_forbidden},
+    error::{Result, failed, refused},
+};
 
 /// Larger files are left out of a save, and named.
 const LARGEST: u64 = 50 * 1024 * 1024;
@@ -46,6 +49,11 @@ pub enum Reason {
     Unreadable,
     /// A socket, a pipe or a device, or a name that git allows no file to have.
     NotAFile,
+    /// Empty and read-only at the top, as a sandbox puts it in the place of a file that a command
+    /// must not make. A worker can have made it too.
+    HoldsAPlace,
+    /// A Mac or Windows can take its name for the settings of Claude Code.
+    Steers,
 }
 
 pub struct Snapshot {
@@ -132,8 +140,7 @@ impl Project {
                 }
             }
             let name = staged.len().to_string();
-            let was_empty = old.is_some_and(|old| old.size == 0);
-            match root.copy(path, &stage.join(&name), was_empty)? {
+            match root.copy(path, &stage.join(&name), old)? {
                 Found::File { mode, size } => {
                     let Some(rest) = room.checked_sub(size) else {
                         return refused(format!(
@@ -164,8 +171,18 @@ impl Project {
         if ids.len() != staged.len() {
             return failed("Git did not store every file");
         }
-        for ((path, mode), id) in staged.iter().zip(ids) {
+        let mut held = Vec::new();
+        for ((path, mode), id) in staged.into_iter().zip(ids) {
+            let old = before.get(path);
+            let changed = old.is_none_or(|old| old.mode != mode || old.id != id);
+            let top = path.split(|b| *b == b'/').next().unwrap_or(path);
+            if changed && is_another_spelling(top) {
+                left_out.add(path, Reason::Steers);
+                keep(&mut lines, path, old);
+                continue;
+            }
             line(&mut lines, mode, id, path);
+            held.push(path);
         }
         self.indexed(index)
             .args(["update-index", "-z", "--index-info"])
@@ -173,7 +190,7 @@ impl Project {
         // Git leaves out a name that it cannot allow, and still says that all went well.
         let taken = self.indexed(index).args(["ls-files", "-z"]).run(b"")?;
         let taken: HashSet<&[u8]> = split(&taken).collect();
-        for (path, _) in staged.iter().filter(|(path, _)| !taken.contains(path)) {
+        for path in held.into_iter().filter(|path| !taken.contains(path)) {
             left_out.add(path, Reason::NotAFile);
         }
         let tree = self.indexed(index).args(["write-tree"]).word(b"")?;
@@ -417,7 +434,7 @@ impl Root {
             .all(|p| self.stat(Path::new(OsStr::from_bytes(p))).is_ok())
     }
 
-    fn copy(&mut self, path: &[u8], to: &Path, was_empty: bool) -> Result<Found> {
+    fn copy(&mut self, path: &[u8], to: &Path, old: Option<&Entry>) -> Result<Found> {
         // Git lists a folder with its own `.git` as `name/`.
         if path.ends_with(b"/") {
             return Ok(Found::Folder);
@@ -431,7 +448,7 @@ impl Root {
             Err(error) => return Ok(missing(error)),
         };
         match FileType::from_raw_mode(stat.st_mode) {
-            FileType::RegularFile => self.copy_file(path, name, to, was_empty),
+            FileType::RegularFile => self.copy_file(path, name, to, old),
             FileType::Symlink => self.copy_link(path, name, to),
             FileType::Directory => Ok(Found::Folder),
             _ => Ok(Found::LeftOut(Reason::NotAFile)),
@@ -443,7 +460,7 @@ impl Root {
         path: &Path,
         name: &OsStr,
         to: &Path,
-        was_empty: bool,
+        old: Option<&Entry>,
     ) -> Result<Found> {
         let opened = self
             .parent(path)
@@ -457,8 +474,16 @@ impl Root {
         if !facts.is_file() {
             return Ok(Found::LeftOut(Reason::NotAFile));
         }
-        if !was_empty && holds_a_place(path, &facts) {
-            return Ok(Found::Nothing);
+        // The sandbox only does it where nothing is. So one of its names that held something was
+        // removed or emptied, and nobody can tell which. Any other that held something was emptied.
+        if holds_a_place(path, &facts) {
+            match (old.map(|old| old.size), is_forbidden(name.as_bytes())) {
+                (None, true) => return Ok(Found::Nothing),
+                (None, false) | (Some(1..), true) => {
+                    return Ok(Found::LeftOut(Reason::HoldsAPlace));
+                }
+                (Some(0), _) | (Some(1..), false) => {}
+            }
         }
         let mut copy = File::create_new(to)?;
         let copied = io::copy(&mut from.take(LARGEST + 1), &mut copy)?;
@@ -510,9 +535,9 @@ impl Root {
     }
 }
 
-/// Whether this is what bubblewrap puts in the place of a file that a command must not make. It is
-/// there while the command runs, and longer if somebody ended that by force. Claude Code's sandbox
-/// chooses the names, so they are not known here.
+/// Whether this looks like what bubblewrap puts in the place of a file that a command must not make.
+/// It is there while the command runs, and longer if somebody ended that by force. Claude Code's
+/// sandbox chooses the names, and a later version can have more than are known here.
 fn holds_a_place(path: &Path, facts: &fs::Metadata) -> bool {
     let mode = std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o7777;
     let at_the_top = path.components().count() == 1;

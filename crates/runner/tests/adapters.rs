@@ -263,8 +263,28 @@ fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
     let status = status.output().unwrap();
     assert_eq!(String::from_utf8(status.stdout).unwrap(), "?? mine\n");
 
-    // Stands for a disk that takes both names for one.
-    std::os::unix::fs::symlink(".git", work.join(".GIT")).unwrap();
+    // Orchard writes the list anew, and through no link.
+    let info = work.join(".git/info");
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    for name in ["exclude", "exclude.new"] {
+        let theirs = outside.join(name);
+        fs::write(&theirs, "theirs").unwrap();
+        let _ = fs::remove_file(info.join(name));
+        std::os::unix::fs::symlink(&theirs, info.join(name)).unwrap();
+        forbidden();
+        assert_eq!(fs::read_to_string(theirs).unwrap(), "theirs");
+        let list = fs::symlink_metadata(info.join("exclude")).unwrap();
+        assert!(list.is_file() && list.len() > 100);
+    }
+    fs::remove_dir_all(&info).unwrap();
+    std::os::unix::fs::symlink(&outside, &info).unwrap();
+    let refused = claude().prepare(&assignment).unwrap_err().to_string();
+    assert!(refused.contains("is not a folder"), "{refused}");
+    fs::remove_file(&info).unwrap();
+
+    // A fresh copy has no such file of its own, so the disk takes both names for one.
+    fs::write(work.join(".GIT"), "").unwrap();
     assert_eq!(forbidden(), all);
 }
 

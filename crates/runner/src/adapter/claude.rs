@@ -7,7 +7,7 @@ use super::{
     Reset, Stream, Trouble, WhyNot, at, check, environment, failure, installed,
     instructions_stay_inside, probe, spellings, takes_any_case, text,
 };
-use crate::{error::Result, run::Launch, toolbox::tool_folders};
+use crate::{claude_names::STEERS, error::Result, run::Launch, toolbox::tool_folders};
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -35,25 +35,6 @@ const CLOSED: &[&str] = &[
     "/usr/local/var",
     "/dev/tty*",
     "/dev/ptmx",
-];
-
-/// What steers the next run.
-const STEERS: [&str; 2] = [".claude", ".mcp.json"];
-
-/// What Claude Code's sandbox forbids at the top of the folder by itself, as of its package
-/// 0.0.84.
-#[cfg(target_os = "linux")]
-const FORBIDDEN: [&str; 10] = [
-    ".bash_profile",
-    ".bashrc",
-    ".gitconfig",
-    ".gitmodules",
-    ".idea",
-    ".profile",
-    ".ripgreprc",
-    ".vscode",
-    ".zprofile",
-    ".zshrc",
 ];
 
 /// Instead of loading the project's instructions, it reads them with its own confined tool.
@@ -168,7 +149,8 @@ impl Claude {
     /// `git add .` fails at those. A save does not read this list, so it hides no edit.
     #[cfg(target_os = "linux")]
     fn let_git_pass(folder: &std::path::Path) -> Result<()> {
-        use std::fs;
+        use crate::{claude_names::FORBIDDEN, error::refused};
+        use std::{fs, io::Write};
         let git = folder.join(".git");
         if !fs::symlink_metadata(&git).is_ok_and(|git| git.is_dir()) {
             return Ok(());
@@ -176,9 +158,20 @@ impl Claude {
         let names = STEERS.iter().chain(&FORBIDDEN);
         let lines: String = names.map(|name| format!("/{name}\n")).collect();
         let why = "# Claude Code's sandbox puts empty files here while a command runs.\n";
-        fs::create_dir_all(git.join("info"))?;
-        fs::write(git.join("info/exclude"), format!("{why}{lines}"))?;
-        Ok(())
+        // A worker had this folder before, so nothing here is written through a link.
+        let info = git.join("info");
+        match fs::symlink_metadata(&info) {
+            Ok(info) if info.is_dir() => {}
+            Ok(_) => return refused(format!("{} is not a folder", info.display())),
+            Err(_) => fs::create_dir(&info)?,
+        }
+        let new = info.join("exclude.new");
+        match fs::remove_file(&new) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        fs::File::create_new(&new)?.write_all(format!("{why}{lines}").as_bytes())?;
+        Ok(fs::rename(new, info.join("exclude"))?)
     }
 
     fn settings(&self, assignment: &Assignment) -> Result<Value> {
