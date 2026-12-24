@@ -38,8 +38,8 @@ const TABLE = [
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
-  // These always run.
-  [/^scripts\/(check-repo|callers(\.test)?)\.mjs$/, {}],
+  [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
+  [/^scripts\/check-repo\.mjs$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
@@ -54,7 +54,7 @@ const TABLE = [
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, web: false, killed: false, rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, web: false, killed: false, rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
@@ -67,7 +67,7 @@ export function whatToCheck(files, uses) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.runners = need.pack = need.web = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.web = need.killed = true;
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }
