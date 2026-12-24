@@ -1422,6 +1422,82 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     });
 }
 
+/// Bells waits until Alarms is merged, and it is. From now on each read of the repository takes
+/// longer than a start waits for it. Gives Bells, and the file with a line for each read.
+fn slower_than_a_start_waits(
+    place: &Place,
+    approve: impl Fn(&Orchard, &str),
+) -> (Orchard, String, PathBuf) {
+    scripts(place);
+    place.before_git("");
+    let (limit, reads) = (place.path("limit"), place.path("reads"));
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(place, limited);
+    let project = orchard.add_project_with(place, &json!([]));
+    let [alarms, bells] = ["Alarms", "Bells"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &bells, &alarms);
+    orchard.accept_all(&alarms);
+    approve(&orchard, &bells);
+    let branch = branch_of(&orchard, place, &alarms);
+    std::fs::write(&reads, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *--update-shallow*) echo read >> '{}'; sleep 1.5;; esac",
+        reads.display()
+    ));
+    std::fs::write(&limit, "500").unwrap();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    (orchard, bells, reads)
+}
+
+fn count(reads: &Path) -> usize {
+    std::fs::read_to_string(reads).unwrap().lines().count()
+}
+
+/// The refusal says that a later try works, so what was read for it counts then.
+#[test]
+fn a_repository_slower_than_a_start_waits_holds_it_up_only_once() {
+    let place = Place::new();
+    let (orchard, bells, reads) = slower_than_a_start_waits(&place, |_, _| {});
+    let tap = || {
+        let (path, body) = start(&orchard.task(&bells), "Implement");
+        orchard.try_tap(&path, &body).unwrap()
+    };
+    let (code, said) = tap();
+    assert_ne!(code, 200);
+    let why = said.to_string();
+    assert!(why.contains("did not answer within"), "{why}");
+    let began = Instant::now();
+    until("Bells starts", || tap().0 == 200);
+    println!("{} reads in {:?}", count(&reads), began.elapsed());
+    assert!(count(&reads) <= 4, "{} reads", count(&reads));
+}
+
+/// What starts by itself tries again after each change, and each try used to read it once more.
+#[test]
+fn a_slow_repository_does_not_stop_what_starts_by_itself() {
+    let place = Place::new();
+    let (orchard, bells, reads) = slower_than_a_start_waits(&place, |orchard, bells| {
+        let budget = json!({ "budget": "no_limit", "was": "not_set" });
+        orchard.tap("/api/accounts/stand-in/budget", &budget);
+        let (path, body) = by_itself(orchard, &orchard.task(bells), STAND_IN, &["Implement"]);
+        orchard.tap(&path, &body);
+    });
+    // The look once a minute would find the merge. A Host that starts looks at once.
+    let limit = place.path("limit");
+    orchard.stop();
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(&place, limited);
+    let began = Instant::now();
+    let project = text(&orchard.task(&bells)["projectId"]).to_owned();
+    until("Bells starts", || {
+        orchard.add_task(&project, "Another");
+        sleep(Duration::from_millis(300));
+        phase(&orchard.task(&bells), "Implement")["run"] != Value::Null
+    });
+    println!("{} reads in {:?}", count(&reads), began.elapsed());
+    assert!(count(&reads) <= 4, "{} reads", count(&reads));
+}
+
 /// The merge comes while the tap is on its way. A worker must not start without that code.
 #[test]
 fn a_merge_during_a_start_makes_its_commit_an_older_one() {

@@ -4,15 +4,18 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
 use orchard_store::{Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker};
 
-use tokio::{sync::OwnedMutexGuard, time::timeout};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{Instant, timeout},
+};
 
-use super::{Orchard, Reply, SPACE, fault, lock, places, runner, sentence, show};
+use super::{Orchard, Reply, SPACE, fault, lock, merges::Done, places, runner, sentence, show};
 use crate::types::{CheckCommand, Problem, Refusal};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
@@ -24,9 +27,7 @@ const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Head {
-    /// When reading began and ended.
-    began: Instant,
-    read: Instant,
+    done: Done,
     /// Something changed since, so nobody goes by it. It is only still shown.
     forgotten: bool,
     /// The settings that it was read by.
@@ -202,13 +203,30 @@ impl Orchard {
     }
 
     pub(super) async fn read_heads(&self, project: &ProjectView) -> Head {
+        self.read_heads_since(project, None).await
+    }
+
+    /// For a try to start something. `earlier` is from [`super::merges::Attempt`].
+    pub(super) async fn read_heads_since(
+        &self,
+        project: &ProjectView,
+        earlier: Option<Instant>,
+    ) -> Head {
         let wanted = Instant::now();
+        let known = || {
+            let head = lock(&self.heads).get(&project.id).cloned();
+            head.filter(|head| !head.forgotten)
+        };
+        let counts = |head: &Head| head.done.counts_since(earlier);
+        // Without its turn, because somebody else can be reading for long.
+        if let Some(head) = known().filter(counts) {
+            return head;
+        }
         let reading = self.reading(&project.id);
         let _reading = reading.lock().await;
         // Everybody who waited takes the first read that began after they wanted it. Otherwise a
         // slow repository would be read once more for each of them.
-        let known = lock(&self.heads).get(&project.id).cloned();
-        match known.filter(|head| head.began >= wanted && !head.forgotten) {
+        match known().filter(|head| head.done.began >= wanted || counts(head)) {
             Some(head) => head,
             None => self.read_head_now(project).await,
         }
@@ -264,8 +282,10 @@ impl Orchard {
             Err(refusal) => (Err(refusal), None),
         };
         let head = Head {
-            began,
-            read: Instant::now(),
+            done: Done {
+                began,
+                ended: Instant::now(),
+            },
             forgotten: false,
             base: project.base.clone(),
             upstream: project.upstream.clone(),
@@ -296,7 +316,7 @@ impl Orchard {
         let known = || {
             let heads = lock(&self.heads);
             let head = heads.get(&project.id)?;
-            let fresh = head.read.elapsed() < FRESH && !head.forgotten;
+            let fresh = head.done.ended.elapsed() < FRESH && !head.forgotten;
             fresh.then(|| head.commit.clone())
         };
         if let Some(head) = known() {

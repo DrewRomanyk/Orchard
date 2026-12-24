@@ -5,14 +5,51 @@ use std::{collections::BTreeSet, time::Duration};
 
 use orchard_core::point::{Point, Source};
 use orchard_runner::Commit;
-use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView};
+use orchard_store::{AcceptedCommit, ProjectView, Report, Taken, TaskView, UpstreamView};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Orchard, Reply, SPACE, first::StartedBy, lock, runner, upstream::name};
+use super::{Orchard, Reply, SPACE, fault, first::StartedBy, lock, runner, upstream::name};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
-pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How long what was read for a start that did not wait for it counts for the next one.
+const STILL_NEW: Duration = Duration::from_secs(60);
+
+pub(super) fn patience() -> Duration {
+    fault::patience().unwrap_or(PATIENCE)
+}
+
+/// When something was read.
+#[derive(Clone, Copy)]
+pub struct Done {
+    pub began: Instant,
+    pub ended: Instant,
+}
+
+impl Done {
+    /// Whether it counts for a start, although it began before that. See [`Attempt::earlier`].
+    pub(super) fn counts_since(self, earlier: Option<Instant>) -> bool {
+        earlier.is_some_and(|earlier| self.began >= earlier) && self.ended.elapsed() <= STILL_NEW
+    }
+}
+
+/// A look for merges that ended, and the settings that it was made by.
+pub struct Look {
+    done: Done,
+    base: String,
+    upstream: Option<UpstreamView>,
+}
+
+/// One try to start something of a task.
+pub(super) struct Attempt {
+    of: (String, StartedBy),
+    began: Instant,
+    /// When the try before this one began, if a repository was too slow for it. What was read since
+    /// then counts, or a repository that always takes longer than the limit would never do. In every
+    /// other case only what was read after this try began counts, so no merge is missed.
+    pub earlier: Option<Instant>,
+}
 
 /// The commits that were looked for in one commit of the base branch, each with its result. The
 /// answer about them cannot change until the branch does.
@@ -21,8 +58,6 @@ pub struct Looked {
     /// The branches and where they were.
     head: String,
     commits: BTreeSet<(String, String)>,
-    /// When the last look began.
-    began: Option<Instant>,
 }
 
 impl Orchard {
@@ -35,7 +70,7 @@ impl Orchard {
                 // First, so that the branch that is read next has the commit that this names.
                 orchard.ask_pull_requests(&project.id, None).await;
                 orchard.ask_upstream(&project, false).await;
-                orchard.look_for_merges(&project).await;
+                orchard.look_for_merges(&project, None).await;
             })
         });
         for one in looks.collect::<Vec<_>>() {
@@ -48,7 +83,8 @@ impl Orchard {
     ///
     /// Only for a tap it asks about pull requests too. What starts by itself tries again after each
     /// change, and the look once a minute makes one of a merge.
-    pub(super) async fn look_before_start(&self, view: &TaskView, by: StartedBy) -> Reply<()> {
+    pub(super) async fn look_before_start(&self, view: &TaskView, attempt: &Attempt) -> Reply<()> {
+        let (by, earlier) = (attempt.of.1, attempt.earlier);
         let waits = view.summary.plan.waits.iter();
         let others = waits.filter(|wait| wait.wait.until >= Point::Merged);
         let others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
@@ -59,7 +95,10 @@ impl Orchard {
         let of = tasks.iter().filter(|task| others.contains(&task.id));
         let of: BTreeSet<_> = of.map(|task| &task.project).collect();
         let projects = self.store.projects(SPACE).await?;
-        let projects = projects.into_iter().filter(|one| of.contains(&one.id));
+        let counts = |done: Done| done.counts_since(earlier);
+        let projects = projects
+            .into_iter()
+            .filter(|one| of.contains(&one.id) && !self.last_look(one).is_some_and(counts));
         let looks = projects.map(|project| {
             let name = project.name.clone();
             let others = others.clone();
@@ -70,23 +109,54 @@ impl Orchard {
                     }
                 };
                 tokio::join!(pull_requests, orchard.ask_upstream_now(&project));
-                orchard.look_for_merges(&project).await;
+                orchard.look_for_merges(&project, earlier).await;
             };
             (name, self.spawn(look))
         });
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + patience();
         for (name, look) in looks.collect::<Vec<_>>() {
-            // It goes on without us, and the next try may find it done.
+            // It goes on without us, and counts for the next try.
             if timeout_at(until, look).await.is_err() {
-                return Err(no_answer(&name));
+                return Err(self.no_answer(attempt, &name));
             }
         }
         Ok(())
     }
 
+    /// Begins a try. Its end forgets the one before it, unless [`Self::no_answer`] is that end.
+    pub(super) fn attempt(&self, view: &TaskView, by: StartedBy) -> Attempt {
+        let of = (view.summary.id.clone(), by);
+        let earlier = lock(&self.too_slow).remove(&of);
+        Attempt {
+            of,
+            began: Instant::now(),
+            earlier,
+        }
+    }
+
+    /// The refusal of a try for which a repository was too slow.
+    pub(super) fn no_answer(&self, attempt: &Attempt, project: &str) -> Refusal {
+        let since = attempt.earlier.unwrap_or(attempt.began);
+        lock(&self.too_slow).insert(attempt.of.clone(), since);
+        let why = format!(
+            "The repository of {project} did not answer within {} seconds, so nobody knows what is \
+             merged there. Nothing was started. Orchard goes on reading it. Try again in a moment.",
+            patience().as_secs()
+        );
+        Refusal::new(Problem::Blocked, why)
+    }
+
+    /// Nothing if the last one was made by other settings.
+    fn last_look(&self, project: &ProjectView) -> Option<Done> {
+        let looks = lock(&self.looks);
+        let look = looks.get(&project.id)?;
+        let same = look.base == project.base && look.upstream == project.upstream;
+        same.then_some(look.done)
+    }
+
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
     /// whoever waits for it goes on waiting.
-    async fn look_for_merges(&self, project: &ProjectView) {
+    async fn look_for_merges(&self, project: &ProjectView, earlier: Option<Instant>) {
         let wanted = Instant::now();
         // One at a time, so an older look never overtakes a newer one.
         let turn = lock(&self.looked)
@@ -95,21 +165,26 @@ impl Orchard {
             .clone();
         let mut looked = turn.lock().await;
         // Everybody who waited takes the first look that began after they wanted it.
-        if looked.began.is_some_and(|began| began >= wanted) {
+        let counts = |done: Done| done.began >= wanted || done.counts_since(earlier);
+        if self.last_look(project).is_some_and(counts) {
             return;
         }
-        looked.began = Some(Instant::now());
+        let began = Instant::now();
         if self.look(project, &mut looked).await.is_err() {
-            *looked = Looked {
-                began: looked.began,
-                ..Looked::default()
-            };
+            *looked = Looked::default();
             let source = Source::Repository;
             let unread = self.store.cannot_read(SPACE, source, &project.id, None);
             if let Err(error) = unread.await {
                 eprintln!("What is merged in {} is not known: {error}", project.name);
             }
         }
+        let ended = Instant::now();
+        let look = Look {
+            done: Done { began, ended },
+            base: project.base.clone(),
+            upstream: project.upstream.clone(),
+        };
+        lock(&self.looks).insert(project.id.clone(), look);
         drop(looked);
         self.changed();
     }
@@ -148,7 +223,6 @@ impl Orchard {
         if looked.head != head {
             *looked = Looked {
                 head: head.clone(),
-                began: looked.began,
                 ..Looked::default()
             };
         }
@@ -236,11 +310,17 @@ impl Orchard {
     }
 }
 
-pub(super) fn no_answer(project: &str) -> Refusal {
-    let why = format!(
-        "The repository of {project} did not answer within {} seconds, so nobody knows what is \
-         merged there. Nothing was started. Try again in a moment.",
-        PATIENCE.as_secs()
-    );
-    Refusal::new(Problem::Blocked, why)
+#[test]
+fn what_was_read_for_an_earlier_try_counts_for_a_minute() {
+    let now = Instant::now();
+    let ago = |seconds| now - Duration::from_secs(seconds);
+    let done = |began, ended| Done {
+        began: ago(began),
+        ended: ago(ended),
+    };
+    // It took much longer than any try waits.
+    assert!(done(600, 50).counts_since(Some(ago(600))));
+    assert!(!done(600, 70).counts_since(Some(ago(600))), "it is old");
+    assert!(!done(20, 5).counts_since(Some(ago(19))), "it began before");
+    assert!(!done(20, 5).counts_since(None), "no try was refused for it");
 }

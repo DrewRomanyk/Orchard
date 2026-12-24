@@ -8,15 +8,10 @@ use orchard_core::phase::Blocker;
 use orchard_store::{AccountView, Refusal as No, TaskView};
 use tokio::time::timeout;
 
-use super::{
-    Orchard, Reply, brief,
-    merges::{PATIENCE, no_answer},
-    owner::refused,
-    projects::Head,
-};
+use super::{Orchard, Reply, brief, merges::patience, owner::refused, projects::Head};
 use crate::types::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum StartedBy {
     /// They look at the page, which says when the tool answered last. So a good answer from a
     /// moment ago will do.
@@ -74,18 +69,20 @@ impl Orchard {
         position: usize,
         by: StartedBy,
     ) -> Reply<Option<Head>> {
-        self.look_before_start(view, by).await?;
+        let attempt = self.attempt(view, by);
+        self.look_before_start(view, &attempt).await?;
         if view.phases[position].base.is_some() {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
         self.ask_upstream_now(&project).await;
         let (orchard, name) = (self.clone(), project.name.clone());
-        // It goes on without us if it takes long, and the next try may find it done.
-        let read = tokio::spawn(async move { orchard.read_heads(&project).await });
-        let read = timeout(PATIENCE, read)
+        let earlier = attempt.earlier;
+        // It goes on without us if it takes long, and counts for the next try.
+        let read = tokio::spawn(async move { orchard.read_heads_since(&project, earlier).await });
+        let read = timeout(patience(), read)
             .await
-            .map_err(|_| no_answer(&name))?;
+            .map_err(|_| self.no_answer(&attempt, &name))?;
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
         read.map_err(failed).map(Some)
     }
