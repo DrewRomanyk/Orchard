@@ -12,6 +12,7 @@ import { count, initiativeWord, phaseTone, phaseWord, splitCommand } from "../ui
 import { FeedbackArea } from "./Feedback.tsx";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { PauseArea } from "./Pause.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
 export function ProjectsPage() {
@@ -30,7 +31,7 @@ export function ProjectsPage() {
               <li key={p.id} className="item">
                 <a className="cover" href={href(["projects", p.id])}><Inert text={p.name} /></a>
                 <p className="quiet"><Inert text={p.repo} /></p>
-                <p className="quiet">{count(p.openTasks, "open task")}</p>
+                <p className="quiet">{count(p.openTasks, "open task")}{p.paused && <>. Paused since <When at={p.paused.at} /></>}</p>
               </li>
             ))}
           </ul>
@@ -59,6 +60,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
+            <PauseArea key={id} project={project} tasks={tasks.value} />
             {placed && !none && <Initiatives project={id} />}
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
@@ -108,6 +110,7 @@ const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${r
 function Initiatives({ project }: { project: string }) {
   const all = useRead(paths.read.initiatives);
   const mine = all.value?.filter((one) => one.projectId === project);
+  const asks = useRead(paths.read.inbox).value?.asks ?? [];
   return (
     <section aria-labelledby="initiatives">
       <h2 id="initiatives">Initiatives</h2>
@@ -116,7 +119,7 @@ function Initiatives({ project }: { project: string }) {
           {mine.map((one) => (
             <li key={one.id} className="item">
               <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord(one)}</p>
+              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign(one.state, asks.includes(one.id))} />{initiativeWord(one)}</p>
               <p className="quiet">{count(one.tasks.length, "task")}</p>
             </li>
           ))}

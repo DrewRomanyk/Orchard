@@ -14,7 +14,7 @@ import { accountName, count, list } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { all, canStart, Starting, starting, startingFacts, startingNames, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
-import { approved as approvedOf, designChanged, LEFT_OUT, leftOut, undecided } from "./facts.ts";
+import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import { Next, nextOf } from "./Next.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -191,7 +191,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     setTaken(undefined);
   }, [own, read, round]);
   return (
-    <section className={cardVariants({ tone: "needs" })} aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
+    <section className={cardVariants({ tone: isHeld(task, project) ? "calm" : "needs" })} aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
       <h3 className="text-lg font-semibold">{publication ? "Is this change right?" : "Is this the right thing to build?"}</h3>
       {closes.length > 0 && (
         <>

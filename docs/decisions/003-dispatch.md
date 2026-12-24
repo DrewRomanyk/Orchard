@@ -116,7 +116,7 @@ This is a third thing that may start by itself. It needs all of the following. D
 
 ### A paused project
 
-**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). `core`, the store and the Host have it. The page comes next, so nobody can tap it yet.**
+**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111). It is built, up to the page.**
 
 The owner can pause a project. Then only their own taps start anything in it. A phase that was approved to start by itself, a question for the Lead, a replacement after a failure and a comment of a chosen person all wait. This also holds for a new Host, because the pause is stored.
 
