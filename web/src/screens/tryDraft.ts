@@ -15,10 +15,10 @@ const SHELL = "Write sh -c '…' around the whole command, as in the example.";
  * looked at, so what stands inside of one, as after `sh -c`, is left to whoever reads it.
  */
 export function cannotWork(command: string[]): string | undefined {
-  const [first = ""] = command;
-  const sets = /^([A-Za-z_]\w*)=/.exec(first)?.[1];
-  if (sets === "PORT") return "Orchard chooses the port. Leave PORT= out.";
-  if (sets) return `Only a shell sets ${sets}. ${SHELL}`;
+  // The Host starts it with `env`, which takes every NAME=value before the program as a setting.
+  const program = command.findIndex((word) => word !== "env" && !word.includes("="));
+  const settings = program < 0 ? command : command.slice(0, program);
+  if (settings.some((word) => word.startsWith("PORT="))) return "Orchard chooses the port. Leave PORT= out.";
   const sign = command.map((word) => /^(?:&&|\|\|?|;)$|^\S*(;)$/.exec(word)).find(Boolean);
   if (sign) return `Only a shell knows ${sign[1] ?? sign[0]} as a sign. ${SHELL}`;
   if (command.some((word) => /(?:^|[^&])&\s*$/.test(word))) return "With & at its end, the command does not stay in the foreground. Leave it out.";
