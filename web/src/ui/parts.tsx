@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Loaded } from "../api/host.ts";
 import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -34,6 +34,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
 }) {
   const { online } = useStatus();
   const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
@@ -43,12 +44,15 @@ export function Act<T extends object>({ children, shown, onAct, change, off, loo
   return (
     <div className="act">
       <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} why={id} />}
+      {changed.length > 0 && <Changed shown={shown} then={button} why={id} />}
       <button
+        ref={button}
         type="button"
         className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
         aria-disabled={disabled}
         aria-describedby={reason ? id : undefined}
+        // A key that is still held down was meant for whatever had the focus before.
+        onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
         // The second tap of a double tap was aimed at whatever was here before.
         onClick={(event) => { if (!disabled && facts && event.detail < 2) onAct(facts); }}
       >
@@ -70,14 +74,20 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
 }
 
 /** While the page is offline, the button that this is about says so, and `why` is where. */
-function Changed({ shown, why }: { shown: Shown<object>; why: string }) {
+function Changed({ shown, then, why }: { shown: Shown<object>; then: RefObject<HTMLButtonElement | null>; why: string }) {
   const { online } = useStatus();
+  const box = useRef<HTMLDivElement>(null);
+  // It goes once it was read. The focus does not go with it, but to the button that it was about.
+  useLayoutEffect(() => {
+    const own = box.current;
+    return () => { if (own?.contains(document.activeElement)) then.current?.focus(); };
+  }, [then]);
   // The round at the start of the tap. If more changed before it ended, that was not read.
   const pressed = useRef<number>(undefined);
   const press = () => { pressed.current = shown.round; };
   const release = () => { setTimeout(() => (pressed.current = undefined), 300); };
   return (
-    <div className="changed" role="group" aria-label="What changed">
+    <div ref={box} className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
       {/* After a lost connection the news comes in parts. Only all of it can be read. */}
       <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}

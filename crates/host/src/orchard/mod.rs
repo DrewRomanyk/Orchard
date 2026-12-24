@@ -14,6 +14,7 @@ mod demo;
 mod fault;
 mod first;
 mod lead;
+mod lists;
 mod merges;
 mod owner;
 mod places;
@@ -489,6 +490,13 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         let found = projects.into_iter().find(|project| project.id == id);
         found.ok_or_else(|| nothing_here("project"))
+    }
+
+    /// The Lead's list with this number, if it is for this project.
+    async fn proposal_of(&self, project: &str, number: i64) -> Reply<orchard_store::ProposalView> {
+        let view = self.store.proposal(SPACE, number).await?;
+        let view = view.filter(|view| view.project == project);
+        view.ok_or_else(|| nothing_here("list"))
     }
 
     async fn account_names(&self) -> Reply<BTreeMap<String, String>> {

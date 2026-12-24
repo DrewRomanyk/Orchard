@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[]}"#
+            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[],"proposals":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 64] = [
+const DOES: [(&str, &str); 67] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -638,6 +638,15 @@ const DOES: [(&str, &str); 64] = [
         "lead_talk x LogPart { after: None, before: None }",
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
+    ("GET /api/projects/:id/proposals", "proposals x"),
+    (
+        "POST /api/projects/:id/proposals/accept",
+        "Drew accept_proposal x 1",
+    ),
+    (
+        "POST /api/projects/:id/proposals/decline",
+        "Drew decline_proposal x 1",
+    ),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x"),
@@ -749,7 +758,9 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": [], "initiatives": 0, "plugins": 0, "leads": []}),
+        "Inbox" => {
+            json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
+        }
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),
@@ -757,6 +768,7 @@ fn sample_of(answer: &str) -> Value {
         "InitiativeSummary" => json!(samples::an_initiative()),
         "Initiative" => json!(samples::initiative()),
         "NewsLine" => json!(samples::news()),
+        "Proposal" => json!(samples::proposal(orchard_host::types::ProposalState::Open)),
         "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),

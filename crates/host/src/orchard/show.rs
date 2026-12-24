@@ -849,7 +849,7 @@ pub fn log_line(line: store::LogLine) -> LogLine {
     }
 }
 
-fn check_command(check: &store::ProjectCheck) -> CheckCommand {
+pub fn check_command(check: &store::ProjectCheck) -> CheckCommand {
     CheckCommand {
         name: check.name.clone(),
         command: check.command.clone(),
@@ -941,6 +941,16 @@ pub fn plan(kind: Plan) -> AccountKind {
         Plan::Codex => AccountKind::Codex,
         Plan::Antigravity => AccountKind::Antigravity,
         Plan::Claude => AccountKind::Claude,
+    }
+}
+
+/// The same the other way round.
+pub fn kind(shown: AccountKind) -> Plan {
+    match shown {
+        AccountKind::StandIn => Plan::StandIn,
+        AccountKind::Codex => Plan::Codex,
+        AccountKind::Antigravity => Plan::Antigravity,
+        AccountKind::Claude => Plan::Claude,
     }
 }
 

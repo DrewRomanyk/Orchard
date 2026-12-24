@@ -211,7 +211,9 @@ class ContractTests(unittest.TestCase):
         self.assert_strict(tasks, example, optional=())
         ready, draft = example["tasks"]
         one = lambda **change: tasks.is_valid({**example, "tasks": [{**ready, **change}]})
-        self.assertTrue(one(initiative="exports"))
+        self.assertTrue(one(initiative="exports", flag="team/new-export"))
+        for flag in (None, "", "new export"):
+            self.assertFalse(one(flag=flag))
         self.assertFalse(tasks.is_valid({**example, "tasks": [{**draft, "starts": ready["starts"]}]}))
         self.assertFalse(one(waits=[{"why": "For nothing"}]))
         self.assertFalse(one(waits=[{"on": "t1", "onNew": "button", "why": "For two"}]))
@@ -222,6 +224,8 @@ class ContractTests(unittest.TestCase):
         self.assert_longest(tasks, example, "tasks", 20, lambda n: [{**ready, "key": f"k{i}"} for i in range(n)])
         for field, most in (("title", 200), ("outcome", 1200)):
             self.assert_longest(tasks, example, "tasks", most, lambda n: [{**ready, field: "x" * n}])
+        text = lambda n: [{**ready, "design": {"text": "x" * n, "accept": True}}]
+        self.assert_longest(tasks, example, "tasks", 20000, text)
 
     def test_the_cases_about_waits_use_the_words_of_the_plan(self):
         """The rules in Rust answer these cases. Here a wait in them has to be a valid one."""
