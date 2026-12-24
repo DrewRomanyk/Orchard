@@ -13,7 +13,7 @@ use orchard_packs::visible;
 use orchard_runner::{
     contract::{
         Answer, Ask, Because, Bridge, FullPath, Id, Left, Limit, Look, Looked, Missing, NoAnswer,
-        Request, Run, Runner, State, Strict,
+        Request, Run, Runner, Seen, State, Strict,
     },
     plain,
 };
@@ -28,7 +28,9 @@ use crate::types::{Problem, Refusal};
 
 /// How long one call may take.
 const STOP: Duration = Duration::from_secs(30);
-const LOOK: Duration = Duration::from_secs(10);
+pub(super) const LOOK: Duration = Duration::from_secs(10);
+/// One try is all when Orchard closes. The next start asks until the answer is certain.
+const STOP_AT_THE_END: Duration = Duration::from_secs(10);
 /// How long the last lines of a run are waited for once nothing of it is left.
 const LAST_LINES: Duration = Duration::from_secs(30);
 /// How much of them is stored, in bytes. The page shows far less, and a plugin can write a lot.
@@ -54,6 +56,8 @@ pub(super) struct Plugins {
     all: Mutex<HashMap<String, Arc<Strict<Plugin>>>>,
     /// Runs that only end once Orchard can start their plugin again, each with its ID.
     held: Mutex<HashSet<(String, Worker)>>,
+    /// Runs whose plugin said once that nobody can prove their end, each with its account.
+    unproven: Mutex<HashSet<(String, Worker)>>,
     /// The owner did something that a run can wait for.
     news: watch::Sender<()>,
 }
@@ -72,13 +76,23 @@ impl Plugins {
         lock(&self.held).iter().any(|(plugin, _)| plugin == id)
     }
 
-    /// Returns whether that is news.
-    fn holds(&self, id: &str, worker: &Worker, is_held: bool) -> bool {
-        let one = (id.to_owned(), worker.clone());
-        match is_held {
-            true => lock(&self.held).insert(one),
-            false => lock(&self.held).remove(&one),
-        }
+    /// How many plugins only the owner can bring back to an agent that may still be working.
+    pub(super) fn holding(&self) -> usize {
+        let held = lock(&self.held);
+        held.iter().map(|(id, _)| id).collect::<HashSet<_>>().len()
+    }
+
+    pub(super) fn waits_for_risk(&self, account: &str) -> bool {
+        lock(&self.unproven).iter().any(|(one, _)| one == account)
+    }
+}
+
+/// Returns whether that is news.
+fn note(all: &Mutex<HashSet<(String, Worker)>>, of: &str, worker: &Worker, is: bool) -> bool {
+    let one = (of.to_owned(), worker.clone());
+    match is {
+        true => lock(all).insert(one),
+        false => lock(all).remove(&one),
     }
 }
 
@@ -121,27 +135,28 @@ impl NotYet {
         }
     }
 
-    /// What the plugin said comes last, so nobody takes it for Orchard's own words.
-    fn words(&self, plugin: &str) -> String {
+    /// What the plugin said comes last, so nobody takes it for Orchard's own words. `nobody` says
+    /// what does not start meanwhile.
+    fn words(&self, plugin: &str, nobody: &str) -> String {
         let (what, why) = match self {
             Self::NotAttached => {
                 return format!(
                     "Only the plugin {plugin} can say whether something of this agent still \
-                     runs, and it is not attached. No other worker starts here until it says \
-                     that nothing does."
+                     runs, and it is not attached. Start Orchard again with `--runner` and its \
+                     folder, which the Accounts page names. {nobody} before that."
                 );
             }
             Self::NotStarted(why) if why == NOT_AGREED => {
                 return format!(
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
                      Accounts page. Before that Orchard does not run it and cannot stop this \
-                     agent, which may still be working. No other worker starts here meanwhile."
+                     agent, which may still be working. {nobody} meanwhile."
                 );
             }
             Self::NotStarted(why) => {
                 return format!(
                     "Orchard could not start the plugin {plugin}, so it cannot stop this agent, \
-                     which may still be working. No other worker starts here meanwhile. {}",
+                     which may still be working. {nobody} meanwhile. {}",
                     super::sentence(&said(why))
                 );
             }
@@ -178,14 +193,16 @@ impl NotYet {
             ),
             Self::Left(Left::Nothing) => return String::new(),
         };
-        let all = format!(
-            "{what} Orchard keeps asking, and no other worker starts here meanwhile. {why}"
-        );
+        let way_out = match self.kind() {
+            "detached" => " You can accept that once for its account, on the Accounts page.",
+            _ => "",
+        };
+        let all = format!("{what} Orchard keeps asking. {nobody} meanwhile.{way_out} {why}");
         all.trim_end().into()
     }
 }
 
-fn its_words(why: &str) -> String {
+pub(super) fn its_words(why: &str) -> String {
     format!("It says: {}", super::sentence(&said(why)))
 }
 
@@ -210,10 +227,11 @@ impl Reasons {
 }
 
 /// What is known of a run's last lines.
-struct Tail {
-    after: Option<String>,
+#[derive(Default)]
+pub(super) struct Tail {
+    pub after: Option<String>,
     /// The worst that the log says already.
-    gap: Missing,
+    gap: Option<Missing>,
     stored: usize,
     /// There is more than that.
     is_full: bool,
@@ -223,13 +241,13 @@ impl Tail {
     /// What the log has to say about lines that are missing here, once for each kind.
     fn is_news(&mut self, missing: Missing) -> Option<&'static str> {
         let news = match (self.gap, missing) {
-            (Missing::Nothing | Missing::Lines, Missing::Sent) => {
+            (None | Some(Missing::Lines), Missing::Sent) => {
                 "The plugin lost lines about something that this agent sent out."
             }
-            (Missing::Nothing, Missing::Lines) => "The plugin lost some lines of this run.",
+            (None, Missing::Lines) => "The plugin lost some lines of this run.",
             _ => return None,
         };
-        self.gap = missing;
+        self.gap = Some(missing);
         Some(news)
     }
 }
@@ -256,7 +274,7 @@ pub(super) fn said(text: &str) -> String {
     plain(visible(&words.join(" ")).as_bytes(), 1000)
 }
 
-fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
+pub(super) fn own<T: TryFrom<String, Error: Display>>(text: impl Into<String>) -> Reply<T> {
     let made = T::try_from(text.into());
     made.map_err(|why| Refusal::new(Problem::Failed, format!("Orchard wrote it wrongly: {why}")))
 }
@@ -282,17 +300,27 @@ impl Orchard {
             run: own(&*run.run)?,
             files: own::<FullPath>(notes.to_string_lossy())?,
         };
+        let account = self.store.account_of(worker).await?;
+        let nobody = match self.standing(worker).await?.task {
+            Some(_) => "Nothing else starts in this task",
+            None => "This Lead does not start again",
+        };
         let mut tail = Tail {
             after: run.after.clone(),
             // After a restart a gap can be said twice. That is harmless.
-            gap: Missing::Nothing,
-            stored: 0,
-            is_full: false,
+            ..Tail::default()
         };
         let mut reasons = Reasons::default();
         let mut pause = FIRST_PAUSE;
         let mut closing = self.closing.subscribe();
         let mut news = self.plugins.news.subscribe();
+        if self.is_closing() {
+            if let Some(plugin) = self.plugins.get(&run.plugin) {
+                let stop = move || plugin.stop(&ask, &Limit::new(STOP_AT_THE_END));
+                let _ = blocking(stop).await?;
+            }
+            return Err(closed());
+        }
         loop {
             let mut left = match self.plugins.get(&run.plugin) {
                 None => NotYet::NotAttached,
@@ -306,27 +334,57 @@ impl Orchard {
                     }
                 }
             };
-            let is_held = run.let_go && matches!(left, NotYet::NotStarted(_));
-            if self.plugins.holds(&run.plugin, worker, is_held) {
+            let only_owner = matches!(left, NotYet::NotStarted(_) | NotYet::NotAttached);
+            let is_held = run.let_go && only_owner;
+            self.is_held(&run.plugin, worker, is_held);
+            let accepted = match &left {
+                NotYet::Left(Left::Unknown {
+                    because: Because::Detached,
+                    why,
+                }) => {
+                    let at = self.store.accepted_risk(worker).await?;
+                    at.map(|at| (at, said(why)))
+                }
+                _ => None,
+            };
+            // The owner has to find it there until it is over, whatever the plugin says since.
+            if run.let_go
+                && left.kind() == "detached"
+                && note(&self.plugins.unproven, &account, worker, true)
+            {
                 self.everything_changed();
             }
-            let nothing = matches!(left, NotYet::Left(Left::Nothing));
-            if nothing
-                && run.let_go
-                && !self
-                    .fetch_last_lines(worker, &run.plugin, &ask, &mut tail)
-                    .await?
-            {
-                left = NotYet::TakenBack;
+            let mut is_over = matches!(left, NotYet::Left(Left::Nothing)) || accepted.is_some();
+            if is_over && run.let_go {
+                let lines = self.fetch_last_lines(worker, &run.plugin, &ask, &mut tail);
+                if !lines.await? {
+                    left = NotYet::TakenBack;
+                    is_over = false;
+                }
             }
-            if matches!(left, NotYet::Left(Left::Nothing)) || !run.let_go {
+            if is_over || !run.let_go {
+                if let Some((at, why)) = accepted.filter(|_| is_over && run.let_go) {
+                    self.store.record_unproven_end(worker, &at, &why).await?;
+                    let line = format!(
+                        "All that the plugin {} saw of this agent has ended, but something could \
+                         have got away unseen. You accepted that for this account on {}, so the \
+                         next worker may start. It says: {}",
+                        run.plugin,
+                        at.get(..10).unwrap_or(&at),
+                        super::sentence(&why),
+                    );
+                    self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
+                }
                 if let Some(plugin) = self.plugins.get(&run.plugin) {
                     plugin.forget(&ask.run);
+                }
+                if note(&self.plugins.unproven, &account, worker, false) {
+                    self.everything_changed();
                 }
                 return Ok(());
             }
             if reasons.is_news(left.kind()) {
-                let line = left.words(&run.plugin);
+                let line = left.words(&run.plugin, nobody);
                 self.write_down(worker, &[(LogKind::Problem, &line)]).await;
             }
             tokio::select! {
@@ -349,7 +407,6 @@ impl Orchard {
     ) -> Reply<bool> {
         let end = Instant::now() + LAST_LINES;
         let mut whole = false;
-        let mut rest = vec![];
         while !whole && !tail.is_full && Instant::now() < end {
             let Some(plugin) = self.plugins.get(plugin) else {
                 break;
@@ -376,46 +433,64 @@ impl Orchard {
             if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
                 return Ok(false);
             }
-            let lines = seen.lines.iter();
-            let lines: Vec<_> = lines
-                .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
-                .collect();
-            let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-            let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
-            let gap = tail.is_news(seen.missing);
-            if tail.stored + size > MOST_LAST_LINES {
-                tail.is_full = true;
-                // Its lines are refused, but not what it says about others.
-                rest.extend(gap);
-                break;
-            }
-            let place = tail.after.as_deref();
-            let stored = self
-                .store
-                .log_from_plugin(worker, place, &seen.next, gap, &lines)
+            self.store_lines(worker, tail, &seen, MOST_LAST_LINES)
                 .await?;
-            if !stored {
-                return Err(Refusal::new(
-                    Problem::Failed,
-                    "Something else stores its log.",
-                ));
-            }
-            self.changed();
-            tail.stored += size;
-            tail.after = Some(seen.next.to_string());
             // The plugin keeps some lines until it is asked for what comes after them.
-            whole = seen.last && lines.is_empty();
+            whole = seen.last && seen.lines.is_empty();
         }
-        rest.extend(match whole {
+        let rest = match whole {
             true => None,
             false if tail.is_full => {
                 Some("This run left more lines than Orchard stores. The last ones are missing.")
             }
             false => Some("The last lines of this run may be missing."),
-        });
-        let rest: Vec<_> = rest.iter().map(|line| (LogKind::Problem, *line)).collect();
-        self.write_down(worker, &rest).await;
+        };
+        let rest = rest.map(|line| (LogKind::Problem, line));
+        self.write_down(worker, rest.as_slice()).await;
         Ok(true)
+    }
+
+    /// Stores what one look brought, unless it would be more than `most` in all.
+    pub(super) async fn store_lines(
+        &self,
+        worker: &Worker,
+        tail: &mut Tail,
+        seen: &Seen,
+        most: usize,
+    ) -> Reply<()> {
+        let lines = seen.lines.iter();
+        let lines: Vec<_> = lines
+            .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
+            .collect();
+        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
+        let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
+        let gap = tail.is_news(seen.missing);
+        if tail.stored + size > most {
+            tail.is_full = true;
+            // These lines are refused, but not what it says about others.
+            let gap = gap.map(|line| (LogKind::Problem, line));
+            self.write_down(worker, gap.as_slice()).await;
+            return Ok(());
+        }
+        let place = tail.after.as_deref();
+        let stored = (self.store).log_from_plugin(worker, place, &seen.next, gap, &lines);
+        if !stored.await? {
+            let what = "Something else stores its log.";
+            return Err(Refusal::new(Problem::Failed, what));
+        }
+        if gap.is_some() || !lines.is_empty() {
+            self.changed();
+        }
+        tail.stored += size;
+        tail.after = Some(seen.next.to_string());
+        Ok(())
+    }
+
+    /// Whether a run whose agent may still be working waits until its plugin can be started again.
+    pub(super) fn is_held(&self, plugin: &str, worker: &Worker, is_held: bool) {
+        if note(&self.plugins.held, plugin, worker, is_held) {
+            self.everything_changed();
+        }
     }
 
     /// One call on a thread of its own. It ends with whoever waits for it, and when Orchard closes.

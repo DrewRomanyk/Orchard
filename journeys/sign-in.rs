@@ -61,7 +61,10 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
-        (200, r#"{"items":[],"initiatives":0,"leads":[]}"#)
+        (
+            200,
+            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[]}"#
+        )
     );
     let log = "/api/phases/p/log?after=7";
     assert_eq!(host.ask("GET", log, &signed, "").await.status, 200);
@@ -491,7 +494,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 59] = [
+const DOES: [(&str, &str); 60] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -499,6 +502,7 @@ const DOES: [(&str, &str); 59] = [
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/plugins", ""),
+    ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
     ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
     ("GET /api/repository", "repository c1"),
@@ -614,7 +618,7 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => json!({"items": [], "initiatives": 0, "leads": []}),
+        "Inbox" => json!({"items": [], "initiatives": 0, "plugins": 0, "leads": []}),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository()),
         "TaskSummary" => json!(samples::summary()),

@@ -122,6 +122,11 @@ impl Store {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
+        if !lead.is_proven {
+            hand_up(&mut tx, space, project, Which::All, Skip::Unproven).await?;
+            tx.commit().await?;
+            return Ok(LeadStarted::Skipped(Skip::Unproven));
+        }
         let handed = lead.start(&mut tx, base, policy, reach, true).await?;
         tx.commit().await?;
         Ok(LeadStarted::New(handed))
@@ -511,6 +516,8 @@ pub(crate) struct Lead {
     pub last: LastRun,
     /// Nothing of the last run is left and its edits are kept.
     pub settled: bool,
+    /// False if that rests on a risk that the owner accepted. Then only they start the next one.
+    is_proven: bool,
 }
 
 impl Lead {
@@ -532,11 +539,13 @@ impl Lead {
         let Some((phase, account, allowed, questions)) = setting else {
             return Ok(None);
         };
-        type Run = (i64, String, bool, bool, Option<String>, bool, String);
+        type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
         let run: Option<Run> = sqlx::query_as(
             "SELECT generation, state,
             stopped=1 AND (let_go=0 OR aside_files IS NOT NULL),
-            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account
+            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account,
+            NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=workers.space
+                AND u.phase=workers.phase AND u.generation=workers.generation)
             FROM workers JOIN runs USING(space,phase,generation)
             JOIN ran_on USING(space,phase,generation)
             WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1",
@@ -554,8 +563,10 @@ impl Lead {
             worker: None,
             last: LastRun::Never,
             settled: true,
+            is_proven: true,
         };
-        if let Some((generation, state, settled, reviewed, ending, limited, account)) = run {
+        if let Some((generation, state, settled, reviewed, ending, limited, account, proven)) = run
+        {
             lead.last = match (ending.as_deref(), limited) {
                 _ if state == "active" => LastRun::Working,
                 (Some("finished"), _) => LastRun::Finished,
@@ -566,6 +577,7 @@ impl Lead {
                 _ => LastRun::Failed { reviewed },
             };
             lead.settled = settled;
+            lead.is_proven = proven;
             lead.worker = Some(Worker {
                 space: space.into(),
                 phase: lead.phase.clone(),

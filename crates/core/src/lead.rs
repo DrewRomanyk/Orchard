@@ -48,6 +48,8 @@ pub enum Skip {
     NotHandled,
     TooLate,
     TurnedOff,
+    /// The owner accepted that something of its last run could have got away. That is their risk.
+    Unproven,
 }
 
 impl Skip {
@@ -68,6 +70,10 @@ impl Skip {
             Self::NotHandled => "The Lead ended without handling it.",
             Self::TooLate => "The Lead did not handle it within 15 minutes.",
             Self::TurnedOff => "You turned the Lead off or gave it another account.",
+            Self::Unproven => {
+                "Nobody could prove that everything of the Lead's last run has ended. It runs \
+                 again only when you ask it."
+            }
         }
     }
 }

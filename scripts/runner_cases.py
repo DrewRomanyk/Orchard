@@ -249,7 +249,12 @@ class RunnerCases(unittest.TestCase):
         }
         world = self.world()
         wrong = [demand for name, demand in demands.items() if world.can[name] != "yes"]
-        for demand in [*wrong, {"account": "of somebody else"}]:
+        others = [
+            {"account": "of somebody else"},
+            {"pays": "google_plan" if world.demands["pays"] != "google_plan" else "api_key"},
+            {"reach": "unknown" if world.demands["reach"] != "unknown" else "own_logins"},
+        ]
+        for demand in [*wrong, *others]:
             with self.subTest(demand=demand):
                 self.assertEqual(world.prepare(**demand)["is"], "refused")
         self.assertEqual(world.bench.starts(), 0)
