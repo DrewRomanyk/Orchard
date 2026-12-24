@@ -1086,7 +1086,7 @@ export class Mock {
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, needsReview: false, wentAhead: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
-        history: [], checks: [], evidence: [], earlier: [], waiting: [],
+        history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
       })),
     };
     this.world.texts.set(id, new Map([[1, body.design]]));
@@ -1556,6 +1556,7 @@ export class Mock {
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       result.decision = { kind: "accepted", by: this.world.owner, at: iso() };
+      phase.takenUp = [];
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);
       phase.checks = now;
       phase.status = "done";
@@ -1657,6 +1658,7 @@ export class Mock {
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso() };
+    phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
     phase.waiting = [];
     phase.status = "result";
   }
