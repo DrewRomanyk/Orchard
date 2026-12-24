@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check as Checked, Phase, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
+import type { Check as Checked, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Check, Close } from "../components/icons.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
@@ -13,7 +13,7 @@ import { DesignView, type Reading } from "./DesignView.tsx";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
-import { CheckLine, checksFor } from "./Result.tsx";
+import { CheckLine, checksFor, WaitsFor } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
 export type Show = "design" | "changes" | "checks" | "log";
@@ -36,7 +36,7 @@ export function Shown({ id, view, phase, show, revision, of, reading }: {
       {show === "design" ? <DesignView task={view.task} project={view.project} projectUnread={view.projectUnread} accounts={view.accounts} revision={revision} show={view.show} open={view.open} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
         : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
-        : show === "checks" ? <Checks key={phase.id} phase={phase} dropped={dropped} />
+        : show === "checks" ? <Checks key={phase.id} phase={phase} project={view.project} dropped={dropped} />
         : <PhaseLog key={phase.id} phase={phase} />}
     </div>
   );
@@ -108,7 +108,7 @@ function Changes({ phase, of, show }: { phase: Phase; of: string | undefined; sh
 
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5 font-sans text-base";
 
-function Checks({ phase, dropped }: { phase: Phase; dropped: boolean }) {
+function Checks({ phase, project, dropped }: { phase: Phase; project: Project | undefined; dropped: boolean }) {
   const commit = phase.save?.commit;
   const checks = commit ? checksFor(commit, phase) : [];
   const busy = checks.some((c) => c.state === "running");
@@ -119,6 +119,7 @@ function Checks({ phase, dropped }: { phase: Phase; dropped: boolean }) {
         <p className="text-muted-foreground">Orchard ran these itself, on a clean copy of the last save.</p>
         {checks.length === 0 && <p>{commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
         {checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
+        {commit && !dropped && <WaitsFor phase={phase} commit={commit} project={project} />}
         {checks.length > 0 && (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (

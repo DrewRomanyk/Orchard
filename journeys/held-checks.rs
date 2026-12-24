@@ -346,6 +346,64 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
     );
 }
 
+/// A project runs one check at a time. While another task waits for it, the project names it.
+#[test]
+fn a_task_can_say_which_check_of_another_one_it_waits_for() {
+    let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "touch printed; sleep 600"] }]);
+    let story = Checked::new(&checks);
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    let printed = |folder: &PathBuf| folder.join("copy/printed").exists();
+    wait_for("it hangs", || story.attempts().iter().any(printed));
+    let first = host.task(&story.task);
+    let hangs = &phase(&first, BUILD)["checks"][0];
+
+    // Another commit, because one check counts for every task with the same one.
+    let steps = "append other.txt x\ncall save_progress {\"note\": \"Other\"}\n";
+    story.place.script("implement", &format!("{steps}{FINISH}"));
+    let project = first["projectId"].as_str().unwrap();
+    let second = host.add_task(project, "Bells");
+    host.start_phase(&second, BUILD);
+    let waits = host.until_status(&second, BUILD, "result");
+    let waits = &phase(&waits, BUILD)["checks"][0];
+    assert_eq!(waits["state"], "waiting");
+    assert_ne!(waits["commit"], hangs["commit"]);
+    let running = || host.get("/api/projects")[0]["runningCheck"].clone();
+    let named = json!({
+        "name": "Hangs", "taskId": story.task, "title": "Quiet hours",
+        "startedAt": hangs["startedAt"],
+    });
+    assert_eq!(running(), named);
+
+    // Every page of the project is told, not only those of the task whose check it is.
+    let told = host.events();
+    let stop = |task: &str| {
+        let shown = host.task(task);
+        let phase = phase(&shown, BUILD);
+        let check = &phase["checks"][0];
+        host.tap(
+            &format!("/api/phases/{}/checks/stop", phase["id"].as_str().unwrap()),
+            &json!({
+                "requestId": new_id(), "commit": check["commit"], "name": check["name"],
+                "attempt": check["attempt"],
+            }),
+        );
+    };
+    stop(&story.task);
+    wait_for("the next one runs", || {
+        running()["taskId"] == second.as_str()
+    });
+    let told_all = |line: String| {
+        let line = line.strip_prefix("data: ").unwrap_or_default();
+        let told: Value = serde_json::from_str(line).unwrap_or_default();
+        told == json!({ "tasks": [], "projects": [project] })
+    };
+    wait_for("all are told", || told.try_iter().any(told_all));
+    stop(&second);
+    host.until_checked(&second, BUILD);
+    wait_for("none runs", || running().is_null());
+}
+
 /// Dropping a task ends no check that runs, and none of its others begins before it is taken up.
 #[test]
 fn the_checks_of_a_dropped_task_go_on_once_it_is_taken_up() {

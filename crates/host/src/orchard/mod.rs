@@ -20,6 +20,7 @@ mod follow;
 mod lead;
 mod lists;
 mod merges;
+mod newer;
 mod owner;
 mod places;
 mod plans;

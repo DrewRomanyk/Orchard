@@ -72,6 +72,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
+ * GET    /api/phases/:id/newer-base?of=x&save=n WouldBring   What Continue would bring into save n with this `newerBase`
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap

@@ -27,6 +27,24 @@ test("the settings have the command for each lock file, and say so if there is n
   await expect(part.getByRole("button", { name: "Copy the path" })).toBeVisible();
 });
 
+test("a project says which checks nobody has seen run, until they were tried", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  const line = page.getByText("Orchard has not seen yet whether");
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+  project(orchard).checks.push({ name: "Lint <all>", command: ["cargo", "clippy"] });
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(line).toContainText("whether Lint <all> can pass here.");
+  await audit(page);
+  await page.getByRole("link", { name: "try it in the settings" }).click();
+  await page.getByRole("button", { name: "Try Lint <all>" }).click();
+  orchard.mock.endTrial("prj-orchard", { state: "fail", output: "No." });
+  await expect(page.getByText("it failed")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+});
+
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
   const had = structuredClone(project(orchard).checks);
   project(orchard).checks[1]!.command = ["sh", "-c", "cargo build && cargo test"];

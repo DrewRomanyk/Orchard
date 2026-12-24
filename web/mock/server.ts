@@ -4,7 +4,7 @@ import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, Asks, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
   ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, OfferedModel, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
-  StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead, Downloads,
+  StartByItself, StartPreview, StaysThere, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WouldBring, WriteToLead, Downloads,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
@@ -82,6 +82,8 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<PullRequest> | string = {};
+  /** What the newest base branch would bring into open work, or why nobody can tell. */
+  wouldBring: Partial<WouldBring> | Refusal = {};
   /** Then nobody knows whether the work fits together with the base branch. */
   gitIsSlow = false;
   /** What GitHub says to one that is sent. `lost` is an answer that never came. */
@@ -465,7 +467,7 @@ export class Mock {
     if (kind === "news") return [];
     if (kind === "previews") return this.previews.list();
     if (kind === "projects") {
-      if (!id) return w.projects;
+      if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
@@ -487,8 +489,21 @@ export class Mock {
       const [phase] = this.phase(id);
       if (part === "log") return lines(id);
       if (part === "changes") return this.#changes(phase, query.get("of"));
+      if (part === "newer-base") {
+        if (query.get("of") !== phase.newerBase || Number(query.get("save")) !== (phase.save?.number ?? 0)) throw outdated("The base branch or the work has something newer now. Look again.");
+        return this.#wouldBring(phase);
+      }
     }
     throw new Refused("not_found", "There is nothing at this address.");
+  }
+
+  /** A tap takes longer than the page waits, so it can still know what nobody could tell in time. */
+  #wouldBring(phase: Phase, by: "page" | "tap" = "page"): WouldBring {
+    const would = this.wouldBring;
+    const refused = "error" in would ? would : undefined;
+    if (refused && (by === "page" || refused.error === "blocked")) throw new Refused(refused.error, refused.message);
+    const branch = this.project(this.phase(phase.id)[1].projectId).base;
+    return { branch, commits: 3, conflicts: ["scripts/pack-engineering.py"], takenBack: [], ...(refused ? {} : would) };
   }
 
   #changes(phase: Phase, of: string | null): Changes {
@@ -1475,6 +1490,15 @@ export class Mock {
     return this.#trials.get(id)!;
   }
 
+  /** Like the Host, with the checks that never passed or failed, for a task or when they were tried. */
+  #withUnseen(project: Project): Project {
+    const ended = ({ state }: { state: Check["state"] }) => state === "pass" || state === "fail";
+    const known = this.world.tasks.filter((t) => t.projectId === project.id).flatMap((t) => t.phaseDetails).flatMap((p) => p.checks).filter(ended).map(({ name }) => name);
+    const tried = this.trials(project.id).filter(ended).map(({ check }) => JSON.stringify([check.command, check.loopback ?? false]));
+    const unseen = project.checks.filter((c) => !known.includes(c.name) && !tried.includes(JSON.stringify([c.command, c.loopback ?? false]))).map(({ name }) => name);
+    return unseen.length ? { ...project, unseenChecks: unseen } : project;
+  }
+
   #tryCheck(id: string, { requestId, check, base, newest }: TryCheck): void {
     const all = this.trials(id);
     if (all.some((t) => t.id === requestId)) return;
@@ -1535,6 +1559,8 @@ export class Mock {
       if ("reviewed" in b) {
         if (b.save !== (phase.save?.number ?? 0) || b.setAside !== phase.run?.setAside?.ref) throw outdated("The last worker left something newer than what was on your screen.");
         if (phase.needsReview && !b.reviewed) throw new Refused("blocked", "Look at what the last worker did first.");
+        if (b.newerBase !== undefined && b.newerBase !== phase.newerBase) throw outdated("The base branch has another newest commit now. Look again.");
+        if (b.newerBase !== undefined && this.#wouldBring(phase, "tap").commits === 0) throw outdated("This work has the newest base branch already.");
       }
       const account = this.#account(b.accountId);
       if (!account.available && !account.limit) throw new Refused("blocked", account.why ?? "This account is not available.");
@@ -1543,6 +1569,15 @@ export class Mock {
       this.#canAsk(account, b.asks);
       if (phase.run) phase.history.unshift(phase.run);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
+      if ("newerBase" in b && b.newerBase) {
+        const { branch, conflicts, takenBack } = this.#wouldBring(phase, "tap");
+        const note = `Brought in the newest ${branch}.`
+          + (conflicts.length > 0 ? ` This did not fit: ${conflicts.join(", ")}.` : "")
+          + (takenBack.length > 0 ? ` Somebody took work of this task out there again: ${takenBack.join(", ")}.` : "");
+        Object.assign(phase, { baseCommit: b.newerBase, baseMoved: false, save: { number: (phase.save?.number ?? 0) + 1, commit: commitOf(`${phase.id} ${b.newerBase}`), note, at: iso() } });
+        delete phase.newerBase;
+        this.#log(phase.id, "orchard", note);
+      }
       this.#begin(phase, task, account);
       if (b.asks) {
         phase.run!.asks = b.asks;

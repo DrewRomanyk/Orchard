@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use orchard_store::ProjectCheck;
+use orchard_store::{ProjectCheck, ProjectView};
 
 use super::{
     Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, owner::sent_before, show,
@@ -34,6 +34,22 @@ impl Orchard {
         let trials = lock(&self.trials.0);
         let of = trials.get(project).into_iter().flatten();
         of.map(|one| one.trial.clone()).collect()
+    }
+
+    /// The names of the checks of which nobody knows yet whether they can pass here.
+    pub(super) fn never_seen(&self, project: &ProjectView) -> Vec<String> {
+        let trials = lock(&self.trials.0);
+        let tried = |check: &ProjectCheck| {
+            let of = trials.get(&project.id).into_iter().flatten();
+            of.map(|one| &one.trial).any(|trial| {
+                matches!(trial.state, CheckState::Pass | CheckState::Fail)
+                    && trial.check.command == check.command
+                    && trial.check.loopback.unwrap_or_default() == check.loopback
+            })
+        };
+        let unseen = |check: &&ProjectCheck| project.unseen.contains(&check.name) && !tried(check);
+        let checks = project.checks.iter().filter(unseen);
+        checks.map(|check| check.name.clone()).collect()
     }
 
     /// Starts one and returns at once. A repeat of the tap starts nothing.

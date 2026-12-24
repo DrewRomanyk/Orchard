@@ -1511,6 +1511,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
+        "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
