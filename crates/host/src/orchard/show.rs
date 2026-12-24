@@ -366,6 +366,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             publication: rest.publication,
             result_id: rest.result.clone(),
             phase_ids: rest.phases.clone(),
+            last: rest.last.clone(),
         }),
     }
 }

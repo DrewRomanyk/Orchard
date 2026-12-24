@@ -643,10 +643,20 @@ async fn a_check_with_a_network_is_another_check() -> Result<()> {
 #[tokio::test]
 async fn data_number_14_gets_a_place_for_how_to_try_a_result() -> Result<()> {
     let desk = Desk::open(&[check("test", "test")]).await?;
+    let task = desk.approved("Volume").await?;
+    // The page can send this approval once more after the upgrade.
+    let stored: String =
+        sqlx::query_scalar("SELECT what FROM commands WHERE what LIKE '%approve%'")
+            .fetch_one(&desk.raw)
+            .await?;
+    let always = format!(r#"[["approve","{task}",1,1,0,0],[[],[],[]]]"#);
+    assert_eq!(stored, always, "as it was always stored");
     let made: (i64, String) = sqlx::query_as(MADE).fetch_one(&desk.raw).await?;
-    sqlx::raw_sql("DROP TABLE how_to_try; PRAGMA user_version = 14;")
-        .execute(&desk.raw)
-        .await?;
+    // Its view of the phases said nothing of those that were left out.
+    let before = "DROP TABLE how_to_try; DROP VIEW task_results; DROP VIEW left_out_now;
+        DROP TABLE left_out; DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT 'old' AS space;
+        PRAGMA user_version = 14;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
     let desk = Desk {
         one: Store::open(&desk.dir.path().join("orchard.db")).await?,
         ..desk

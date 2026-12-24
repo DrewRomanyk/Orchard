@@ -94,6 +94,11 @@ pub(super) fn refused(why: No) -> Refusal {
             "This work was sent without these phases, or can have been, so they cannot be brought \
              back.",
         ),
+        No::AlreadyMerged => (
+            Problem::Blocked,
+            "This work is merged, so the phases that it went on without cannot be brought back. \
+             What is still to do needs another task.",
+        ),
         No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
@@ -1592,6 +1597,7 @@ impl OwnerDesk for Orchard {
             publication: leave.rest.publication,
             result: leave.rest.result_id,
             phases: leave.rest.phase_ids,
+            last: leave.rest.last,
         };
         let tap = tap(owner, &leave.request_id);
         did(self.store.leave_out(tap, task, &shown).await?)?;

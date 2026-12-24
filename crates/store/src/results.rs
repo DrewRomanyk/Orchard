@@ -14,7 +14,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::is_left_out,
+    left_out::{ends, is_left_out},
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -324,9 +324,9 @@ impl Store {
         let results: BTreeSet<_> = undoes.results.iter().map(String::as_str).collect();
         let what = json(&(
             ("reopen", result, undoes.publication),
-            (&results, &closes, &saves, undoes.opens, undoes.left_out),
+            (&results, &closes, &saves, undoes.opens),
             note,
-        ));
+        )) + &ends(undoes.left_out);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(result))

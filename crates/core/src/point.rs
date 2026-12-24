@@ -136,7 +136,7 @@ impl<'a> Task<'a> {
     /// Whether everything that was said still adds up to `point`, also if nobody can be read now.
     /// Of a flag that is new, only what was read since counts.
     /// This starts nothing. It only tells a source that fails from something that was undone.
-    pub(crate) fn stands(&self, point: Point) -> bool {
+    pub fn stands(&self, point: Point) -> bool {
         let fresh = |word: &Word<'a>| Word {
             fresh: word.fresh || word.point == Point::Merged || !(self.new_flag || word.old),
             ..*word

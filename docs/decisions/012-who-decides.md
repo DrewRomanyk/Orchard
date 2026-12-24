@@ -36,7 +36,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 - **It is not an accepted result.** Orchard keeps it as what it is: which result the owner stopped at, for which approval, who and when. The task's result is the last accepted one.
 - **It is said wherever it counts:** beside the phase, in the news and the Inbox ("accepted, without Verify and Review"), before a pull request is sent, and in its text.
 - **It never holds as `independent_review`,** because unknown is not a yes. What needs a review still goes to the owner.
-- **It ends** when that result is reopened, or when a design is approved again, because it was for the one before. Both taps show it first. The owner can also bring the phases back, until the work was sent without them.
+- **It ends** when that result is reopened, or when a design is approved again, because it was for the one before. Both taps show it first. The owner can also bring the phases back, until the work was sent or merged without them. A page from before they did that cannot leave them out again.
 - **Only the owner can do it.** No Lead and no worker has a word for it. A workflow has none either: it suggests, and the owner overrules it for one task.
 
 ## The workflow suggests, the project counts

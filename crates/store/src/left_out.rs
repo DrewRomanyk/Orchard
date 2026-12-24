@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use orchard_core::point::Point;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    board::{New, settle, tick},
+    board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
     values::json,
@@ -20,6 +21,9 @@ pub struct Rest {
     pub result: String,
     /// All after the phase of that result, in order.
     pub phases: Vec<String>,
+    /// The newest [`LeftOut::id`] of the task, also if it was taken back. So a page from before the
+    /// owner took it back does not undo that.
+    pub last: Option<String>,
 }
 
 /// What the owner said. It ends if that result is reopened or a design is approved again.
@@ -40,7 +44,8 @@ impl Store {
     pub async fn leave_out(&self, tap: Tap<'_>, task: &str, shown: &Rest) -> Result<Tapped<()>> {
         let space = tap.space;
         let phases: BTreeSet<_> = shown.phases.iter().collect();
-        let what = json(&("leave out", task, shown.publication, &shown.result, &phases));
+        let on = (shown.publication, &shown.result, &shown.last);
+        let what = json(&("leave out", task, on, &phases));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -50,7 +55,7 @@ impl Store {
         };
         let same = |now: &Rest| {
             let all: BTreeSet<_> = now.phases.iter().collect();
-            (now.publication, &now.result, all) == (shown.publication, &shown.result, phases)
+            ((now.publication, &now.result, &now.last), all) == (on, phases)
         };
         if !rest(&mut tx, space, task).await?.as_ref().is_some_and(same) {
             return Ok(Refusal::Outdated.into());
@@ -90,6 +95,13 @@ impl Store {
         if now.sent {
             return Ok(Refusal::AlreadySent.into());
         }
+        let board = Board::read(&mut tx, space).await?;
+        let words = board.words();
+        // Somebody can have merged the branch in the owner's folder.
+        let merged = board.look(&words).find(task);
+        if merged.is_some_and(|known| known.stands(Point::Merged)) {
+            return Ok(Refusal::AlreadyMerged.into());
+        }
         let at = tick(&mut tx).await?;
         sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
             .bind(at)
@@ -123,7 +135,7 @@ pub(crate) async fn rest(
     )
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let done = phases
         .iter()
@@ -139,6 +151,13 @@ pub(crate) async fn rest(
         publication: *publication,
         result: result.clone(),
         phases: left.iter().map(|(phase, ..)| phase.clone()).collect(),
+        last: sqlx::query_scalar(
+            "SELECT id FROM left_out WHERE space=? AND task=? ORDER BY at DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_optional(tx)
+        .await?,
     }))
 }
 
@@ -170,16 +189,22 @@ pub(crate) async fn left_out(
     .fetch_all(tx)
     .await?;
     Ok(Some(LeftOut {
-        id,
         rest: Rest {
             publication,
             result,
             phases,
+            last: Some(id.clone()),
         },
+        id,
         by,
         at,
         sent,
     }))
+}
+
+/// What a tap that ends it has to compare. Empty without one, as it was before there were any.
+pub(crate) fn ends(shown: Option<&str>) -> String {
+    shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
 /// Whether what the owner saw is what counts now. For a tap that ends it.

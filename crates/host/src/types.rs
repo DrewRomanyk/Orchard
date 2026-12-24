@@ -340,6 +340,9 @@ sent! {
         /// The accepted result that is then the one of the whole task.
         result_id: Id,
         phase_ids: Vec<Id>,
+        ;
+        /// The newest `LeftOut.id` of the task, also if the owner took it back.
+        last: Id,
     }
 
     /// These phases have no result, and nobody reviewed the work in them. The task counts as accepted

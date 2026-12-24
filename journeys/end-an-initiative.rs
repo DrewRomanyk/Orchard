@@ -1152,6 +1152,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         publication: 1,
         result: result.clone(),
         phases: vec![],
+        last: None,
     };
     let said = store.leave_out(tap(), &undecided, &rest).await?;
     check("leave_out", said == Tapped::Refused(NO)).await?;

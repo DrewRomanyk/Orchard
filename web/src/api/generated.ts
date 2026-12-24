@@ -179,17 +179,17 @@ export type AskTool = {
   requestId: string,
 };
 
-export type BringBack = {
-  requestId: string,
-  /** `Task.leftOut.id` as on screen. */
-  leftOut: string,
-};
-
 /** The flag of a task that exists and that a line of a Lead's list waits for. */
 export type AwaitedFlag = {
   taskId: string,
   /** Absent if it has none any more. */
   flag?: string,
+};
+
+export type BringBack = {
+  requestId: string,
+  /** `Task.leftOut.id` as on screen. */
+  leftOut: string,
 };
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
@@ -1338,6 +1338,8 @@ export type Rest = {
   /** The accepted result that is then the one of the whole task. */
   resultId: string,
   phaseIds: Array<string>,
+  /** The newest `LeftOut.id` of the task, also if the owner took it back. */
+  last?: string,
 };
 
 export type ResultDecision = {

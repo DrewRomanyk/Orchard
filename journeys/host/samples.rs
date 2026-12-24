@@ -899,7 +899,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Rest",
-            json!({"publication": 1, "resultId": "r", "phaseIds": ["p"]}),
+            json!({"publication": 1, "resultId": "r", "phaseIds": ["p"], "last": "l"}),
         ),
         (
             "LeaveOut",
@@ -1218,6 +1218,7 @@ pub fn full_task() -> Task {
             publication: 1,
             result_id: s("r-1"),
             phase_ids: vec![s("p-2")],
+            last: Some(s("l-1")),
         }),
         ..task
     }

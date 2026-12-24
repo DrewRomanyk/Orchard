@@ -946,7 +946,7 @@ async fn older_checks(
         JOIN projects j ON j.space=t.space AND j.id=t.project
         WHERE t.space=? AND t.project=? AND k.checks<>j.checks
         AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=t.space AND f.task=t.id
-            AND f.accepted=0)
+            AND f.accepted=0 AND f.left_out=0)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id
             AND d.taken_up IS NULL)
         ORDER BY t.rowid",

@@ -213,8 +213,13 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
         });
     };
 
-    // Implement of Bells begins before the others are merged.
-    orchard.accept_all(&alarms);
+    // Implement of Bells begins before the others are merged. One of those goes on without its last
+    // phases, so its merge is the one of an earlier phase.
+    orchard.start_phase(&alarms, "Implement");
+    orchard.until_status(&alarms, "Implement", "result");
+    let rest = orchard.accept(&alarms, "Implement", true)["rest"].clone();
+    let leave = format!("/api/tasks/{alarms}/leave-out");
+    orchard.tap(&leave, &json!({ "rest": rest }));
     // Each with an edit of its own, or git can give two of them the same commit.
     let edits = |file: &str| {
         let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
@@ -735,11 +740,17 @@ fn the_owner_goes_on_without_the_phases_that_only_read() {
 
     let id = json!({ "leftOut": left["leftOut"]["id"] });
     let back = orchard.tap(&at("bring-back"), &id);
-    assert_eq!((&back["stage"], rest(&back)), (&json!("open"), Some(shown)));
+    let mut again = shown.clone();
+    again["last"] = left["leftOut"]["id"].clone();
+    assert_eq!((&back["stage"], rest(&back)), (&json!("open"), Some(again)));
     assert_eq!(phase(&back, "Verify")["status"], "stopped");
     bells_is("blocked");
 
+    // Another page still shows it as it was before both taps.
+    assert_eq!(orchard.refused(&at("leave-out"), &leave).0, 409);
+
     // It was for this design. Another one asks again.
+    let leave = json!({ "rest": back["rest"] });
     let left = orchard.tap(&at("leave-out"), &leave);
     let edit = json!({ "text": "## Scope\n\nStay silent.\n", "after": 1 });
     let edited = orchard.tap(&at("design"), &edit);
