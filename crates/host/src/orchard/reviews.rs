@@ -73,15 +73,17 @@ impl Orchard {
                 () = tokio::time::sleep(KEPT) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
             }
-            let mut offered = lock(&orchard.offered);
-            if offered
-                .get(&project)
-                .is_some_and(|now| Arc::ptr_eq(now, &one))
-            {
-                offered.remove(&project);
-            }
+            orchard.forget_offer(&project, &one);
         });
         Ok(shown)
+    }
+
+    /// Its folder goes with the last who holds it.
+    fn forget_offer(&self, project: &str, one: &Arc<Offered>) {
+        let mut offered = lock(&self.offered);
+        if (offered.get(project)).is_some_and(|now| Arc::ptr_eq(now, one)) {
+            offered.remove(project);
+        }
     }
 
     /// Gives the ID of its task.
@@ -156,6 +158,10 @@ impl Orchard {
         let done = (self.store).create_review(tap, project, &sent, made, order);
         let id = match did(done.await?)? {
             Did::Now((id, handed)) => {
+                // Another tap would review the same again, without a word about this one.
+                if let Some(offered) = &offered {
+                    self.forget_offer(project, offered);
+                }
                 self.launch(handed.worker, account.id, new.signed_in);
                 id
             }

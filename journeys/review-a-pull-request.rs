@@ -210,6 +210,9 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let task = orchard.tap(&path, &good);
     let id = text(&task["id"]);
     assert_eq!(orchard.tap(&path, &good)["id"], id);
+    let mut again = good.clone();
+    again["requestId"] = json!(new_id());
+    orchard.refused(&path, &again);
     assert_eq!(task["title"], "Review #12: Ring later");
     let review = &task["review"];
     assert_eq!(
@@ -262,7 +265,12 @@ fn one_tap_reviews_exactly_what_was_shown() {
         &format!("/api/phases/{}/preview", text(&done["id"])),
         &preview,
     );
-    assert!(!why.is_empty());
+    let says = if cfg!(target_os = "macos") {
+        "what somebody else wrote"
+    } else {
+        "only on a Mac"
+    };
+    assert!(why.contains(says), "{why}");
     orchard.accept(id, "Review", false);
     place.assert_untouched(&before);
 
