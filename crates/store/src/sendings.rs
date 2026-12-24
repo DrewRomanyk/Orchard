@@ -38,10 +38,18 @@ pub struct NewSending {
 pub enum SendingState {
     /// Orchard is at it.
     Sending,
-    /// It did not get to the end. Only the owner lets it go on. `pushed` if the commit is there.
-    Half { pushed: bool, why: String },
+    /// It did not get to the end. Only the owner lets it go on.
+    Half { why: String },
     /// The number of the pull request.
     Open(i64),
+}
+
+/// Whether the place has something. `None` if nobody knows, for example after a lost answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct There {
+    /// The commit, on its branch.
+    pub branch: Option<bool>,
+    pub request: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +57,7 @@ pub struct SendingView {
     pub id: String,
     pub what: NewSending,
     pub state: SendingState,
+    pub there: There,
     /// How often the owner tapped to send it.
     pub tries: i64,
 }
@@ -60,9 +69,26 @@ struct Row {
     what: NewSending,
     state: String,
     tries: i64,
-    pushed: bool,
+    branch_there: String,
+    request_there: String,
     number: Option<i64>,
     problem: String,
+}
+
+fn known(word: &str) -> Option<bool> {
+    match word {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn word(known: Option<bool>) -> &'static str {
+    match known {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "maybe",
+    }
 }
 
 const STOPPED: &str = "Orchard was stopped while it sent this.";
@@ -85,10 +111,11 @@ pub(crate) async fn sending(
         state: match (row.number, &*row.state) {
             (Some(number), _) => SendingState::Open(number),
             (None, "sending") => SendingState::Sending,
-            _ => SendingState::Half {
-                pushed: row.pushed,
-                why: row.problem,
-            },
+            _ => SendingState::Half { why: row.problem },
+        },
+        there: There {
+            branch: known(&row.branch_there),
+            request: known(&row.request_there),
         },
         tries: row.tries,
     }))
@@ -135,12 +162,21 @@ impl Store {
         // Without the time and what follows from it, because a repeated tap has a later one.
         let what = json(&(
             ("send", task, &new.result, instead),
-            (&new.host, &new.repository, new.public, &new.base, &new.branch),
+            (
+                &new.host,
+                &new.repository,
+                new.public,
+                &new.base,
+                &new.branch,
+            ),
             (&new.parent, &new.author, &new.credit),
             (&new.title, &new.text),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Accepted(&new.result)).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Accepted(&new.result))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
@@ -242,20 +278,27 @@ impl Store {
     }
 
     /// How far the last try came. One that was found open stays so.
-    pub async fn sent(&self, space: &str, id: &str, state: &SendingState) -> Result<()> {
-        let (word, number, pushed, problem) = match state {
+    pub async fn sent(
+        &self,
+        space: &str,
+        id: &str,
+        state: &SendingState,
+        there: There,
+    ) -> Result<()> {
+        let (name, number, problem) = match state {
             SendingState::Sending => return Ok(()),
-            SendingState::Half { pushed, why } => ("half", None, *pushed, &**why),
-            SendingState::Open(number) => ("open", Some(*number), true, ""),
+            SendingState::Half { why } => ("half", None, &**why),
+            SendingState::Open(number) => ("open", Some(*number), ""),
         };
         self.change(
             sqlx::query(
-                "UPDATE sendings SET state=?, number=?, pushed=?, problem=?
+                "UPDATE sendings SET state=?, number=?, branch_there=?, request_there=?, problem=?
                 WHERE space=? AND id=? AND state IN ('sending','half')",
             )
-            .bind(word)
+            .bind(name)
             .bind(number)
-            .bind(pushed)
+            .bind(word(there.branch))
+            .bind(word(there.request))
             .bind(problem)
             .bind(space)
             .bind(id),
@@ -267,8 +310,11 @@ impl Store {
     /// Nobody is at them any more. Only for a Host that starts and has the data for itself.
     pub async fn stopped_sending(&self) -> Result<()> {
         self.change(
-            sqlx::query("UPDATE sendings SET state='half', problem=? WHERE state='sending'")
-                .bind(STOPPED),
+            sqlx::query(
+                "UPDATE sendings SET state='half', request_there='maybe', problem=?,
+                branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
+            )
+            .bind(STOPPED),
         )
         .await?;
         Ok(())

@@ -46,7 +46,7 @@ pub use results::{
     Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
 };
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
-pub use sendings::{NewSending, SendingState, SendingView};
+pub use sendings::{NewSending, SendingState, SendingView, There};
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};

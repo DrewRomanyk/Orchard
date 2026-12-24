@@ -1,7 +1,11 @@
 //! What would leave this computer with a pull request, and what speaks against it. Nothing is sent
 //! here. See decision 014.
 
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::{Command, Output},
+    time::Duration,
+};
 
 use serde::Deserialize;
 
@@ -79,12 +83,18 @@ impl SignIn {
     /// Asks the host of `place` once, with the owner's sign-in. `input` is for what is too long or
     /// too private for a list of processes.
     pub(super) fn api(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
-        let Upstream {
-            host, repository, ..
-        } = place;
+        let answer = self.ask(place, args, input)?;
+        match answer.status.success() {
+            true => Ok(answer.stdout),
+            false => refused(no_answer(place, &answer)),
+        }
+    }
+
+    /// The same, for a caller that looks at a refusal itself.
+    pub(super) fn ask(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Output> {
         let mut command = Command::new(&self.program);
         command
-            .args(["api", "--hostname", host])
+            .args(["api", "--hostname", &place.host])
             .args(args)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -93,26 +103,28 @@ impl SignIn {
             .env("NO_COLOR", "1")
             .envs(self.env.iter().map(|(name, value)| (name, value)))
             .current_dir("/");
-        let answer = output_within("gh", command, ASKING, input)?;
-        if answer.status.success() {
-            return Ok(answer.stdout);
-        }
-        let said = plain(answer.stderr.trim_ascii(), 300);
-        // Its own code for a missing sign-in.
-        if answer.status.code() == Some(4) || said.contains("HTTP 401") {
-            return refused(format!(
-                "gh is not signed in at {host}. Run gh auth login --hostname {host} in a terminal."
-            ));
-        }
-        if said.contains("HTTP 404") {
-            return refused(format!(
-                "There is no {repository} at {host}, or your sign-in in gh may not see it."
-            ));
-        }
-        refused(format!(
-            "{host} could not be asked about {repository}: {said}"
-        ))
+        output_within("gh", command, ASKING, input)
     }
+}
+
+/// Why there is no answer, for people.
+pub(super) fn no_answer(place: &Upstream, answer: &Output) -> String {
+    let Upstream {
+        host, repository, ..
+    } = place;
+    let said = plain(answer.stderr.trim_ascii(), 300);
+    // Its own code for a missing sign-in.
+    if answer.status.code() == Some(4) || said.contains("HTTP 401") {
+        return format!(
+            "gh is not signed in at {host}. Run gh auth login --hostname {host} in a terminal."
+        );
+    }
+    if said.contains("HTTP 404") {
+        return format!(
+            "There is no {repository} at {host}, or your sign-in in gh may not see it."
+        );
+    }
+    format!("{host} could not be asked about {repository}: {said}")
 }
 
 /// The first empty line ends the lines about an answer.

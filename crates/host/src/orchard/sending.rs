@@ -7,10 +7,10 @@ use orchard_core::{
     loose_words::{Does, apart, in_title},
     point::{Point, Stage},
 };
-use orchard_runner::{Commit, OneCommit, Place, Request, SignIn, Upstream, author};
+use orchard_runner::{Commit, Got, Known, OneCommit, Place, Request, SignIn, Upstream, author};
 use orchard_store::{
     CheckState, CheckView, NewSending, PhaseView, ProjectView, ResultView, SendingState,
-    SendingView, TaskView, UpstreamView,
+    SendingView, TaskView, There as Has, UpstreamView,
 };
 use tokio::time::sleep;
 
@@ -35,6 +35,11 @@ const SETTINGS: [&str; 2] = ["HOME", "XDG_CONFIG_HOME"];
 fn blocked(why: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
+
+const ALL: Has = Has {
+    branch: Some(true),
+    request: Some(true),
+};
 
 type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
 
@@ -352,7 +357,10 @@ impl Orchard {
         }
         let long = |text: &str, most: usize| text.chars().count() > most;
         let problem = title_problem(&send.title).or_else(|| {
-            let why = match (long(&send.title, LONGEST_TITLE), long(&send.text, LONGEST_TEXT)) {
+            let why = match (
+                long(&send.title, LONGEST_TITLE),
+                long(&send.text, LONGEST_TEXT),
+            ) {
                 (true, _) => format!("The title can have {LONGEST_TITLE} characters at most."),
                 (_, true) => format!("The text can have {LONGEST_TEXT} characters at most."),
                 _ => return None,
@@ -417,11 +425,11 @@ impl Orchard {
             return Ok(());
         };
         let request = self.request(&old)?;
-        let Some(number) = runner(move || request.find()).await? else {
+        let Some(number) = runner(move || request.find(true)).await? else {
             return Ok(());
         };
         let open = SendingState::Open(show::whole(number));
-        self.store.sent(SPACE, &old.id, &open).await?;
+        self.store.sent(SPACE, &old.id, &open, ALL).await?;
         self.changed();
         Err(outdated("The earlier pull request was opened after all."))
     }
@@ -464,15 +472,16 @@ impl Orchard {
         };
         let project = project.to_owned();
         self.spawn(|orchard| async move {
-            let state = match orchard.bring(&project, &one).await {
-                Ok(state) => state,
-                Err(refusal) => SendingState::Half {
-                    pushed: false,
-                    why: refusal.message,
-                },
+            let (state, there) = match orchard.bring(&project, &one).await {
+                Ok(done) => done,
+                // Nothing of this try has left.
+                Err(refusal) => {
+                    let why = refusal.message;
+                    (SendingState::Half { why }, one.there)
+                }
             };
             // Without this it would look as if Orchard were still at it.
-            while let Err(error) = orchard.store.sent(SPACE, &one.id, &state).await {
+            while let Err(error) = orchard.store.sent(SPACE, &one.id, &state, there).await {
                 eprintln!("How far a pull request came could not be written down: {error}");
                 if orchard.is_closing() {
                     return;
@@ -484,7 +493,7 @@ impl Orchard {
         Ok(())
     }
 
-    async fn bring(&self, project: &str, one: &SendingView) -> Reply<SendingState> {
+    async fn bring(&self, project: &str, one: &SendingView) -> Reply<(SendingState, Has)> {
         // The one that was made at the tap can be gone after a power cut. It is the same again.
         let commit = self.commit_of(project, &one.what).await?;
         if commit.as_str() != one.what.commit {
@@ -494,12 +503,29 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
-        Ok(match runner(move || Ok(copy.send(&request))).await? {
-            Ok(number) => SendingState::Open(show::whole(number)),
-            Err(half) => SendingState::Half {
-                pushed: half.pushed,
-                why: half.why,
-            },
+        let before = |known: Option<bool>| match known {
+            Some(true) => Known::Yes,
+            Some(false) => Known::No,
+            None => Known::Maybe,
+        };
+        let got = Got {
+            branch: before(one.there.branch),
+            request: before(one.there.request),
+        };
+        Ok(match runner(move || Ok(copy.send(&request, got))).await? {
+            Ok(number) => (SendingState::Open(show::whole(number)), ALL),
+            Err(half) => {
+                let after = |known| match known {
+                    Known::Yes => Some(true),
+                    Known::No => Some(false),
+                    Known::Maybe => None,
+                };
+                let there = Has {
+                    branch: after(half.got.branch),
+                    request: after(half.got.request),
+                };
+                (SendingState::Half { why: half.why }, there)
+            }
         })
     }
 

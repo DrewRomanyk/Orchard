@@ -366,14 +366,24 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Open(number) => (SendingState::Open, Some(*number), None),
-        store::SendingState::Half { pushed: true, why } => {
-            let why = format!(
-                "The commit is at {}, but there is no pull request yet. {why}",
-                what.repository
-            );
-            (SendingState::Half, None, Some(why))
+        store::SendingState::Half { why } => {
+            let has = match (one.there.branch, one.there.request) {
+                (Some(false), _) => format!("Nothing of it is at {}.", what.repository),
+                (Some(true), Some(_)) => format!(
+                    "The branch is at {}, and there is no pull request yet.",
+                    what.repository
+                ),
+                (Some(true), None) => format!(
+                    "The branch is at {}. Nobody knows whether the pull request is open.",
+                    what.repository
+                ),
+                (None, _) => format!(
+                    "Nobody knows whether anything of it is at {}.",
+                    what.repository
+                ),
+            };
+            (SendingState::Half, None, Some(format!("{why} {has}")))
         }
-        store::SendingState::Half { why, .. } => (SendingState::Half, None, Some(why.clone())),
     };
     SentPullRequest {
         shown: sending(one),

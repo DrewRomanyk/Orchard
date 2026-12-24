@@ -990,6 +990,7 @@ CREATE TABLE IF NOT EXISTS members (
 -- What the owner sent, or began to send, to the place of the project. It is written down before
 -- anything leaves this computer, with all that goes into the commit, so a second try makes the same
 -- one. `at` is in seconds, as in the commit. `tries` goes up with every tap that sends.
+-- `branch_there` and `request_there` say what the place has of it, as far as anybody knows.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1012,13 +1013,15 @@ CREATE TABLE IF NOT EXISTS sendings (
     commit_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('sending', 'half', 'open', 'set_aside')),
     tries INTEGER NOT NULL DEFAULT 1,
-    pushed INTEGER NOT NULL DEFAULT 0 CHECK (pushed IN (0, 1)),
+    branch_there TEXT NOT NULL DEFAULT 'no' CHECK (branch_there IN ('no', 'yes', 'maybe')),
+    request_there TEXT NOT NULL DEFAULT 'no' CHECK (request_there IN ('no', 'yes', 'maybe')),
     number INTEGER,
     problem TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
-    CHECK ((state = 'open') = (number IS NOT NULL))
+    CHECK ((state = 'open') = (number IS NOT NULL)),
+    CHECK ((state = 'open') = (request_there = 'yes'))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task) WHERE state <> 'set_aside';

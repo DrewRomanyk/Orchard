@@ -147,7 +147,8 @@ impl Orchard {
         let commits = new.iter().map(|one| Commit::parse(&one.commit));
         let commits = commits.collect::<orchard_runner::Result<Vec<_>>>()?;
         // What was accepted and what was sent of it are two commits, and one of them is enough.
-        let same = |at: usize| (0..new.len()).filter(move |other| new[*other].result == new[at].result);
+        let same =
+            |at: usize| (0..new.len()).filter(move |other| new[*other].result == new[at].result);
         let heads = branches.iter().map(|(_, at)| Commit::parse(at));
         let heads = heads.collect::<orchard_runner::Result<Vec<_>>>()?;
         let has = runner(move || {
@@ -161,7 +162,11 @@ impl Orchard {
                 continue;
             }
             let by_branch = || {
-                let of = same(at).flat_map(|at| branches.iter().zip(has.iter().map(move |has| (at, has[at]))));
+                let of = same(at).flat_map(|at| {
+                    branches
+                        .iter()
+                        .zip(has.iter().map(move |has| (at, has[at])))
+                });
                 of.map(|(branch, (at, has))| (branch, &new[at].commit, has))
             };
             let holder = by_branch().find(|(.., has)| *has == Some(true));

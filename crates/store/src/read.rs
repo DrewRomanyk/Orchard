@@ -16,13 +16,13 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     PluginRun, Store,
     board::{Board, Look, PlanView},
-    sendings::{SendingView, sending},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
     leads::Lead,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
+    sendings::{SendingView, sending},
     values::{FACTS, PhaseFacts, from_json},
     workers::Worker,
 };
