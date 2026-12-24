@@ -198,10 +198,28 @@ CREATE TABLE IF NOT EXISTS plugin_accounts (
     reach TEXT NOT NULL,
     shown TEXT NOT NULL,
     confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    -- 0 once the owner took it back, until they confirm it again. The row stays, because it says whose
+    -- the earlier runs are.
+    holds INTEGER NOT NULL DEFAULT 1 CHECK (holds IN (0, 1)),
     PRIMARY KEY (space, account),
     UNIQUE (space, plugin, theirs),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, plugin) REFERENCES plugins (space, id)
+) STRICT;
+
+-- Each yes that the owner took back: to the plugin itself, or to one of its accounts. `allowed` is all
+-- that they had said yes to. Nothing changes it later.
+CREATE TABLE IF NOT EXISTS taken_back (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    plugin TEXT NOT NULL,
+    account TEXT,
+    allowed TEXT NOT NULL,
+    allowed_at TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    by TEXT NOT NULL,
+    FOREIGN KEY (space, plugin) REFERENCES plugins (space, id),
+    FOREIGN KEY (space, account) REFERENCES plugin_accounts (space, account)
 ) STRICT;
 
 -- Each time the owner accepted that nobody can prove that everything of a run on this account has

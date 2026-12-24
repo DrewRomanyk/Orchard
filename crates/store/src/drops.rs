@@ -8,7 +8,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
     leads::hand_up_held,
-    runs::cut_off,
+    runs::{Of, cut_off},
     tasks::project_of,
     values::json,
 };
@@ -161,5 +161,5 @@ pub(crate) async fn cancel(
         .bind(initiative)
         .execute(&mut *tx)
         .await?;
-    cut_off(tx, tap.space, Some(task), None).await
+    cut_off(tx, tap.space, Of::Task(task)).await
 }
