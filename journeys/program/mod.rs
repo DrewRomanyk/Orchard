@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_runner::room::FULL;
+use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -320,6 +320,12 @@ pub fn path() -> String {
     format!("{}:/usr/bin:/bin", node.display())
 }
 
+/// The same for programs with a `HOME` of their own. Apple's shim for git would note each of these in
+/// the cache of whoever runs this test. A toolbox has the real git before it.
+pub fn path_for_another_home() -> String {
+    Toolbox::new(&path(), &env::home_dir().unwrap()).path
+}
+
 /// A running Orchard with a signed-in owner.
 pub struct Orchard {
     program: Child,
@@ -525,7 +531,11 @@ impl Orchard {
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
-        let path = format!("{}:{}", tools.display(), path());
+        let rest = match variable {
+            Some(("HOME", _)) => path_for_another_home(),
+            _ => path(),
+        };
+        let path = format!("{}:{rest}", tools.display());
         Self::serve(program, &own, variable, &path)
     }
 
