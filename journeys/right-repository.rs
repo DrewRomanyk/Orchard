@@ -8,6 +8,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Stdio},
+    time::SystemTime,
 };
 
 use program::*;
@@ -242,18 +243,28 @@ fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
     let hook = folder.join(".hooks/post-checkout");
     fs::write(&hook, "#!/bin/sh\ntouch the-owners-ran\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    // Git runs both when it looks for changes.
+    for name in ["post-index-change", "monitor"] {
+        fs::copy(&hook, folder.join(".hooks").join(name)).unwrap();
+        fs::write(folder.join(".hooks").join(name), "#!/bin/sh\n").unwrap();
+    }
     fs::write(folder.join("README.md"), "Bells\n").unwrap();
     git(&folder, &["add", "."]);
     git(&folder, &["commit", "--quiet", "--message=Bells"]);
     git(&folder, &["config", "core.hooksPath", ".hooks"]);
+    git(&folder, &["config", "core.fsmonitor", ".hooks/monitor"]);
     fs::write(folder.join("README.md"), "Bells, unfinished\n").unwrap();
 
-    place.script(
-        "implement",
-        "call take_messages {}\n\
-         append .hooks/post-checkout touch the-agent-ran\nappend quiet.txt Hush.\n\
-         call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n",
+    let marks = ["index", "monitor"].map(|name| place.path(&format!("the-agents-{name}-ran")));
+    let steps = format!(
+        "call take_messages {{}}\nappend .hooks/post-checkout touch the-agent-ran\n\
+         append .hooks/post-index-change touch {}\nappend .hooks/monitor touch {}\n\
+         append quiet.txt Hush.\n\
+         call finish_phase {{\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}}\nfinish\n",
+        marks[0].display(),
+        marks[1].display()
     );
+    place.script("implement", &steps);
     let host = Orchard::start(&place);
     let own = json!(folder.join(".git"));
     let bells = host.tap("/api/projects", &project(&folder, &own));
@@ -307,8 +318,26 @@ fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
         said.contains("already exists") && said.contains("No folder was made"),
         "{said}"
     );
-    assert_eq!(paste(text(&first["remove"])), "");
-    assert!(!new.exists());
+
+    // Without the switches, removing it runs what the agent wrote.
+    let remove = text(&first["remove"]);
+    let both = " -c core.hooksPath=/dev/null -c core.fsmonitor=false";
+    let forget = || marks.each_ref().map(|mark| fs::remove_file(mark).is_ok());
+    let stir = || {
+        let readme = fs::File::options().append(true).open(new.join("README.md"));
+        readme
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        forget();
+    };
+    stir();
+    paste(&remove.replace(both, ""));
+    assert_eq!((forget(), new.exists()), ([true, true], false));
+    paste(taking);
+    stir();
+    assert_eq!(paste(remove), "");
+    assert_eq!((forget(), new.exists()), ([false, false], false));
 
     // A newer result comes while the owner still has the old command. It gives what they saw.
     let (at, mut back) = decide(&host.task(task), BUILD, "send_back");

@@ -1587,10 +1587,11 @@ export class Mock {
     if (result.decision || phase.readOnly || result.commit === phase.baseCommit) return result;
     const { id, repo } = this.project(task.projectId);
     const [git, folder] = [`git -C ${repo}`, `${repo}-try-${result.commit.slice(0, 7)}`];
+    const quiet = "-c core.hooksPath=/dev/null -c core.fsmonitor=false";
     const copy = `/Users/drew/.orchard/private/projects/${id}.git`;
     return { ...result, testIt: {
-      folder, remove: `${git} worktree remove ${folder}`,
-      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} -c core.hooksPath=/dev/null worktree add --detach ${folder} ${result.commit}`,
+      folder, remove: `${git} ${quiet} worktree remove ${folder}`,
+      take: `${git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head ${copy} ${result.commit} && ${git} ${quiet} worktree add --detach ${folder} ${result.commit}`,
     } };
   }
 

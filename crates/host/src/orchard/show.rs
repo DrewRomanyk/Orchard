@@ -59,19 +59,21 @@ impl Copied {
     /// installation. So it runs none from a folder of hooks. Hooks and filters that the owner's
     /// settings name by a command still run, as for every checkout, because without the filters the
     /// files could be different ones. Later commands inside that folder do run hooks, and with a
-    /// relative `core.hooksPath` those are the agent's.
+    /// relative `core.hooksPath` those are the agent's. Removing the folder looks for changes in it,
+    /// so it needs the same switches.
     fn test_it(&self, commit: &str) -> TestIt {
         let mut folder = self.repo.clone().into_os_string();
         folder.push(format!("-try-{}", commit.get(..7).unwrap_or(commit)));
         let git = format!("git -C {}", quoted(self.repo.as_os_str()));
+        let quiet = format!("{git} -c core.hooksPath=/dev/null -c core.fsmonitor=false");
         let (copy, new) = (quoted(self.copy.as_os_str()), quoted(&folder));
         TestIt {
             take: format!(
                 "{git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
-                 {copy} {commit} && {git} -c core.hooksPath=/dev/null worktree add --detach {new} \
+                 {copy} {commit} && {quiet} worktree add --detach {new} \
                  {commit} || echo '{NOT_TAKEN}'"
             ),
-            remove: format!("{git} worktree remove {new}"),
+            remove: format!("{quiet} worktree remove {new}"),
             folder: folder.to_string_lossy().into(),
         }
     }
