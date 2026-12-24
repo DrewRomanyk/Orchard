@@ -120,6 +120,7 @@ test("a decided or replaced result has no link any more, and only one that waits
   mock.previewIs("ended", { why: DECIDED });
   await expect(part(page)).toContainText(`This is about an earlier result of this phase. It ended. ${DECIDED}`);
   await expect(go(page)).toHaveText("Try it");
+  await part(page).getByRole("button", { name: "I read what changed" }).click();
   await go(page).click();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
