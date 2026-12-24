@@ -227,7 +227,7 @@ test("a form whose “Create task” is on its way is still locked when the owne
   mock.slow = 1500;
   await create.click();
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText("Needs you");
+  await expect(page.locator("h1")).toContainText("need you");
   await page.goBack();
   await expect(title).toBeDisabled();
   await expect(create).toBeDisabled();
