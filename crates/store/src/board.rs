@@ -67,7 +67,7 @@ pub struct WaitView {
     /// The owner set it, or the Lead put this stricter one in place of one that they set.
     pub by_owner: bool,
     /// It counts as merged, and the base branch of its project does not show the accepted commit. So
-    /// a worker that starts now may not get that code.
+    /// a worker that starts now may not get that code. Never for a review, which has none.
     pub not_in_base: bool,
     /// The first step that this still holds back or will, in a sentence. `None` once the point is
     /// reached or the task is finished.
@@ -723,7 +723,7 @@ impl<'a> Look<'a> {
                     && self
                         .board
                         .find(&wait.on)
-                        .is_some_and(|other| !other.in_base()),
+                        .is_some_and(|other| !other.only_reads && !other.in_base()),
                 says: at.and_then(|at| self.says_of(known, at, wait, reads)),
             }
         });

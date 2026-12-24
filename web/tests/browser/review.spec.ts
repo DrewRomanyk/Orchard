@@ -112,3 +112,43 @@ test("the owner's own branch runs the checks at once, and what cannot be read sa
   mock.changed([], ["prj-orchard"]);
   await expect(page.getByText("First name the repository on GitHub in")).toBeVisible();
 });
+
+test("a review of somebody else's copy offers nothing that the Host refuses for it", async ({ page, orchard }) => {
+  place(orchard);
+  outside(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  const task = mock.world.tasks.at(-1)!;
+  const phase = task.phaseDetails[0]!;
+
+  // Its question can be the author's words, so no Lead gets it, although this project has one.
+  expect(mock.project("prj-orchard").lead).toBeDefined();
+  const like = structuredClone(mock.world.tasks.flatMap(({ requests }) => requests).find(({ state, leadNote, original }) => state === "open" && !leadNote && !original)!);
+  task.requests = [{ ...like, id: "q-theirs", phaseId: phase.id, publication: 1, revision: 1, with: "owner" }];
+  phase.status = "asks";
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByRole("button", { name: /^Record for r1/ })).toBeVisible();
+  await expect(page.getByText("Or ask the project’s Lead")).toHaveCount(0);
+
+  task.requests = [];
+  Object.assign(phase.run!, { endedAt: "2026-12-24T10:00:00Z", ending: "stopped" });
+  phase.status = "stopped";
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByRole("radio", { name: /^Codex through t3-code An agent through a plugin works outside/ })).toBeDisabled();
+
+  mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
+  mock.finish(phase, task);
+  mock.changed([task.id], [task.projectId]);
+  await expect(page.getByText("Every acceptance case passes.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Try it yourself" })).toHaveCount(0);
+
+  // One zero byte is enough for git. The owner has to know that something is there that they do not see.
+  mock.world.changes.set(phase.save!.commit, [{ path: "ring.txt", added: 0, removed: 0 }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
+  await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
+  const files = page.getByRole("tabpanel", { name: "Changes" });
+  await expect(files).toContainText("ring.txtbinaryGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
+  await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
+});

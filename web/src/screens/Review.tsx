@@ -214,7 +214,7 @@ function About({ of }: { of: Incoming }) {
   return (
     <>
       <Facts rows={[
-        ["Read there", <><Link host={of.host} link={of.link} />, <When at={of.readAt} /></>],
+        ["Link", <><Link host={of.host} link={of.link} />, read at <When at={of.readAt} /></>],
         ["Written by", <Author author={of.author} />],
         ["Comes from", <From whose={of.whose} copy={of.copy} />],
         ["For", <Name of={of.onto} />],
@@ -288,7 +288,7 @@ export function Reviews({ of }: { of: Review }) {
         ["Pull request", <Link host={of.host} link={of.link} />],
         ["Written by", <Author author={of.author} />],
         ["Comes from", <From whose={of.whose} copy={of.copy} />],
-        ["Commit", <><code>{short(of.version)}</code>, read there <When at={of.readAt} /></>],
+        ["Commit", <><code>{short(of.version)}</code>, read at <When at={of.readAt} /></>],
         ["Checks", of.checks.length ? <><Inert text={list(of.checks)} />, on the author’s code</> : "None runs the author’s code"],
         ...(of.follows === undefined ? [] : [["Before", <a className="text-primary" href={href(["tasks", of.follows])}>The review of an earlier look</a>] as [string, ReactNode]]),
       ]} />

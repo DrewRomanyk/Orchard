@@ -281,7 +281,22 @@ fn one_tap_reviews_exactly_what_was_shown() {
         "only on a Mac"
     };
     assert!(why.contains(says), "{why}");
+    // Another task waits for it. Nothing is ever merged here, so its acceptance is all there is.
+    let next = orchard.add_task(&project, "Take it");
+    let wait = json!({ "on": id, "step": "phase", "phase": "Implement", "until": "merged" });
+    let waits = format!("/api/tasks/{next}/waits");
+    orchard.tap(&waits, &json!({ "version": 0, "waits": [wait] }));
+    let implement = |status: &str| orchard.until_status(&next, "Implement", status);
+    assert_eq!(implement("blocked")["plan"]["waits"][0]["reads"], "not_yet");
     let task = orchard.accept(id, "Review", false);
+    let free = implement("ready");
+    let wait = &free["plan"]["waits"][0];
+    assert_eq!(
+        (&wait["reads"], &wait["notInBase"]),
+        (&json!("reached"), &json!(false)),
+        "{free:#}"
+    );
+    assert_eq!(phase(&free, "Implement")["startsWithout"], Value::Null);
     place.assert_untouched(&before);
     // Nothing of it goes anywhere. Above all it is never sent as the owner's own work.
     assert_eq!(task["stage"], "done");

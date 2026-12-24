@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ChangedName, Changes, FileKind } from "../api/types.ts";
+import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
@@ -11,8 +11,11 @@ const BECOMES: Record<FileKind, string> = {
   link: "is a link now",
 };
 
-/** `closed` shows the names only, until one opens a file. */
-export function Files({ changes: { files, more }, closed = false }: { changes: Changes; closed?: boolean }) {
+/** Git counts no lines of what it takes for binary, which an author can bring about with one byte. One that is too long has its number. */
+const isBinary = ({ patch, added, removed }: FileChange) => patch === undefined && added === 0 && removed === 0;
+
+/** `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner. */
+export function Files({ changes: { files, more }, closed = false, reviewed = false }: { changes: Changes; closed?: boolean; reviewed?: boolean }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-muted-foreground">{count(files.length + more.length, "file")} changed</p>
@@ -20,10 +23,12 @@ export function Files({ changes: { files, more }, closed = false }: { changes: C
         <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <Inert text={file.path} />
-            <Much of={file} />
+            {isBinary(file) ? <span className="ml-2.5 text-sm font-normal text-muted-foreground">binary</span> : <Much of={file} />}
           </Summary>
-          {file.patch === undefined
-            ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here, or not text.</p>
+          {isBinary(file)
+            ? <p className="px-3 pb-2.5">Git takes this file for binary, so its content is not shown here.{reviewed && " The reviewer’s git does show it."}</p>
+            : file.patch === undefined
+            ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here.</p>
             : <Patch text={file.patch} />}
         </details>
       ))}
