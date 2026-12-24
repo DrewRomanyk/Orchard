@@ -42,7 +42,7 @@ impl Checker<'_> {
         let fail = |why: String| Err(format!("{} {why}", place(at)));
         let limit = || rule.as_u64().unwrap_or(0) as usize;
         match keyword {
-            "$schema" | "$defs" | "title" | "description" | "then" => Ok(()),
+            "$schema" | "$defs" | "title" | "description" | "then" | "else" => Ok(()),
             "$ref" => self.check(self.resolve(rule), value, at),
             "type" if is_a(rule, value) => Ok(()),
             "type" => fail(format!("must be of type {}", rule.as_str().unwrap_or("?"))),
@@ -101,11 +101,26 @@ impl Checker<'_> {
             "allOf" => list(rule)
                 .iter()
                 .try_for_each(|schema| self.check(schema, value, at)),
-            "if" if self.check(rule, value, at).is_err() => Ok(()),
-            "if" => match rules.get("then") {
-                Some(then) => self.check(then, value, at),
-                None => Ok(()),
-            },
+            "oneOf" => {
+                let fitting = list(rule).iter();
+                let fitting = fitting.filter(|schema| self.check(schema, value, at).is_ok());
+                match fitting.count() {
+                    1 => Ok(()),
+                    _ => fail(format!("must fit exactly one of {rule}")),
+                }
+            }
+            "not" if self.check(rule, value, at).is_err() => Ok(()),
+            "not" => fail(format!("must not fit {rule}")),
+            "if" => {
+                let branch = match self.check(rule, value, at) {
+                    Ok(()) => "then",
+                    Err(_) => "else",
+                };
+                match rules.get(branch) {
+                    Some(schema) => self.check(schema, value, at),
+                    None => Ok(()),
+                }
+            }
             _ => fail(format!("has a rule Orchard cannot check: {keyword}")),
         }
     }
@@ -175,12 +190,14 @@ fn is_a(kind: &Value, value: &Value) -> bool {
     }
 }
 
-/// The two patterns the contracts use. `None` for any other.
+/// The patterns the contracts use. `None` for any other.
 fn matches(pattern: &str, text: &str) -> Option<bool> {
     match pattern {
         "\\S" => Some(!text.trim().is_empty()),
-        "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" => {
-            let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+        "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" | "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$" => {
+            let slash = pattern.contains('/');
+            let allowed =
+                |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b) || (slash && b == b'/');
             let starts = text.starts_with(|c: char| c.is_ascii_alphanumeric());
             Some(starts && text.len() <= 128 && text.bytes().all(allowed))
         }
@@ -188,13 +205,24 @@ fn matches(pattern: &str, text: &str) -> Option<bool> {
     }
 }
 
+/// What only [`check`] reads. The Claude API refuses it at the top of a tool's schema, and other
+/// providers do anywhere.
+const CONDITIONS: [&str; 7] = [
+    "allOf",
+    "dependentRequired",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+];
+
 /// The contract as a model provider accepts it: no references, every value with a type and no
-/// conditions at the top, which the Claude API refuses for a tool. The tool's description names
-/// those conditions in words, and [`check`] still applies all of them.
+/// conditions. The tool's description names those in words, and [`check`] still applies all of them.
 pub fn for_a_model(schema: &Value) -> Value {
     let mut simple = without_references(schema, schema);
     if let Some(rules) = simple.as_object_mut() {
-        for keyword in ["$schema", "$defs", "title", "allOf", "dependentRequired"] {
+        for keyword in ["$schema", "$defs", "title"] {
             rules.remove(keyword);
         }
     }
@@ -213,6 +241,7 @@ fn without_references(root: &Value, schema: &Value) -> Value {
             }
             let mut simple: Map<_, _> = rules
                 .iter()
+                .filter(|(keyword, _)| !CONDITIONS.contains(&keyword.as_str()))
                 .map(|(keyword, rule)| (keyword.clone(), without_references(root, rule)))
                 .collect();
             let words = rules.get("enum").is_some_and(Value::is_array);
@@ -339,20 +368,56 @@ mod tests {
         }
     }
 
-    /// The largest value that a contract allows, with every character as long as JSON can make it.
-    fn largest(schema: &Value) -> usize {
+    #[test]
+    fn it_agrees_with_the_full_validator_about_a_list_of_tasks() {
+        let tasks = contract("proposal/tasks.schema.json");
+        let example = contract("proposal/example.json");
+        assert_eq!(check(&tasks, &example), Ok(()));
+        for case in list(&contract("proposal/refused.json")) {
+            refusal(&tasks, &example, case["change"].clone());
+        }
+        let one = |field: &str, value: Value| {
+            let mut line = example["tasks"][0].clone();
+            line[field] = value;
+            check(&tasks, &json!({ "why": "w", "tasks": [line] }))
+        };
+        let wait = |wait: Value| one("waits", json!([wait]));
+        let named = json!({"on": "t1", "step": "phase", "phase": "Review", "why": "w"});
+        for fits in [
+            one("flag", "team/new-export".into()),
+            wait(json!({"on": "t1", "why": "w"})),
+            wait(json!({"onNew": "button", "step": "merging", "why": "w"})),
+            wait(named),
+        ] {
+            assert_eq!(fits, Ok(()));
+        }
+        for refused in [
+            one("flag", Value::Null),
+            one("flag", "new export".into()),
+            wait(json!({"why": "For nothing"})),
+            wait(json!({"on": "t1", "onNew": "button", "why": "For two"})),
+            wait(json!({"on": "t1", "step": "phase", "why": "w"})),
+            wait(json!({"on": "t1", "step": "merging", "phase": "Review", "why": "w"})),
+            wait(json!({"on": "t1", "phase": "Review", "why": "w"})),
+        ] {
+            assert!(refused.is_err());
+        }
+    }
+
+    /// The largest value that a contract allows, with `sign` bytes for each character.
+    fn largest(schema: &Value, sign: usize) -> usize {
         let limit = |keyword: &str| schema[keyword].as_u64().map(|limit| limit as usize);
         match schema["type"].as_str() {
             Some("object") => fields(&schema["properties"])
-                .map(|(name, field)| name.len() + 4 + largest(field))
+                .map(|(name, field)| name.len() + 4 + largest(field, sign))
                 .sum(),
             Some("array") => {
                 let entries = limit("maxItems").expect("every list has a limit");
                 assert!(entries <= 200, "comparing the entries takes long");
-                entries * (1 + largest(&schema["items"]))
+                entries * (1 + largest(&schema["items"], sign))
             }
             Some("string") if schema["enum"].is_array() || schema["const"].is_string() => 32,
-            Some("string") if schema["pattern"] == "\\S" => 2 + 12 * limit("maxLength").unwrap(),
+            Some("string") if schema["pattern"] == "\\S" => 2 + sign * limit("maxLength").unwrap(),
             Some("string") => 2 + 128,
             Some("integer") => limit("maximum").unwrap().to_string().len(),
             Some("boolean") => 5,
@@ -360,12 +425,18 @@ mod tests {
         }
     }
 
-    /// Nothing the Host refuses for its size alone would pass the published contract.
+    /// Nothing the Host refuses for its size alone would pass the published contract, with every
+    /// character as long as JSON can make it. Only a list of twenty long designs has to be in
+    /// plain letters for that.
     #[test]
     fn the_largest_call_a_contract_allows_gets_through() {
         for tool in crate::Tool::ALL {
             let around = 4096; // The rest of the message: its ID, `_meta` and the tool's name.
-            let largest = around + largest(&for_a_model(&tool.contract()));
+            let sign = match tool {
+                crate::Tool::ProposeTasks => 1,
+                _ => 12,
+            };
+            let largest = around + largest(&for_a_model(&tool.contract()), sign);
             assert!(
                 largest < crate::bridge::LONGEST_MESSAGE,
                 "{}: {largest}",

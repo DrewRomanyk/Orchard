@@ -112,7 +112,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
-const VERSION: i64 = 13;
+const VERSION: i64 = 14;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -175,6 +175,17 @@ impl Store {
         if version < 4 {
             // It moved a task up whenever its merge was read again.
             tx.execute("DROP TRIGGER IF EXISTS words_update").await?;
+        }
+        if version == 13 {
+            // Older data has no such table yet, and gets it with this.
+            tx.execute(sqlx::raw_sql(
+                "ALTER TABLE sendings ADD COLUMN internal INTEGER NOT NULL DEFAULT 0
+                    CHECK (internal IN (0, 1));
+                ALTER TABLE sendings ADD COLUMN merged_as TEXT;
+                ALTER TABLE sendings ADD COLUMN let_be INTEGER NOT NULL DEFAULT 0
+                    CHECK (let_be IN (0, 1));",
+            ))
+            .await?;
         }
         // Also for this version. One from before there were numbers can have used the data since.
         tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

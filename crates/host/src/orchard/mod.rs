@@ -13,7 +13,9 @@ mod checks;
 mod demo;
 mod fault;
 mod first;
+mod follow;
 mod lead;
+mod lists;
 mod merges;
 mod owner;
 mod places;
@@ -118,6 +120,12 @@ pub struct Parts {
     trials: trials::Trials,
     heads: Mutex<HashMap<String, projects::Head>>,
     upstreams: Mutex<HashMap<String, upstream::Asked>>,
+    /// The try of each half one that can still arrive, and when it ended.
+    settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
+    /// The tries that ended half, and of which nobody could find out more after waiting long enough.
+    unsure: Mutex<HashMap<String, i64>>,
+    /// How asking about each opened pull request went.
+    followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
@@ -244,6 +252,9 @@ impl Orchard {
             trials: trials::Trials::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
+            settling: Mutex::default(),
+            unsure: Mutex::default(),
+            followed: Mutex::default(),
             looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
@@ -483,6 +494,13 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         let found = projects.into_iter().find(|project| project.id == id);
         found.ok_or_else(|| nothing_here("project"))
+    }
+
+    /// The Lead's list with this number, if it is for this project.
+    async fn proposal_of(&self, project: &str, number: i64) -> Reply<orchard_store::ProposalView> {
+        let view = self.store.proposal(SPACE, number).await?;
+        let view = view.filter(|view| view.project == project);
+        view.ok_or_else(|| nothing_here("list"))
     }
 
     async fn account_names(&self) -> Reply<BTreeMap<String, String>> {

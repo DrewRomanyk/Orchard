@@ -41,7 +41,7 @@ function useAgain(plugins: All | undefined) {
   const waits = plugins?.attached.some((one) => one.agreedAt !== undefined && (one.accounts.length === 0 || one.accounts.some(({ why }) => why !== undefined)));
   useEffect(() => {
     if (!waits) return;
-    const timer = setInterval(() => { if (!document.hidden) host.again(paths.read.plugins); }, SOON);
+    const timer = setInterval(() => { if (!document.hidden) void host.again(paths.read.plugins); }, SOON);
     return () => clearInterval(timer);
   }, [host, waits]);
 }

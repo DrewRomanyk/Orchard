@@ -1,6 +1,6 @@
 import type { Read } from "./host.ts";
 import type {
-  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Plugins, Project, Repository, SkillText, Task, TaskSummary, Trial,
+  Account, Bundles, Changes, DesignRevision, Feedback, Id, Inbox, Initiative, InitiativeSummary, LeadMessage, LogLine, NewsLine, Pack, Plugins, Project, Proposal, PullRequest, Repository, SkillText, Task, TaskSummary, Trial,
 } from "./types.ts";
 
 /** One segment of an address. IDs can come from a link, so they may not climb out of theirs. */
@@ -30,6 +30,8 @@ export const read = {
   tasks: (id: Id) => `${project(id)}/tasks` as Read<TaskSummary[]>,
   allTasks: "/api/tasks" as Read<TaskSummary[]>,
   task: (id: Id) => task(id) as Read<Task>,
+  /** What would be sent of a finished task. The Host asks GitHub for it. */
+  pullRequest: (id: Id) => `${task(id)}/pull-request` as Read<PullRequest>,
   initiatives: "/api/initiatives" as Read<InitiativeSummary[]>,
   initiative: (id: Id) => initiative(id) as Read<Initiative>,
   /** Commands the owner tried before saving them, newest first. */
@@ -45,5 +47,7 @@ export const read = {
   feedback: (id: Id) => `${project(id)}/feedback` as Read<Feedback[]>,
   /** What the owner and the Lead wrote to each other: the newest 100, oldest first. */
   leadTalk: (id: Id) => leadTalk(id) as Read<LeadMessage[]>,
+  /** The newest list of tasks that the Lead proposed, or none. */
+  proposals: (id: Id) => `${project(id)}/proposals` as Read<Proposal[]>,
   leadNotes: (id: Id) => `${project(id)}/lead/notes` as Read<Changes>,
 };

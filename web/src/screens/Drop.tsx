@@ -12,7 +12,7 @@ import { isRunning, list } from "../ui/words.ts";
 import { approved, designChanged, undecided } from "./facts.ts";
 
 /** The accepted result of the whole task, if every phase has one. */
-const delivered = ({ phaseDetails }: Task) => (phaseDetails.every((p) => p.status === "done") ? phaseDetails.at(-1)?.result?.id : undefined);
+export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every((p) => p.status === "done") ? phaseDetails.at(-1)?.result?.id : undefined);
 
 /** The titles of other tasks, once they are here. */
 function useTitles(ids: string[]): { id: string; title: string }[] | undefined {

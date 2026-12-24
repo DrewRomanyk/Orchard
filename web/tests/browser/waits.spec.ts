@@ -179,6 +179,25 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   expect(mock.task("t-late").waitedForBy).toEqual([]);
 });
 
+test("a later phase that waits for a merge is said to go on without the merged code", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const form = await change(page);
+  await pick(form, "Refuse late saves from a stopped worker");
+  const row = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
+  const says = row.getByText("Review goes on from the result before it, so it may not get the merged code. Only Build starts from the base branch.");
+  await expect(row.getByLabel("Until")).toHaveValue("merged");
+  await expect(says).toHaveCount(0);
+  await row.getByLabel("What waits").selectOption("Review");
+  await expect(says).toBeVisible();
+  await audit(page);
+  await row.getByLabel("Until").selectOption("It is accepted");
+  await expect(says).toHaveCount(0);
+  await row.getByLabel("Until").selectOption("done");
+  await expect(says).toBeVisible();
+  await row.getByLabel("What waits").selectOption("Merging, which you do");
+  await expect(says).toHaveCount(0);
+});
+
 test("a list that cannot be is refused in the Host's words, and stays as the owner wrote it", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs");

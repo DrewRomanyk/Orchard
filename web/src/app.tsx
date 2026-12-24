@@ -33,7 +33,7 @@ function Gate({ pages }: { pages: ReactNode }) {
       </main>
     );
   }
-  if (out) return <><SignIn ended={phase.ended} /><Ended byItself={phase.ended === "itself"} /></>;
+  if (out) return <><SignIn ended={phase.ended} problem={phase.problem} /><Ended byItself={phase.ended === "itself"} /></>;
   return <Fragment key={phase.session}>{pages}</Fragment>;
 }
 

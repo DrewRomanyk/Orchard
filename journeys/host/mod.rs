@@ -177,7 +177,7 @@ impl OwnerDesk for Desk {
 
     samples! {
         show projects() -> Vec<Project> = vec![samples::project(None)];
-        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![] };
+        show inbox() -> Inbox = Inbox { items: vec![], initiatives: 0, plugins: 0, leads: vec![], proposals: vec![] };
         show tasks() -> Vec<TaskSummary> = vec![samples::summary()];
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
@@ -196,6 +196,7 @@ impl OwnerDesk for Desk {
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
@@ -203,6 +204,8 @@ impl OwnerDesk for Desk {
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
+        tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap renew_checks(RenewChecks) -> Task = samples::full_task();
@@ -236,6 +239,7 @@ impl OwnerDesk for Desk {
         tap take_up(TakeUpTask) -> Task = samples::full_task();
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
         tap finish_pull_request(FinishPullRequest) -> Task = samples::full_task();
+        tap leave_pull_request(LeavePullRequest) -> Task = samples::full_task();
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
@@ -427,11 +431,25 @@ impl WorkerDesk for Desk {
             finished_left_out: 0,
             initiatives: vec![],
             workflows: vec![],
+            last_list: None,
             accounts: vec![OfferedAccount {
                 id: "stand-in".into(),
                 name: "Stand-in".into(),
             }],
         })
+    }
+
+    async fn propose_tasks(
+        &self,
+        by: &Worker,
+        call: &str,
+        list: ProposeTasks,
+    ) -> Reply<ListProposed> {
+        self.change(by, call, Tool::ProposeTasks, |_| {
+            self.note(format!("propose {}", list.tasks.len()));
+            Ok(ListProposed { proposal: 1 })
+        })
+        .await
     }
 
     async fn answer_question(
@@ -572,6 +590,7 @@ impl Running {
             ("Origin", format!("http://{}", own_name(self.port))),
             ("Sec-Fetch-Site", "same-origin".into()),
             ("Content-Type", "application/json".into()),
+            (PAGE_KEY, String::new()),
         ]
     }
 
@@ -610,7 +629,7 @@ impl Running {
         let cookie = answer.header("set-cookie").unwrap();
         Owner {
             cookie: cookie.split(';').next().unwrap().into(),
-            csrf: answer.json()["csrf"].as_str().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
         }
     }
 
@@ -623,8 +642,7 @@ impl Running {
     pub fn signed(&self, owner: &Owner) -> Vec<(&'static str, String)> {
         let mut headers = self.page();
         headers.push(("Cookie", owner.cookie.clone()));
-        headers.push(("X-Orchard-CSRF", owner.csrf.clone()));
-        headers
+        with(&headers, PAGE_KEY, &owner.page_key)
     }
 }
 
@@ -636,9 +654,13 @@ impl Drop for Running {
     }
 }
 
+/// What the page keeps, beside the cookie. Empty while nobody is signed in.
+pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
+
+/// The two halves of a session.
 pub struct Owner {
     pub cookie: String,
-    pub csrf: String,
+    pub page_key: String,
 }
 
 /// The same headers with one replaced, or left out if the value is empty.

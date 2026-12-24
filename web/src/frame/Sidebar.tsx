@@ -46,8 +46,8 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      /** An initiative that asks whether it is complete, a Lead that only the owner starts and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.leads.length + inbox.value.plugins,
+      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks and a plugin that waits belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.plugins,
       initiatives,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */

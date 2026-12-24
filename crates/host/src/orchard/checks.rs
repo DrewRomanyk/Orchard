@@ -13,7 +13,7 @@ use std::{
 };
 
 use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
-use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Sandbox, mise_trust};
+use orchard_runner::{Attempt, CheckRoom, Commit, GuardCommand, Network, Sandbox, mise_trust};
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
@@ -280,7 +280,10 @@ impl Orchard {
                     sandbox,
                     readable: tools.readable,
                     files: tools.files,
-                    loopback,
+                    network: match loopback {
+                        true => Network::Loopback,
+                        false => Network::Closed,
+                    },
                     path: tools.path,
                     env: tools.env,
                 };

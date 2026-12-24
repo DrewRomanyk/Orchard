@@ -508,15 +508,27 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
 
 test("a tap to the Lead that rests on something older is refused after a lost answer, and what was written can be sent anew", async ({ page, orchard }) => {
   const { mock } = orchard;
+  let free = Promise.resolve();
+  let go = () => {};
+  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "GET") await free; await route.fallback(); });
   await orchard.open("projects/prj-orchard/lead");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
   mock.up = false;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
+  // Brought back sooner, the browser would send the tap once more by itself.
+  await expect(page.getByText("Off until Orchard answers again.")).toBeVisible();
   mock.leadReplies("prj-orchard", "I am done.");
+  free = new Promise((done) => (go = done));
   mock.up = true;
-  await page.getByRole("button", { name: "I read what changed" }).click();
+  // The news comes in parts. Only all of it can be read, so one tap is enough.
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(read).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("group", { name: "What changed" })).not.toContainText("what you and the Lead wrote");
+  go();
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what you and the Lead wrote");
+  await read.click();
   const button = page.getByRole("button", { name: "Send and start the Lead" });
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
@@ -560,7 +572,7 @@ test("a message goes to a Lead at work whatever a start would cost, and its butt
   codex.pays = "Your ChatGPT plan, which has changed.";
   mock.changed();
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await expect.poll(() => page.evaluate(() => fetch("/api/accounts").then((answer) => answer.text()))).toContain("which has changed");
+  await expect.poll(() => page.evaluate(() => fetch("/api/accounts", { headers: { "x-orchard-page-key": localStorage.getItem("orchard.page-key")! } }).then((answer) => answer.text()))).toContain("which has changed");
   await send.click();
   await expect(field).toHaveValue("");
   mock.leadReplies("prj-orchard", "Done.");
