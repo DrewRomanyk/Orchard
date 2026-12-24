@@ -47,7 +47,7 @@ export function useWork() {
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
       /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.initiatives + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.plugins,
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.plugins,
       initiatives,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
@@ -187,14 +187,14 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
 function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummary[]; work: Work; states: Map<string, State>; here: Here; folds: Folds }) {
   return all.length > 0 && (
     <ul className="list-none">
-      {all.map(({ id, name, state }) => {
+      {all.map(({ id, name }) => {
         const tasks = work.at(id);
         const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
         return (
           <li key={id} className="pt-1">
             <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
               <OneLine text={name} className="flex-1" />
-              {state === "asks" ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
+              {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
             </a>
             <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
@@ -209,6 +209,7 @@ function ProjectRow({ project, current }: { project: Project; current: "page" | 
   return (
     <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "font-bold")}>
       <OneLine text={project.name} className="flex-1" />
+      {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
     </a>
   );
 }

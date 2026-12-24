@@ -27,6 +27,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/upstream SetUpstream → Project
+ * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
+ * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
+ * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
+ * POST   /api/tasks/:id/hold     InPause → Task  Takes that back. What runs goes on
  * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends

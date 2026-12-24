@@ -1924,7 +1924,7 @@ async fn whole(file: &Path) -> Result<Whole> {
     Ok((number, rows, made.into_iter().collect()))
 }
 
-/// Gives data the table of phases that it had up to number 20, where each had a project.
+/// Gives data the table of phases that it had up to number 21, where each had a project.
 async fn with_older_phases(file: &Path, made: &BTreeMap<String, String>) -> Result<()> {
     let table = made["phases"].replace("project TEXT,", "project TEXT NOT NULL,");
     let table = table.replace(",\n    CHECK (project IS NOT NULL OR task IS NULL)", "");
@@ -1938,7 +1938,7 @@ async fn with_older_phases(file: &Path, made: &BTreeMap<String, String>) -> Resu
     sqlx::raw_sql(&format!(
         "DROP INDEX one_lead; DROP VIEW phase_owners;
         ALTER TABLE phases RENAME TO newer; {table}; INSERT INTO phases SELECT * FROM newer;
-        DROP TABLE newer; {}; {owners}; PRAGMA user_version = 20;",
+        DROP TABLE newer; {}; {owners}; PRAGMA user_version = 21;",
         made["one_lead"]
     ))
     .execute(&mut one)
@@ -1971,7 +1971,7 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     assert!(new.1["phases"].len() > 9 && new.1["runs"].len() > 3 && new.1["results"].len() > 3);
     with_older_phases(&desk.file, &new.2).await?;
     let old = whole(&desk.file).await?;
-    assert_eq!((old.0, &old.1), (20, &new.1));
+    assert_eq!((old.0, &old.1), (21, &new.1));
 
     let steps = [
         ("phases renamed", false),
@@ -2028,7 +2028,7 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     let number: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&desk.raw)
         .await?;
-    assert_eq!(number, 20);
+    assert_eq!(number, 21);
     Ok(())
 }
 

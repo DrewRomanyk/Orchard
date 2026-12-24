@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"initiatives":0,"plugins":0,"leads":[],"proposals":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -615,7 +615,7 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 77] = [
+const DOES: [(&str, &str); 82] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
@@ -640,6 +640,11 @@ const DOES: [(&str, &str); 77] = [
     ),
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
+    ("GET /api/projects/:id/pause", "pausing x"),
+    ("POST /api/projects/:id/pause", "Drew pause x 1"),
+    ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
+    ("POST /api/tasks/:id/go-on", "Drew choose_task x 1"),
+    ("POST /api/tasks/:id/hold", "Drew hold_task x 1"),
     (
         "POST /api/projects/:id/proposals/accept",
         "Drew accept_proposal x 1",
@@ -775,8 +780,10 @@ fn body_of(route: &str, about: &str) -> String {
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
-            json!({"items": [], "initiatives": 0, "plugins": 0, "leads": [], "proposals": []})
+            json!({"items": [], "asks": [], "plugins": 0, "leads": [],
+                "proposals": [], "paused": []})
         }
+        "Pausing" => json!(samples::pausing()),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),

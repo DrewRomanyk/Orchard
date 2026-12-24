@@ -18,6 +18,7 @@ use crate::{
     comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
+    pauses::{For, PauseShown, goes_on},
     projects::dispatch,
     runs::fence,
     values::{PhaseFacts, json},
@@ -80,6 +81,9 @@ pub struct Order<'a> {
     /// The version of the task's flag and waits that was on screen, and 0 for a Lead. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
+    /// Only the owner's own taps carry a pause. One that starts or continues work on a task lets
+    /// that task go on.
+    pub pause: PauseShown,
     /// The Host's policy for this account. The stored account's own settings apply as well.
     pub policy: RoutePolicy,
     pub reach: Reach,
@@ -221,20 +225,23 @@ impl Store {
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
-        let what = order.asks.with(what);
+        let what = order.asks.with(with_pause(what, order.pause));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
         }
+        // The start itself can end what was approved for another account.
+        let knew = knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         let by = Trigger::OwnerRequest;
         let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
         let (handed, is_for) = match first {
             Ok(first) => first,
             Err(refusal) => return Ok(refusal.into()),
         };
-        let seen = sees_waiting(&mut tx, tap.space, phase, &waiting).await?
+        let seen = knew
+            && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
             return Ok(Refusal::Outdated.into());
@@ -276,7 +283,7 @@ impl Store {
             None => json(&seen),
             Some(newer) => json(&(&seen.0, &seen.1, newer)),
         };
-        let what = order.asks.with(what);
+        let what = order.asks.with(with_pause(what, order.pause));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -303,7 +310,8 @@ impl Store {
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
-            && still_stand(&mut tx, tap.space, phase, &earlier).await?;
+            && still_stand(&mut tx, tap.space, phase, &earlier).await?
+            && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
         }
@@ -694,6 +702,29 @@ async fn sees_waiting(
     Ok(named == messages)
 }
 
+/// The owner starts a phase, so its task goes on while the rest of the project stays paused. False
+/// as in [`goes_on`]. The caller then gives up its changes, as it does for a phase that is none.
+async fn knew_the_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    shown: PauseShown,
+) -> Result<bool> {
+    let facts = PhaseFacts::read(tx, space, phase).await?;
+    let Some(RunFor::Task { project, task }) = facts.map(|facts| facts.is_for) else {
+        return Ok(false);
+    };
+    goes_on(tx, space, &project, &task, shown).await
+}
+
+/// Without a pause a tap says what it always said, so that one from before an update is known again.
+pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
+    match what.strip_suffix(']') {
+        Some(open) if pause.number != 0 => format!("{open},{}]", json(&pause)),
+        _ => what,
+    }
+}
+
 /// Whether each of these is still the accepted result of a phase before this one.
 async fn still_stand(
     tx: &mut SqliteConnection,
@@ -737,7 +768,8 @@ pub(crate) async fn first_worker(
     if facts.status != Status::Ready || expected != base {
         return Ok(Err(Refusal::Outdated));
     }
-    match dispatch(tx, space, order.account, order.policy, trigger).await? {
+    let start = For::Phase(phase);
+    match dispatch(tx, space, order.account, order.policy, trigger, start).await? {
         None => return Ok(Err(Refusal::Missing)),
         Some(Disposition::EligibleForDispatch) => {}
         Some(_) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
@@ -816,7 +848,15 @@ async fn hand_over(
         Asker::Owner => (true, Trigger::OwnerRequest),
         Asker::Host => (false, Trigger::Replacement),
     };
-    let policy = dispatch(tx, &old.space, order.account, order.policy, trigger).await?;
+    let policy = dispatch(
+        tx,
+        &old.space,
+        order.account,
+        order.policy,
+        trigger,
+        For::Phase(&old.phase),
+    )
+    .await?;
     let Some(policy) = policy else {
         return Ok(Next::Refused(Refusal::Missing));
     };
