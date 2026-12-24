@@ -3,5 +3,22 @@
   { "why": "An empty list changes nothing", "change": { "tasks": [] } },
   { "why": "The Lead cannot say that the owner agreed", "change": { "accepted": true } },
   { "why": "The Lead does not say who decides", "change": { "decidedBy": "owner" } },
+  {
+    "why": "Nothing starts by itself on a design that is still a draft",
+    "change": {
+      "tasks": [
+        {
+          "key": "button",
+          "title": "Export button",
+          "outcome": "Somebody can export the month that they look at.",
+          "workflow": "engineering/build-a-change",
+          "flag": null,
+          "waits": [],
+          "design": { "text": "One button exports the month on screen.", "accept": false },
+          "starts": { "account": "claude", "phases": ["Implement"] }
+        }
+      ]
+    }
+  },
   { "why": "Changing tasks that exist comes later", "change": { "drop": ["t1"] } }
 ]

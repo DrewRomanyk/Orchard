@@ -21,9 +21,9 @@ The Host refuses the whole list and says which line and why, if
 - a workflow, a phase, an account, an initiative or a task does not exist, the initiative is not open or belongs to another project, or the other task was dropped,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle.
 
-A missing budget or a signed-out tool is no reason to refuse it. The owner can repair both and sees them beside the line.
+A missing budget or a signed-out tool is no reason to refuse it. The owner can repair both and sees them beside the line. An account of a plugin in `starts` is refused, from the Lead and in the tap, because [each run there needs its own tap](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
 
-A project has at most one open proposal, and a newer one replaces it. Each has a number that never comes back. It keeps the text of the workflows as they were when it was made. **Until the tap no task exists and nothing starts.**
+A project has at most one open proposal, and a newer one replaces it. Each has a number that never comes back. It keeps the workflows and the project's checks as they were when it was made. **Until the tap no task exists and nothing starts.**
 
 ## What the owner taps
 
@@ -38,9 +38,11 @@ The page shows the whole list first, and at each line what the tap does:
 > **Write a month as CSV** · Implement, Verify and Review start by themselves with Claude, the first right away.
 > **Export button** · Waits until “Write a month as CSV” is merged. You approve its design later.
 
+**The tap also approves which checks will test each line with `accept: true`.** A task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md), so the page names them once for the whole list, with their commands.
+
 In one step the Host then
 
-1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows are the ones shown,
+1. looks whether proposal 4 is the newest, is open and still passes every check above, and whether the workflows and the project's checks are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account has a budget or No limit, and a tool that says who is signed in names somebody,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
 
@@ -53,7 +55,7 @@ Nothing starts inside the tap. What may start by itself does so afterwards by th
 | Stored | In format 1 |
 |---|---|
 | Who proposed it | The Lead's run and its account |
-| What was shown | The whole list, its number and the workflows |
+| What was shown | The whole list, its number, the workflows and the checks |
 | What was chosen | The account of each line, or that it asks first |
 | Who decided | `owner` |
 | Under which permission | `own_tap` |
@@ -70,10 +72,14 @@ The list above is on screen as number 4. The budget of “claude” is taken awa
 
 If the Lead sent number 5 meanwhile, a tap on 4 creates nothing and the page shows 5.
 
-## To decide
+## Decided
 
-| Question | Recommendation |
+Agreed on 2026-12-23. Drew can still change them.
+
+| Question | Answer |
 |---|---|
 | May the owner choose the account and “Ask me first” in the tap? | Yes. Otherwise a missing budget costs a run of the Lead. |
 | What if a workflow changed since the list was made? | Refuse, and ask the Lead for a new list. The phases on screen would not be those that run. |
+| What if the project's checks changed since then? | The same. Otherwise somebody approves other checks than those on screen. |
 | Does an open proposal end when its Lead's run ends? | No. It waits under Needs you until the owner decides or a newer one comes. |
+| Can the owner leave out a single line? | Not in format 1, because others may wait for it. The owner declines the list and tells the Lead what should be different. A later format can add it. |
