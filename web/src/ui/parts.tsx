@@ -234,6 +234,20 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
+/** The words of a command that is being typed, as Orchard will run them. */
+export function CommandWords({ command }: { command: string[] }) {
+  return (
+    <>
+      {command.length > 0 && (
+        <p className="text-sm text-muted-foreground">Runs {command.map((word, i) => <span key={i}><code><Inert text={word || "(empty)"} /></code> </span>)}</p>
+      )}
+      {command.length === 1 && /\s/.test(command[0]!) && (
+        <p>This looks for one program whose name has spaces in it. For a program with arguments, take the quotes away.</p>
+      )}
+    </>
+  );
+}
+
 /**
  * What a check printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
  * where a failure stands. Without a result it begins with why, so then it opens at its start.

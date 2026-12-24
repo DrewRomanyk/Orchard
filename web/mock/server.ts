@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
-  OpenInitiative, Phase, Plugin, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetLead, SetPlan, SetUpstream, SkillText, Start,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, HowToTry, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  OpenInitiative, Phase, Plugin, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StopCheck, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
@@ -447,6 +447,11 @@ export class Mock {
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);
+      return project;
+    }
+    if (kind === "projects" && part === "how-to-try") {
+      const project = this.project(id);
+      if (!repeat) this.#setHowToTry(project, body);
       return project;
     }
     if (kind === "projects" && part === "upstream") {
@@ -1221,7 +1226,6 @@ export class Mock {
 
   /** Refuses what the Host refuses. */
   #checkNew(name: string, checks: CheckCommand[]): void {
-    const plain = (text: string) => text.trim() !== "" && !/\p{Cc}/u.test(text);
     if (!name.trim() || [...name].length > 100) throw new Refused("invalid", "Give the project a name of at most 100 characters.");
     if (checks.length > 32) throw new Refused("invalid", "A project has at most 32 checks.");
     checks.forEach((check, n) => {
@@ -1245,6 +1249,23 @@ export class Mock {
       if (all.length) project.olderChecks = all;
     }
     Object.assign(project, { name, base, checks });
+    this.changed([], [project.id]);
+  }
+
+  /** `check_how_to_try` of the Host, with its words. */
+  #setHowToTry(project: Project, { howToTry, was }: SetHowToTry): void {
+    const next = howToTry && storedHow(howToTry);
+    if (next) {
+      const { command, opens, note = "" } = next;
+      if (!command.length || !command.every(plain)) throw new Refused("invalid", "Trying a result needs a program and its arguments.");
+      if (!/^\/(?!\/)[^\s\\]*$/.test(opens) || !plain(opens) || Buffer.byteLength(opens) > 500) {
+        throw new Refused("invalid", 'The address to open starts with one "/", such as /needs, and has no spaces. Orchard puts the name and the port before it.');
+      }
+      if (/\p{Cc}/u.test(note) || [...note].length > 200) throw new Refused("invalid", "The line beside it is one line of at most 200 characters.");
+    }
+    if (JSON.stringify(project.howToTry) !== JSON.stringify(was && storedHow(was))) throw outdated("This has changed since the page showed it.");
+    if (next) project.howToTry = next;
+    else delete project.howToTry;
     this.changed([], [project.id]);
   }
 
@@ -1538,6 +1559,9 @@ const PROGRAMS = new Set(["bun", "cargo", "dotnet", "go", "just", "make", "mise"
 export const noProgram = (name: string) => `Could not run. There is no program with this name: ${name}`;
 export const STOPPED = "You stopped it.\nThe end of what it printed until then:\nrunning 11 tests";
 
+const plain = (text: string) => text.trim() !== "" && !/\p{Cc}/u.test(text);
+/** As the Host keeps it, in the order in which it writes it. */
+const storedHow = ({ command, opens, note = "" }: HowToTry): HowToTry => ({ command, opens: opens.trim(), ...(note.trim() && { note: note.trim() }) });
 const seenAs = (checks: SeenCheck[]) => checks.map((c) => `${c.name}\n${c.state}\n${c.attempt}`).sort().join("\n");
 
 /** A set-aside ref names a commit, and the Host says which one. */
