@@ -41,6 +41,7 @@ test("only what is the owner's to decide needs them, and an initiative that asks
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
     ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal"],
+    ["Draft of a task", "A connected tool wrote down a new task for you", "#/needs-you?kind=draft"],
     ["Lead · Bells", "Your message waits until you start the Lead", "#/needs-you"],
     ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);
