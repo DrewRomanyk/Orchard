@@ -12,6 +12,7 @@ import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
 import { accountName, count, isRunning, list, phaseTone, runWord, short } from "../ui/words.ts";
+import { StartsItself } from "./ByItself.tsx";
 import { Begin, Stop, Waiting } from "./Begin.tsx";
 import { Drop, Dropped } from "./Drop.tsx";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
@@ -152,6 +153,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               </section>
             )}
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
+            <StartsItself task={task} accounts={accounts} />
             {publication && (
               <section className="grid justify-items-start gap-1 border-t border-border pt-4 font-sans text-base" aria-labelledby="design-is">
                 <h3 id="design-is" className="font-semibold">Design</h3>

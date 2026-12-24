@@ -679,6 +679,9 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Present if the tool never says who is signed in. The owner has to read it before they
+        /// approve that something starts by itself on it.
+        runs_as: String,
     }
 
     /// What came of asking a tool now.
