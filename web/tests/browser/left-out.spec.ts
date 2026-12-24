@@ -29,7 +29,6 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(part.getByRole("listitem")).toHaveText([/^Keep long logs readable\. Build waits until/]);
   await expect(part.getByRole("link", { name: "Keep long logs readable" })).toHaveAttribute("href", /tasks\/t-logs/);
   await audit(page);
-  if (process.env.PICTURES) await page.screenshot({ path: `${process.env.PICTURES}/before.png`, fullPage: true });
 
   await part.getByRole("button", { name: NAME }).click();
   const left = page.getByRole("region", { name: "Accepted, without Review" });
@@ -40,7 +39,6 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(page.getByText("accepted, without Review")).toHaveCount(3);
   await expect(page.locator("#phase-t-index-review")).toContainText("Left out by you");
   await audit(page);
-  if (process.env.PICTURES) await page.screenshot({ path: `${process.env.PICTURES}/after.png`, fullPage: true });
 
   await left.getByRole("button", { name: "Bring it back" }).click();
   await expect(left).toHaveCount(0);
