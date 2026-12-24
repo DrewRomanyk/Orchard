@@ -633,7 +633,7 @@ export class Mock {
     const now = this.#proposed(task);
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves };
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), left: now.leaves, changed: false };
     this.#texts.set(task.id, { title, text });
     this.#later(3, () => this.sent(task));
   }

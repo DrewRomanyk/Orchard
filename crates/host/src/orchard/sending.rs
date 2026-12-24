@@ -175,7 +175,7 @@ fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     })
 }
 
-fn opened(one: orchard_runner::Opened) -> SendingState {
+pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
     SendingState::Opened {
         number: i64::try_from(one.number).unwrap_or(i64::MAX),
         as_sent: one.as_sent,
@@ -184,6 +184,7 @@ fn opened(one: orchard_runner::Opened) -> SendingState {
             orchard_runner::Stood::Closed => Stood::Closed,
             orchard_runner::Stood::Merged => Stood::Merged,
         },
+        merged_as: one.merged_as.map(|commit| commit.as_str().into()),
     }
 }
 
@@ -664,7 +665,7 @@ impl Orchard {
         runner(move || copy.commit_to_send(&one)).await
     }
 
-    fn request(&self, one: &SendingView) -> Reply<Request> {
+    pub(super) fn request(&self, one: &SendingView) -> Reply<Request> {
         let what = &one.what;
         let sign_in = self.sign_in_for(&what.host);
         Ok(Request {

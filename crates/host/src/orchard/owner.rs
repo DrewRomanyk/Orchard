@@ -238,6 +238,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
+            unasked: self.unasked(),
         })
     }
 
@@ -300,8 +301,10 @@ impl Orchard {
     /// What a start needs to know anew. Each can take as long as an owner waits, so they go on side
     /// by side, and before any lock.
     async fn look_and_ask(&self, view: &TaskView, account: &str) -> Reply<()> {
-        let (looked, asked) =
-            tokio::join!(self.look_before_start(view), self.ask_before_start(account));
+        let (looked, asked) = tokio::join!(
+            self.look_before_start(view, StartedBy::Tap),
+            self.ask_before_start(account)
+        );
         looked.and(asked)
     }
 

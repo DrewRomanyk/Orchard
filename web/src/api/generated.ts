@@ -1384,8 +1384,8 @@ export type SendingShown = {
 };
 
 /**
- * `half` did not get to the end. It goes on only with Finish. `opened` says nothing about how
- * the pull request is now.
+ * `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
+ * `stands` says how it is now.
  */
 export type SendingState = "sending" | "half" | "opened";
 
@@ -1440,12 +1440,23 @@ export type SentPullRequest = {
    * Orchard removes none.
    */
   left: Array<LeftBranch>,
+  /**
+   * It was opened, and somebody put something else into it since. Then only a merge commit
+   * shows that the work is in.
+   */
+  changed: boolean,
   number?: number,
   /** Where to read it. */
   address?: string,
-  /** How it was when Orchard saw it. Present if it was opened. */
+  /**
+   * How it was when Orchard asked last. Present if it was opened. Whether the work is in the
+   * base branch is another question, and the words of the plan answer it.
+   */
   stands?: Stands,
-  /** How far it came and why not further, or what else is in it, in a sentence. */
+  /**
+   * How far it came and why not further, or what else is in it, or why nobody knows how it
+   * stands now, in sentences.
+   */
   problem?: string,
 };
 
