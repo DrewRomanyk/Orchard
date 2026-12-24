@@ -65,7 +65,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"paused":[]}"#
+            r#"{"items":[],"asks":[],"plugins":0,"leads":[],"proposals":[],"threads":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -1270,7 +1270,7 @@ fn task(id: &str) -> Changed {
     }
 }
 
-const EVERYTHING: &str = r#"{"tasks":[],"projects":[]}"#;
+const EVERYTHING: &str = r#"{"tasks":[],"projects":[],"threads":[]}"#;
 
 #[tokio::test]
 async fn a_page_follows_changes_and_resumes_where_it_was() {
@@ -1281,7 +1281,7 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     assert_eq!(first, EVERYTHING);
     host.feed.changed(task("a"));
     let (cursor, data) = events.next().await;
-    assert_eq!(data, r#"{"tasks":["a"],"projects":[]}"#);
+    assert_eq!(data, r#"{"tasks":["a"],"projects":[],"threads":[]}"#);
     drop(events);
 
     host.feed.changed(task("b"));
@@ -1289,12 +1289,12 @@ async fn a_page_follows_changes_and_resumes_where_it_was() {
     let mut events = Events::open(&host, &signed, Some(&cursor)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["b","c"],"projects":[]}"#
+        r#"{"tasks":["b","c"],"projects":[],"threads":[]}"#
     );
     let mut events = Events::open(&host, &signed, Some(&start)).await;
     assert_eq!(
         events.next().await.1,
-        r#"{"tasks":["a","b","c"],"projects":[]}"#
+        r#"{"tasks":["a","b","c"],"projects":[],"threads":[]}"#
     );
     // From before a restart, or made up.
     let other = Running::start(Limits::default());

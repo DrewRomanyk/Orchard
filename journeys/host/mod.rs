@@ -224,8 +224,8 @@ impl OwnerDesk for Desk {
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
-        tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Working);
-        tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Stopped);
+        tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
+        tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
@@ -293,7 +293,7 @@ impl OwnerDesk for Desk {
             "{owner} start_thread {}",
             start.request_id.as_str()
         ));
-        Ok(samples::thread(LeadStatus::Working))
+        Ok(samples::thread(LeadStatus::Idle))
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
