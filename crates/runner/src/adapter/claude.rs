@@ -494,6 +494,10 @@ impl ClaudeReader {
         if event["is_error"] == false && at(event, "/subtype") == "success" {
             return Ending::Finished;
         }
+        // It goes on about a script and a command of its own, which the owner has neither of here.
+        if said.starts_with("Your apiKeyHelper script is failing") {
+            return Ending::failed(Failure::SignedOut, "Claude Code got no token");
+        }
         let detail = match said {
             "" => at(event, "/subtype"),
             said => said,

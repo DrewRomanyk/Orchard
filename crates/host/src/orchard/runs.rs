@@ -672,7 +672,7 @@ impl Orchard {
                 "It ended its turn without a result or a question.",
             ),
             Exit::Failed { failure, detail } => {
-                let (detail, limited_until) = self.failure(failure, &detail).await;
+                let (detail, limited_until) = self.failure(worker, failure, &detail).await;
                 End {
                     ending: Ending::Failed,
                     detail,
@@ -682,7 +682,12 @@ impl Orchard {
         }
     }
 
-    async fn failure(&self, failure: Failure, said: &str) -> (String, Option<i64>) {
+    async fn failure(
+        &self,
+        worker: &Worker,
+        failure: Failure,
+        said: &str,
+    ) -> (String, Option<i64>) {
         let what = match failure {
             Failure::UsageLimit { resets } => {
                 return match resets {
@@ -698,7 +703,12 @@ impl Orchard {
                     None => ("Usage limit reached.".into(), Some(NO_RESET)),
                 };
             }
-            Failure::SignedOut => "The tool is signed out.",
+            Failure::SignedOut => match self.standing(worker).await {
+                Ok(standing) if self.tools.token(&standing.account).is_some() => {
+                    "This account's token was missing or refused."
+                }
+                _ => "The tool is signed out.",
+            },
             Failure::PermissionDenied => "The tool stopped because an action was not allowed.",
             Failure::Refusal => "The model refused the work.",
             Failure::Connection => "The connection to the provider failed.",

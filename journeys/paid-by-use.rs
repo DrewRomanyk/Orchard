@@ -158,7 +158,8 @@ def fresh():
     open(here + "/helper", "a").write(f"{asked.returncode} {asked.stderr}\n")
     if asked.returncode:
         print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
-                          "result": "Failed to authenticate"})); sys.exit(1)
+                          "result": "Your apiKeyHelper script is failing · This usually means …"}))
+        sys.exit(1)
     return asked.stdout.strip()
 def ask(token, model):
     more = [line.split(": ", 1) for line in env.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines()]
@@ -338,6 +339,8 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
         log.contains("The command for the token failed (code 8)."),
         "{log}"
     );
+    let end = "This account's token was missing or refused. Claude Code got no token.";
+    assert!(log.contains(end), "{log}");
     let helper = fs::read_to_string(place.path("tools/helper")).unwrap();
     let said: Vec<_> = helper.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(said, ["0 ", "1 Orchard has no token for this run."]);
