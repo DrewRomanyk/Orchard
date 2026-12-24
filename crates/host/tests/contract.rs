@@ -256,6 +256,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     let unused = Reader {
         last_used_at: None,
+        cut_off: true,
         ..reader()
     };
     add("Reader", vec![json(&reader()), json(&unused)]);

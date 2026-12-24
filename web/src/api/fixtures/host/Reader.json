@@ -7,6 +7,7 @@
       "--reader",
       "/Users/drew/.orchard/private/readers/e1"
     ],
+    "cutOff": false,
     "id": "e1",
     "lastUsedAt": "2026-07-28T10:00:00.000Z",
     "name": "Claude Code"
@@ -19,6 +20,7 @@
       "--reader",
       "/Users/drew/.orchard/private/readers/e1"
     ],
+    "cutOff": true,
     "id": "e1",
     "name": "Claude Code"
   }

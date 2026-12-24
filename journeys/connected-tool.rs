@@ -167,6 +167,21 @@ fn wait_for_the_lead(place: &Place) -> Value {
     }
 }
 
+/// A run that ended still writes: last what it had changed after its last save, also if that is
+/// nothing. No project here has checks.
+fn until_runs_are_over(place: &Place) {
+    let began = Instant::now();
+    let open = "SELECT phase FROM runs WHERE ended_at IS NULL OR aside_files IS NULL";
+    loop {
+        let open = place.rows(open);
+        if open.is_empty() {
+            return;
+        }
+        assert!(began.elapsed().as_secs() < 30, "{open:?} never ended");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 /// Three tasks: one asks, one has a result and one has a design to approve.
 fn waits_for_the_owner(orchard: &Orchard, place: &Place) -> (String, [String; 3]) {
     let project = orchard.add_project_with(place, &json!([]));
@@ -194,6 +209,7 @@ fn waits_for_the_owner(orchard: &Orchard, place: &Place) -> (String, [String; 3]
     orchard.start_phase(&ends, BUILD);
     orchard.until_status(&asks, BUILD, "asks");
     orchard.until_status(&ends, BUILD, "result");
+    until_runs_are_over(place);
     (project, [asks, ends, text(&design["id"]).into()])
 }
 
@@ -463,6 +479,31 @@ fn a_connected_tool_finds_orchard_again() {
     assert!(why.contains("Tell the owner"), "{why}");
     assert!(orchard.stop().success());
 
+    // Something is in the way of its file, so the new credential goes nowhere.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    fs::write(file.join("in-the-way"), "").unwrap();
+    let orchard = Orchard::start(&place);
+    assert_eq!(orchard.get("/api/readers")[0]["cutOff"], true);
+    let why = client.call("what_needs_me", &json!({})).unwrap_err();
+    assert!(why.contains("Tell the owner"), "{why}");
+    let path = format!("/api/readers/{}/take-back", text(&reader["id"]));
+    assert_eq!(orchard.tap(&path, &json!({})), json!([]));
+    let new = connect(&orchard, "Claude Code");
+    assert_eq!(new["cutOff"], false);
+    assert_eq!(Client::start(&new).needs(), before);
+    assert!(orchard.stop().success());
+    let orchard = Orchard::start(&place);
+    assert_eq!(
+        orchard.get("/api/readers")[0]["cutOff"],
+        false,
+        "it starts with that still there"
+    );
+    assert!(orchard.stop().success());
+    fs::remove_file(file.join("in-the-way")).unwrap();
+    fs::remove_dir(&file).unwrap();
+    let file = file_of(&new);
+
     // Data from before there were connected tools.
     place.rows("DROP TABLE readers");
     place.rows("PRAGMA user_version = 20");
@@ -471,6 +512,51 @@ fn a_connected_tool_finds_orchard_again() {
     assert!(!file.exists());
     let again = connect(&orchard, "Claude Code");
     assert_eq!(Client::start(&again).needs(), before);
+}
+
+/// Orchard's notes on what went wrong name folders. The owner reads them on the page.
+#[test]
+fn a_connected_tool_never_hears_where_anything_is() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let (project, [_, ends, _]) = waits_for_the_owner(&orchard, &place);
+    fs::rename(place.repo(), place.path("away")).unwrap();
+    orchard.accept(&ends, BUILD, false);
+    let began = Instant::now();
+    let note = loop {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        if let Some(branch) = items.find(|item| item["kind"] == "branch") {
+            break text(&branch["detail"]).to_owned();
+        }
+        assert!(
+            began.elapsed().as_secs() < 30,
+            "it was delivered: {inbox:#}"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    let folder = place.repo().display().to_string();
+    assert!(note.contains(&folder), "{note}");
+
+    let mut client = Client::start(&connect(&orchard, "Claude Code"));
+    let needs = client.needs();
+    let mut all = needs["needsYou"].as_array().unwrap().iter();
+    let said = |need: &&Value| text(&need["what"]).contains("is not in your repository yet");
+    let branch = all.find(said).unwrap_or_else(|| panic!("{needs:#}"));
+    assert_eq!(
+        (&branch["task"]["id"], branch.get("said")),
+        (&json!(ends), None)
+    );
+    let plan = client
+        .call("read_plan", &json!({ "project": project }))
+        .unwrap();
+    for told in [needs, plan] {
+        let told = told.to_string();
+        assert!(
+            !told.contains(place.path("").to_str().unwrap().trim_end_matches('/')),
+            "{told}"
+        );
+    }
 }
 
 /// The Lead's words are not the owner's, also after the owner accepted them, and a long list ends.
@@ -544,4 +630,24 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
         (&json!(true), &json!(0))
     );
     assert_eq!(bells["waitsInThePause"], all);
+
+    let bells = needs["projects"][0]["id"].clone();
+    for n in 0..50 {
+        let repo = place.path(&format!("more-{n}"));
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "--message=One"],
+        );
+        let more = json!({
+            "name": format!("More {n}"), "repo": repo, "git": repo.join(".git"), "base": "main",
+            "checks": [],
+        });
+        orchard.tap("/api/projects", &more);
+    }
+    let needs = client.needs();
+    assert_eq!(needs["projects"].as_array().unwrap().len(), 50);
+    assert_eq!(needs["projectsLeftOut"], 1);
+    assert_eq!(needs["projects"][0]["id"], bells);
 }

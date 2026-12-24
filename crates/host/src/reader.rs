@@ -51,8 +51,9 @@ impl ReaderTool {
                  project stands. Call it when the owner asks what needs them, what is next or how \
                  things are. `needsYou` begins with what holds up work, and `page` is where the \
                  owner reads all of it and decides: give them that address. A long text is cut. \
-                 `leftOut` says how many more there are. A `paused` project asks for nothing, and \
-                 `waitsInThePause` counts what waits there until the owner goes on. It shows this moment, so call it again \
+                 `leftOut` says how many more there are. In a `paused` project only a \
+                 task that the owner let go on and a pull request that stopped halfway still ask. \
+                 `waitsInThePause` counts the rest, which waits until the owner goes on. It shows this moment, so call it again \
                  instead of remembering it."
             }
             Self::ReadPlan => {
@@ -94,6 +95,17 @@ pub(crate) fn routes<D: ReaderDesk>() -> Vec<Route<D>> {
     )]
 }
 
+/// What failed inside can quote the system, with folders of the owner's.
+pub(crate) fn plainly(refusal: Refusal) -> Refusal {
+    match refusal.error {
+        Problem::Failed => Refusal::new(
+            Problem::Failed,
+            "Orchard failed to look this up. Its page may say more to the owner.",
+        ),
+        _ => refusal,
+    }
+}
+
 async fn call<D: ReaderDesk>(
     State(app): State<App<D>>,
     Path(name): Path<String>,
@@ -110,10 +122,10 @@ async fn call<D: ReaderDesk>(
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}.")))?;
     let desk = &*app.desk;
     let told = match tool {
-        ReaderTool::WhatNeedsMe => tell(desk.what_needs_me().await),
+        ReaderTool::WhatNeedsMe => tell(desk.what_needs_me().await.map_err(plainly)),
         ReaderTool::ReadPlan => {
             let Of { project } = read(given)?;
-            tell(desk.plan_to_read(&project).await)
+            tell(desk.plan_to_read(&project).await.map_err(plainly))
         }
     }?;
     Ok(Json(Said {

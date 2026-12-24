@@ -19,6 +19,7 @@ use crate::{
     desk::{ReaderDesk, WorkerDesk},
     door::Visitor,
     proof::{Asked, CALL, is_key},
+    reader::plainly,
     secret::hash,
     server::{App, own_name},
     types::{Problem, Refusal, RequestId},
@@ -327,7 +328,7 @@ pub async fn reader<D: ReaderDesk>(
         Refusal::new(Problem::SignedOut, message)
     };
     let token = token_hash(headers).ok_or_else(over)?;
-    if !app.desk.may_read(&token).await? {
+    if !app.desk.may_read(&token).await.map_err(plainly)? {
         return Err(over());
     }
     known(&request);

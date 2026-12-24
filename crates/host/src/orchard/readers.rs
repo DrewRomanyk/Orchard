@@ -43,8 +43,18 @@ impl Orchard {
 
     pub(super) async fn show_readers(&self) -> Reply<Vec<Reader>> {
         let views = self.store.readers(SPACE).await?;
+        let mut can_read = BTreeSet::new();
+        for view in &views {
+            // Not always: at a start the file could not be written, or somebody changed it since.
+            if let Ok(file) = RunFile::read(&self.reader_file(&view.id))
+                && self.store.reader(SPACE, &hash(&file.token)).await?.as_ref() == Some(&view.id)
+            {
+                can_read.insert(view.id.clone());
+            }
+        }
         let used = lock(&self.readers_used);
         let readers = views.into_iter().map(|view| Reader {
+            cut_off: !can_read.contains(&view.id),
             last_used_at: used.get(&view.id).copied().map(show::moment),
             command: vec![
                 self.options.program.display().to_string(),
@@ -116,8 +126,14 @@ impl Orchard {
         }
         for entry in fs::read_dir(self.places.readers())? {
             let path = entry?.path();
-            if !own.contains(&path) {
-                fs::remove_file(path)?;
+            // It opens nothing, so Orchard starts also if it stays.
+            if !own.contains(&path)
+                && let Err(error) = fs::remove_file(&path)
+            {
+                eprintln!(
+                    "{} is of no connected tool and stays: {error}",
+                    path.display()
+                );
             }
         }
         Ok(())
@@ -191,14 +207,11 @@ impl Titles {
     }
 }
 
-/// What the owner does about it, and whether something of `detail` or `title` belongs to it.
-fn asked(item: &InboxItem, task: &store::TaskSummary) -> Option<(&'static str, Option<Words>)> {
-    let detail = |by| Some(words(by, &item.detail));
+/// What the owner does about it. Beside it stand only a worker's or the Lead's words. Orchard's own
+/// notes can quote git or the system, with folders of the owner's, so they stay on the page.
+fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>)> {
     Some(match item.kind {
         InboxKind::Question => {
-            let id = item.request_id.as_deref();
-            let mut asked = task.requests.iter();
-            let by_lead = asked.any(|one| Some(&*one.id) == id && one.worded.by_lead);
             let by = match by_lead {
                 true => WrittenBy::Lead,
                 false => WrittenBy::Worker,
@@ -208,22 +221,25 @@ fn asked(item: &InboxItem, task: &store::TaskSummary) -> Option<(&'static str, O
         }
         InboxKind::Result => (
             "Review a result. The work waits for it.",
-            detail(WrittenBy::Worker),
+            Some(words(WrittenBy::Worker, &item.detail)),
         ),
         InboxKind::Stopped => (
-            "A worker ended without a result. Decide how it goes on.",
-            detail(WrittenBy::Program),
+            "A worker ended without a result. The page says why. Decide how it goes on.",
+            None,
         ),
         InboxKind::Continue => ("Let the next worker go on.", None),
         InboxKind::ApproveDesign => ("Read and approve the design.", None),
-        InboxKind::Start => ("Start this phase.", detail(WrittenBy::Program)),
+        InboxKind::Start => (
+            "Start this phase. The page says if something is in its way.",
+            None,
+        ),
         InboxKind::Branch => (
-            "An accepted commit is not in your repository yet.",
-            detail(WrittenBy::Program),
+            "An accepted commit is not in your repository yet. The page says why.",
+            None,
         ),
         InboxKind::PullRequest => (
-            "A pull request stopped halfway. Look at it.",
-            detail(WrittenBy::Program),
+            "A pull request stopped halfway. The page says how far it came.",
+            None,
         ),
         // These need nobody.
         InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
@@ -236,11 +252,12 @@ fn holds_up_work(kind: InboxKind) -> bool {
     matches!(kind, InboxKind::Question | InboxKind::Result)
 }
 
-/// As on the page: what belongs to one task stays together, and a task with a question or a result
-/// comes first.
+/// What needs the owner, as on the page: what belongs to one task stays together, and a task with a
+/// question or a result comes first.
 fn in_order(items: Vec<InboxItem>) -> Vec<InboxItem> {
     let mut tasks: Vec<(String, Vec<InboxItem>)> = Vec::new();
-    for item in items {
+    let needs = |item: &InboxItem| item.section == Section::NeedsYou;
+    for item in items.into_iter().filter(needs) {
         match tasks.iter_mut().find(|(task, _)| *task == item.task_id) {
             Some((_, group)) => group.push(item),
             None => tasks.push((item.task_id.clone(), vec![item])),
@@ -291,6 +308,18 @@ impl ReaderDesk for Orchard {
         }
         let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (&*task.id, task)).collect();
 
+        for item in &inbox.items {
+            let task = tasks.get(&*item.task_id);
+            let Some(project) = task.and_then(|task| standing.get_mut(&*task.project)) else {
+                continue;
+            };
+            match item.section {
+                Section::Working => project.working += 1,
+                Section::Waiting => project.waiting += 1,
+                // What needs the owner is counted below, and what a pause holds already is.
+                Section::NeedsYou | Section::Settled | Section::Paused => {}
+            }
+        }
         let mut needs_you = Vec::new();
         for item in in_order(inbox.items) {
             let Some(task) = tasks.get(&*item.task_id) else {
@@ -298,44 +327,38 @@ impl ReaderDesk for Orchard {
             };
             let project = standing.get_mut(&*task.project);
             let Some(project) = project else { continue };
-            match item.section {
-                Section::Working => project.working += 1,
-                Section::Waiting => project.waiting += 1,
-                // Those of a pause are counted already.
-                Section::Settled | Section::Paused => {}
-                Section::NeedsYou => {
-                    let Some((what, said)) = asked(&item, task) else {
-                        continue;
-                    };
-                    project.needs_you += 1;
-                    let phase = item.phase_id.as_ref();
-                    let phase =
-                        phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));
-                    let mut place = vec![];
-                    if let Some(phase) = &item.phase_id {
-                        place.push(format!("phase={phase}"));
-                    }
-                    if let Some(question) = &item.request_id {
-                        place.push(format!("question={question}"));
-                    }
-                    if item.kind == InboxKind::ApproveDesign {
-                        place.push("show=design".into());
-                    }
-                    let place = match place.join("&") {
-                        all if all.is_empty() => format!("tasks/{}", task.id),
-                        all => format!("tasks/{}?{all}", task.id),
-                    };
-                    needs_you.push(Need {
-                        what: what.into(),
-                        project: Some(project.name.clone()),
-                        task: Some(titles.of(&task.id, &task.title)),
-                        phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),
-                        since: Some(item.at.clone()),
-                        said,
-                        page: self.page(&place),
-                    });
-                }
+            let mut questions = task.requests.iter();
+            let by_lead = questions
+                .any(|one| Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead);
+            let Some((what, said)) = asked(&item, by_lead) else {
+                continue;
+            };
+            project.needs_you += 1;
+            let phase = item.phase_id.as_ref();
+            let phase = phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));
+            let mut place = vec![];
+            if let Some(phase) = &item.phase_id {
+                place.push(format!("phase={phase}"));
             }
+            if let Some(question) = &item.request_id {
+                place.push(format!("question={question}"));
+            }
+            if item.kind == InboxKind::ApproveDesign {
+                place.push("show=design".into());
+            }
+            let place = match place.join("&") {
+                all if all.is_empty() => format!("tasks/{}", task.id),
+                all => format!("tasks/{}?{all}", task.id),
+            };
+            needs_you.push(Need {
+                what: what.into(),
+                project: Some(project.name.clone()),
+                task: Some(titles.of(&task.id, &task.title)),
+                phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),
+                since: Some(item.at.clone()),
+                said,
+                page: self.page(&place),
+            });
         }
 
         let of_project = |standing: &mut BTreeMap<&str, StandingProject>,
@@ -377,11 +400,14 @@ impl ReaderDesk for Orchard {
             needs_you.extend(need);
         }
         if inbox.plugins > 0 {
-            let what = "A plugin that runs agents waits for you.";
+            let what = match inbox.plugins {
+                1 => "A plugin that runs agents waits for you.".into(),
+                n => format!("{n} plugins that run agents wait for you."),
+            };
             needs_you.insert(
                 0,
                 Need {
-                    what: what.into(),
+                    what,
                     project: None,
                     task: None,
                     phase: None,
@@ -393,14 +419,21 @@ impl ReaderDesk for Orchard {
         }
         let left_out = count(needs_you.len().saturating_sub(MOST));
         needs_you.truncate(MOST);
-        // In the order of the page, which is the one in which they were added.
-        let projects = (projects.iter())
+        // In the order of the page, which is the one in which they were added. If there are too many,
+        // those without anything for the owner go first.
+        let mut projects: Vec<_> = (projects.iter())
             .filter_map(|project| standing.remove(&*project.id))
             .collect();
+        let projects_left_out = count(projects.len().saturating_sub(MOST));
+        if projects_left_out > 0 {
+            projects.sort_by_key(|project| project.needs_you == 0);
+            projects.truncate(MOST);
+        }
         Ok(NeedsMe {
             needs_you,
             left_out,
             projects,
+            projects_left_out,
         })
     }
 
@@ -498,6 +531,59 @@ impl Orchard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(task: &str, kind: InboxKind, section: Section) -> InboxItem {
+        InboxItem {
+            id: format!("{task}:{kind:?}"),
+            section,
+            kind,
+            title: "Which one?".into(),
+            detail: "/home/drew/bells is not there".into(),
+            task_id: task.into(),
+            project: "Bells".into(),
+            at: String::new(),
+            phase_id: None,
+            request_id: None,
+        }
+    }
+
+    /// A question that its Lead has is none for the owner, and moves nothing up.
+    #[test]
+    fn only_what_needs_the_owner_is_in_the_order() {
+        use InboxKind::*;
+        let items = vec![
+            item("t1", Question, Section::Waiting),
+            item("t1", ApproveDesign, Section::NeedsYou),
+            item("t2", Result, Section::Paused),
+            item("t2", PullRequest, Section::NeedsYou),
+            item("t3", Start, Section::NeedsYou),
+            item("t4", Working, Section::Working),
+            item("t3", Result, Section::NeedsYou),
+        ];
+        let order: Vec<_> = in_order(items).into_iter().map(|item| item.id).collect();
+        let expected = [
+            "t3:Result",
+            "t3:Start",
+            "t1:ApproveDesign",
+            "t2:PullRequest",
+        ];
+        assert_eq!(order, expected);
+    }
+
+    /// Orchard's notes can name folders of the owner's.
+    #[test]
+    fn only_a_worker_or_the_lead_is_quoted() {
+        use InboxKind::*;
+        for kind in [Stopped, Continue, ApproveDesign, Start, Branch, PullRequest] {
+            let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
+            assert_eq!(said, None, "{kind:?}");
+        }
+        let question = item("t1", Question, Section::NeedsYou);
+        for (by_lead, by) in [(false, WrittenBy::Worker), (true, WrittenBy::Lead)] {
+            let (_, said) = asked(&question, by_lead).unwrap();
+            assert_eq!(said, Some(words(by, "Which one?")));
+        }
+    }
 
     #[test]
     fn a_text_is_one_short_line_and_hides_nothing() {

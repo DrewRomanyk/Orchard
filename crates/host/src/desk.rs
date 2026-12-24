@@ -258,8 +258,6 @@ pub enum WrittenBy {
     Lead,
     Worker,
     Workflow,
-    /// Orchard's note about it, which can quote git, GitHub or an agent's tool.
-    Program,
 }
 
 /// What a tool answers. Absent values are left out.
@@ -456,6 +454,8 @@ told! {
         #[serde(skip_serializing_if = "is_zero")]
         left_out: i64,
         projects: Vec<StandingProject>,
+        #[serde(skip_serializing_if = "is_zero")]
+        projects_left_out: i64,
     }
 
     struct Need {
@@ -490,7 +490,8 @@ told! {
         /// For something other than the owner, such as another task or the Lead.
         waiting: i64,
         open_tasks: i64,
-        /// The owner paused it, so it asks for nothing.
+        /// The owner paused it. Only a task that they let go on and a pull request that stopped
+        /// halfway still ask.
         #[serde(skip_serializing_if = "is_false")]
         paused: bool,
         /// How many things would need the owner if it was not paused. None of them is in `needs_you`.

@@ -1487,6 +1487,11 @@ export type Reader = {
   allowedAt: string,
   /** What its tool starts: a program and its arguments, for no shell. */
   command: Array<string>,
+  /**
+   * Its file has no credential that counts, because Orchard could not write it at its last
+   * start or somebody changed it. It reads nothing until the owner connects it again.
+   */
+  cutOff: boolean,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
 };

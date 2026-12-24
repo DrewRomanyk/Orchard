@@ -336,6 +336,7 @@ impl ReaderDesk for Desk {
             needs_you: vec![],
             left_out: 0,
             projects: vec![],
+            projects_left_out: 0,
         })
     }
 

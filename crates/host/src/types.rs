@@ -988,6 +988,9 @@ sent! {
         allowed_at: String,
         /// What its tool starts: a program and its arguments, for no shell.
         command: Vec<String>,
+        /// Its file has no credential that counts, because Orchard could not write it at its last
+        /// start or somebody changed it. It reads nothing until the owner connects it again.
+        cut_off: bool,
         ;
         /// Absent if it did not read since Orchard started. Nobody writes that down.
         last_used_at: String,

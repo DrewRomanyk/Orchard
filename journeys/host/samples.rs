@@ -839,6 +839,7 @@ pub fn reader() -> Reader {
             s("--reader"),
             s("/Users/drew/.orchard/private/readers/e1"),
         ],
+        cut_off: false,
         last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
     }
 }
