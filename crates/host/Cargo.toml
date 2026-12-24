@@ -89,3 +89,7 @@ path = "../../journeys/right-repository.rs"
 [[test]]
 name = "private-tools"
 path = "../../journeys/private-tools.rs"
+
+[[test]]
+name = "paid-by-use"
+path = "../../journeys/paid-by-use.rs"

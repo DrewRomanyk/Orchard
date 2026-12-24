@@ -17,6 +17,8 @@ pub enum Goes {
     ToItsMaker,
     /// The host of a gateway or a proxy or the name of a provider, as far as the tool says it.
     Elsewhere(Option<String>),
+    /// To the right address, but with a token or a key of somebody else, who would pay then.
+    WithAnother(&'static str),
     /// It gave no answer in time.
     Silent,
     /// It gave one that Orchard does not understand. The owner can `look` at it with this.
@@ -30,7 +32,8 @@ impl Goes {
     /// have a key, and then only the gateway explains it.
     pub fn why_not(self, name: &str, other: Option<WhyNot>) -> Option<WhyNot> {
         match self {
-            Self::ToItsMaker => other,
+            // For a plan, `other` says that it is not signed in with that.
+            Self::ToItsMaker | Self::WithAnother(_) => other,
             Self::Elsewhere(place) => {
                 let place = place.unwrap_or_else(|| "another address".into());
                 Some(WhyNot::definite(format!(
@@ -50,6 +53,27 @@ impl Goes {
     }
 }
 
+impl Goes {
+    /// The same for an account with an address of its own, once the tool was told to go there.
+    pub fn why_not_there(self, name: &str, address: &str) -> Option<WhyNot> {
+        match self {
+            Self::Elsewhere(place) => {
+                let place = place.unwrap_or_else(|| "another address".into());
+                let own = host(address).unwrap_or_default();
+                Some(WhyNot::definite(format!(
+                    "Settings on this computer that no run can change send {name} through {place} \
+                     instead of {own}"
+                )))
+            }
+            Self::WithAnother(what) => Some(WhyNot::definite(format!(
+                "Settings on this computer that no run can change give {name} {what}, so this \
+                 account would not be the one that pays"
+            ))),
+            goes => goes.why_not(name, None),
+        }
+    }
+}
+
 /// The Host may have been started in a terminal that sets one of these. A run does not get them.
 const CLAUDE: &[&str] = &[
     "CLAUDE_CONFIG_DIR",
@@ -65,6 +89,9 @@ const CLAUDE: &[&str] = &[
     "http_proxy",
 ];
 
+/// Without it, this mere question already says hello to its maker.
+pub const QUIET: (&str, &str) = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+
 const LOOK_AT_CLAUDE: Goes = Goes::Unclear {
     look: "claude auth status --text",
 };
@@ -74,8 +101,61 @@ const LOOK_AT_CODEX: Goes = Goes::Unclear {
 
 /// Only the text for people names the address, not the JSON.
 pub fn of_claude(program: &Path) -> Goes {
-    probe::ask(program, &["auth", "status", "--text"], CLAUDE, LIMIT)
-        .map_or(Goes::Silent, |answer| claude_said(&answer.out))
+    probe::ask_with(
+        program,
+        &["auth", "status", "--text"],
+        CLAUDE,
+        &[QUIET],
+        LIMIT,
+    )
+    .map_or(Goes::Silent, |answer| claude_said(&answer.out))
+}
+
+/// Whether Claude Code would go straight to this address if a run asks it to. Settings that an
+/// organization manages win over that. It gets no setup of the owner's and sends nothing.
+pub fn claude_to(program: &Path, address: &str) -> Goes {
+    let set = [
+        ("CLAUDE_CONFIG_DIR", "/dev/null/none"),
+        ("ANTHROPIC_BASE_URL", address),
+        QUIET,
+    ];
+    let args = ["auth", "status", "--text"];
+    probe::ask_with(program, &args, &[], &set, LIMIT)
+        .map_or(Goes::Silent, |answer| claude_goes_to(address, &answer.out))
+}
+
+fn claude_goes_to(address: &str, text: &str) -> Goes {
+    // This question gives it none. Each of these replaces the token of the account in one of the
+    // two headers or in both. What stands behind the colon is the name of a setting, but it is not
+    // repeated, because a later version could show more there.
+    for (start, what) in [
+        ("Auth token:", "a token of their own"),
+        ("API key:", "an API key of their own"),
+    ] {
+        if text.lines().any(|line| line.trim().starts_with(start)) {
+            return Goes::WithAnother(what);
+        }
+    }
+    let start = "Anthropic base URL:";
+    let place = |line: &str| {
+        line.trim()
+            .strip_prefix(start)
+            .map(str::trim)
+            .map(String::from)
+    };
+    match (claude_said(text), text.lines().find_map(place)) {
+        // No proxy, and the whole address, because two gateways can share a host.
+        (Goes::ToItsMaker, Some(place)) if place == address => Goes::ToItsMaker,
+        (Goes::ToItsMaker, Some(place)) => Goes::Elsewhere(host(&place)),
+        (Goes::Elsewhere(there), Some(place)) if place == address && there == host(address) => {
+            match text.lines().any(|line| line.trim().starts_with("Proxy:")) {
+                true => Goes::Elsewhere(Some("a proxy".into())),
+                false => Goes::ToItsMaker,
+            }
+        }
+        (Goes::ToItsMaker, None) => LOOK_AT_CLAUDE,
+        (goes, _) => goes,
+    }
 }
 
 fn claude_said(text: &str) -> Goes {
@@ -179,6 +259,63 @@ mod tests {
         assert_eq!(claude_said(cloud), at("Amazon Bedrock"));
         assert_eq!(claude_said(""), LOOK_AT_CLAUDE);
         assert_eq!(claude_said("{\"loggedIn\": true}"), LOOK_AT_CLAUDE);
+    }
+
+    /// Lines from 2.1.357 too.
+    #[test]
+    fn an_account_with_an_address_of_its_own_is_only_sent_there() {
+        let own = "https://gateway.example/anthropic";
+        let line = |url: &str| format!("Anthropic base URL: {url}\nNot logged in. Run claude\n");
+        let maker = "https://api.anthropic.com";
+        for address in [own, maker] {
+            assert_eq!(claude_goes_to(address, &line(address)), Goes::ToItsMaker);
+        }
+        for (address, text, goes) in [
+            (own, line(maker), at("api.anthropic.com")),
+            (maker, line(own), at("gateway.example")),
+            (
+                own,
+                line("https://gateway.example/other"),
+                at("gateway.example"),
+            ),
+            (own, line(own) + "Proxy: http://a.example", at("a proxy")),
+            (
+                own,
+                "API provider: Amazon Bedrock".into(),
+                at("Amazon Bedrock"),
+            ),
+            (
+                own,
+                "Login method: Claude Max account".into(),
+                LOOK_AT_CLAUDE,
+            ),
+            (own, "something new".into(), LOOK_AT_CLAUDE),
+        ] {
+            assert_eq!(claude_goes_to(address, &text), goes, "{text}");
+        }
+        // With the settings of an organization that sets the variable or has a command.
+        for (said, what) in [
+            ("Auth token: ANTHROPIC_AUTH_TOKEN\n", "a token of their own"),
+            ("Auth token: apiKeyHelper\n", "a token of their own"),
+            ("API key: ANTHROPIC_API_KEY\n", "an API key of their own"),
+        ] {
+            let text = format!("{said}Anthropic base URL: {own}\n");
+            assert_eq!(claude_goes_to(own, &text), Goes::WithAnother(what));
+            let why = Goes::WithAnother(what).why_not_there("Claude Code", own);
+            assert_eq!(
+                why.unwrap().text,
+                format!(
+                    "Settings on this computer that no run can change give Claude Code {what}, so \
+                     this account would not be the one that pays"
+                )
+            );
+        }
+        let why = at("other.example").why_not_there("Claude Code", own);
+        assert_eq!(
+            why.unwrap().text,
+            "Settings on this computer that no run can change send Claude Code through \
+             other.example instead of gateway.example"
+        );
     }
 
     /// Lines from 2.1.357 too.

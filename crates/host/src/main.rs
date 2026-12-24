@@ -45,6 +45,9 @@ Usage:
   orchard mcp --run <file>
       Offer the tools of one run to a model over MCP. Orchard starts this itself.
 
+  orchard token --run <file>
+      Print a fresh token for one run, if its account is paid by use. Agent tools start this.
+
   orchard --help
   orchard --version";
 
@@ -63,7 +66,7 @@ fn main() -> ExitCode {
     // Only for the commands that people type. The others pass on what follows as it is.
     let help = matches!(
         command.as_deref(),
-        Some("serve" | "link" | "account" | "check-bundle" | "mcp")
+        Some("serve" | "link" | "account" | "check-bundle" | "mcp" | "token")
     ) && args.peek().is_some_and(|word| asks_for_help(word));
     let outcome = match command.as_deref() {
         _ if help => {
@@ -75,6 +78,7 @@ fn main() -> ExitCode {
         Some("account") => account(args),
         Some("check-bundle") => check_bundle(args),
         Some("mcp") => mcp(args),
+        Some("token") => token(args),
         // Orchard starts these itself.
         Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
@@ -450,15 +454,30 @@ fn check_bundle(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     Ok(())
 }
 
-fn mcp(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
+fn run_file(command: &str, mut args: impl Iterator<Item = String>) -> Result<RunFile, Stop> {
     let (Some("--run"), Some(path), None) = (args.next().as_deref(), args.next(), args.next())
     else {
-        return Err(Stop::Usage(
-            "`orchard mcp` needs --run and the file of the run.".into(),
-        ));
+        return Err(Stop::Usage(format!(
+            "`orchard {command}` needs --run and the file of the run."
+        )));
     };
-    let run = RunFile::read(path.as_ref())
-        .map_err(|error| Stop::Failed(format!("The run file {path} cannot be used: {error}")))?;
+    RunFile::read(path.as_ref())
+        .map_err(|error| Stop::Failed(format!("The run file {path} cannot be used: {error}")))
+}
+
+/// Whoever reads the output takes all of it for the token.
+fn token(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let run = run_file("token", args)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let token = runtime.block_on(by_use::token_of(run));
+    println!("{}", token.map_err(Stop::Account)?);
+    Ok(())
+}
+
+fn mcp(args: impl Iterator<Item = String>) -> Result<(), Stop> {
+    let run = run_file("mcp", args)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

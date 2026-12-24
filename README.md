@@ -4,7 +4,7 @@ An early local experiment in design-led engineering. One approval should survive
 
 You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It never pushes, merges or publishes.
 
-An agent can run on a plan or on an API key. Only plans work so far. If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing with that tool.
+An agent can run on a plan or on an API key. Plans work, and so does Claude Code on an account that is paid by use, also through a gateway: add it with `orchard account add`. If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing on the plan.
 
 ## Try it
 

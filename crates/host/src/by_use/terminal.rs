@@ -19,8 +19,9 @@ pub const USAGE: &str = "\
                       [--header <name=value>] [--data <folder>] [-- <command>]
       Keep an account that is paid by use, at a gateway or at the maker of the tool. Orchard keeps
       the command that prints a fresh token, never a token. It shows the account and asks you.
-      Then it runs the command once and saves if a token came. No work starts on it yet.
-      --model        a model as it is called there. Can be repeated.
+      Then it runs the command once and saves if a token came. Restart Orchard to use it. No
+      work with Codex starts on such an account yet.
+      --model        a model as it is called there. Can be repeated. The first one does the work.
       --address      of the gateway, or `maker` for none. Without it, Orchard takes the one in the
                      settings file of the tool.
       --header       one that the gateway wants with each request, never a secret. Can be repeated.
@@ -78,7 +79,10 @@ pub fn run(
                 return failed(format!("There is no account that is called {name:?}."));
             }
             kept.remove(&name)?;
-            writeln!(out, "{name} is gone. Your gateway and its sign-in stay.")?;
+            writeln!(
+                out,
+                "{name} is gone once you restart Orchard. Your gateway and its sign-in stay."
+            )?;
         }
         What::Add(new) => add(new, &kept, setup, stop, answers, out)?,
     }
@@ -132,10 +136,15 @@ fn add(
         }
         Ok(_) => {}
     }
+    let new_program = account.program;
     kept.save(account)?;
     writeln!(
         out,
-        "A token came, and the account is saved. This Orchard starts no work on it yet."
+        "A token came, and the account is saved. {}",
+        match new_program {
+            Program::Claude => "Restart Orchard to use it.",
+            Program::Codex => "This Orchard starts no work with Codex on it yet.",
+        }
     )?;
     Ok(())
 }

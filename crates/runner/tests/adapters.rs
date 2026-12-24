@@ -46,6 +46,7 @@ fn assignment(dir: &TempDir) -> Assignment {
                 .into(),
             tools: ["get_brief", "finish_phase"].map(Into::into).into(),
         },
+        token: None,
         model: Some("some-model".into()),
         effort: Some(Effort::Low),
         path: "/usr/bin:/bin".into(),
@@ -86,6 +87,7 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
 fn claude() -> Claude {
     Claude {
         program: "/usr/bin/true".into(),
+        by_use: None,
     }
 }
 
@@ -310,7 +312,13 @@ fn claude_code_that_cannot_start_itself_in_its_sandbox_is_refused() {
         let text = format!("#!/bin/sh\n# cmd-shim-target={}\n", target.display());
         make(name, &text)
     };
-    let prepare = |program: PathBuf| Claude { program }.prepare(&assignment(&dir));
+    let prepare = |program: PathBuf| {
+        Claude {
+            program,
+            by_use: None,
+        }
+        .prepare(&assignment(&dir))
+    };
 
     let script = make("script", "#!/bin/sh\nexec claude \"$@\"\n");
     let mise = real("tools/mise");
@@ -1394,7 +1402,12 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     let claude = |json: &str, text: &str| {
         let all = format!("case \"$*\" in *--text) {text} ;; *) echo '{json}' ;; esac");
         let program = bare_program(&dir, &all);
-        let why = Claude { program }.available().why_not;
+        let why = Claude {
+            program,
+            by_use: None,
+        }
+        .available()
+        .why_not;
         why.map(|why| (why.text, why.passing))
     };
     let codex = |status: &str, report: &str| {
@@ -1487,6 +1500,7 @@ fn asks_both_tools() {
     let program: PathBuf = std::env::var_os("ORCHARD_TEST_TOOL").unwrap().into();
     Claude {
         program: program.clone(),
+        by_use: None,
     }
     .available();
     Codex { program }.available();
@@ -1503,7 +1517,10 @@ fn a_tool_says_whether_its_answer_is_definite() {
     };
     let claude = |rest: &str| {
         let program = program(&dir, rest);
-        why(&Claude { program })
+        why(&Claude {
+            program,
+            by_use: None,
+        })
     };
     let agy = |rest: &str| {
         let program = program(&dir, rest);
@@ -1523,7 +1540,12 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(claude(plan), None);
     let who = |said: &str| {
         let program = program(&dir, &format!("echo '{said}'"));
-        Claude { program }.available().who
+        Claude {
+            program,
+            by_use: None,
+        }
+        .available()
+        .who
     };
     let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
     assert_eq!(who(known).as_deref(), Some("a@b.c 7"));

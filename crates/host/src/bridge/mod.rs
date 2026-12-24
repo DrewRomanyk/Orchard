@@ -25,7 +25,8 @@ use tokio::{
 };
 
 use crate::RunFile;
-use link::{Failure, Link};
+use link::Failure;
+pub(crate) use link::Link;
 
 const CURRENT: &str = "2026-07-28";
 /// Revisions with a handshake, newest first.
