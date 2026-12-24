@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_runner::room::FULL;
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1023,4 +1024,24 @@ pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<V
         Some(told) => Ok(serde_json::from_str(told.rsplit_once("\n\n").unwrap().0).unwrap()),
         None => Err(text(&answer["message"]).into()),
     }
+}
+
+/// More than a log can hold. Then it goes on, hands in a save and ends badly.
+pub const WRITES_TOO_MUCH: &str = "flood 1100 4000\nsay After the flood.\n\
+    call save_progress {\"note\": \"Still at work\"}\ncrash 3";
+
+pub fn log_is_full_and_has_the_end(place: &Place) {
+    let of = |what: &str| {
+        place.rows(&format!(
+            "SELECT CAST(n AS TEXT) FROM log_lines WHERE {what}"
+        ))
+    };
+    let full: Vec<_> = of(&format!("text = '{}'", FULL.replace('\'', "''")));
+    assert_eq!(full.len(), 1, "it is said once");
+    assert!(of("text LIKE '%After the flood%'").is_empty());
+    let end = "text = (SELECT detail FROM runs WHERE detail <> '')";
+    assert_eq!(of(end).len(), 1, "why it ended is said all the same");
+    let size = "SELECT CAST(sum(length(CAST(text AS BLOB))) AS TEXT) FROM log_lines";
+    let size: usize = place.rows(size)[0].parse().unwrap();
+    assert!((3_800_000..4_010_000).contains(&size), "{size}");
 }

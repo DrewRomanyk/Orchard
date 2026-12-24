@@ -16,6 +16,7 @@ use orchard_runner::{
         Request, Run, Runner, Seen, State, Strict,
     },
     plain,
+    room::{FULL, Fits, Room},
 };
 use orchard_store::{LogKind, PluginRun, Worker};
 use tokio::{
@@ -33,7 +34,7 @@ pub(super) const LOOK: Duration = Duration::from_secs(10);
 const STOP_AT_THE_END: Duration = Duration::from_secs(10);
 /// How long the last lines of a run are waited for once nothing of it is left.
 const LAST_LINES: Duration = Duration::from_secs(30);
-/// How much of them is stored, in bytes. The page shows far less, and a plugin can write a lot.
+/// How much of them is read, in bytes, because a plugin may never say that one was the last.
 const MOST_LAST_LINES: usize = 4_000_000;
 /// Between two tries to stop a run. Each one waits longer than the one before.
 const FIRST_PAUSE: Duration = Duration::from_secs(5);
@@ -232,9 +233,9 @@ pub(super) struct Tail {
     pub after: Option<String>,
     /// The worst that the log says already.
     gap: Option<Missing>,
-    stored: usize,
-    /// There is more than that.
-    is_full: bool,
+    room: Room,
+    /// Bytes of text that the plugin gave since this was made, also if the log had no room.
+    read: usize,
 }
 
 impl Tail {
@@ -305,8 +306,11 @@ impl Orchard {
             Some(_) => "Nothing else starts in this task",
             None => "This Lead does not start again",
         };
+        let (lines, bytes, is_full) = self.store.log_size(worker, FULL).await?;
+        let count = |n: i64| usize::try_from(n).unwrap_or(usize::MAX / 1000);
         let mut tail = Tail {
             after: run.after.clone(),
+            room: Room::with(count(lines), count(bytes), is_full),
             // After a restart a gap can be said twice. That is harmless.
             ..Tail::default()
         };
@@ -406,8 +410,9 @@ impl Orchard {
         tail: &mut Tail,
     ) -> Reply<bool> {
         let end = Instant::now() + LAST_LINES;
+        let most = tail.read + MOST_LAST_LINES;
         let mut whole = false;
-        while !whole && !tail.is_full && Instant::now() < end {
+        while !whole && tail.read < most && Instant::now() < end {
             let Some(plugin) = self.plugins.get(plugin) else {
                 break;
             };
@@ -433,62 +438,54 @@ impl Orchard {
             if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
                 return Ok(false);
             }
-            self.store_lines(worker, tail, &seen, MOST_LAST_LINES)
-                .await?;
+            self.store_lines(worker, tail, &seen).await?;
             // The plugin keeps some lines until it is asked for what comes after them.
             whole = seen.last && seen.lines.is_empty();
         }
-        let rest = match whole {
-            true => None,
-            false if tail.is_full => {
-                Some("This run left more lines than Orchard stores. The last ones are missing here")
-            }
-            false => Some("The last lines of this run may be missing here"),
-        };
         // Its notes go right after this, and with them the only way to ask.
-        let rest = rest.map(|what| {
-            format!(
-                "{what}, and Orchard does not ask for them again. What the agent handed in is \
-                 safe: results, saves and questions come another way."
-            )
-        });
-        let rest = rest.as_deref().map(|line| (LogKind::Problem, line));
-        self.write_down(worker, rest.as_slice()).await;
+        if !whole {
+            let rest = "The last lines of this run may be missing here, and Orchard does not ask \
+                for them again. What the agent handed in is safe: results, saves and questions \
+                come another way.";
+            self.write_down(worker, &[(LogKind::Problem, rest)]).await;
+        }
         Ok(true)
     }
 
-    /// Stores what one look brought, unless it would be more than `most` in all.
+    /// Stores what one look brought, as far as the log has room. The place moves on in any case, so
+    /// that `after` is always what the store has.
     pub(super) async fn store_lines(
         &self,
         worker: &Worker,
         tail: &mut Tail,
         seen: &Seen,
-        most: usize,
     ) -> Reply<()> {
-        let lines = seen.lines.iter();
-        let lines: Vec<_> = lines
-            .map(|line| (log_kind(line.kind), plain(line.text.as_bytes(), 4000)))
-            .collect();
-        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-        let size = lines.iter().map(|(_, text)| text.len()).sum::<usize>();
-        let gap = tail.is_news(seen.missing);
-        if tail.stored + size > most {
-            tail.is_full = true;
-            // These lines are refused, but not what it says about others.
-            let gap = gap.map(|line| (LogKind::Problem, line));
-            self.write_down(worker, gap.as_slice()).await;
-            return Ok(());
+        // It counts only once the store has the lines.
+        let mut room = tail.room.clone();
+        let (mut lines, mut full, mut read) = (Vec::new(), Vec::new(), 0);
+        for line in seen.lines.iter() {
+            let text = plain(line.text.as_bytes(), 4000);
+            read += text.len();
+            match room.take(&text, line.sent) {
+                Fits::Yes => lines.push((log_kind(line.kind), text)),
+                Fits::Last(said) => full.push((log_kind(said.kind), said.text)),
+                Fits::No => {}
+            }
         }
+        let [lines, full] = [&lines, &full]
+            .map(|all| Vec::from_iter(all.iter().map(|(kind, text)| (*kind, &**text))));
+        let gap = tail.is_news(seen.missing);
         let place = tail.after.as_deref();
-        let stored = (self.store).log_from_plugin(worker, place, &seen.next, gap, &lines);
+        let stored = (self.store).log_from_plugin(worker, place, &seen.next, gap, &lines, &full);
         if !stored.await? {
             let what = "Something else stores its log.";
             return Err(Refusal::new(Problem::Failed, what));
         }
-        if gap.is_some() || !lines.is_empty() {
+        if gap.is_some() || !lines.is_empty() || !full.is_empty() {
             self.changed();
         }
-        tail.stored += size;
+        tail.room = room;
+        tail.read += read;
         tail.after = Some(seen.next.to_string());
         Ok(())
     }

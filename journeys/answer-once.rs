@@ -2940,31 +2940,47 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     // Two calls that overlap bring the same lines, and only one of them counts.
     let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
     assert!(
-        one.log_from_plugin(&worker, None, "2", None, &lines)
+        one.log_from_plugin(&worker, None, "2", None, &lines, &[])
             .await?
     );
     assert!(
-        !two.log_from_plugin(&worker, None, "2", None, &lines)
+        !two.log_from_plugin(&worker, None, "2", None, &lines, &[])
             .await?
     );
     let more = [(LogKind::Problem, "Three")];
     assert!(
-        !two.log_from_plugin(&worker, Some("2"), "2", None, &more)
+        !two.log_from_plugin(&worker, Some("2"), "2", None, &more, &[])
             .await?
     );
     assert!(
-        two.log_from_plugin(&worker, Some("2"), "2", None, &[])
+        two.log_from_plugin(&worker, Some("2"), "2", None, &[], &[])
             .await?
     );
     assert!(
-        two.log_from_plugin(&worker, Some("2"), "3", None, &more)
+        two.log_from_plugin(&worker, Some("2"), "3", None, &more, &[])
             .await?
     );
     let log = one.log_after("home", build, 0, 9).await?;
     let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
     // What would look like Orchard's own words carries the plugin's name.
     assert_eq!(texts, ["One", "Two", "The plugin t3 says: Three"]);
-    run.after = Some("3".into());
+
+    // Nor can a plugin say that the log is full. That is Orchard's own line.
+    let full = [(LogKind::Orchard, "Full")];
+    for (from, to, theirs, own, is_said) in [
+        ("3", "4", &full[..], &[][..], false),
+        ("4", "5", &[], &full, true),
+    ] {
+        let added = one.log_from_plugin(&worker, Some(from), to, None, theirs, own);
+        assert!(added.await?);
+        let (_, _, says) = two.log_size(&worker, "Full").await?;
+        assert_eq!(says, is_said);
+    }
+    let texts = one.log_after("home", build, 0, 9).await?;
+    let bytes = texts.iter().map(|line| line.text.len()).sum::<usize>();
+    let size = two.log_size(&worker, "Full").await?;
+    assert_eq!(size, (5, i64::try_from(bytes).unwrap(), true));
+    run.after = Some("5".into());
     assert_eq!(loose().await?.unwrap().plugin, Some(run));
 
     assert!(one.record_go(&worker).await?);
@@ -2987,7 +3003,10 @@ async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result
     assert!(!one.record_plugin(&next, "t3", "run-1").await?, "used");
     assert!(one.record_process(&next, &process).await?);
     assert!(!one.record_plugin(&next, "t3", "run-2").await?);
-    assert!(!one.log_from_plugin(&next, None, "1", None, &more).await?);
+    assert!(
+        !one.log_from_plugin(&next, None, "1", None, &more, &[])
+            .await?
+    );
     Ok(())
 }
 
@@ -3006,7 +3025,7 @@ async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -
         loop {
             let adding = team
                 .one
-                .log_from_plugin(&worker, None, "2", Some("Gap"), &lines);
+                .log_from_plugin(&worker, None, "2", Some("Gap"), &lines, &[]);
             let finished = cut_short(cut, adding).await;
             let workers = team.two.repair("home").await?.workers;
             let ours = workers.iter().find(|loose| loose.worker == worker);

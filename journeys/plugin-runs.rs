@@ -18,7 +18,10 @@ use std::{
 };
 
 use orchard_host::orchard::{Options, Orchard as InProcess};
-use orchard_runner::contract::{Answer, Ask, Bridge, Limit, Prepared, Request, Started};
+use orchard_runner::{
+    contract::{Answer, Ask, Bridge, Limit, Prepared, Request, Started},
+    room::FULL,
+};
 use program::*;
 use serde_json::{Value, json};
 
@@ -430,21 +433,39 @@ fn a_plugin_that_hangs_or_never_ends_its_line_holds_up_nobody() {
 }
 
 #[test]
-fn only_so_many_last_lines_are_stored_and_the_rest_is_said() {
+fn a_full_log_is_told_once_and_still_takes_what_was_sent_out_also_if_the_host_goes() {
     let (story, runtime) = story(Some("works"));
     runtime.block_on(async {
-        let floods = "    def look(self, ask):\n        \
-             line = {'kind': 'said', 'text': '🪴' * 4000, 'sent': False}\n        \
-             over = {'is': 'over', 'turn': None, 'end': {'is': 'unknown'}}\n        \
-             lost = 'sent' if ask['after'] else 'nothing'\n        \
-             return self.seen(over, [line] * 200, str(int(ask['after'] or 0) + 200), lost)";
-        let host = story.next_host(&differs(&story.place, floods)).await;
+        let floods = |then: &str| {
+            format!(
+                "    def look(self, ask):\n        \
+                 line = {{'kind': 'said', 'text': 'x' * 4000, 'sent': False}}\n        \
+                 over = {{'is': 'over', 'turn': None, 'end': {{'is': 'unknown'}}}}\n        \
+                 place = int(ask['after'] or 0)\n        \
+                 {then}\n        \
+                 return self.seen(over, [line] * 197, str(place + 197))"
+            )
+        };
+        // These lines fill the log, but they are not yet all that is read after the end.
+        let hangs = floods("if place == 985: time.sleep(15)");
+        let host = story.next_host(&differs(&story.place, &hangs)).await;
+        story.until("full", || story.says(FULL) == 1).await;
+        assert!(host.close(Duration::from_secs(20)).await);
+
+        // The rest is still read, but it is never `last`, and that has an end too.
+        let sends = "if place == 985: return self.seen(over, [line, \
+             {'kind': 'ran', 'text': 'A late search', 'sent': True}], '986')";
+        let began = Instant::now();
+        let host = story
+            .next_host(&differs(&story.place, &floods(sends)))
+            .await;
         story.is_settled(host).await;
+        assert!(began.elapsed().as_secs() < 25, "it read all it could");
         let size: usize = story.log().iter().map(String::len).sum();
-        assert!((3_000_000..4_010_000).contains(&size), "{size}");
-        assert_eq!(story.says("more lines than Orchard stores"), 1);
-        // It says so only with the lines that are too many.
-        assert_eq!(story.says("lost lines about something"), 1);
+        assert!((3_800_000..4_010_000).contains(&size), "{size}");
+        assert_eq!(story.says(FULL), 1);
+        assert_eq!(story.says("A late search"), 1);
+        assert_eq!(story.says("The last lines of this run may be missing"), 1);
     });
 }
 

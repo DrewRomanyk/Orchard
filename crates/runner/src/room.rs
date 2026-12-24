@@ -1,0 +1,68 @@
+//! How much of what an agent writes one run may leave in the log. It is the same for a run of
+//! Orchard's own and for one through a plugin. The run goes on, and Orchard's own lines always fit.
+
+use crate::adapter::{LineKind, LogLine};
+
+/// Twice what an agent left that worked for 24 hours.
+const MOST: usize = 4_000_000;
+/// What a line needs besides its text, so that very short ones have an end too.
+const LINE: usize = 100;
+/// Lines about what left this computer, which a full log still takes.
+const MOST_SENT_OUT: usize = 2_000;
+
+/// The line that says so, once in each log.
+pub const FULL: &str = "This run has written more than its log can hold. The rest is left out here. \
+    The run goes on, and what the agent hands in counts.";
+const SENT_TOO_MUCH: &str = "It sent out more than the log can hold. The rest is not shown.";
+
+#[derive(Debug, Clone, Default)]
+pub struct Room {
+    taken: usize,
+    sent_out: usize,
+    /// The log says so already.
+    is_full: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fits {
+    Yes,
+    /// This line and the later ones are left out, and the log says this instead.
+    Last(LogLine),
+    No,
+}
+
+impl Room {
+    /// For a run that has `lines` with `bytes` of text in the log already.
+    pub fn with(lines: usize, bytes: usize, is_full: bool) -> Self {
+        Self {
+            taken: bytes + lines * LINE,
+            sent_out: 0,
+            is_full,
+        }
+    }
+
+    /// `sent` marks a line about something that left this computer.
+    pub fn take(&mut self, text: &str, sent: bool) -> Fits {
+        let size = text.len() + LINE;
+        if sent {
+            self.sent_out += 1;
+            return match self.sent_out {
+                ..=MOST_SENT_OUT => {
+                    self.taken += size;
+                    Fits::Yes
+                }
+                n if n == MOST_SENT_OUT + 1 => Fits::Last(LogLine::must_see(SENT_TOO_MUCH)),
+                _ => Fits::No,
+            };
+        }
+        if self.is_full {
+            Fits::No
+        } else if self.taken + size > MOST {
+            self.is_full = true;
+            Fits::Last(LogLine::new(LineKind::Orchard, FULL))
+        } else {
+            self.taken += size;
+            Fits::Yes
+        }
+    }
+}
