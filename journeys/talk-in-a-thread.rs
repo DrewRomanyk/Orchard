@@ -208,6 +208,39 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     Ok(())
 }
 
+/// It can guess the number of a message, or a run before it can have had it.
+#[tokio::test]
+async fn an_agent_answers_only_what_it_was_given() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, first) = desk.begin("One", order()).await?;
+    let one = store.talk_for_lead(&first, 20).await?.unwrap().lines[0].seq;
+    done(desk.write(&id, Some("Two")).await?);
+    let two = desk.thread(&id).await?.newest;
+    let unread = store.reply_to_owner(&first, "a", two, "Both.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked);
+    let said = store.reply_to_owner(&first, "b", one, "First.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    // Another word about the same message is fine, and the other one still waits.
+    let said = store.reply_to_owner(&first, "c", one, "More.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    assert_eq!(desk.finishes(&first).await?, Progress::OwnerWaits);
+    assert!(desk.thread(&id).await?.waits);
+
+    // The first run gets it and dies. The next one has to read it as well.
+    store.talk_for_lead(&first, 20).await?.unwrap();
+    store.end_run(&first, Ending::Lost, "", None).await?;
+    desk.is_gone(&first).await?;
+    let second = done(desk.write(&id, None).await?).unwrap().worker;
+    let unread = store.reply_to_owner(&second, "a", two, "Two.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked);
+    store.talk_for_lead(&second, 20).await?.unwrap();
+    let said = store.reply_to_owner(&second, "b", two, "Two.").await?;
+    assert!(matches!(said, LeadSaid::Kept(_)));
+    assert!(matches!(desk.finishes(&second).await?, Progress::Saved(_)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account() -> Result<()> {
     let desk = Desk::open().await?;
@@ -340,6 +373,49 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
         .start(tap(), &first.phase, "base", &[], &[], order())
         .await;
     assert!(!matches!(phase, Ok(Tapped::Done(_))), "{phase:?}");
+    Ok(())
+}
+
+/// It counts on every device, and only for what was on screen there.
+#[tokio::test]
+async fn an_answer_is_unread_until_the_owner_had_it_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let unread = async |id: &str| -> Result<bool> { Ok(desk.thread(id).await?.unread) };
+    let (id, first) = desk.begin("One", order()).await?;
+    let (other, second) = desk.begin("Two", order()).await?;
+    assert!(!unread(&id).await?, "these are the owner's own words");
+    desk.answers(&first, "First").await?;
+    desk.answers(&second, "Other").await?;
+    assert!(unread(&id).await?);
+    let on_screen = desk.thread(&id).await?.newest;
+    done(desk.write(&id, Some("More")).await?);
+    desk.answers(&first, "Second").await?;
+    let newest = desk.thread(&id).await?.newest;
+    // What came meanwhile was not on that screen.
+    assert!(store.see_thread("home", &id, on_screen).await?);
+    assert!(unread(&id).await?);
+    let cursor = store.changes("home", None).await?.cursor;
+    assert!(store.see_thread("home", &id, newest).await?);
+    assert!(!unread(&id).await?);
+    assert!(unread(&other).await?, "the other one was not looked at");
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert_eq!(
+        (&changes.threads, changes.everything),
+        (&vec![id.clone()], false)
+    );
+    // A page that is behind takes nothing back, and tells nobody anything.
+    assert!(store.see_thread("home", &id, on_screen).await?);
+    assert!(!unread(&id).await?);
+    let changes = store.changes("home", Some(changes.cursor)).await?;
+    assert_eq!(changes.threads, Vec::<String>::new());
+    // One that comes later is new, whatever a page said before.
+    assert!(store.see_thread("home", &id, i64::MAX).await?);
+    done(desk.write(&id, Some("And?")).await?);
+    desk.answers(&first, "Third").await?;
+    assert!(unread(&id).await?);
+    assert!(!store.see_thread("home", "h9", 1).await?);
+    assert!(!store.see_thread("away", &id, newest).await?);
     Ok(())
 }
 

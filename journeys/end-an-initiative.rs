@@ -981,6 +981,7 @@ const STILL: &[(&str, &str)] = &[
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "about a thread, which has no task"),
     ("write_in_thread", "about a thread, which has no task"),
+    ("see_thread", "about a thread, which has no task"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),

@@ -36,7 +36,7 @@ Only the owner's tap, on every account. "Send and start" says who pays. A messag
 
 ## Where it stands on the page
 
-The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if a message has no answer and no agent is at work, also after a stop. A thread belongs to no initiative.
+The sidebar has a section "Threads" with "+" and "All threads". A thread with a new answer is bold until it was read, on any device. What was on screen counts as read, and nothing that came after it. An answer is not amber, because nothing waits for the owner. "Needs you" shows a thread only if a message has no answer, nothing of a run is left and so a tap can start the next one, also after a stop. A thread belongs to no initiative.
 
 **The word "thread" is only for this one.** The way in for other tools ([issue 108](https://github.com/DrewRomanyk/Orchard/issues/108)) is the opposite: a chat outside of Orchard that sees every project. The page calls that "a connected tool". What it suggests goes to a Lead in the same way, marked as text from outside.
 

@@ -63,7 +63,8 @@ pub struct TalkView {
 pub enum Said {
     /// Its number.
     Kept(i64),
-    /// The number names no message of the owner that waits, or that this run answered before.
+    /// The number names no message of the owner that this run got and that waits, or that it
+    /// answered before.
     NotAsked,
     TooMany,
     Fenced,
@@ -257,9 +258,9 @@ impl Store {
     }
 
     /// The Lead answers the owner. That settles the message with the number `answers` and those
-    /// before it. A later one may never have reached the Lead, even if Orchard sent it. It
-    /// is a word and nothing more: it approves, answers and starts nothing. The same call again
-    /// writes nothing new.
+    /// before it, as far as this run got them from [`Store::talk_for_lead`]. A later one may never
+    /// have reached the Lead, even if Orchard sent it. It is a word and nothing more: it approves,
+    /// answers and starts nothing. The same call again writes nothing new.
     pub async fn reply_to_owner(
         &self,
         lead: &Worker,
@@ -295,7 +296,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM {table} m
                 LEFT JOIN {table} a ON a.seq=m.answer
                 WHERE m.space=?1 AND m.phase=?2 AND m.seq=?4 AND m.speaker='owner'
-                AND (m.answer IS NULL OR a.generation=?3)),
+                AND (m.answer IS NULL AND m.generation=?3 OR a.generation=?3)),
             (SELECT count(*) FROM {table} WHERE space=?1 AND phase=?2 AND generation=?3
                 AND speaker<>'owner')",
         ))
@@ -334,12 +335,13 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(&format!(
-            "UPDATE {table} SET answer=? WHERE space=? AND phase=? AND seq<=?
+            "UPDATE {table} SET answer=? WHERE space=? AND phase=? AND generation=? AND seq<=?
             AND speaker='owner' AND answer IS NULL",
         ))
         .bind(seq)
         .bind(space)
         .bind(phase)
+        .bind(generation)
         .bind(answers)
         .execute(&mut *tx)
         .await?;
