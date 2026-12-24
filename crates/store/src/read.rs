@@ -28,12 +28,13 @@ use crate::{
     workers::{Asks, Worker},
 };
 
-/// The models of the run `r` of a plugin, as JSON. NULL for one of Orchard's own.
+/// The models of the run `r`, as JSON. NULL if none was named and Orchard looked after it itself.
 macro_rules! models {
     () => {
-        "(SELECT (SELECT json_group_array(json_array(model,answered)) FROM (SELECT * FROM run_models m
-            WHERE m.space=o.space AND m.phase=o.phase AND m.generation=o.generation ORDER BY m.rowid))
-        FROM plugin_runs o WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+        "(SELECT CASE WHEN count(*) > 0 OR EXISTS (SELECT 1 FROM plugin_runs o
+                WHERE o.space=r.space AND o.phase=r.phase AND o.generation=r.generation)
+            THEN json_group_array(json_array(model,answered)) END FROM (SELECT * FROM run_models m
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation ORDER BY m.rowid))
         AS models"
     };
 }
@@ -155,7 +156,8 @@ pub struct RunView {
     pub automatic: bool,
     /// What the owner chose for it, and not what answered.
     pub asks: Asks,
-    /// What the plugin named, in that order. Nothing if Orchard looked after the run itself.
+    /// What the tool or the plugin named, in that order. Nothing if Orchard looked after the run
+    /// itself and the tool named none.
     pub models: Option<Vec<Named>>,
 }
 
