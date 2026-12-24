@@ -22,7 +22,10 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   const item = page.getByRole("row").filter({ hasText: "Not in your repository" }).last();
   await expect(item).toContainText(LOCKED);
   await expect(item).not.toContainText("The worker says");
+  // The same words stood there before, so only the answer says that this try is over.
+  const answered = page.waitForResponse(/\/branch$/);
   await item.getByRole("button", { name: "Try again" }).click();
+  await answered;
   await expect(item).toContainText(LOCKED);
   orchard.mock.noBranch = undefined;
   await item.getByRole("button", { name: "Try again" }).click();
