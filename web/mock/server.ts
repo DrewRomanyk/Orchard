@@ -7,10 +7,10 @@ import type {
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
-import { ownerSays, stands } from "../src/ui/points.ts";
+import { ownerSays } from "../src/ui/points.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
-import { holding, impossible, invalid, nameOf, placed, reads, sentence, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { NEWEST, SIGN_IN, alone, editOf, newTasks, offered, story, type World } from "./story.ts";
 
 const STATUS: Record<Refusal["error"], number> = {
@@ -322,7 +322,7 @@ export class Mock {
         add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
       }
       const sent = task.pullRequest;
-      const merged = task.plan.words.findLast((w) => w.point === "merged" && w.resultId === this.#delivered(task))?.reached;
+      const merged = this.#merged(task).includes(this.#delivered(task) ?? "");
       if (sent?.state === "half" && !sent.letBe && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
         add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
       }
@@ -788,8 +788,7 @@ export class Mock {
   #bringBack(task: Task, { leftOut }: BringBack): void {
     if (task.leftOut?.id !== leftOut) throw outdated("These phases are back already.");
     if (task.leftOut.sent) throw new Refused("blocked", "The work was sent without them, or can have been. So they cannot come back.");
-    const resultId = this.#delivered(task);
-    if (resultId && stands(task.plan.words, { resultId, flag: task.plan.flag }, "merged")) throw new Refused("blocked", "This work is merged, so the phases that it went on without cannot be brought back. What is still to do needs another task.");
+    if (this.#merged(task).includes(this.#delivered(task) ?? "")) throw new Refused("blocked", "This work is merged, so the phases that it went on without cannot be brought back. What is still to do needs another task.");
     this.#backAgain(task);
     this.#unblock(task);
   }
@@ -838,6 +837,12 @@ export class Mock {
   #known(id: string): Known {
     const task = this.task(id);
     return { approved: task.design.publication !== undefined, result: this.#delivered(task), flag: task.plan.flag, dropped: task.stage === "dropped", words: task.plan.words };
+  }
+
+  /** Each result that stands as merged, as `is_merged` of the Host says. */
+  #merged(task: Task): string[] {
+    const known = { ...this.#known(task.id), approved: true };
+    return [...new Set(task.plan.words.map((w) => w.resultId))].filter((result) => stands({ ...known, result }, "merged"));
   }
 
   #listed = (task: Task): Waits[] => task.plan.waits.map((wait) => placed(task.phaseDetails.map((p) => p.name), wait));
@@ -1565,7 +1570,7 @@ export class Mock {
   #full(task: Task): Task {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [] }));
-    return { ...task, ...summary(task), phaseDetails, ...this.#says(task), ...this.#rest(task) };
+    return { ...task, ...summary(task), plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, ...this.#says(task), ...this.#rest(task) };
   }
 
   #required(phase: Phase, task: Task, commit: string): Check[] {

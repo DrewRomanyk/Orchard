@@ -1561,7 +1561,7 @@ export type SentPullRequest = {
   address?: string,
   /**
    * How it was when Orchard asked last. Present if it was opened. Whether the work is in the
-   * base branch is another question, and the words of the plan answer it.
+   * base branch is another question, which `TaskPlan.merged` answers.
    */
   stands?: Stands,
   /**
@@ -1820,6 +1820,11 @@ export type TaskPlan = {
   waits: Array<Wait>,
   /** Oldest first, also those about an earlier result or flag, which count for nothing. */
   words: Array<Word>,
+  /**
+   * The results that count as merged, also an earlier one, by the rule that `Merged` reads
+   * by. So a no of the owner holds, whatever the base branch says after it.
+   */
+  merged: Array<string>,
   /** The feature flag that the change ships behind. */
   flag?: string,
   /** What the step that the task is at waits for, all in one. */

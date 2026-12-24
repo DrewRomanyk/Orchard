@@ -75,7 +75,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   // The work can be there in some other way, so that says nothing about the pull request.
   await expect(part).toContainText("Your work is in next.");
   await expect(part).toContainText("Opened: #7 at tide/timer");
-  // The newest word counts. Somebody took the merge back.
+  // Somebody took the merge back.
   const merged = task.plan.words.at(-1)!;
   task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
   task.stage = "on_its_way";
@@ -344,6 +344,14 @@ test("the card says what is true of a pull request once the task went on", async
   await expect(part.getByRole("link")).toHaveCount(0);
   await says("Closed: #7", () => { one.stands = "closed"; });
   await says("Orchard has not found your work in next.", () => { one.stands = "merged"; });
+  await expect(part).toContainText("say so below, under “Say it by hand”.");
+  // The base branch shows it, and the owner had said no. Both parts of the page say the same.
+  const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
+  await says("somebody said no to that, and a no holds.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }, { ...word, number: 2, by: "repository", reached: true }]; });
+  await expect(part).not.toContainText("Your work is in");
+  await expect(page.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
+  await says("Your work is in next.", () => { task.plan.words.push({ ...word, number: 3, by: "owner", reached: true }); });
+  task.plan.words = [];
   await expect(part).not.toContainText("Merge it on GitHub");
   await says("The pull request has the older one", () => { one.stands = "open"; later(task); });
   await expect(part).not.toContainText("Merge it on GitHub");

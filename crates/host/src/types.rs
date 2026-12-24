@@ -385,7 +385,7 @@ sent! {
         /// Where to read it.
         address: String,
         /// How it was when Orchard asked last. Present if it was opened. Whether the work is in the
-        /// base branch is another question, and the words of the plan answer it.
+        /// base branch is another question, which `TaskPlan.merged` answers.
         stands: Stands,
         /// How far it came and why not further, or what else is in it, or why nobody knows how it
         /// stands now, in sentences.
@@ -422,6 +422,9 @@ sent! {
         waits: Vec<Wait>,
         /// Oldest first, also those about an earlier result or flag, which count for nothing.
         words: Vec<Word>,
+        /// The results that count as merged, also an earlier one, by the rule that `Merged` reads
+        /// by. So a no of the owner holds, whatever the base branch says after it.
+        merged: Vec<Id>,
         ;
         /// The feature flag that the change ships behind.
         flag: String,

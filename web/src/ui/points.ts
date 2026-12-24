@@ -30,10 +30,6 @@ export function noes<W extends Said>(words: W[], about: About, point: Outside): 
 export const counts = (words: (Said & Pick<Word, "fresh">)[], about: About, point: Outside): Extract<PointRead, "reached" | "not_yet" | "unknown"> =>
   (noes(words, about, point).length ? "not_yet" : heard(words, about, point).some((w) => w.reached && w.fresh) ? "reached" : "unknown");
 
-/** A merge that was there stays there while nobody can read it, so only a no undoes it. */
-export const stands = (words: Said[], about: About, point: Outside): boolean =>
-  noes(words, about, point).length === 0 && heard(words, about, point).some((w) => w.reached);
-
 /** What one tap says: a yes also to every point before it, and a no also to every later one. */
 export function ownerSays<W extends Said>(words: W[], about: About, point: Outside, reached: boolean): { sets: Outside[]; overrules: W[] } {
   const all = outside(about.flag);

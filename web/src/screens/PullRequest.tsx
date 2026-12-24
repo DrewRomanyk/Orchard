@@ -8,6 +8,7 @@ import { seen } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
+import { heard } from "../ui/points.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { checkWord, count, list, short, withoutOf } from "../ui/words.ts";
@@ -26,14 +27,10 @@ interface Looking {
 /** What the address says for a new one in place of this one. So it opens nothing for the next one that stops halfway. */
 const anew = ({ shown }: SentPullRequest) => `${shown.id}.${shown.tries}`;
 
-/** The newest word counts, because a merge can be taken back. */
-const isMerged = (task: Task, result: string | undefined) =>
-  result !== undefined && task.plan.words.findLast((w) => w.point === "merged" && w.resultId === result)?.reached === true;
-
 /** The way of a finished task to GitHub: what would be sent, the tap that sends it, and what became of it. */
 export function PullRequestPart({ task, project, ...open }: Looking & { task: Task; project: Project | undefined }) {
   const result = delivered(task);
-  const may = task.stage === "on_its_way" && result !== undefined && !isMerged(task, result);
+  const may = task.stage === "on_its_way" && result !== undefined && !task.plan.merged.includes(result);
   const without = withoutOf(task.phaseDetails);
   const sent = task.pullRequest;
   if (sent) return <Card><Sent task={task} project={project} sent={sent} result={result} may={may} {...open} /></Card>;
@@ -213,8 +210,10 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
   const address = sent.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined;
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
   if (sent.state === "half" && may && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} look={look} sent={sent} /></>;
-  const merged = isMerged(task, sent.resultId);
+  const merged = task.plan.merged.includes(sent.resultId);
   const own = result === sent.resultId;
+  // Somebody says so, and a no of somebody else holds. The part for the merge names both.
+  const against = own && heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const named = <>#{sent.number} at <Inert text={sent.repository} /></>;
   return (
     <>
@@ -227,7 +226,8 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {merged ? <p><b>Your work is in {project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
-            {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.</>
+            {against ? <>It is said to be in <Name of={sent.base} />, but somebody said no to that, and a no holds. Below stands who said what.</>
+              : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.{own && " If your work is in, say so below, under “Say it by hand”."}</>
               : sent.stands === "closed" ? "It was closed without a merge."
               : may && own && (sent.changed
                 ? "If you merge it on GitHub, choose “Create a merge commit”. Orchard sees no other kind once somebody changed the pull request."

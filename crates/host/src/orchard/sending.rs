@@ -94,7 +94,7 @@ impl<'a> Finished<'a> {
         let Some(((_, first, _), (_, own, last))) = ends else {
             return Err(blocked("This task has no phases."));
         };
-        if plan.stage == Stage::Done || show::is_merged(&plan.words, &last.id) {
+        if plan.stage == Stage::Done || plan.merged.contains(&last.id) {
             return Err(blocked("This task is merged already."));
         }
         let Some(parent) = &first.base else {

@@ -153,6 +153,7 @@
     "version": 0,
     "flagByOwner": false,
     "waits": [],
-    "words": []
+    "words": [],
+    "merged": []
   }
 }

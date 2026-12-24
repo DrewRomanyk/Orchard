@@ -251,14 +251,18 @@ impl<'a> Task<'a> {
     pub fn earlier_merge(&self) -> bool {
         let results = self.words.iter().map(|word| word.result);
         let mut earlier = results.filter(|result| Some(*result) != self.result);
-        earlier.any(|result| {
-            let then = Self {
-                approved: true,
-                result: Some(result),
-                ..*self
-            };
-            then.stands(Point::Merged)
-        })
+        earlier.any(|result| self.is_merged(result))
+    }
+
+    /// Whether this result stands as merged, which can also be an earlier one of the task. It does
+    /// while nobody can read the repository, and it does not while a no holds.
+    pub fn is_merged(&self, result: &'a str) -> bool {
+        let then = Self {
+            approved: true,
+            result: Some(result),
+            ..*self
+        };
+        then.stands(Point::Merged)
     }
 
     /// `done` is whether [`Task::done`] has a time.

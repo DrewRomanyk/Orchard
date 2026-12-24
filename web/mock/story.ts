@@ -37,7 +37,7 @@ export const NEWEST = "a4576e12c3d4";
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [] },
+  stage: "open", waits: [], waitedForBy: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];

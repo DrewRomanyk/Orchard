@@ -2,7 +2,6 @@ import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
-import { stands } from "../ui/points.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list, short } from "../ui/words.ts";
@@ -25,10 +24,7 @@ function useWaiting(task: Task): Waiting[] | undefined {
 }
 
 /** Whether the accepted result is merged, as far as anybody knows. */
-function wasMerged(task: Task): boolean {
-  const resultId = delivered(task);
-  return resultId !== undefined && stands(task.plan.words, { resultId, flag: task.plan.flag }, "merged");
-}
+const wasMerged = (task: Task) => task.plan.merged.includes(delivered(task) ?? "");
 
 /** The way on without the last phases, if those only read, and what the owner said about them. */
 export function LeftOutPart({ task }: { task: Task }) {

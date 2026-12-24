@@ -1,7 +1,7 @@
 //! What is known about every task of a space, and what a change of one means for the others.
 //! The rules are in [`orchard_core::point`] and [`orchard_core::wait`]. See decision 009.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     beforehand::{Ended, runs_as},
@@ -30,6 +30,8 @@ pub struct PlanView {
     pub says: Option<String>,
     /// Oldest first, also those about an earlier result or flag, which count for nothing.
     pub words: Vec<WordView>,
+    /// The results that stand as merged, also an earlier one, see [`point::Task::is_merged`].
+    pub merged: Vec<String>,
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
@@ -704,7 +706,11 @@ impl<'a> Look<'a> {
                 says: at.and_then(|at| self.says_of(known, at, wait, reads)),
             }
         });
+        let task = self.find(&known.id).expect("it is on this board");
+        let results = task.words.iter().map(|word| word.result);
+        let merged: BTreeSet<_> = results.filter(|result| task.is_merged(result)).collect();
         PlanView {
+            merged: merged.into_iter().map(Into::into).collect(),
             version: known.version,
             flag: known.flag.clone(),
             flag_by_owner: known.flag_by_owner,
