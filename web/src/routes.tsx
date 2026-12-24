@@ -7,6 +7,7 @@ import { LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
+import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
@@ -35,6 +36,7 @@ const ROUTES = [
   route("projects/:project/new", ({ project }) => <NewTaskPage projectId={project} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
+  route("projects/:project/proposal", ({ project }) => <ProposalPage key={project} id={project} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),

@@ -1,0 +1,365 @@
+//! The Lead's list of new tasks, between `contracts/proposal` and the store.
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    point::Point as Reached,
+    wait::{Step, Wait},
+};
+use orchard_packs::{Pack, visible};
+use orchard_store::{
+    Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
+    Workflow, WorkflowPhase,
+};
+
+use super::{brief, owner::refused, plans, show};
+use crate::{
+    desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
+    types::{
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
+        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
+    },
+};
+
+/// By what the lines call each.
+pub type Workflows = BTreeMap<String, Workflow>;
+
+pub fn nothing_kept(why: &str) -> Refusal {
+    let message = format!("{why} Nothing was proposed.");
+    Refusal::new(Problem::Blocked, message)
+}
+
+/// Those that the list names, as they are now. One that Orchard does not have is left out.
+pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
+    let named = list.tasks.iter().filter_map(|line| {
+        let id = &line.workflow;
+        let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
+        let phases = kept.workflow.phases.into_iter().map(|phase| WorkflowPhase {
+            name: phase.name,
+            purpose: phase.purpose,
+            proof: phase.proof,
+            read_only: phase.read_only,
+            skills: phase.skills,
+        });
+        let workflow = Workflow {
+            name: kept.workflow.name,
+            snapshot: kept.text,
+            phases: phases.collect(),
+        };
+        Some((id.clone(), workflow))
+    });
+    named.collect()
+}
+
+pub fn list(list: ProposeTasks, workflows: &Workflows) -> Reply<List> {
+    let tasks = list.tasks.into_iter().map(|task| line(task, workflows));
+    Ok(List {
+        why: list.why.trim().into(),
+        tasks: tasks.collect::<Reply<_>>()?,
+    })
+}
+
+fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
+    // Orchard's own sentences name the task by it, so it cannot add a line or hide something there.
+    let title = task.title.split_whitespace().collect::<Vec<_>>();
+    let title = visible(&title.join(" "));
+    let Some(workflow) = workflows.get(&task.workflow) else {
+        let why = format!(
+            "“{title}” names the workflow {}, which Orchard does not have. read_plan has them all.",
+            task.workflow
+        );
+        return Err(nothing_kept(&why));
+    };
+    let waits = task
+        .waits
+        .into_iter()
+        .map(|one| wait(one, &title, workflow));
+    Ok(Line {
+        waits: waits.collect::<Reply<_>>()?,
+        key: task.key,
+        title,
+        outcome: task.outcome.trim().into(),
+        workflow: task.workflow,
+        initiative: task.initiative,
+        flag: task.flag,
+        design: task.design.text,
+        accept: task.design.accept,
+        starts: task.starts.map(|starts| Suggested {
+            account: starts.account,
+            phases: starts.phases,
+        }),
+    })
+}
+
+fn wait(wait: ProposedWait, title: &str, workflow: &Workflow) -> Reply<LineWait> {
+    let step = match (wait.step, &wait.phase) {
+        (None, _) => Step::Phase(1),
+        (Some(StepKind::Designing), _) => Step::Designing,
+        (Some(StepKind::Merging), _) => Step::Merging,
+        (Some(StepKind::Phase), name) => {
+            let name = name.as_deref().unwrap_or_default();
+            let place = workflow.phases.iter().position(|phase| phase.name == name);
+            let place = place.and_then(|place| u32::try_from(place + 1).ok());
+            Step::Phase(place.ok_or_else(|| nothing_kept(&no_such_phase(title, name)))?)
+        }
+    };
+    let on = match (wait.on, wait.on_new) {
+        (Some(id), None) => On::Task(id),
+        (None, Some(key)) => On::New(key),
+        // The contract refused these already.
+        _ => return Err(nothing_kept("A wait has either `on` or `onNew`.")),
+    };
+    Ok(LineWait {
+        step,
+        on,
+        until: wait.until.map_or(Reached::Merged, plans::point),
+        why: wait.why.trim().into(),
+    })
+}
+
+fn no_such_phase(title: &str, name: &str) -> String {
+    format!("The workflow of “{title}” has no phase with the name {name}.")
+}
+
+/// What a Lead may know of these tasks. It can wait for one of another project, but does not learn how
+/// that is called.
+pub fn known_to_lead(project: &str, mut tasks: Vec<TaskLine>) -> Vec<TaskLine> {
+    for task in tasks.iter_mut().filter(|task| task.project != project) {
+        task.title = task.id.clone();
+        task.phases.clear();
+    }
+    tasks
+}
+
+/// Why the store did not take the list, for the Lead.
+pub fn not_proposed(why: &Misfit, list: &List, all: &Workflows, tasks: &[TaskLine]) -> Refusal {
+    let names = Names {
+        list,
+        workflows: all,
+        tasks,
+    };
+    nothing_kept(&misfit(why, &names))
+}
+
+/// Why the owner's tap created nothing.
+pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) -> Refusal {
+    let again = "since the Lead made this list. Ask it for a new one.";
+    let words = match why {
+        NotAccepted::Misfit(why) => misfit(why, &Names::of(view, tasks)),
+        NotAccepted::WorkflowChanged(id) => {
+            let name = view.workflows.get(id).map_or(id, |one| &one.name);
+            format!("The workflow {name} has changed {again}")
+        }
+        NotAccepted::ChecksChanged => format!("The checks of this project have changed {again}"),
+    };
+    Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
+}
+
+pub fn state(view: &ProposalView) -> ProposalState {
+    match &view.decision {
+        None => ProposalState::Open,
+        Some(decision) if decision.accepted => ProposalState::Accepted,
+        Some(_) => ProposalState::Declined,
+    }
+}
+
+/// `packs` are those of now.
+pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> Proposal {
+    let names = Names::of(&view, tasks);
+    let lines = view.list.tasks.iter();
+    let tasks = lines.map(|line| names.line(line, &view, packs)).collect();
+    Proposal {
+        number: view.number,
+        tasks,
+        state: state(&view),
+        project_id: view.project,
+        account_id: view.account,
+        at: view.at,
+        why: view.list.why,
+        checks: view.checks.iter().map(show::check_command).collect(),
+        base: view.base,
+        flags: (view.flags.into_iter())
+            .map(|(task_id, flag)| AwaitedFlag { task_id, flag })
+            .collect(),
+        decision: view.decision.map(|decision| ProposalDecision {
+            by: decision.who,
+            role: decision.decided_by,
+            permission: decision.permission,
+            at: decision.at,
+        }),
+    }
+}
+
+fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWorkflow {
+    let kept = view.workflows.get(id);
+    let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
+    let pack = packs.iter().find(has);
+    let phases = kept.map_or(&[][..], |one| &one.phases).iter();
+    let phases = phases.map(|phase| types::WorkflowPhase {
+        name: phase.name.clone(),
+        purpose: phase.purpose.clone(),
+        proof: phase.proof.clone(),
+        read_only: phase.read_only,
+        skills: phase.skills.clone(),
+    });
+    ProposalWorkflow {
+        id: id.into(),
+        name: kept.map_or(id, |one| &one.name).into(),
+        // The ID begins with it.
+        pack: id.split('/').next().unwrap_or(id).into(),
+        phases: phases.collect(),
+        pack_from: pack.map(|pack| pack.from),
+    }
+}
+
+/// What the lines and the tasks beside them are called.
+struct Names<'a> {
+    list: &'a List,
+    workflows: &'a Workflows,
+    /// Those that exist.
+    tasks: &'a [TaskLine],
+}
+
+impl<'a> Names<'a> {
+    fn of(view: &'a ProposalView, tasks: &'a [TaskLine]) -> Self {
+        Self {
+            list: &view.list,
+            workflows: &view.workflows,
+            tasks,
+        }
+    }
+
+    fn find(&self, key: &str) -> Option<&'a Line> {
+        self.list.tasks.iter().find(|line| line.key == key)
+    }
+
+    fn title(&self, on: &On) -> &'a str {
+        match on {
+            On::Task(id) => plans::title_of(self.tasks, id),
+            On::New(key) => self.find(key).map_or("", |line| &line.title),
+        }
+    }
+
+    fn phase(&self, on: &On, place: u32) -> &'a str {
+        let key = match on {
+            On::Task(id) => return plans::phase_of(self.tasks, id, place),
+            On::New(key) => key,
+        };
+        let workflow = self
+            .find(key)
+            .and_then(|line| self.workflows.get(&line.workflow));
+        let phase = workflow.and_then(|one| one.phases.get(place as usize - 1));
+        phase.map_or("A phase", |phase| &phase.name)
+    }
+
+    fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
+        let own = On::New(line.key.clone());
+        let reached = view.reached.get(&line.key).into_iter().flatten();
+        let waits = line.waits.iter().zip(reached).map(|(wait, reached)| {
+            let step = plans::step_name(wait.step, |place| self.phase(&own, place));
+            let kept = Wait {
+                step: wait.step,
+                on: wait.on.clone(),
+                until: wait.until,
+            };
+            let (on, on_new) = match &wait.on {
+                On::Task(id) => (Some(id.clone()), None),
+                On::New(key) => (None, Some(key.clone())),
+            };
+            let mut says = plans::says(step, &kept, |on| self.title(on));
+            says += match (reached, &wait.on, &view.decision) {
+                (false, ..) => "",
+                (true, On::New(_), None) => " The same tap approves it.",
+                (true, ..) => " That is so already.",
+            };
+            ProposalWait {
+                says,
+                why: wait.why.clone(),
+                reached: *reached,
+                on,
+                on_new,
+            }
+        });
+        let became = view.decision.as_ref().filter(|decision| decision.accepted);
+        let starts = line.starts.as_ref().and_then(|starts| {
+            let account = match became {
+                None => &starts.account,
+                Some(decision) => decision.starts.get(&line.key)?,
+            };
+            Some(ProposalStarts {
+                account_id: account.clone(),
+                phases: starts.phases.clone(),
+            })
+        });
+        ProposalLine {
+            waits: waits.collect(),
+            key: line.key.clone(),
+            title: line.title.clone(),
+            outcome: line.outcome.clone(),
+            workflow: workflow(&line.workflow, view, packs),
+            design: line.design.clone(),
+            approves: line.accept,
+            initiative_id: line.initiative.clone(),
+            flag: line.flag.clone(),
+            starts,
+            task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
+        }
+    }
+}
+
+/// What does not fit, in a sentence.
+fn misfit(why: &Misfit, names: &Names) -> String {
+    let own = On::New(why.line.clone());
+    let its = names.title(&own);
+    match &why.why {
+        Unfit::SameKey => format!("Two tasks of this list have the key {}.", why.line),
+        Unfit::NoSuchWorkflow => format!("“{its}” names a workflow that Orchard does not have."),
+        Unfit::NoSuchPhase(name) => no_such_phase(its, name),
+        Unfit::NoSuchAccount => format!("“{its}” names an account that Orchard does not have."),
+        Unfit::AccountOfPlugin => format!(
+            "“{its}” cannot start by itself on this account of a plugin, because each run there \
+             needs a tap of its own."
+        ),
+        Unfit::NoSuchInitiative => {
+            format!("“{its}” names an initiative that this project does not have.")
+        }
+        Unfit::InitiativeComplete(name) => {
+            format!("“{its}” cannot go into “{name}”, because that initiative is complete.")
+        }
+        Unfit::Dropped(id) => format!(
+            "“{its}” waits for “{}”, which was dropped.",
+            plans::title_of(names.tasks, id)
+        ),
+        Unfit::EmptyTitle => format!("The task {} of this list has no title.", why.line),
+        Unfit::DesignWaits(on) => format!(
+            "The design of “{its}” cannot be approved with this list, because designing still \
+             waits for “{}”. It has to stay a draft.",
+            names.title(on)
+        ),
+        Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
+        Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {
+            format!("“{its}” waits for {key}, which is no key of this list.")
+        }
+        Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::Task(id))) => {
+            format!("“{its}” waits for the task {id}, which does not exist.")
+        }
+        Unfit::Wait(why) => {
+            let (title, phase) = (|on: &On| names.title(on), |on: &On, at| names.phase(on, at));
+            let words = plans::refused(why, &own, title, phase);
+            format!("The waits of “{its}” do not fit. {words}")
+        }
+        Unfit::CannotStart => format!(
+            "“{its}” cannot start by itself, because the list does not have its design approved \
+             or names no phase."
+        ),
+        Unfit::Start(why) => cannot_start(its, &refused(why.clone())),
+    }
+}
+
+/// The owner can repair the reason, or let this line ask first.
+pub fn cannot_start(title: &str, why: &Refusal) -> String {
+    format!(
+        "“{title}” cannot start by itself. {} Or choose “Ask me first” for it.",
+        why.message
+    )
+}

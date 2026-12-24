@@ -28,14 +28,16 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed` |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed`, and `signedIn`, which is compared only if the Lead was not at work |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` | `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
 | `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` | `revision` `startsItself`, which also carries what the page knew about it |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` | `accountId` `phaseIds` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
-| `POST /api/phases/:id/start` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
-| `POST /api/phases/:id/continue` | `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` | `accountId` `reviewed` |
+| `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` | `accountId` |
+| `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` | `accountId` `reviewed` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
@@ -45,7 +47,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
 | `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
-| `POST /api/requests/:id/ask-lead` | `version` `accountId` `generation` `working` `waiting` | `reviewed` |
+| `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `reviewed` |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
@@ -64,7 +66,11 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
-Six of these are compared by the Host and not by the store: `sends` with everything that would be sent now, `problem` with the sentence that the page has now, `git` and the first phase's `baseCommit` with the repository itself, `fingerprint` with the pack on disk, and `branch` with the two names that the page offers. The owner's words go to one worker, so a note and an answer name the one on screen and whether it was at work. What an account may spend is not on the list, because the store applies the present setting to every start. `plan` is the version of a task's flag and waits, so the owner approves them with the design and starts nothing that waits for something else than what was shown. `open` and `unchecked` carry everything that was known about each task, as [the contract](../../contracts/initiative/README.md#completing-with-open-tasks) says. `waiting` leaves out the results of checks, which may come in at any time and never refuse a tap. Signing in and out carry nothing.
+Seven of these are compared by the Host and not by the store: `signedIn` with what the tool said last, `sends` with everything that would be sent now, `problem` with the sentence that the page has now, `git` and the first phase's `baseCommit` with the repository itself, `fingerprint` with the pack on disk, and `branch` with the two names that the page offers. The owner's words go to one worker, so a note and an answer name the one on screen and whether it was at work. What an account may spend is not on the list, because the store applies the present setting to every start. `plan` is the version of a task's flag and waits, so the owner approves them with the design and starts nothing that waits for something else than what was shown. `open` and `unchecked` carry everything that was known about each task, as [the contract](../../contracts/initiative/README.md#completing-with-open-tasks) says. `waiting` leaves out the results of checks, which may come in at any time and never refuse a tap. Signing in and out carry nothing.
+
+**`signedIn` is a mark of a person and shows nobody.** The page reads it with the account and sends it back with every tap that starts something, now or later. The Host asks the tool first and then compares. So a tap is for whoever was signed in on that screen, and not for somebody who signed in since. It is absent if the tool does not say. The start gets the mark of the tap and not the result of another look, so nobody who signs in during the tap is taken for the right person. A message or a question to a Lead at work starts nothing, so there it is not compared. Two people whom a tool names in no way, such as by an address or a team, look the same.
+
+**What only the owner can change does not take back their approval.** A tap compares the project's base branch and the flags that a list waits for. If one of them changes after the tap, the approval to start by itself stays, because that change is a later choice of the same person. The settings say so beside the branch. A Lead cannot change either. It can name another flag for a draft of its own only until another task waits for that flag. From then on Orchard asks the owner.
 
 **What a worker is told is on that list too.** A brief holds the approved design, the earlier results, the last save and the messages, and the tap that starts the worker names each of them. `earlier` are the accepted results that the workflow lets this phase know. A review leaves no files, so a replaced result can have the same commit, and only its ID tells the two apart. The Host knows the workflow and compares the whole list. The store makes sure in its transaction that each of them still stands. The rest of a task never changes after it was made. Three things may differ from the screen, because nobody decides them: how the checks of an earlier result ended, which commands this computer has, and for a Lead the newest files of the project and Orchard's own skill.
 

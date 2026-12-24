@@ -9,8 +9,9 @@ const only = (name: string) => test.skip(test.info().project.name !== name, `It 
 test("on a small phone with text twice as large, no page scrolls sideways", async ({ page, orchard }) => {
   only("phone");
   await twice(page);
+  orchard.mock.proposes();
   await orchard.open();
-  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new"]) {
+  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new", "projects/prj-orchard/proposal"]) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
