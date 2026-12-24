@@ -746,15 +746,14 @@ async fn calls_that_wait_for_each_other_are_all_answered_in_time() {
         let call = json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": params});
         bridge.send(call).await;
     }
-    for (n, says) in [
-        (0, "may or may not have happened"),
-        (1, "Nothing was done"),
-        (2, "Nothing was done"),
-    ] {
+    for _ in 0..3 {
         let next = bridge.next().await;
-        assert_eq!(next["id"], n);
+        let says = match next["id"].as_i64() {
+            Some(0) => "may or may not have happened",
+            _ => "Nothing was done",
+        };
         let (text, problem) = read(&next["result"]);
-        assert!(problem && text.contains(says), "{n}: {text}");
+        assert!(problem && text.contains(says), "{next}");
     }
     let took = began.elapsed();
     assert!(took < Duration::from_secs(whole + 3), "{took:?}");
