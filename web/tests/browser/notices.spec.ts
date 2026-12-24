@@ -255,17 +255,33 @@ test("an Orchard that is away for minutes is told once, and that goes when it an
       await expect(page.getByText("Orchard is not answering")).toHaveCount(0, { timeout: 200 });
     }).toPass();
   };
+  /** The page is awake for so long. Its tries need moments between the steps of the clock to fail. */
+  const awake = async (seconds: number) => {
+    for (let left = seconds; left > 0; left -= 15) await page.clock.runFor(15_000);
+  };
+  // Also those that went again before anybody could look.
+  await page.evaluate(() => {
+    const { prototype } = ServiceWorkerRegistration;
+    const { showNotification } = prototype;
+    const { dataset } = document.documentElement;
+    prototype.showNotification = function (title, options) {
+      dataset.told = `${dataset.told ?? ""}${title}: ${options?.body}\n`;
+      return showNotification.call(this, title, options);
+    };
+  });
+  const times = async () => (await page.evaluate(() => document.documentElement.dataset.told ?? "")).split(away).length - 1;
   cut();
   await expect(page.getByText("Orchard is not answering")).toBeVisible();
-  await page.clock.runFor(150_000);
-  // The computer sleeps for an hour, and that is no time in which the owner missed something.
-  await page.clock.fastForward("01:00:00");
-  await page.clock.runFor(150_000);
-  expect(await shown(page)).toEqual([]);
-  await page.clock.runFor(45_000);
+  await awake(150);
+  // The computer sleeps for two minutes. Nobody tried to reach Orchard in them.
+  await page.clock.fastForward(120_000);
+  await awake(150);
+  expect(await times()).toBe(0);
+  await awake(60);
   await expect.poll(() => shown(page)).toEqual([away]);
-  await page.clock.runFor(600_000);
+  await awake(600);
   expect(await shown(page)).toEqual([away]);
+  expect(await times()).toBe(1);
 
   // What came up meanwhile is told as usual.
   const question = ask(orchard);
@@ -275,8 +291,17 @@ test("an Orchard that is away for minutes is told once, and that goes when it an
   // A restart is no news.
   cut();
   await expect(page.getByText("Orchard is not answering")).toBeVisible();
-  await page.clock.runFor(120_000);
+  await awake(120);
   await back();
-  await page.clock.runFor(120_000);
-  expect((await shown(page)).join()).not.toContain(away);
+  await awake(120);
+  expect(await times()).toBe(1);
+
+  // The connection comes back during a nap that is too short to tell from a busy computer.
+  cut();
+  await expect(page.getByText("Orchard is not answering")).toBeVisible();
+  await awake(120);
+  mock.up = true;
+  await page.clock.fastForward(80_000);
+  await back();
+  expect(await times()).toBe(1);
 });
