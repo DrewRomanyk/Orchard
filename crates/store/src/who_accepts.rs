@@ -41,7 +41,7 @@ pub struct SetWhoAccepts<'a> {
     pub lead: Option<&'a str>,
 }
 
-/// One that counts now.
+/// The newest one of a workflow in a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhoAcceptsView {
     /// Every setting of a project has a new one. So a right that was given again is another right.
@@ -53,6 +53,8 @@ pub struct WhoAcceptsView {
     pub lead: Option<String>,
     pub by: String,
     pub at: String,
+    /// When the owner took it back. It counts only if this is `None`.
+    pub ended_at: Option<String>,
 }
 
 /// The setting that a phase of a task falls under.
@@ -107,14 +109,15 @@ impl WhoAcceptsView {
             lead: row.try_get("lead_account")?,
             by: row.try_get("set_by")?,
             at: row.try_get("set_at")?,
+            ended_at: row.try_get("ended_at")?,
         })
     }
 }
 
 impl Store {
-    /// The owner sets who accepts each phase of a workflow. `was` is the number of the setting that
-    /// counted for it on the screen. It ends with this, also for tasks with an older text of the
-    /// workflow.
+    /// The owner sets who accepts each phase of a workflow. `was` is the number of the newest
+    /// one on the screen, also if that was taken back, so a screen from before that brings nothing
+    /// back. It ends with this, also for tasks with an older text of the workflow.
     pub async fn set_who_accepts(
         &self,
         tap: Tap<'_>,
@@ -158,24 +161,23 @@ impl Store {
         if let Err(misfit) = may_be_set(&rules) {
             return Ok(Tapped::Done(SetNow::Misfit(misfit)));
         }
-        let counts: Option<i64> = sqlx::query_scalar(
-            "SELECT number FROM who_accepts WHERE space=? AND project=? AND workflow=?
-            AND ended_at IS NULL",
+        let newest: Option<i64> = sqlx::query_scalar(
+            "SELECT max(number) FROM who_accepts WHERE space=? AND project=? AND workflow=?",
         )
         .bind(tap.space)
         .bind(project)
         .bind(new.workflow)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         let mut choices = new.phases.iter();
         let for_lead = choices.any(|one| one.accepts.who == Who::LeadWhenSure);
-        if counts != was || for_lead && lead.as_deref() != new.lead {
+        if newest != was || for_lead && lead.as_deref() != new.lead {
             return Ok(Refusal::Outdated.into());
         }
         if for_lead && lead.is_none() {
             return Ok(Refusal::NoLead.into());
         }
-        if let Some(number) = counts {
+        if let Some(number) = newest {
             end(&mut tx, tap, project, number).await?;
         }
         let number = last + 1;
@@ -226,11 +228,13 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// What counts in this project now, one for each workflow at most.
+    /// The newest setting of each workflow in this project, also one that was taken back.
     pub async fn who_accepts(&self, space: &str, project: &str) -> Result<Vec<WhoAcceptsView>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT * FROM who_accepts WHERE space=? AND project=? AND ended_at IS NULL
+            "SELECT * FROM who_accepts WHERE (space,project,number) IN
+                (SELECT space, project, max(number) FROM who_accepts
+                WHERE space=? AND project=? GROUP BY workflow)
             ORDER BY workflow",
         )
         .bind(space)
