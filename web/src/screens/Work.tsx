@@ -1,14 +1,15 @@
 import { useId, useMemo, type ReactNode } from "react";
-import type { InboxItem, TaskSummary } from "../api/types.ts";
+import { together } from "../api/host.ts";
+import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useWork } from "../frame/Sidebar.tsx";
-import { inWords, isQuiet, needing, phaseColor, type State } from "../frame/state.ts";
+import { inWords, isQuiet, live, needing, phaseColor, type State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
-import { count, phaseWord, stateWord } from "../ui/words.ts";
+import { count, initiativeWord, phaseWord, stateWord } from "../ui/words.ts";
 import { Choice, known, projectIn } from "./Choices.tsx";
 
 const STATES = { all: "All", needs: "Needs you", working: "Under way", waiting: stateWord.waiting, done: stateWord.done };
@@ -23,28 +24,45 @@ type Group = keyof typeof GROUPS;
 const placed = (state: State): Exclude<Which, "all"> => (state === "dropped" ? "done" : state === "on_its_way" ? "working" : isQuiet(state) ? state : "needs");
 const fits = (which: Which, state: State) => which === "all" || which === placed(state);
 
+/** Stands in the address for the tasks that belong to no initiative. The Host's IDs are no words. */
+const NONE = "none";
+
 /** Every task, by project or by what it is at. What is chosen stands in the address, so that Back from a task finds it again. */
 export function WorkPage({ params }: { params: URLSearchParams }) {
   const work = useWork();
-  const { projects, states, inbox } = work;
+  const { projects, states, inbox, initiatives } = work;
   const about = useMemo(() => Map.groupBy(inbox?.items ?? [], (item) => item.taskId), [inbox]);
   const which = known(STATES, params.get("state")) ?? "all";
   const group = known(GROUPS, params.get("group")) ?? "project";
   const only = projectIn(projects, params.get("project"));
-  const choose = (next: { which?: Which; group?: Group; only?: string | undefined }) => {
-    const now = { which, group, only, ...next };
-    go(href(["work"], { state: now.which === "all" ? undefined : now.which, group: now.group === "project" ? undefined : now.group, project: now.only }), { replace: true });
+  // Until it is known which there are, nothing is grouped, or tasks would jump. If they are refused, the projects still say enough.
+  const its = useMemo(() => (initiatives.value ?? (initiatives.refusal && []))?.filter((one) => only === undefined || one.projectId === only), [initiatives, only]);
+  const asked = params.get("initiative") ?? undefined;
+  const goal = its === undefined || asked === NONE || its.some(({ id }) => id === asked) ? asked : undefined;
+  const choose = (next: { which?: Which; group?: Group; only?: string | undefined; goal?: string | undefined }) => {
+    // An initiative belongs to one project, so another project starts with all of its own.
+    const now = { which, group, only, goal: "only" in next ? undefined : goal, ...next };
+    go(href(["work"], {
+      state: now.which === "all" ? undefined : now.which, group: now.group === "project" ? undefined : now.group, project: now.only, initiative: now.goal,
+    }), { replace: true });
   };
   const groups = useMemo((): Tasks[] | undefined => {
-    if (!states || !projects) return undefined;
+    if (!states || !projects || !its) return undefined;
     const from = projects.filter((project) => only === undefined || project.id === only);
-    const shown = (tasks: TaskSummary[]) => tasks.filter((task) => fits(which, states.get(task.id)!));
+    const shown = (tasks: TaskSummary[]) => tasks.filter((task) => fits(which, states.get(task.id)!) && (goal === undefined || (partOf(task, its)?.id ?? NONE) === goal));
     if (group === "project") {
       return from.map((project) => {
         const all = work.of(project.id);
-        const many = (one: State) => all.filter((task) => states.get(task.id) === one).length;
-        const dropped = many("dropped");
-        return { key: project.id, name: <Inert text={project.name} />, detail: `${many("done")} of ${all.length - dropped} done${dropped ? `, ${dropped} dropped` : ""}`, tasks: shown(all) };
+        const tasks = shown(all);
+        const mine = its.filter((one) => one.projectId === project.id);
+        const byGoal = Map.groupBy(tasks, (task) => partOf(task, mine)?.id);
+        const parts = [...live(mine), undefined, ...mine.filter((one) => one.confirmedAt !== undefined)].map((one) => ({ one, tasks: byGoal.get(one?.id) ?? [] }))
+          // One without a task is worth a line only where everything is shown.
+          .filter(({ one, tasks }) => tasks.length > 0 || one && which === "all" && one.tasks.length === 0 && (goal ?? one.id) === one.id);
+        return {
+          key: project.id, name: <Inert text={project.name} />, detail: doneOf(all, states), tasks,
+          ...(mine.length > 0 && { parts }),
+        };
       });
     }
     const all = shown(from.flatMap((project) => work.of(project.id)));
@@ -52,7 +70,7 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
       const tasks = all.filter((task) => fits(one, states.get(task.id)!));
       return { key: one, name: STATES[one], detail: count(tasks.length, "task"), tasks, projects: new Map(from.map((project) => [project.id, project.name])) };
     });
-  }, [work, which, group, only]);
+  }, [work, which, group, only, its, goal]);
   const n = groups?.reduce((sum, { tasks }) => sum + tasks.length, 0);
   return (
     <div className="grid max-w-7xl grid-cols-[minmax(0,1fr)] content-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
@@ -61,18 +79,28 @@ export function WorkPage({ params }: { params: URLSearchParams }) {
         <Segmented aria-label="Groups" options={GROUPS} value={group} onValueChange={(next) => choose({ group: next })} />
         <Segmented aria-label="What it is at" options={STATES} value={which} onValueChange={(next) => choose({ which: next })} />
         {projects && projects.length > 1 && <Choice label="Project" all="Every project" options={projects.map(({ id, name }) => ({ value: id, name }))} value={only} onChange={(next) => choose({ only: next })} />}
+        {its && its.length > 0 && <Choice label="Initiative" all="Every initiative" value={goal} onChange={(next) => choose({ goal: next })}
+          options={[...its.map(({ id, name }) => ({ value: id, name })), { value: NONE, name: "No initiative" }]} />}
         <p role="status" className="text-sm text-muted-foreground">{n !== undefined && count(n, "task")}</p>
       </div>
-      <Wait of={work.all} what="all work">
-        {({ tasks }) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
-          : n === 0 ? <p>None. <a href={href(["work"])} className="text-primary">Show all work</a></p>
-          : groups?.map((one) => one.tasks.length > 0 && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
+      <Wait of={together({ all: work.all, its: its ? { value: its } : {} })} what="all work">
+        {({ all: { tasks } }) => tasks.length === 0 ? <p>No tasks yet. A task is one outcome with a design you approve.</p>
+          : n === 0 && !groups?.some((one) => one.parts?.length) ? <p>None. <a href={href(["work"])} className="text-primary">Show all work</a></p>
+          : groups?.map((one) => (one.tasks.length > 0 || one.parts?.length) && <TaskGroup key={one.key} group={one} states={states!} about={about} />)}
       </Wait>
     </div>
   );
 }
 
-/** One group of tasks. Initiatives would be more of these inside a project. */
+const partOf = (task: TaskSummary, all: InitiativeSummary[]) => all.find(({ id, projectId }) => id === task.initiativeId && projectId === task.projectId);
+
+function doneOf(all: TaskSummary[], states: Map<string, State>): string {
+  const many = (one: State) => all.filter((task) => states.get(task.id) === one).length;
+  const dropped = many("dropped");
+  return `${many("done")} of ${all.length - dropped} done${dropped ? `, ${dropped} dropped` : ""}`;
+}
+
+/** One group of tasks. */
 interface Tasks {
   key: string;
   name: ReactNode;
@@ -80,9 +108,11 @@ interface Tasks {
   tasks: TaskSummary[];
   /** The names of the projects, for a group that holds tasks of several. Each row then says its own. */
   projects?: Map<string, string>;
+  /** Its initiatives and what belongs to none, if the project has any. */
+  parts?: { one: InitiativeSummary | undefined; tasks: TaskSummary[] }[];
 }
 
-function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: { group: Tasks; states: Map<string, State>; about: Map<string, InboxItem[]> }) {
+function TaskGroup({ group: { name, detail, tasks, projects, parts }, states, about }: { group: Tasks; states: Map<string, State>; about: Map<string, InboxItem[]> }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="pt-2">
@@ -90,10 +120,26 @@ function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: 
         <h2 id={id} className="font-sans text-lg font-semibold">{name}</h2>
         <p className="text-sm text-muted-foreground">{detail}</p>
       </div>
-      <ul className="list-none divide-y divide-border">
-        {tasks.map((task) => <WorkRow key={task.id} task={task} project={projects?.get(task.projectId)} state={states.get(task.id)!} about={about.get(task.id) ?? []} />)}
-      </ul>
+      {parts ? parts.map(({ one, tasks }) => (
+        <section key={one?.id ?? NONE} aria-labelledby={`${id}${one?.id ?? NONE}`} className="pt-2">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h3 id={`${id}${one?.id ?? NONE}`} className="font-sans text-base font-semibold">
+              {one ? <a href={href(["initiatives", one.id])} className="text-foreground underline-offset-2 hover:underline"><Inert text={one.name} /></a> : "No initiative"}
+            </h3>
+            {one && <p className={`text-sm ${one.state === "asks" ? "font-semibold text-needs" : "text-muted-foreground"}`}>{initiativeWord(one)}</p>}
+          </div>
+          <Rows tasks={tasks} projects={projects} states={states} about={about} />
+        </section>
+      )) : <Rows tasks={tasks} projects={projects} states={states} about={about} />}
     </section>
+  );
+}
+
+function Rows({ tasks, projects, states, about }: { tasks: TaskSummary[]; projects: Map<string, string> | undefined; states: Map<string, State>; about: Map<string, InboxItem[]> }) {
+  return tasks.length > 0 && (
+    <ul className="list-none divide-y divide-border">
+      {tasks.map((task) => <WorkRow key={task.id} task={task} project={projects?.get(task.projectId)} state={states.get(task.id)!} about={about.get(task.id) ?? []} />)}
+    </ul>
   );
 }
 

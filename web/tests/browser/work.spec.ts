@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { audit, expect, sidebar, test } from "./orchard.ts";
 
 /** Chooses one row of a list that narrows another one. */
-async function narrow(page: Page, list: "Project" | "Kind", to: string): Promise<void> {
+async function narrow(page: Page, list: "Project" | "Kind" | "Initiative", to: string): Promise<void> {
   await page.getByRole("button", { name: `${list}: ` }).click();
   await page.getByRole("menu", { name: `${list}: ` }).getByRole("menuitemradio", { name: to, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -33,9 +33,77 @@ test("what changed last stands first", async ({ page, orchard }) => {
   // Of those that changed at the same time, the Host gives the last ID first.
   const order = [2, 1, 0].flatMap((day) => own.filter((_, i) => i % 3 === day).sort((a, b) => (a.id < b.id ? 1 : -1)).map((task) => task.title));
   await orchard.open("work");
-  await expect(page.getByRole("region", { name: "Orchard", exact: true }).getByRole("listitem").getByRole("link")).toHaveText(order);
+  // Also within an initiative, and within what belongs to none.
+  const goal = orchard.mock.initiatives[0]!;
+  const inGoal = (title: string) => own.find((task) => task.title === title)!.initiativeId === goal.id;
+  await expect(page.getByRole("region", { name: goal.name }).getByRole("listitem").getByRole("link")).toHaveText(order.filter(inGoal));
+  await expect(page.getByRole("region", { name: "No initiative" }).getByRole("listitem").getByRole("link")).toHaveText(order.filter((title) => !inGoal(title)));
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await expect(page.getByRole("region", { name: "Tasks" }).locator("a.cover")).toHaveText(order);
+});
+
+test("inside a project the tasks stand by initiative, and those that are complete stand last", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [one] = mock.initiatives;
+  const more = (id: string, name: string, rest: object) => mock.initiatives.push({ ...one!, id, name, tasks: [], ...rest });
+  more("i-new", "Nothing planned yet", { state: "empty" });
+  more("i-old", "Long complete", { state: "completed", confirmedAt: "2026-07-01T09:00:00.000Z", tasks: ["t-names"] });
+  mock.task("t-names").initiativeId = "i-old";
+  await orchard.open("work");
+  const own = page.getByRole("region", { name: "Orchard", exact: true });
+  const heads = own.getByRole("heading", { level: 3 });
+  await expect(heads).toHaveText([one!.name, "Nothing planned yet", "No initiative", "Long complete"]);
+  await expect(own.getByRole("region", { name: one!.name })).toContainText("Under way");
+  await expect(own.getByRole("region", { name: one!.name }).getByRole("listitem")).toHaveCount(3);
+  await expect(own.getByRole("region", { name: "Nothing planned yet" })).toContainText("No tasks yet");
+  await expect(own.getByRole("region", { name: "Long complete" }).getByRole("listitem")).toHaveCount(1);
+  // A project without an initiative says nothing about any.
+  await expect(page.getByRole("region", { name: "Engineering pack" }).getByRole("heading", { level: 3 })).toHaveCount(0);
+  await audit(page);
+  // What has nothing to show of the chosen state is not named.
+  await page.getByRole("radio", { name: "Done" }).check();
+  await expect(heads).toHaveText([one!.name]);
+  await own.getByRole("link", { name: one!.name }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(one!.name);
+});
+
+test("all work can be narrowed to one initiative or to none, and Back finds it again", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const rows = page.getByRole("main").getByRole("listitem");
+  const choice = page.getByRole("button", { name: "Initiative: " });
+  await narrow(page, "Initiative", "Nothing is lost when a worker stops");
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByRole("main").getByRole("status")).toHaveText("3 tasks");
+  await expect(choice).toBeFocused();
+  // The same tasks, by state.
+  await page.getByRole("radio", { name: "By state" }).check();
+  await expect(rows).toHaveCount(3);
+  await rows.first().getByRole("link").click();
+  await page.goBack();
+  await expect(choice).toHaveText("Nothing is lost when a worker stops");
+  await expect(rows).toHaveCount(3);
+  await narrow(page, "Initiative", "No initiative");
+  await expect(rows).toHaveCount(7);
+  // Another project has other initiatives. This one has none, so there is nothing to choose.
+  await narrow(page, "Project", "Engineering pack");
+  await expect(rows).toHaveCount(1);
+  await expect(choice).toHaveCount(0);
+  await page.goto(`${orchard.url}#/work?initiative=gone`);
+  await expect(rows).toHaveCount(10);
+});
+
+test("no task is listed before it is known where, and without the initiatives the projects still say enough", async ({ page, orchard }) => {
+  let go = () => {};
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/api/initiatives", async (route) => {
+    await free;
+    await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "internal", message: "Something failed." }) });
+  });
+  await orchard.open("work");
+  await expect(page.getByText("Loading all work…")).toBeVisible();
+  go();
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(10);
+  await expect(page.getByRole("main").getByRole("heading", { level: 3 })).toHaveCount(0);
 });
 
 test("only what needs the owner is amber", async ({ page, orchard }) => {
