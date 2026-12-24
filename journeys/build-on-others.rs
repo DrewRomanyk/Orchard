@@ -746,6 +746,7 @@ fn files_that_conflict_with_the_base_branch_are_named_before_the_send() {
         .args(["merge-tree", "--write-tree", &theirs, &accepted])
         .env("GIT_DIR", &copy)
         .env("HOME", &home)
+        .env("PATH", path_for_another_home())
         .output()
         .unwrap();
     assert!(ran.exists(), "the trap does not work: {ordinary:?}");
@@ -2276,7 +2277,7 @@ fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
     assert_eq!(sent(&bells)["stands"], "open");
     let problem = sent(&alarms)["problem"].clone();
     assert!(
-        text(&problem).contains("There is no tide/timer"),
+        text(&problem).contains("There is no pull request #7 in tide/timer"),
         "{problem}"
     );
 

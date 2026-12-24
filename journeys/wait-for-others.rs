@@ -333,7 +333,10 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
         (dropped, "it was dropped"),
         (design, "its design changed"),
         (waits, "its flag or what it waits for changed"),
-        (account, "a phase started on another account"),
+        (
+            account,
+            "its account was taken away, or a phase started on another one",
+        ),
     ];
     for ((task, _), why) in why {
         let starts = desk.plan(task).await?.starts.unwrap();
@@ -1971,6 +1974,16 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     done(desk.start(&begun, 1).await?);
     let accepted = desk.ready("Accepted").await?;
     desk.accept_all(&accepted).await?;
+    // Nothing here may be what a new column would have by itself.
+    sqlx::raw_sql(
+        "UPDATE phases SET purpose='Why', proof='How', read_only=1, skills='[\"one\"]',
+        redo_after=rowid, review=1 WHERE rowid%2=1",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let kept = "SELECT count(*) FROM phases WHERE review=1 AND redo_after>0 AND task IS NOT NULL";
+    let kept: i64 = sqlx::query_scalar(kept).fetch_one(&desk.raw).await?;
+    assert!(kept > 3, "{kept}");
     let new = whole(&desk.file).await?;
     assert!(new.1["phases"].len() > 9 && new.1["runs"].len() > 3 && new.1["results"].len() > 3);
     with_older_phases(&desk.file, &new.2, new.0 - 1).await?;
@@ -2176,7 +2189,7 @@ async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
         std::slice::from_ref(&lead)
     );
     assert!(!store.is_active(&lead).await?);
-    assert!(store.is_active(&alone).await? && store.is_active(&begun).await?);
+    assert!(store.is_active(&alone).await? && store.is_active(&begun.worker).await?);
     Ok(())
 }
 

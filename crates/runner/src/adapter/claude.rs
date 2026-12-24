@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind,
     LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure,
-    gateway, installed, instructions_stay_inside, models, probe, spellings, takes_any_case, text,
+    gateway, installed, instructions_stay_inside, models, probe, spellings, steers, takes_any_case,
+    text,
 };
 use crate::{
     claude_names::STEERS,
@@ -330,8 +331,7 @@ impl Adapter for Claude {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
-        let names = ["claude.md", "claude.local.md", "agents.md", ".claude"];
-        instructions_stay_inside(&assignment.folder, &names)?;
+        instructions_stay_inside(&assignment.folder, steers::CLAUDE)?;
         #[cfg(target_os = "linux")]
         Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
@@ -341,7 +341,7 @@ impl Adapter for Claude {
             .iter()
             .filter(|path| !tools.contains(path));
         for folder in others.filter(|path| path.is_dir()) {
-            instructions_stay_inside(folder, &names)?;
+            instructions_stay_inside(folder, steers::CLAUDE)?;
         }
         let run = &assignment.run;
         let mcp = json!({ "mcpServers": { "orchard": {

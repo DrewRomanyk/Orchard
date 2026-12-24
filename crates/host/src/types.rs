@@ -131,6 +131,9 @@ words! {
     /// - `ended`: nothing of it runs any more, unless `why` says so.
     enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
+    /// - `clear`: nothing has to be repaired before going on.
+    /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
+    enum ReviewWord { Clear, Findings, }
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
     enum HelpState { Open, Answered, Closed, }
@@ -158,6 +161,13 @@ words! {
     enum Stands { Open, Closed, Merged, }
     /// `program` can be run, and `ordinary` cannot be run any more.
     enum FileKind { Program, Ordinary, Link, }
+    /// Whose repository the branch of a pull request is in. In the project's `place` only people
+    /// with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
+    /// have an `others_copy`.
+    enum Whose { Place, OwnCopy, OthersCopy, }
+    enum FileWas { Added, Changed, Removed, }
+    /// A `submodule` is only the name of a commit elsewhere. Orchard brings nothing of that.
+    enum FileHolds { Ordinary, Program, Link, Submodule, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
@@ -301,6 +311,56 @@ sent! {
         command: String,
         /// An example of a check that uses those downloads: a program and its arguments.
         check: Vec<String>,
+    }
+
+    /// An open pull request at the project's place. All texts and names in it are
+    /// theirs, so show them as inert text. The first four fields say what was looked at, as a
+    /// connector will.
+    struct Incoming {
+        /// Such as `github.com`.
+        host: String,
+        id: VersionOf,
+        /// The commit. Everything here is about exactly this one.
+        version: String,
+        read_at: String,
+        link: String,
+        title: String,
+        text: String,
+        /// The text goes on at GitHub.
+        text_cut: bool,
+        /// The branch it is for.
+        onto: String,
+        /// The commit where it left that branch. `files` are what changed since.
+        base: String,
+        whose: Whose,
+        /// Those that a coding tool would follow come first.
+        files: Vec<TheirFile>,
+        /// How many more there are.
+        more: i64,
+        /// How many of all a coding tool would follow.
+        steering: i64,
+        ;
+        /// Absent if that account was removed.
+        author: String,
+        /// The repository with the branch, if that is not the place. Absent if it was removed too.
+        copy: String,
+    }
+
+    /// Which thing at the host, in a part of it.
+    struct VersionOf {
+        /// Such as `tide/timer`.
+        scope: String,
+        /// Such as `12`.
+        name: String,
+    }
+
+    struct TheirFile {
+        path: String,
+        was: FileWas,
+        /// What it is now, or was before it was removed.
+        holds: FileHolds,
+        /// A coding tool would follow what it says, such as `AGENTS.md`.
+        steers: bool,
     }
 
     /// A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when
@@ -841,6 +901,15 @@ sent! {
         decision: Decided,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
+        /// Present if its phase is the independent review.
+        review: Reviewed,
+    }
+
+    /// What one worker says, and never a check that passed. So show who said it.
+    struct Reviewed {
+        word: ReviewWord,
+        /// Its run in the phase.
+        generation: i64,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they
@@ -1074,7 +1143,8 @@ sent! {
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
-        /// No Lead does. On an account of a plugin nothing does.
+        /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
+        /// `by_use` is there.
         starts: Starts,
         ;
         why: String,
@@ -1093,6 +1163,8 @@ sent! {
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
+        /// Only on an account that is paid by use. `SetStarts` sends it back.
+        by_use: PaidByUse,
         /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
         /// sends it back with every tap that starts something, now or later. It never shows it.
         signed_in: String,
@@ -1547,6 +1619,18 @@ pub struct AwaitedFlag {
     /// Absent if it has none any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
+}
+
+/// What an account that is paid by use goes by, for a tap that lets it start by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PaidByUse {
+    /// Of all settings of the account. If one of them changes, it is another mark, and `starts` is
+    /// "ask" again. The page never shows it.
+    pub mark: String,
+    /// Goes up with each change of `starts` or `mark`, so a tap that comes late changes nothing.
+    pub number: i64,
 }
 
 /// The newest approval of a task to start by itself: its number, and whether it still held.
@@ -2145,6 +2229,15 @@ received! {
         accept: bool,
         /// `Risk.number` on screen, so an old screen changes nothing.
         number: i64,
+    }
+
+    /// Whether an account that is paid by use may start by itself. A Lead also needs
+    /// `SetLead.starts_itself`, and both need a budget.
+    struct SetStarts {
+        request_id: RequestId,
+        starts: Starts,
+        /// `Account.by_use` on screen, so a yes never counts for other settings.
+        by_use: PaidByUse,
     }
 
     struct SetBudget {

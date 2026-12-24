@@ -115,7 +115,11 @@ fn a_task_goes_through_all_seven_steps_beside_another_one() {
     place.script("louder-alarms.implement", LOUD);
     place.script("lead", LEAD);
     place.script("verify", READ_ONLY);
-    place.script("review", READ_ONLY);
+    let with_a_word = READ_ONLY.replace(
+        "\"gaps\": []",
+        "\"gaps\": [\"Alarms\"], \"review\": \"findings\"",
+    );
+    place.script("review", &with_a_word);
     let owners = place.untouched_part();
     let base = place.git(&["rev-parse", "main"]);
     let orchard = Orchard::start(&place);

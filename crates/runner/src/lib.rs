@@ -30,7 +30,8 @@ mod toolbox;
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort,
     Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Model, Reader, Reset,
-    StandIn, Stream, TokenCommand, WhyNot, is_a_model, run_to_end, told_to_stop, tool_log_says_why,
+    StandIn, Stream, TokenCommand, WhyNot, is_a_model, run_to_end, steers, told_to_stop,
+    tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::Attempt;
@@ -39,7 +40,7 @@ pub use git::{
     Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
     Half, Joined, Kept, Known, LeftOut, Looked, Name, Named, Newer, OneCommit, Onto, Opened, Place,
     Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
-    Words, WouldJoin, Written, author, park, remove,
+    Words, WouldJoin, Written, author, incoming, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;
