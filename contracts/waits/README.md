@@ -103,12 +103,13 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 
 `open` lists each open task with everything its state consists of: approval, result, the status of each phase, the worker that runs, and what is known about its merge and flag, with how far the flag is on. So the page asks again if 10% became 50%. `unchecked` lists each task that is done and cannot be read now, with when it was last read. `newest` is the highest number of a word on screen, because another answer always gets a higher one. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again.
 
-Four taps that exist compare more:
+Five taps that exist compare more:
 
 | Tap | Also compared |
 |---|---|
 | Approve a design | `plan`, the version of the flag and the waits, because the owner approves the whole plan |
 | Start, Continue | `plan`. What the step waits for is read again right before it starts. |
+| Start by itself | `plan`. A later change of the flag or the waits [ends it](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand). |
 | Reopen a phase | `opens` |
 
 When the owner agrees to a looser list, all the checks above run again, also the one for circles. Another task can have got a wait since the Lead asked.

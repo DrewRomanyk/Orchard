@@ -64,12 +64,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let full = Task {
         summary: summaries().remove(0),
         plan: full_plan(),
-        ..task(full_design(), vec![phase(), full_phase()], vec![request()])
+        ..full_task()
     };
     add(
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    let starts = full.starts_itself.unwrap();
+    let over = StartsItself {
+        holds: false,
+        says: s("It does not start by itself any more, because its design changed."),
+        stuck: None,
+        ..full_task().starts_itself.unwrap()
+    };
+    add("StartsItself", vec![json(&over), json(&starts)]);
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
@@ -164,6 +172,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
     add("Refused", bundles().refused.iter().map(json).collect());
+    add("Plugins", vec![json(&plugins())]);
+    let silent = Plugin {
+        accounts: vec![],
+        agreed_at: None,
+        sign_in: None,
+        why: None,
+        ..plugin()
+    };
+    add("Plugin", vec![json(&plugin()), json(&silent)]);
+    let unknown = PluginAccount {
+        tool: None,
+        why: None,
+        account: None,
+        confirmed_at: None,
+        changed: None,
+        ..plugin().accounts.remove(0)
+    };
+    let known = json(&plugin().accounts[0]);
+    add("PluginAccount", vec![known, json(&unknown)]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
@@ -344,6 +371,8 @@ fn the_host_reads_what_the_client_sends() {
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
+            "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
@@ -357,6 +386,10 @@ fn the_host_reads_what_the_client_sends() {
             "NewWait" => reads::<NewWait>(name, &body, required),
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
+            "ByItself" => reads::<ByItself>(name, &body, required),
+            "StartsShown" => reads::<StartsShown>(name, &body, required),
+            "StartByItself" => reads::<StartByItself>(name, &body, required),
+            "AskFirst" => reads::<AskFirst>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             other => panic!("{other} is not read"),
         }

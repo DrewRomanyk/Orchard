@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
-    handoff::Asker,
+    handoff::{Asker, Blocked},
     initiative::Standing,
     phase::Status,
     point::{Point, Source, Stage},
@@ -271,6 +271,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         closes: &[],
         stops: &[],
         outdates: &[],
+        starts: None,
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -442,7 +443,7 @@ async fn completing_drops_what_was_shown_and_ends_when_all_has_stopped() -> Resu
     let open = [&all.rolling, &all.runs].map(|task| &*warning.open[task].says);
     let expected = [
         "“Rolling” is merged and stays merged. Its flag stays on for 10%.",
-        "“Runs” is cancelled. Its work so far is kept.",
+        "“Runs” is dropped. Its work so far is kept.",
     ];
     assert_eq!(open, expected);
     assert_eq!(warning.open.len(), 2);
@@ -930,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 56] = [
+const STILL: [(&str, &str); 61] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -950,6 +951,11 @@ const STILL: [(&str, &str); 56] = [
     ("set_balanced", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
+    ("know_plugin", "about an account"),
+    ("agreed_before", "only reads"),
+    ("confirmed_before", "only reads"),
+    ("agree_to_plugin", "about an account"),
+    ("confirm_account", "about an account"),
     ("choose", "about people"),
     ("unchoose", "about people"),
     ("finish_lead", "about the Lead's own run"),
@@ -1090,6 +1096,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
+        starts: None,
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
@@ -1111,6 +1118,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
+    let said = store
+        .start_approved("home", &of_asks, "base", order, None)
+        .await?;
+    let no = Refusal::Handoff(Blocked::AskOwner);
+    check("start_approved", said.unwrap_err() == no).await?;
+    let said = desk.by_itself(&undecided, &[1]).await?;
+    check("start_by_itself", said == Tapped::Refused(NO)).await?;
+    let said = store.ask_first(tap(), &undecided, 1).await?;
+    check("ask_first", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

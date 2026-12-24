@@ -30,6 +30,8 @@ impl Places {
     pub fn open(root: &Path) -> io::Result<Self> {
         let places = Self { root: root.into() };
         crate::data::private_folder(&places.private())?;
+        crate::data::private_folder(&places.plugin_notes())?;
+        crate::data::private_folder(&places.private().join("plugins"))?;
         Ok(places)
     }
 
@@ -55,6 +57,23 @@ impl Places {
 
     pub fn runs(&self) -> PathBuf {
         self.private().join("runs")
+    }
+
+    /// What tools wrote about runs that ended badly.
+    pub fn tool_logs(&self) -> PathBuf {
+        self.private().join("tool-logs")
+    }
+
+    /// What a plugin writes down about its run. A plugin can take a missing folder as the sign to
+    /// remove what it made in its product, but only while the folder around it stays the same one.
+    /// So that one is for these notes alone, and is never removed.
+    pub fn plugin_notes(&self) -> PathBuf {
+        self.private().join("plugin-notes")
+    }
+
+    /// The plugin's own folder for good, with its sign-in.
+    pub fn plugin(&self, id: &str) -> PathBuf {
+        self.private().join("plugins").join(id)
     }
 
     /// The worker's own folder.
@@ -110,7 +129,7 @@ impl Places {
         let folders = ["work", "scratch", "readable"].map(|name| self.root.join(name));
         let mut found: Vec<(String, i64)> = folders
             .iter()
-            .chain([&self.runs()])
+            .chain([&self.runs(), &self.plugin_notes()])
             .filter_map(|folder| fs::read_dir(folder).ok())
             .flat_map(|entries| entries.flatten())
             .filter_map(|entry| {

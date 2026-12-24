@@ -33,7 +33,7 @@ export function Shown({ id, view, phase, show, revision, of, reading }: {
     <div className="shown">
       <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
       {show === "checks" && !dropped && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
-      {show === "design" ? <DesignView task={view.task} project={view.project} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
+      {show === "design" ? <DesignView task={view.task} project={view.project} projectUnread={view.projectUnread} accounts={view.accounts} revision={revision} show={view.show} heading={id} kept={reading} />
         : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
         : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} />
         : show === "checks" ? <Checks key={phase.id} phase={phase} dropped={dropped} />

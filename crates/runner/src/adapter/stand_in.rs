@@ -30,11 +30,12 @@ impl Adapter for StandIn {
         Availability {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             why_not: why.map(WhyNot::definite),
+            who: None,
         }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         let mut args = self.args.clone();
         args.push("--script".into());
         args.push(text(&self.script));

@@ -11,6 +11,7 @@ import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { checkWord, count, list, short } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged } from "./facts.ts";
+import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /**
@@ -75,6 +76,10 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
             {checks.map((c) => <li key={c.name} className="py-1.75"><CheckLine check={c} /></li>)}
           </ul>
         ) : <p className="text-muted-foreground">This task has no checks, so nothing but the worker’s word supports this result.</p>}
+        {open && view.projectUnread && <Unread />}
+        {open && olderOf(task, view.project) && (
+          <p><b>The project has other checks now.</b> This task keeps those from its first approval. <Button variant="link" className="h-auto px-0" onClick={() => view.show("checks")}>Compare them</Button></p>
+        )}
       </div>
       <p className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
@@ -85,7 +90,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       {result.decision ? <Decided result={result} phase={phase} />
         : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
-        : current ? <Decide result={result} phase={phase} task={task} checks={checks} />
+        : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
     </article>
   );
@@ -125,31 +130,33 @@ function onlyPassed(was: States, now: States): boolean {
 
 const DECIDE = "grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3";
 
-function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: Phase; task: Task; checks: Check[] | undefined }) {
+function Decide({ result, phase, view, checks }: { result: PhaseResult; phase: Phase; view: TaskView; checks: Check[] }) {
+  const { task } = view;
+  const commands = commandsOf(view);
   const key = `back ${phase.id}`;
   const [words, set] = useWords(key, result.id);
   const [returning, setReturning] = useState<string>();
   const change = useChange(`phase ${phase.id}`);
-  const shown = useShown(checks && {
+  const shown = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
-    branch: phase.branch,
+    branch: phase.branch, ...commands,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", branch: "the branch",
+    commands: "the checks that count for this task", present: "the checks of the project",
   });
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
   const back = returning === result.id;
-  const problem = checks && doubt(checks);
+  const problem = doubt(checks);
   const commit = short(result.commit);
   const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
     }, { say, shows: paths.read.task(task.id), focus: `phase-${phase.id}`, ...(body.note === undefined ? {} : { sent: key }) });
-  const off = !checks && "Off until it is known which checks are needed.";
   const leave = () => {
     setDespite(false);
     setReturning(undefined);
@@ -164,7 +171,7 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
           {(ids) => <Textarea {...ids} rows={4} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
         </Field>
         <div className="btns">
-          <Act look="go" change={change} shown={shown} off={off || (!words.text.trim() && "Write the note first.")}
+          <Act look="go" change={change} shown={shown} off={!words.text.trim() && "Write the note first."}
             onAct={(was) => send(was, { decision: "send_back", note: words.text.trim() }, "Sent back. Nothing has started.")}>Send back</Act>
           <Button variant="outline" onClick={leave}>Go back</Button>
         </div>
@@ -189,7 +196,7 @@ function Decide({ result, phase, task, checks }: { result: PhaseResult; phase: P
   return (
     <div className={DECIDE}>
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
+        <Act look="go" change={change} shown={shown} onAct={(was) => {
           if (was.checks.every((c) => c.state === "pass")) return send(was, { decision: "accept" }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
           setDespite(true);
           focusOn(`d-${phase.id}`);

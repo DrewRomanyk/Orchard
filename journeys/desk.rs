@@ -17,9 +17,10 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, Decide, Dropping, Finished, Handed, Impossible, NewPhase, NewProject,
-    NewTask, NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown, Store, Taken,
-    TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
+    Approve, Asked, Asking, ByItself, Decide, Dropping, Finished, Handed, Impossible, NewPhase,
+    NewProject, NewTask, NewWait, Order, Plan, PlanView, Reach, Report, Saving, Says, Shown,
+    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording,
+    Worker,
 };
 use sqlx::Result;
 
@@ -166,9 +167,84 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())
+    }
+
+    /// The owner approves that these phases of an approved task start by themselves.
+    pub async fn by_itself(&self, task: &str, phases: &[usize]) -> Result<Tapped<i64>> {
+        let before = self.plan(task).await?.starts_shown;
+        self.by_itself_after(task, phases, before).await
+    }
+
+    /// The same from a page that showed `before`.
+    pub async fn by_itself_after(
+        &self,
+        task: &str,
+        phases: &[usize],
+        before: StartsShown,
+    ) -> Result<Tapped<i64>> {
+        let who = Some("drew");
+        self.approve_start(task, phases, before, who).await
+    }
+
+    /// The same as [`Self::by_itself`] while the tool says that `who` is signed in.
+    pub async fn by_itself_as(
+        &self,
+        task: &str,
+        phases: &[usize],
+        who: Option<&str>,
+    ) -> Result<Tapped<i64>> {
+        let before = self.plan(task).await?.starts_shown;
+        self.approve_start(task, phases, before, who).await
+    }
+
+    async fn approve_start(
+        &self,
+        task: &str,
+        phases: &[usize],
+        before: StartsShown,
+        signed_in: Option<&str>,
+    ) -> Result<Tapped<i64>> {
+        let all = self.phases(task).await?;
+        let phases: Vec<_> = phases.iter().map(|at| all[*at].0.clone()).collect();
+        let starts = StartsByItself {
+            starts: ByItself {
+                account: "codex",
+                phases: &phases,
+                policy: order().policy,
+                signed_in,
+                before,
+            },
+            publication: 1,
+            newest: 1,
+            plan: self.plan(task).await?.version,
+        };
+        self.store.start_by_itself(tap(), task, starts).await
+    }
+
+    /// What the Host does all the time: starts what may start now. Gives the names of the phases.
+    pub async fn start_approved(&self) -> Result<Vec<(String, Handed)>> {
+        let mut started = Vec::new();
+        for one in self.store.to_start("home").await? {
+            let order = Order {
+                account: &one.account,
+                plan: self.plan(&one.task).await?.version,
+                ..order()
+            };
+            let who = Some("drew");
+            let handed = (self.store).start_approved("home", &one.phase, "base", order, who);
+            let handed = handed.await?.expect("it may start");
+            let phases = self.phases(&one.task).await?;
+            let at = phases
+                .iter()
+                .position(|phase| phase.0 == one.phase)
+                .unwrap();
+            started.push((PHASES[at].to_owned(), handed));
+        }
+        Ok(started)
     }
 
     /// A task with an approved design.

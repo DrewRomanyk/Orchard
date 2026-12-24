@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     error::{Result, refused},
+    private::TOOL_LOG,
     run::Launch,
     text::one_line,
 };
@@ -48,6 +49,35 @@ const LOCAL: &[&str] = &[
     "finish",
     "list_permissions",
 ];
+
+/// Where its own log says what it waited for or how it went, besides warnings and errors.
+const TELLING: [&str; 7] = [
+    "auth.go",
+    "code_assist_client.go",
+    "http_helpers.go",
+    "machine_generate.go",
+    "printmode.go",
+    "server.go",
+    "streaminput.go",
+];
+
+/// Whether a line of [`TOOL_LOG`] can help to find out why a run failed. `None` if it belongs to
+/// the line before it. Most of the others only tell how the tool was set up, and one of them
+/// names the owner's account.
+pub fn tool_log_says_why(line: &str) -> Option<bool> {
+    // I1223 13:09:27.030751  1 file.go:432] text
+    let (kind, rest) = line.split_at_checked(1)?;
+    let (head, _) = rest.split_once("] ")?;
+    let mut head = head.split_whitespace();
+    let is_date = |date: &str| date.len() == 4 && date.bytes().all(|b| b.is_ascii_digit());
+    head.next().filter(|date| is_date(date))?;
+    let (file, _) = head.nth(2)?.split_once(':')?;
+    match kind {
+        "W" | "E" | "F" => Some(true),
+        "I" => Some(TELLING.contains(&file)),
+        _ => None,
+    }
+}
 
 impl Antigravity {
     pub fn installed(path: &str) -> Self {
@@ -191,16 +221,18 @@ impl Adapter for Antigravity {
             return Availability {
                 version: None,
                 why_not: Some(WhyNot::no_version(&self.program, "Antigravity")),
+                who: None,
             };
         };
         Availability {
             version: Some(version),
             why_not: self.in_the_way().or_else(|| signed_out(&self.program)),
+            who: None,
         }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
-        check(assignment)?;
+        let assignment = &check(assignment)?;
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
             return refused(if why.passing {
@@ -260,10 +292,7 @@ impl Adapter for Antigravity {
         .into();
         args.extend(["--settings".into(), text(&settings)]);
         args.extend(["--add-dir".into(), text(&own)]);
-        args.extend([
-            "--log-file".into(),
-            text(&run.path().join("antigravity.log")),
-        ]);
+        args.extend(["--log-file".into(), text(&run.path().join(TOOL_LOG))]);
         if let Some(model) = &assignment.model {
             args.extend(["--model".into(), model.clone()]);
         }

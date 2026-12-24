@@ -1,4 +1,6 @@
-use orchard_core::{AccountKind, Budget, Disposition, RoutePolicy, Trigger, lead::Skip};
+use orchard_core::{
+    AccountKind, Budget, Disposition, ExecutionRoute, RoutePolicy, Trigger, lead::Skip,
+};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
@@ -397,21 +399,29 @@ pub(crate) async fn stored_policy(
     space: &str,
     account: &str,
 ) -> Result<Option<RoutePolicy>> {
-    let stored: Option<(String, String, bool)> =
-        sqlx::query_as("SELECT kind,budget,balanced FROM accounts WHERE space=? AND id=?")
-            .bind(space)
-            .bind(account)
-            .fetch_optional(tx)
-            .await?;
-    Ok(stored.map(|(kind, budget, balanced)| RoutePolicy {
-        route: kind_named(&kind).route(),
-        source_allowed: true,
-        provider_allowed: true,
-        data_allowed: true,
-        grant_active: true,
-        budget: budget_named(&budget),
-        balanced,
-    }))
+    let stored: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT kind,budget,balanced,EXISTS
+            (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
+        FROM accounts a WHERE space=? AND id=?",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_optional(tx)
+    .await?;
+    Ok(
+        stored.map(|(kind, budget, balanced, of_plugin)| RoutePolicy {
+            route: match of_plugin {
+                true => ExecutionRoute::Plugin,
+                false => kind_named(&kind).route(),
+            },
+            source_allowed: true,
+            provider_allowed: true,
+            data_allowed: true,
+            grant_active: true,
+            budget: budget_named(&budget),
+            balanced,
+        }),
+    )
 }
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the

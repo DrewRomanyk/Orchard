@@ -94,6 +94,8 @@ export interface Then<T> {
   /** The draft that was sent. It is dropped unless the owner has written more since. */
   sent?: string;
   done?: (value: T) => void;
+  /** Orchard said no, so nothing happened. It is not called while nobody knows. */
+  refused?: () => void;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
   next?: (value: T) => void;
   focus?: string;
@@ -137,6 +139,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus) focusOn(then.focus);
     }
+    if (outcome.kind === "refused") then.refused?.();
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."

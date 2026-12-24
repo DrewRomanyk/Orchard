@@ -1,10 +1,11 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
+import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
 import { useHost, useStatus } from "../ui/use.ts";
 import { clock, usualHours } from "../ui/words.ts";
 
@@ -22,6 +23,42 @@ function Sample({ theme }: { theme: string }) {
         <span className="h-1.5 w-3 rounded-[2px] bg-primary" />
       </span>
     </span>
+  );
+}
+
+const NOTIFY = { off: "Off", all: "With what it is", bare: "Only that something waits" };
+
+/** Off until the owner chooses otherwise here. Then the browser asks them, and its answer counts. */
+function Notifications() {
+  const { notify } = useSettings();
+  const allowed = usePermission();
+  const [unanswered, setUnanswered] = useState(false);
+  const [sent, setSent] = useState(false);
+  const value = allowed === "granted" ? notify ?? "off" : "off";
+  const test = () => sendTest().then(() => setSent(true), () => setSent(false));
+  const pick = async (next: keyof typeof NOTIFY) => {
+    const answer = next === "off" ? undefined : await askToNotify();
+    setUnanswered(answer === "default");
+    if (next === "off") return choose({ notify: undefined });
+    if (answer !== "granted") return;
+    choose({ notify: next });
+    if (value === "off") await test();
+  };
+  const hint = allowed === "missing" ? "This browser cannot show any for Orchard."
+    : allowed === "denied" ? "This browser refuses them. Allow notifications for Orchard in the browser’s settings for this page, then choose again."
+    : value !== "off" ? `${sent ? "A test is sent. " : ""}Nothing appears? Allow your browser in the system’s notification settings.`
+    : unanswered ? "The browser has no answer from you yet. Choose again, and allow them when it asks."
+    : undefined;
+  return (
+    <Setting name="Notifications" about="When something new needs you while you look at something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. Kept in this browser.">
+      {(names) => (<>
+        {allowed !== "missing" && <Segmented {...names} options={NOTIFY} value={value} onValueChange={(next) => void pick(next)} />}
+        <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 has-[p:empty]:hidden">
+          <p role="status" className="text-sm">{hint}</p>
+          {value !== "off" && <Button variant="outline" onClick={() => void test()}>Send a test</Button>}
+        </div>
+      </>)}
+    </Setting>
   );
 }
 
@@ -51,6 +88,7 @@ export function SettingsPage() {
         <Setting name="Time" about="Everywhere in Orchard. Kept in this browser.">
           {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
         </Setting>
+        <Notifications />
         <section aria-labelledby="more" className="grid gap-0.5 py-3.5">
           <h2 id="more" className="text-base font-semibold">More</h2>
           <ul className="flex list-none flex-wrap gap-x-5">

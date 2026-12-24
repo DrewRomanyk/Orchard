@@ -10,7 +10,7 @@
       "description": "What changed for the user of the product and how it was checked."
     },
     "gaps": {
-      "description": "Everything missing, untested or uncertain, one per entry. Empty only if there is none.",
+      "description": "Everything missing, failed, untested or uncertain, one per entry. A command of the project that failed belongs here too, with its cause if you know it, also when you think that your work did not cause it. Empty only if there is none.",
       "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50, "uniqueItems": true
     },
     "handled": {

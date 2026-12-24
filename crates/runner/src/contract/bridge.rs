@@ -2,11 +2,14 @@
 
 use std::{
     ffi::OsString,
-    fs,
+    fs::{self, OpenOptions},
     io::{self, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
-        unix::{fs::MetadataExt, process::CommandExt},
+        unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -27,6 +30,9 @@ use crate::{group::spawning, text::plain};
 const TICK: Duration = Duration::from_millis(20);
 /// Names `Bridge::data` to the program.
 const DATA: &str = "ORCHARD_PLUGIN_DATA";
+/// In that folder: what the last call that failed wrote for people. It can hold a secret, so only
+/// this file has it.
+const LAST_ERROR: &str = "last-error.txt";
 /// How much of the end of standard error is kept.
 const LOG: usize = 2000;
 
@@ -52,25 +58,58 @@ impl Ask for Bridge {
         let unreadable = |why: &str| NoAnswer::Unreadable(why.into());
         let mut line = serde_json::to_vec(request).map_err(|e| unreadable(&e.to_string()))?;
         line.push(b'\n');
-        let mut call = Call::start(self).map_err(|error| died(&error.to_string(), &[]))?;
+        let mut call =
+            Call::start(self).map_err(|error| NoAnswer::NotStarted(error.to_string()))?;
         let (said, status) = call.run(&line, limit)?;
-        let ended = status.map_err(|error| died(&error.to_string(), &call.log))?;
+        let ended = status.map_err(|error| NoAnswer::Died(error.to_string()))?;
         // Also after an answer, because nobody knows what it still wanted to do.
         if !ended.success() {
-            return Err(died(&format!("It ended with {ended}."), &call.log));
+            return Err(NoAnswer::Died(
+                self.keeps(&call.log, format!("It ended with {ended}.")),
+            ));
         }
         match said.iter().position(|byte| *byte == b'\n') {
-            Some(end) if end + 1 == said.len() => Answer::read(&said[..end]),
-            Some(_) => Err(unreadable("It wrote more than one line")),
-            None if said.is_empty() => Err(died("It ended without an answer.", &call.log)),
-            None => Err(unreadable("Its line has no end")),
+            Some(end) if end + 1 == said.len() => match Answer::read(&said[..end]) {
+                // The reason can quote the line, and that is none of the fields that may be shown.
+                Err(NoAnswer::Unreadable(why)) => {
+                    let what = "The line does not fit the contract.".into();
+                    Err(NoAnswer::Unreadable(self.keeps(why.as_bytes(), what)))
+                }
+                answer => answer,
+            },
+            Some(_) => {
+                let what = "It wrote more than one line.".into();
+                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+            }
+            None if said.is_empty() => {
+                let what = "It ended without an answer.".into();
+                Err(NoAnswer::Died(self.keeps(&call.log, what)))
+            }
+            None => {
+                let what = "Its line has no end.".into();
+                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+            }
         }
     }
 }
 
-fn died(why: &str, log: &[u8]) -> NoAnswer {
-    let log = plain(log, LOG);
-    NoAnswer::Died(format!("{why} {}", log.trim()).trim().into())
+impl Bridge {
+    /// Keeps `why` for people beside the plugin's sign-in, and says after `what` where it is.
+    /// Nothing in it steers the terminal that shows it.
+    fn keeps(&self, why: &[u8], what: String) -> String {
+        let place = self.data.join(LAST_ERROR);
+        // Never through a link, and never into a file that others can already read.
+        let _ = fs::remove_file(&place);
+        let kept = (OpenOptions::new().write(true).create_new(true).mode(0o600))
+            .open(&place)
+            .and_then(|mut file| file.write_all(plain(why, LOG).as_bytes()));
+        match kept {
+            Ok(()) if !why.is_empty() => {
+                format!("{what} Why can be in {}.", place.display())
+            }
+            _ => what,
+        }
+    }
 }
 
 /// The program of one call, with everything it started in its group. Dropping it ends all of that.

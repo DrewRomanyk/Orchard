@@ -491,13 +491,16 @@ async fn no_credential_works_on_the_other_side() {
 }
 
 /// What each route does behind the Host, as the stand-in notes it.
-const DOES: [(&str, &str); 52] = [
+const DOES: [(&str, &str); 57] = [
     ("GET /api/inbox", ""),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
+    ("GET /api/plugins", ""),
+    ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
+    ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
     ("GET /api/repository", "repository c1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -554,6 +557,11 @@ const DOES: [(&str, &str); 52] = [
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    (
+        "POST /api/tasks/:id/start-by-itself",
+        "Drew start_by_itself x 1",
+    ),
+    ("POST /api/tasks/:id/ask-first", "Drew ask_first x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
@@ -615,6 +623,8 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
+        "Plugins" => json!(samples::plugins()),
+        "Plugin" => json!(samples::plugin()),
         "Feedback" => json!(samples::feedback()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         other => panic!("no sample of {other}"),

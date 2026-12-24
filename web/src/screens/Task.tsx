@@ -26,6 +26,8 @@ import { Result } from "./Result.tsx";
 export interface TaskView {
   task: Task;
   project: Project | undefined;
+  /** Orchard answered, but without the project. */
+  projectUnread: boolean;
   accounts: Account[] | undefined;
   /** Opens it beside the task, or as a tab of the page if it is one already or the screen is small. */
   show: (what: Show, more?: Params) => void;
@@ -33,12 +35,12 @@ export interface TaskView {
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
   const loaded = useRead(paths.read.task(id));
-  const projects = useRead(paths.read.projects).value;
+  const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   return (
     <WaitPage of={loaded} name="task">
       {(task) => (
-        <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} accounts={accounts} params={params} />
+        <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} projectUnread={refusal !== undefined && !projects} accounts={accounts} params={params} />
       )}
     </WaitPage>
   );
@@ -62,8 +64,8 @@ const OVERVIEW = "overview";
 const named = (value: string | null) => (value !== null && Object.hasOwn(SHOWS, value) ? value as Show : undefined);
 
 /** Everything of a task that is open stands in the address: the phase, the tab, and what stands beside it. */
-function Loaded({ task, project, accounts, params }: {
-  task: Task; project: Project | undefined; accounts: Account[] | undefined; params: URLSearchParams;
+function Loaded({ task, project, projectUnread, accounts, params }: {
+  task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
   const wide = useWide("(min-width: 67.5rem)");
   const phase = task.phaseDetails.find((p) => p.id === params.get("phase")) ?? likely(task);
@@ -115,7 +117,7 @@ function Loaded({ task, project, accounts, params }: {
     last.current = tab;
   }, [tab, beside]);
 
-  const view: TaskView = { task, project, accounts, show };
+  const view: TaskView = { task, project, projectUnread, accounts, show };
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
   const dropped = task.stage === "dropped";
