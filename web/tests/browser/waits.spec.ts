@@ -50,7 +50,7 @@ test("a task that is held back says by which others and why, and those say it to
 });
 
 const UNSEEN = "Build starts from next, and Orchard cannot see whether “List every journey in one index” is in it.";
-const BEHIND = "“List every journey in one index” is merged, but Review starts from the work of Build, which does not have it yet.";
+const BEHIND = "Review starts from the work of Build, and Orchard cannot see whether “List every journey in one index” is in it.";
 
 test("a start says which merged code the worker may not get, and holds if that is news", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -63,11 +63,11 @@ test("a start says which merged code the worker may not get, and holds if that i
   await expect(start).not.toContainText("cannot see whether");
 
   const [build] = mock.task("t-logs").phaseDetails;
-  build!.startsWithout = UNSEEN;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
   mock.changed(["t-logs"]);
   await expect(start.getByText(UNSEEN, { exact: true })).toBeVisible();
   await expect(start).toContainText("Changed while you were here: which merged code it may not get");
-  await expect(start.getByRole("button", { name: "Start Build" })).toHaveAccessibleDescription(/Off until you have read what changed/);
+  await expect(start.getByRole("button", { name: /^Start with/ })).toHaveAccessibleDescription(/Off until you have read what changed/);
   await audit(page);
 });
 
@@ -75,7 +75,7 @@ test("that the merge came into the work after all is no news to read", async ({ 
   const { mock } = orchard;
   waits(orchard, "t-logs", [{ on: "t-index" }]);
   const [build] = mock.task("t-logs").phaseDetails;
-  build!.startsWithout = UNSEEN;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start.getByText(UNSEEN, { exact: true })).toBeVisible();
@@ -96,14 +96,14 @@ test("the next worker goes on from the older commit, and the page says whose cod
   await expect(card).toContainText("Nothing was saved");
   const says = "“List every journey in one index” is merged, but Build goes on from where it began, which does not have it yet.";
   await expect(card.getByText(says, { exact: true })).toHaveCount(0);
-  build!.startsWithout = says;
+  build!.startsWithout = { says, asksFirst: true };
   mock.changed(["t-logs"]);
   await expect(card.getByText(says, { exact: true })).toBeVisible();
   await expect(card).toContainText("Changed while you were here: which merged code it may not get");
   await audit(page);
 });
 
-test("phases that start by themselves say what they start without, and a later one that it asks first", async ({ page, orchard }) => {
+test("phases that start by themselves say what they start without, and whether they ask first", async ({ page, orchard }) => {
   const { mock } = orchard;
   waits(orchard, "t-logs", [{ on: "t-index" }]);
   mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
@@ -114,13 +114,13 @@ test("phases that start by themselves say what they start without, and a later o
   await form.getByRole("group", { name: "With which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
   const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
   await expect(button).toHaveAttribute("aria-disabled", "false");
-  build!.startsWithout = UNSEEN;
-  review!.startsWithout = BEHIND;
+  build!.startsWithout = { says: UNSEEN, asksFirst: true };
+  review!.startsWithout = { says: BEHIND, asksFirst: false };
   mock.changed(["t-logs"]);
   await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(form.getByText(/^Changed while you were here: which merged code it may not get/).last()).toBeVisible();
-  await expect(form.getByText(UNSEEN, { exact: true }), "the word of whoever merged it is enough there").toBeVisible();
-  await expect(form.getByText(`${BEHIND} So it asks you first.`, { exact: true })).toBeVisible();
+  await expect(form.getByText(`${UNSEEN} So it asks you first.`, { exact: true })).toBeVisible();
+  await expect(form.getByText(BEHIND, { exact: true }), "the owner answered that before").toBeVisible();
   await audit(page);
 
   // It is about the phases that were chosen, and no others.

@@ -711,7 +711,7 @@ export class Mock {
         const unseen = task.plan.waits.filter(({ on, notInBase }, i) => notInBase && list[i]!.step <= 1 && this.task(on).projectId === task.projectId);
         const without = startsWithout(first.name, upstream?.branch ?? base, [...new Set(unseen.map(({ on }) => title(on)))]);
         delete first.startsWithout;
-        if (without !== undefined) first.startsWithout = without;
+        if (without !== undefined) first.startsWithout = { says: without, asksFirst: true };
       }
       const phase = phaseDetails[accepted];
       if (phase && at === accepted + 1) {

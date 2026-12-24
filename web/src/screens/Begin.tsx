@@ -86,7 +86,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     earlier: handedOn(task, phase),
     needsReview: phase.needsReview,
     waiting: instructions(phase.waiting),
-    without: phase.startsWithout,
+    without: phase.startsWithout?.says,
     accounts: accounts.map(terms),
   }, {
     design: designChanged,
@@ -180,7 +180,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Facts rows={what(account, task, phase)} />
       {account && <RunsAs account={account} />}
       <Plan task={task} />
-      {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout} /></p>}
+      {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
