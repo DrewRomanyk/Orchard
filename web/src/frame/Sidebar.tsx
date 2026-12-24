@@ -152,9 +152,9 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
         const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
         return (
           <li key={id} className="pt-1">
-            <a href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
+            <a href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
               <OneLine text={name} className="flex-1" />
-              {state === "asks" ? <><Glyph state="complete" /><span className="sr-only">, ready to complete</span></>
+              {state === "asks" ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
                 : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
             </a>
             <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
