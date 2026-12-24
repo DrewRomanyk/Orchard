@@ -298,3 +298,56 @@ test("what goes by itself hands the focus on", async ({ page, orchard }) => {
   await expect(part(page)).toHaveCount(0);
   await expect(card(page).getByRole("heading", { name: "Result of Build" })).toBeFocused();
 });
+
+const toTest = (page: Page) => card(page).getByRole("button", { name: "Test it yourself" });
+const copies = (page: Page) => card(page).getByRole("button", { name: "Copy the command" });
+
+test("the owner copies how to get exactly this commit, and how to remove it again", async ({ page, orchard, context }) => {
+  const { mock } = orchard;
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const pasted = () => page.evaluate(() => navigator.clipboard.readText());
+  await orchard.open("tasks/t-late");
+  const [phase] = mock.phase("t-late-build");
+  const seen = phase.result!.commit;
+  await expect(copies(page)).toHaveCount(0);
+  await toTest(page).click();
+  await expect(card(page)).toContainText("An agent wrote this. Whatever you run in that folder, also git, can reach everything that you can.");
+  await audit(page);
+  await copies(page).click();
+  await expect(card(page).getByRole("status").filter({ hasText: "Copied." })).toBeVisible();
+  const command = await pasted();
+  expect(command.split(seen)).toHaveLength(3);
+  await expect(card(page).getByText(command, { exact: true })).toBeVisible();
+  await card(page).getByRole("button", { name: "Copy how to remove it" }).click();
+  await expect.poll(pasted).toContain(`worktree remove`);
+
+  // A newer result takes its place. What was copied is not about that one.
+  phase.result = { ...phase.result!, id: "res-newer", commit: "d".repeat(40) };
+  phase.save!.commit = phase.result.commit;
+  mock.changed();
+  await expect(card(page)).toContainText("Commit ddddddd");
+  await expect(card(page).getByText("Copied.")).toHaveCount(0);
+  await copies(page).click();
+  await expect.poll(async () => (await pasted()).split("d".repeat(40)).length).toBe(3);
+  expect(orchard.sent()).toEqual([]);
+
+  // Once it is decided it goes, and with it nobody loses their place.
+  await copies(page).focus();
+  phase.result = { ...phase.result, decision: { kind: "sent_back", by: "Drew", at: new Date().toISOString() } };
+  phase.status = "continue";
+  mock.changed();
+  await expect(toTest(page)).toHaveCount(0);
+  await expect(card(page).getByRole("heading", { name: "Result of Build" })).toBeFocused();
+});
+
+test("without a clipboard the command is marked, ready to be copied by hand", async ({ page, orchard }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await orchard.open("tasks/t-late");
+  await toTest(page).click();
+  await copies(page).click();
+  await expect(card(page)).toContainText("The browser did not allow it. The text is marked, so you can copy it yourself.");
+  const { commit } = orchard.mock.phase("t-late-build")[0].result!;
+  const marked = await page.evaluate(() => getSelection()!.toString().trim());
+  expect(marked).toMatch(/^git -C \S+ fetch /);
+  expect(marked.endsWith(`-try-${commit.slice(0, 7)} ${commit}`)).toBe(true);
+});

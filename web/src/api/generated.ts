@@ -976,6 +976,8 @@ export type PhaseResult = {
   gaps: Array<string>,
   at: string,
   decision?: Decided,
+  /** Absent once it is decided, and if its phase changed no files. */
+  testIt?: TestIt,
 };
 
 /**
@@ -1863,6 +1865,17 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/**
+ * How the owner gets exactly this commit into a folder of its own, to test it before they
+ * decide. Orchard only shows these commands and runs neither.
+ */
+export type TestIt = {
+  folder: string,
+  take: string,
+  /** For afterwards. Orchard never removes the folder. */
+  remove: string,
 };
 
 /** What came of asking a tool now. */

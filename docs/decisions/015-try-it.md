@@ -94,6 +94,16 @@ So Orchard picks a number of its own range on which nobody listens, and starts. 
 
 **Left out:** pictures, phones and other computers, two results side by side, data for the page, programs without a page, programs that need a second port, and a restart when files change.
 
+## Tests that no check can run
+
+Some tests need a browser or a container, which the sandbox of a check does not allow. So at a result that waits for the owner, the page also shows a command to copy ([issue 253](https://github.com/DrewRomanyk/Orchard/issues/253)). It fetches exactly this commit from Orchard's own copy and puts it into a folder of its own beside the owner's. A second line removes that folder.
+
+**Orchard runs neither and adds no branch or other name.** So nothing looks accepted, nothing has to be cleaned up after a decision or a crash, and a command that was copied never gives another commit than the one on screen. A tap that adds a branch would still need a command afterwards, `git push --all` would send that branch, and git does not delete it while it is checked out. The price is that the owner sees a path in Orchard's private data.
+
+**What runs there reaches everything that the owner can,** and the page says so, also about git. The command turns off the hooks that lie in a folder for its own checkout. Git would run the owner's hook there, which may install what the agent chose. **It does not make getting the commit safe in every case:** hooks and filters that the owner's settings name by a command still run, as when they check out the accepted branch. If such a filter is a program in the project's own files, the agent's version of it runs. Turning filters off could give other files than the project has, for example with Git LFS, and the tests would then be about those. Later git commands inside the folder do run hooks, and if `core.hooksPath` is relative, those are the agent's.
+
+If Orchard's copy does not have the commit any more, git says so and the command adds what to do. Not built: a check that the project marks as "outside the sandbox, only when the owner taps". It would start an agent's code with the owner's rights and needs its own decision.
+
 ## Orchard's own page
 
 An `orchard serve --demo` from a result would need two more things. It answers only at `orchard.localhost`, so it cannot get a name of its own, and it shows its sign-in link only in a terminal. It would also build the whole program first. The page with its mock has neither problem and shows every change of the page. It shows sample data and no change of the Host, and the page of the try says so: the owner can write one line beside the command, which stands beside the link. For Orchard it is "This shows sample data. A change of the Host is not in it."

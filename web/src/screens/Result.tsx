@@ -14,6 +14,7 @@ import { approved, designChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
 
 /**
@@ -57,6 +58,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const claims = phase.evidence.length;
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
+  const waits = open && current && !overtaken && task.stage !== "dropped";
   return (
     <article className={cardVariants({ tone: open && current && !overtaken ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
@@ -96,7 +98,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
       {/* It changes its height by itself. Below them it moves no button that decides. */}
-      <TryIt result={result} phase={phase} view={view} waits={open && current && !overtaken && task.stage !== "dropped"} />
+      <TryIt result={result} phase={phase} view={view} waits={waits} />
+      {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} />}
     </article>
   );
 }
