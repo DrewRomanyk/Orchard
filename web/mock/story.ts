@@ -1,5 +1,6 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins, Project, Run, Task,
+  Account, Bundles, Design, DesignEdit, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Project, Proposal, Run, Task,
 } from "../src/api/types.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -15,6 +16,8 @@ export interface World {
   skillTexts: Map<string, string>;
   tasks: Task[];
   initiatives: InitiativeSummary[];
+  /** The Lead's newest list of each project that has one. */
+  proposals: Proposal[];
   /** Design texts by task, then by revision. */
   texts: Map<string, Map<number, string>>;
   logs: Map<string, LogLine[]>;
@@ -646,5 +649,31 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+  // One line starts by itself, one belongs to an initiative and one waits for another line and for a task.
+  const proposals: Proposal[] = [{
+    number: 4, projectId: "prj-orchard", accountId: "acc-codex", at: ago(3), state: "open",
+    why: "You asked for a way to take a month of work out of Orchard. The button comes last, because it calls the other two.",
+    checks: projects[0]!.checks, base: projects[0]!.base, flags: [],
+    tasks: [
+      {
+        key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow: "Build and review", approves: true, waits: [],
+        design: "## Outcome\n\nA month becomes one CSV file.\n\n## Acceptance\n\n1. A spreadsheet opens it, with one line for each day.\n",
+        starts: { accountId: "acc-codex", phases: ["Build", "Review"] },
+      },
+      {
+        key: "kept", title: "Name the kept edits in the export", outcome: "The file says which edits no worker has used.", workflow: "Build and review", approves: true, waits: [], initiativeId: "i-handoff",
+        design: "## Outcome\n\nEach line names the edits that were set aside.\n\n## Acceptance\n\n1. A day with kept edits names them.\n",
+      },
+      {
+        key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow: "Build and review", approves: false, flag: "export",
+        design: "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n1. The file has the month on screen.\n\nNot known: where the button goes on a phone.\n",
+        waits: [
+          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file." },
+          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen." },
+        ],
+      },
+    ],
+  }];
+
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, skillTexts, tasks, initiatives, proposals, texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
 }

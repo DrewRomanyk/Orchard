@@ -125,7 +125,7 @@ impl Orchard {
     }
 }
 
-fn may_spend(account: &AccountView) -> Reply<()> {
+pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
     match account.budget {
         Budget::NotSet => {
             let why = format!(

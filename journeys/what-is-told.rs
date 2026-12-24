@@ -1370,6 +1370,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
@@ -1494,6 +1495,36 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
     let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
     assert!(without["risk"].is_null(), "the fake proves its end");
+}
+
+/// The Lead at work: its phase and its run.
+fn lead_at_work(place: &Place) -> Value {
+    let rows = place.rows("SELECT id FROM phases WHERE task IS NULL");
+    json!({ "id": rows[0], "run": { "generation": 1 } })
+}
+
+/// The Lead sends two lists. The owner declines the first and accepts the second.
+fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
+    let lead = lead_at_work(place);
+    let list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    let mut list = json!({ "why": "Small.", "tasks": [list["tasks"][1]] });
+    list["tasks"][0]["waits"] = json!([]);
+    for (tap, more, state) in [
+        ("decline", json!({}), "declined"),
+        (
+            "accept",
+            json!({ "starts": [], "base": "main", "flags": [] }),
+            "accepted",
+        ),
+    ] {
+        let sent = call(place, &lead, "propose_tasks", &list).unwrap();
+        let mut body = more;
+        body["proposal"] = sent["proposal"].clone();
+        let route = format!("POST /api/projects/:id/proposals/{tap}");
+        let done = taps.tap(&route, &format!("{project}/proposals/{tap}"), &body);
+        assert_eq!(done[0]["state"], state);
+    }
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
@@ -1709,6 +1740,7 @@ finish
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
+    tap_a_list(&mut taps, &place, &project);
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
@@ -1933,6 +1965,215 @@ finish
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
     assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
+}
+
+/// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
+/// it in words. The owner reads it as it was sent, and one tap makes all of its tasks.
+#[test]
+fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("implement", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let alarms = orchard.add_task(&project, "Alarms");
+    let ask = json!({
+        "text": "I want to export a month.", "accountId": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = lead_at_work(&place);
+
+    let mut list: Value =
+        serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
+    list["tasks"][0]["starts"]["account"] = STAND_IN.into();
+    let circle = json!([{ "onNew": "button", "step": "phase", "phase": "Verify", "why": "w" }]);
+    let flag = json!([{ "on": alarms, "until": "flag_some", "why": "w" }]);
+    for (field, value, why) in [
+        (
+            "workflow",
+            json!("engineering/none"),
+            "which Orchard does not have",
+        ),
+        (
+            "initiative",
+            json!("i-none"),
+            "an initiative that this project does not have",
+        ),
+        (
+            "waits",
+            json!([{ "on": "t-none", "why": "w" }]),
+            "the task t-none, which does not",
+        ),
+        (
+            "waits",
+            json!([{ "onNew": "none", "why": "w" }]),
+            "none, which is no key of this list",
+        ),
+        (
+            "waits",
+            json!([{ "on": alarms, "step": "phase", "phase": "Paint", "why": "w" }]),
+            "has no phase with the name Paint",
+        ),
+        ("waits", flag, "“Alarms” ships behind no flag"),
+        (
+            "waits",
+            json!([{ "on": alarms, "step": "designing", "why": "w" }]),
+            "waits for “Alarms”. It has to stay a draft.",
+        ),
+        (
+            "waits",
+            circle,
+            "Verify of “Write a month as CSV” waits until “Export button” is merged.",
+        ),
+        (
+            "key",
+            json!("button"),
+            "Two tasks of this list have the key button.",
+        ),
+        (
+            "starts",
+            json!({ "account": "none", "phases": ["Implement"] }),
+            "names an account that Orchard does not have",
+        ),
+    ] {
+        let mut wrong = list.clone();
+        wrong["tasks"][0][field] = value;
+        let said = call(&place, &lead, "propose_tasks", &wrong).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("Nothing was proposed."), "{said}");
+    }
+    let mut long = list.clone();
+    long["tasks"][0]["design"]["text"] = "a".repeat(20_001).into();
+    let said = call(&place, &lead, "propose_tasks", &long).unwrap_err();
+    assert!(
+        said.contains("`tasks[0].design.text` must have at most 20000 characters"),
+        "{said}"
+    );
+    let count = |what: &str| place.rows(&format!("SELECT count(*) || '' FROM {what}"));
+    assert_eq!(count("proposals"), ["0"]);
+
+    let ships_behind = |flag: &str| {
+        let version = orchard.task(&alarms)["plan"]["version"].clone();
+        let plan = json!({ "version": version, "flag": flag, "waits": [] });
+        orchard.tap(&format!("/api/tasks/{alarms}/waits"), &plan);
+    };
+    ships_behind("alarms");
+    let wait = json!({ "on": alarms, "until": "flag_everyone", "why": "People see both." });
+    list["tasks"][1]["waits"].as_array_mut().unwrap().push(wait);
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    let first = call(&place, &lead, "propose_tasks", &list).unwrap();
+    let second = call(&place, &lead, "propose_tasks", &list).unwrap();
+    assert!(first["proposal"].as_i64() < second["proposal"].as_i64());
+    assert_eq!(count("proposals"), ["2"]);
+    assert_eq!(count("tasks"), ["1"], "only the owner's tap makes them");
+
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([project]));
+    let path = format!("/api/projects/{project}/proposals");
+    let shown = orchard.get(&path)[0].clone();
+    assert_eq!(
+        (&shown["number"], &shown["state"]),
+        (&second["proposal"], &json!("open"))
+    );
+    let [format, button] = [0, 1].map(|line| &shown["tasks"][line]);
+    assert_eq!(format["starts"]["accountId"], STAND_IN);
+    assert_eq!(
+        (&format["approves"], &button["approves"]),
+        (&json!(true), &json!(false))
+    );
+    let says = |wait: usize| text(&button["waits"][wait]["says"]);
+    assert_eq!(
+        says(0),
+        "Implement waits until “Write a month as CSV” is merged."
+    );
+    assert_eq!(
+        says(1),
+        "Implement waits until the flag of “Alarms” is on for everyone."
+    );
+
+    // What stands in the way is said, and then the same list can still be accepted.
+    let accept = format!("{path}/accept");
+    // Made only of what the page reads, as it is at that moment.
+    let yes = |account: Option<&str>| {
+        let list = orchard.get(&path)[0].clone();
+        let known = orchard.get("/api/accounts");
+        let start = |id: &str| {
+            let mut known = known.as_array().unwrap().iter();
+            let kind = &known.find(|one| one["id"] == id).unwrap()["kind"];
+            json!({ "key": list["tasks"][0]["key"], "accountId": id, "kind": kind })
+        };
+        json!({
+            "proposal": list["number"], "base": list["base"], "flags": list["flags"],
+            "starts": Vec::from_iter(account.map(start)),
+        })
+    };
+    let elsewhere = orchard.refused("/api/projects/none/proposals/accept", &yes(None));
+    assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
+    let budget = "/api/accounts/stand-in/budget";
+    orchard.tap(budget, &json!({ "budget": "not_set", "was": "no_limit" }));
+    let (_, said) = orchard.refused(&accept, &yes(Some(STAND_IN)));
+    assert!(
+        said.starts_with("Nothing was created. “Write a month as CSV” cannot"),
+        "{said}"
+    );
+    assert!(said.contains("Decide first what"), "{said}");
+    orchard.tap(budget, &json!({ "budget": "no_limit", "was": "not_set" }));
+
+    // An older read is outdated, and the last tap below shows that a fresh one never is.
+    let settings = format!("/api/projects/{project}/settings");
+    let is_old = |tap: &Value| {
+        let (status, said) = orchard.refused(&accept, tap);
+        assert_eq!(status, 409);
+        assert!(said.starts_with("This has changed"), "{said}");
+    };
+    let mut other_tool = yes(Some(STAND_IN));
+    other_tool["starts"][0]["kind"] = "codex".into();
+    is_old(&other_tool);
+    let read = yes(None);
+    ships_behind("bells");
+    is_old(&read);
+    let read = yes(None);
+    let [main, next] =
+        ["main", "next"].map(|base| json!({ "name": "Bells", "base": base, "checks": [] }));
+    place.git(&["branch", "next", "main"]);
+    let branch = |to: &Value, was: &Value| {
+        let mut change = to.clone();
+        change["was"] = was.clone();
+        orchard.tap(&settings, &change);
+    };
+    branch(&next, &main);
+    is_old(&read);
+    branch(&main, &next);
+
+    let checks = json!([{ "name": "Quick", "command": ["true"] }]);
+    let change = |checks: &Value, was: &Value| {
+        let was = json!({ "name": "Bells", "base": "main", "checks": was });
+        json!({ "name": "Bells", "base": "main", "checks": checks, "was": was })
+    };
+    orchard.tap(&settings, &change(&checks, &json!([])));
+    let (_, said) = orchard.refused(&accept, &yes(None));
+    assert!(
+        said.contains("The checks of this project have changed"),
+        "{said}"
+    );
+    orchard.tap(&settings, &change(&json!([]), &checks));
+    assert_eq!(count("tasks"), ["1"]);
+
+    let done = orchard.tap(&accept, &yes(Some(STAND_IN)))[0].clone();
+    assert_eq!(
+        (&done["state"], &done["decidedBy"]),
+        (&json!("accepted"), &json!("Drew"))
+    );
+    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([]));
+    let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
+    orchard.until_status(format, BUILD, "working");
+    let button = orchard.task(button);
+    assert_eq!(phase(&button, BUILD)["status"], "blocked");
+    assert!(button["publication"].is_null(), "its design is a draft");
+    let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+    assert_eq!(plan["lastList"]["state"], "accepted");
+    assert_eq!(plan["tasks"].as_array().unwrap().len(), 3);
 }
 
 /// One tap writes to the Lead and starts it. The next run knows what was said before, and so does the

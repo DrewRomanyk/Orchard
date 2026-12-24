@@ -100,6 +100,7 @@ async fn perform<D: WorkerDesk>(
         Tool::RequestHelp => tell(desk.request_help(worker, call, read(given)?).await),
         Tool::AttachEvidence => tell(desk.attach_evidence(worker, call, read(given)?).await),
         Tool::ReadPlan => tell(desk.read_plan(worker).await),
+        Tool::ProposeTasks => tell(desk.propose_tasks(worker, call, read(given)?).await),
         Tool::AnswerQuestion => tell(desk.answer_question(worker, call, read(given)?).await),
         Tool::PassUp => tell(desk.pass_up(worker, call, read(given)?).await),
         Tool::ReplyToOwner => tell(desk.reply_to_owner(worker, call, read(given)?).await),
@@ -135,6 +136,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::SaveProgress, Role::Lead) => "Saved.",
         (Tool::ReadPlan, _) => {
             "This was true a moment ago. Next: go on with what you needed it for."
+        }
+        (Tool::ProposeTasks, _) => {
+            "The list waits for the owner. No task exists until they accept it. Next: tell them \
+             with reply_to_owner."
         }
         (Tool::AttachEvidence, _) => "Recorded for this commit.",
         (Tool::SubmitFeedback, _) => "Recorded. Nobody answers it.",
@@ -300,6 +305,15 @@ mod tests {
             Tool::ReplyToOwner,
             json!({"answers": 1, "text": "Two tasks are left."}),
         );
+        let mut list = example("proposal/example.json");
+        fits::<ProposeTasks>(Tool::ProposeTasks, list.clone());
+        let line = &mut list["tasks"][0];
+        line["initiative"] = "i-1".into();
+        line["flag"] = "new-export".into();
+        line["waits"] = json!([
+            {"on": "t-1", "step": "phase", "phase": "Review", "until": "flag_some", "why": "w"}
+        ]);
+        fits::<ProposeTasks>(Tool::ProposeTasks, list);
         fits::<PassUp>(
             Tool::PassUp,
             json!({

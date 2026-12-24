@@ -459,6 +459,25 @@ impl Store {
         read(&mut *self.0.begin().await?, space, number).await
     }
 
+    /// The newest one of a project, whether it is open or not.
+    pub async fn newest_proposal(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Option<ProposalView>> {
+        let mut tx = self.0.begin().await?;
+        let number: Option<i64> =
+            sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
+                .bind(space)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        match number {
+            Some(number) => read(&mut tx, space, number).await,
+            None => Ok(None),
+        }
+    }
+
     /// The project and the number of each one that is open, oldest first.
     pub async fn open_proposals(&self, space: &str) -> Result<Vec<(String, i64)>> {
         sqlx::query_as(

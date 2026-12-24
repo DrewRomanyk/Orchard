@@ -3,22 +3,26 @@
 //! The store compares what was on screen and makes the change. What it does not compare yet is
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
 use orchard_store::{
-    self as store, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase, Order, Plan,
-    ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself, TakingUp,
-    TalkShown, Tap, Tapped, TaskView, Undoes,
+    self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
+    Order, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself,
+    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
     Orchard, Reply, SPACE,
     accounts::Ask,
+    beforehand::may_spend,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
-    lock, nothing_here, places, plans,
+    lists, lock, nothing_here, places, plans,
     projects::{check_new, real_folder, repository_of},
     runner,
     runs::Why,
@@ -392,6 +396,9 @@ impl OwnerDesk for Orchard {
             initiatives: asking,
             plugins: i64::try_from(self.holding_plugins()).unwrap_or(i64::MAX),
             leads: self.store.leads_to_start(SPACE).await?,
+            proposals: (self.store.open_proposals(SPACE).await?.into_iter())
+                .map(|(project, _)| project)
+                .collect(),
         })
     }
 
@@ -771,6 +778,99 @@ impl OwnerDesk for Orchard {
         }
         self.changed();
         self.talk_of(project, LogPart::default()).await
+    }
+
+    async fn proposals(&self, project: &str) -> Reply<Vec<Proposal>> {
+        self.project_view(project).await?;
+        let Some(newest) = self.store.newest_proposal(SPACE, project).await? else {
+            return Ok(vec![]);
+        };
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        Ok(vec![lists::shown(newest, &tasks)])
+    }
+
+    async fn accept_proposal(
+        &self,
+        owner: &str,
+        project: &str,
+        accept: AcceptProposal,
+    ) -> Reply<Vec<Proposal>> {
+        let (own, packs) = self.all_packs().await?;
+        let _turn = self.owner_turn.lock().await;
+        let view = self.proposal_of(project, accept.proposal).await?;
+        let tap = tap(owner, &accept.request_id);
+        let made = self.store.was_made(tap).await?;
+        let mut chosen = Vec::new();
+        for one in &accept.starts {
+            let account = self.account(&one.account_id).await?;
+            // The same tap again only shows what it did.
+            if !made && let Err(why) = may_spend(&account) {
+                let line = view.list.tasks.iter().find(|line| line.key == one.key);
+                let title = line.map_or(&one.key, |line| &line.title);
+                let why = lists::cannot_start(title, &why);
+                let why = format!("Nothing was created. {why}");
+                return Err(Refusal::new(Problem::Blocked, why));
+            }
+            let policy = self.tools.policy(&account);
+            chosen.push((one, policy, self.tools.who(&one.account_id)));
+        }
+        let mut accounts = BTreeMap::new();
+        for (one, policy, who) in &chosen {
+            let on = StartsOn {
+                kind: show::kind(one.kind),
+                policy: *policy,
+                signed_in: who.as_deref(),
+            };
+            let same = accounts.entry(&*one.account_id).or_insert(on);
+            if same.kind != on.kind {
+                return Err(refused(store::Refusal::Outdated));
+            }
+        }
+        let starts = accept.starts.iter();
+        let starts = starts.map(|one| (&*one.key, &*one.account_id));
+        let starts: BTreeMap<_, _> = starts.collect();
+        if starts.len() != accept.starts.len() {
+            let why = "A task of the list is named twice.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let today = view.workflows.keys().filter_map(|id| {
+            let kept = packs.iter().find_map(|pack| brief::kept(pack, id, &own))?;
+            Some((id.clone(), kept.text))
+        });
+        let today = today.collect();
+        let flags = accept.flags.into_iter();
+        let flags = flags.map(|one| (one.task_id, one.flag)).collect();
+        let screen = Accept {
+            number: accept.proposal,
+            starts: &starts,
+            accounts: &accounts,
+            base: &accept.base,
+            flags: &flags,
+        };
+        let accepted = self.store.accept_proposal(tap, screen, &today);
+        match accepted.await? {
+            Ok(tapped) => did(tapped)?,
+            Err(why) => {
+                let tasks = self.store.task_lines(SPACE, None).await?;
+                return Err(lists::not_accepted(&why, &view, &tasks));
+            }
+        };
+        self.changed();
+        self.proposals(project).await
+    }
+
+    async fn decline_proposal(
+        &self,
+        owner: &str,
+        project: &str,
+        decline: DeclineProposal,
+    ) -> Reply<Vec<Proposal>> {
+        let _turn = self.owner_turn.lock().await;
+        self.proposal_of(project, decline.proposal).await?;
+        let tap = tap(owner, &decline.request_id);
+        did(self.store.decline_proposal(tap, decline.proposal).await?)?;
+        self.changed();
+        self.proposals(project).await
     }
 
     async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {

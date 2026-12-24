@@ -1,0 +1,41 @@
+[
+  {
+    "approves": false,
+    "design": "## Outcome",
+    "key": "button",
+    "outcome": "Somebody can export a month.",
+    "title": "Export button",
+    "waits": [
+      {
+        "onNew": "format",
+        "says": "Implement waits until “Write a month as CSV” is merged.",
+        "why": "It calls that code."
+      }
+    ],
+    "workflow": "Build a change"
+  },
+  {
+    "approves": true,
+    "design": "## Outcome",
+    "flag": "new-export",
+    "initiativeId": "i-1",
+    "key": "button",
+    "outcome": "Somebody can export a month.",
+    "starts": {
+      "accountId": "claude",
+      "phases": [
+        "Implement"
+      ]
+    },
+    "taskId": "t-1",
+    "title": "Export button",
+    "waits": [
+      {
+        "onNew": "format",
+        "says": "Implement waits until “Write a month as CSV” is merged.",
+        "why": "It calls that code."
+      }
+    ],
+    "workflow": "Build a change"
+  }
+]
