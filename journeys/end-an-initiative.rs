@@ -931,7 +931,7 @@ impl Desk {
 }
 
 /// What can still happen while a task is dropped, and why.
-const STILL: [(&str, &str); 64] = [
+const STILL: [(&str, &str); 67] = [
     ("was_made", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
@@ -944,6 +944,9 @@ const STILL: [(&str, &str); 64] = [
     ("change_initiative", "about an initiative"),
     ("open_initiative", "about an initiative"),
     ("create_task", "about a project"),
+    ("propose", "about a project, and creates nothing"),
+    ("accept_proposal", "about a project, and only adds tasks"),
+    ("decline_proposal", "about a project, and creates nothing"),
     ("create_project", "about a project"),
     ("change_project", "about a project"),
     ("set_lead", "about a project"),
