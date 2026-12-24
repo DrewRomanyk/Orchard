@@ -71,7 +71,7 @@ impl Got {
     };
 }
 
-/// How a pull request stood when it was found. Nobody follows it yet.
+/// How a pull request stood when it was asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stood {
     Open,
@@ -79,12 +79,15 @@ pub enum Stood {
     Merged,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub number: u64,
     pub stood: Stood,
     /// `false` if somebody went on with the branch, so that it has something else too.
     pub as_sent: bool,
+    /// The commit that has our work since the merge, as GitHub says. After a squash or a rebase
+    /// nothing else leads to it. `None` if something else than ours was merged.
+    pub merged_as: Option<Commit>,
 }
 
 /// What there is already of our commit.
@@ -142,6 +145,8 @@ struct Listed {
     number: u64,
     state: String,
     merged_at: Option<String>,
+    /// Before a merge it is only a trial of GitHub's own.
+    merge_commit_sha: Option<String>,
     head: Head,
     base: Base,
 }
@@ -156,10 +161,15 @@ struct Part {
 struct Base {
     #[serde(rename = "ref")]
     name: String,
+    repo: Option<Whose>,
 }
 
 impl Listed {
     fn opened(&self, sent: &Commit) -> Opened {
+        // Somebody can change the branch at any time.
+        let as_sent = self.head.sha == sent.as_str();
+        let became = self.merge_commit_sha.as_deref();
+        let became = became.filter(|_| as_sent && self.merged_at.is_some());
         Opened {
             number: self.number,
             stood: match (&self.merged_at, &*self.state) {
@@ -167,8 +177,8 @@ impl Listed {
                 (None, "closed") => Stood::Closed,
                 _ => Stood::Open,
             },
-            // Somebody can change the branch at any time.
-            as_sent: self.head.sha == sent.as_str(),
+            as_sent,
+            merged_as: became.and_then(|id| Commit::parse(id).ok()),
         }
     }
 }
@@ -486,19 +496,57 @@ impl Request {
         Ok(has)
     }
 
+    /// How the one with this number stands now. The inner error is an answer that says nothing about
+    /// this one. The outer one is no answer at all, so another one would get none either.
+    pub fn stands(&self, number: u64) -> Result<std::result::Result<Opened, String>> {
+        let Upstream {
+            host, repository, ..
+        } = &self.place;
+        let path = format!("repos/{repository}/pulls/{number}");
+        let answer = self
+            .sign_in
+            .ask(&self.place, &["--method", "GET", &path], b"")?;
+        if !answer.status.success() {
+            let why = no_answer(&self.place, &answer);
+            // It names every answer of the host by its number. This one is about the sign-in.
+            let said = String::from_utf8_lossy(&answer.stderr);
+            let answered = said.contains("(HTTP ") && !said.contains("(HTTP 401");
+            return if answered { Ok(Err(why)) } else { refused(why) };
+        }
+        let Ok(one) = serde_json::from_slice::<Listed>(&answer.stdout) else {
+            let why = format!("{host} answered about #{number} in an unknown form.");
+            return Ok(Err(why));
+        };
+        // A repository that was renamed answers under its old name too, and so can another one that
+        // has taken that name since.
+        let there = one.base.repo.as_ref().map(|repo| &*repo.full_name);
+        if one.number != number || !there.is_some_and(|it| it.eq_ignore_ascii_case(repository)) {
+            return Ok(Err(format!(
+                "{host} was asked about #{number} at {repository} and answered about #{} at {}.",
+                one.number,
+                there.map_or("another place".into(), |it| plain(it.as_bytes(), 200)),
+            )));
+        }
+        Ok(Ok(one.opened(&self.commit)))
+    }
+
     /// A list about the repository.
     fn list<T: DeserializeOwned>(&self, what: &str, fields: &[&str]) -> Result<Vec<T>> {
+        let fields: Vec<_> = ["per_page=100"].iter().chain(fields).copied().collect();
+        self.read(what, &fields)
+    }
+
+    fn read<T: DeserializeOwned>(&self, what: &str, fields: &[&str]) -> Result<T> {
         let path = format!("repos/{}/{what}", self.place.repository);
-        let mut args = vec!["--method", "GET", &path, "--raw-field", "per_page=100"];
+        let mut args = vec!["--method", "GET", &path];
         args.extend(fields.iter().flat_map(|field| ["--raw-field", *field]));
         let answer = self.sign_in.api(&self.place, &args, b"")?;
-        let Ok(all) = serde_json::from_slice(&answer) else {
-            return failed(format!(
-                "{} listed its pull requests in an unknown form",
+        serde_json::from_slice(&answer).or_else(|_| {
+            failed(format!(
+                "{} answered about its pull requests in an unknown form",
                 self.place.host
-            ));
-        };
-        Ok(all)
+            ))
+        })
     }
 
     /// The one for the base that the owner agreed to, or else one for another.
