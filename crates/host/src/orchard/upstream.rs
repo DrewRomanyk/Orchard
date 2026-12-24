@@ -59,13 +59,18 @@ pub struct Asked {
 
 impl Asked {
     fn is_due(&self, now: bool) -> bool {
-        let pause = match (now, self.failed) {
-            (true, _) => JUST_NOW,
-            (false, 0) => return true,
-            (false, times) => LONGEST_PAUSE.min(Duration::from_secs(60) * 2_u32.pow(times.min(4))),
-        };
-        self.began.is_none_or(|began| began.elapsed() >= pause)
+        is_due(self.began, self.failed, now)
     }
+}
+
+/// Whether to ask something again that was asked at `began`, and that failed so often since.
+pub(super) fn is_due(began: Option<Instant>, failed: u32, now: bool) -> bool {
+    let pause = match (now, failed) {
+        (true, _) => JUST_NOW,
+        (false, 0) => return true,
+        (false, times) => LONGEST_PAUSE.min(Duration::from_secs(60) * 2_u32.pow(times.min(4))),
+    };
+    began.is_none_or(|began| began.elapsed() >= pause)
 }
 
 pub(super) fn branch(of: &UpstreamView) -> orchard_runner::Result<Upstream> {

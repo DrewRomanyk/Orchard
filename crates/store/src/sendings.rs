@@ -47,13 +47,16 @@ pub enum SendingState {
         /// empty.
         seen: String,
     },
-    /// It was opened. Nobody follows it from there yet.
+    /// It was opened. Orchard asks how it stands until it was merged.
     Opened {
         number: i64,
         /// `false` if it has something else too, because somebody went on with the branch.
         as_sent: bool,
-        /// How it was when Orchard saw it.
+        /// How it was when Orchard asked last.
         stood: Stood,
+        /// The commit that has the work since the merge, as the place says. `None` if it was not
+        /// merged, or something else than what was sent was.
+        merged_as: Option<String>,
     },
 }
 
@@ -199,6 +202,7 @@ pub(crate) async fn sending(
                     number,
                     as_sent: row.try_get("as_sent")?,
                     stood: stood.map_or(Stood::Open, |(stood, _)| *stood),
+                    merged_as: row.try_get("merged_as")?,
                 }
             }
             (None, "sending") => SendingState::Sending,
@@ -413,7 +417,12 @@ impl Store {
                 number,
                 as_sent,
                 stood,
+                ..
             } => ("opened", Some(*number), *as_sent, Some(*stood), "", ""),
+        };
+        let merged_as = match state {
+            SendingState::Opened { merged_as, .. } => merged_as.as_deref(),
+            _ => None,
         };
         let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
         let mut tx = self.write().await?;
@@ -423,7 +432,8 @@ impl Store {
             "UPDATE sendings SET state=?1, number=?2, as_sent=?3, stood=?4,
                 unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
                     iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
-                branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9
+                branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9,
+                merged_as=?13
             WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
         )
         .bind(name)
@@ -437,9 +447,57 @@ impl Store {
         .bind(seen)
         .bind(space)
         .bind(id)
-        .bind(tries);
+        .bind(tries)
+        .bind(merged_as);
         changed.execute(&mut *tx).await?;
         tx.commit().await
+    }
+
+    /// The opened ones of a project that can still change, or whose merge nobody can find yet.
+    pub async fn open_sendings(&self, space: &str, project: &str) -> Result<Vec<SendingView>> {
+        let mut tx = self.0.begin().await?;
+        let tasks: Vec<String> = sqlx::query_scalar(
+            "SELECT s.task FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+            WHERE s.space=? AND t.project=? AND s.state='opened'
+                AND (s.stood<>'merged' OR s.as_sent=1 AND s.merged_as IS NULL)
+            ORDER BY s.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut all = Vec::new();
+        for task in tasks {
+            all.extend(sending(&mut tx, space, &task).await?);
+        }
+        Ok(all)
+    }
+
+    /// How an opened one stands now. The same again changes nothing, so nobody hears of it.
+    pub async fn stands(&self, space: &str, id: &str, state: &SendingState) -> Result<()> {
+        let SendingState::Opened {
+            number,
+            as_sent,
+            stood,
+            merged_as,
+        } = state
+        else {
+            return Ok(());
+        };
+        let word = Stood::ALL.iter().find(|(one, _)| one == stood);
+        let changed = sqlx::query(
+            "UPDATE sendings SET as_sent=?1, stood=?2, merged_as=?3
+            WHERE space=?4 AND id=?5 AND state='opened' AND number=?6
+                AND (as_sent, stood, merged_as) IS NOT (?1, ?2, ?3)",
+        )
+        .bind(as_sent)
+        .bind(word.map(|(_, name)| *name))
+        .bind(merged_as)
+        .bind(space)
+        .bind(id)
+        .bind(number);
+        self.change(changed).await?;
+        Ok(())
     }
 
     /// What a look found of the half one `was`, or why it could not look. Another look can have

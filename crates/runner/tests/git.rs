@@ -1923,6 +1923,7 @@ impl There {
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
              *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
              */commits*) n=${{6%/commits}}; cat parts-${{n##*/}};;\n\
+             *pulls/7) cat one;;\n\
              *state=all*head=tide:orchard/t1-alarms*) [ ! -e away ] || exit 1; cat all;;\n\
              *) echo '[]';;\nesac\n",
             self.desk.root().display()
@@ -2090,6 +2091,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
         number: 9,
         stood: Stood::Closed,
         as_sent: false,
+        merged_as: None,
     };
     assert_eq!(there.send_after(sent), Ok(found));
 
@@ -2149,6 +2151,7 @@ fn ours(number: u64) -> Opened {
         number,
         stood: Stood::Open,
         as_sent: true,
+        merged_as: None,
     }
 }
 
@@ -2251,6 +2254,7 @@ fn what_somebody_changed_in_between_is_said() {
         number: 7,
         stood: Stood::Open,
         as_sent: false,
+        merged_as: None,
     };
     assert_eq!(has(&[ours_there, &other]), Ok(opened));
     let without = has(&[&other]).unwrap_err();
@@ -2320,6 +2324,29 @@ fn a_look_says_what_is_there_and_sends_nothing() {
         ..ours(7)
     };
     assert_eq!(look(), (Found::Ours(merged), all));
+}
+
+#[test]
+fn only_a_merge_of_exactly_our_commit_names_the_one_to_look_for() {
+    let there = There::new();
+    let squashed = "2".repeat(40);
+    let stands = |head: &str, merged_at: Option<&str>| {
+        let one = serde_json::json!({
+            "number": 7, "state": "closed", "merged_at": merged_at, "base": { "ref": "main" },
+            "merge_commit_sha": squashed, "head": { "sha": head },
+        });
+        fs::write(there.path("one"), one.to_string()).unwrap();
+        there.one.stands(7).unwrap()
+    };
+    let (ours, when) = (there.one.commit.as_str(), Some("2026-01-01T00:00:00Z"));
+    let merged = stands(ours, when);
+    assert_eq!(merged.stood, Stood::Merged);
+    assert_eq!(merged.merged_as, Some(Commit::parse(&squashed).unwrap()));
+    // Before a merge it names a trial of GitHub's own.
+    let closed = stands(ours, None);
+    assert_eq!((closed.stood, closed.merged_as), (Stood::Closed, None));
+    let other = stands(&"1".repeat(40), when);
+    assert_eq!((other.as_sent, other.merged_as), (false, None));
 }
 
 #[test]

@@ -13,6 +13,7 @@ mod checks;
 mod demo;
 mod fault;
 mod first;
+mod follow;
 mod lead;
 mod merges;
 mod owner;
@@ -122,6 +123,8 @@ pub struct Parts {
     settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
+    /// How asking about each opened pull request went.
+    followed: Mutex<HashMap<String, follow::Followed>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
@@ -250,6 +253,7 @@ impl Orchard {
             upstreams: Mutex::default(),
             settling: Mutex::default(),
             unsure: Mutex::default(),
+            followed: Mutex::default(),
             looked: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),

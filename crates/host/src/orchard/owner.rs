@@ -234,6 +234,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
+            unasked: self.unasked(),
         })
     }
 

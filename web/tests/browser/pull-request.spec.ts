@@ -69,7 +69,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   mock.sent(task);
   const link = part.getByRole("link", { name: "#7 at tide/timer" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
-  await expect(part).toContainText("After a squash or a rebase it cannot tell yet");
+  await expect(part).toContainText("Merge it on GitHub, in whichever way you like. Orchard sees it by itself.");
   await audit(page);
   mock.merged("t-index");
   // The work can be there in some other way, so that says nothing about the pull request.
@@ -326,14 +326,14 @@ test("the card says what is true of a pull request once the task went on", async
     mock.changed([task.id], [task.projectId]);
     await expect(part).toContainText(what);
   };
-  await says("Merge it on GitHub.", () => {});
+  await says("Merge it on GitHub", () => {});
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link")).toHaveCount(0);
   await says("Closed: #7", () => { one.stands = "closed"; });
-  await says("Orchard has not found it in next.", () => { one.stands = "merged"; });
-  await expect(part).not.toContainText("Merge it on GitHub.");
+  await says("Orchard has not found your work in next.", () => { one.stands = "merged"; });
+  await expect(part).not.toContainText("Merge it on GitHub");
   await says("The pull request has the older one", () => { one.stands = "open"; later(task); });
-  await expect(part).not.toContainText("Merge it on GitHub.");
+  await expect(part).not.toContainText("Merge it on GitHub");
   await says("So this one goes no further.", () => { one.state = "half"; });
   await expect(part.getByRole("button")).toHaveText(["Send it anew…"]);
   await says("Orchard sends nothing more of it.", () => { task.stage = "dropped"; });

@@ -37,6 +37,8 @@ pub struct Around {
     pub last_signs: BTreeMap<(String, i64), i64>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
+    /// Why nobody knows how a pull request stands now, by the ID of the record.
+    pub unasked: BTreeMap<String, String>,
 }
 
 impl Around {
@@ -346,7 +348,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
-        pull_request: view.sending.as_ref().map(sent),
+        pull_request: view
+            .sending
+            .as_ref()
+            .map(|one| sent(one, around.unasked.get(&one.id))),
     }
 }
 
@@ -366,7 +371,17 @@ pub fn left(all: &[store::LeftBranch]) -> Vec<LeftBranch> {
     all.iter().map(shown).collect()
 }
 
-fn sent(one: &store::SendingView) -> SentPullRequest {
+/// What a program says about its failure has no full stop.
+fn ended(why: &str) -> String {
+    let end = if why.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{why}{end}")
+}
+
+fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
@@ -375,12 +390,16 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
-                    "Somebody went on with {} there before Orchard saw #{number}. So it has your \
-                     commit and something else too.",
+                    "Somebody changed {} there. So #{number} has something else than what you \
+                     sent.",
                     what.branch
                 )
             });
-            (SendingState::Opened, Some(*number), changed)
+            let unasked =
+                unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
+            let says: Vec<_> = changed.into_iter().chain(unasked).collect();
+            let says = (!says.is_empty()).then(|| says.join(" "));
+            (SendingState::Opened, Some(*number), says)
         }
         store::SendingState::Half { why, seen } => {
             let (there, base) = (&what.repository, &what.base);
@@ -400,13 +419,7 @@ fn sent(one: &store::SendingView) -> SentPullRequest {
                 ),
                 (_, None) => format!("Nobody knows whether anything of it is at {there}."),
             };
-            // What a program says about its failure has no full stop.
-            let end = if why.ends_with(['.', '!', '?', '…']) {
-                ""
-            } else {
-                "."
-            };
-            let first = format!("{why}{end}");
+            let first = ended(why);
             // The look after a try can find the same as the try.
             let news = (!seen.is_empty() && !why.contains(&**seen)).then_some(&**seen);
             let says: Vec<_> = [Some(&*first), news, Some(&*has)]
@@ -1097,7 +1110,7 @@ pub fn inbox(
             id: format!("{}:{}", one.id, one.tries),
             section: Section::NeedsYou,
             kind: InboxKind::PullRequest,
-            detail: sent(one).problem.unwrap_or_default(),
+            detail: sent(one, None).problem.unwrap_or_default(),
             at: moment(one.what.at * 1000),
             ..item(task)
         });

@@ -456,6 +456,7 @@ case "$*" in
     echo "[$one]" > all
     echo "$one";;
 *commits*) echo '[]';;
+*pulls/7*) sed 's/^\[//; s/\]$//' all;;
 *) cat all;;
 esac
 "#;
@@ -646,6 +647,82 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
         proof.ends_with(&format!("has {}", text(&open["commit"]))),
         "{proof}"
     );
+}
+
+#[test]
+fn a_squash_is_seen_by_the_commit_that_github_names_for_it() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    let orchard = Orchard::start(&place);
+    let (project, alarms) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{alarms}/pull-request");
+    let shown = orchard.get(&path);
+    let send = json!({ "sends": shown["sends"], "title": "Alarms", "text": "Mine" });
+    orchard.tap(&path, &send);
+    let open = ended(&orchard, &alarms, 1);
+    assert_eq!(open["stands"], "open", "{open}");
+
+    // A start of something that waits for it looks at once.
+    let bells = orchard.add_task(&project, "Bells");
+    waits_for(&orchard, &bells, &alarms);
+    let sees = |what: &str, seen: &dyn Fn(&Value) -> bool| {
+        until(what, || {
+            let (path, body) = start(&orchard.task(&bells), "Implement");
+            orchard.try_tap(&path, &body).unwrap();
+            seen(&orchard.task(&alarms))
+        });
+        orchard.task(&alarms)
+    };
+    let all = github.join("all");
+    let listed = std::fs::read_to_string(&all).unwrap();
+    std::fs::write(&all, "nothing").unwrap();
+    let task = sees("nobody can be asked", &|task| {
+        !task["pullRequest"]["problem"].is_null()
+    });
+    let problem = text(&task["pullRequest"]["problem"]);
+    assert!(problem.contains("cannot ask how it stands now"), "{task}");
+
+    // They squash it, and remove the branch.
+    let mine = place.path("mine");
+    let (from, to) = (there.to_str().unwrap(), mine.to_str().unwrap());
+    place.git(&["clone", "--quiet", from, to]);
+    let branch = text(&open["branch"]);
+    let theirs = format!("origin/{branch}");
+    git(&mine, &["merge", "--quiet", "--squash", &theirs]);
+    git(&mine, &["commit", "--quiet", "-m", "Alarms (#7)"]);
+    let gone = format!(":{branch}");
+    git(&mine, &["push", "--quiet", "origin", "main", &gone]);
+    let squashed = git(&mine, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    // One with something else in it proves nothing, whatever became of it.
+    let sent = text(&open["commit"]);
+    let names = |head: &str, merged: &str| {
+        let mut one = serde_json::from_str::<Value>(&listed).unwrap()[0].clone();
+        one["head"]["sha"] = head.into();
+        one["state"] = "closed".into();
+        one["merged_at"] = serde_json::from_str(merged).unwrap();
+        one["merge_commit_sha"] = squashed.as_str().into();
+        std::fs::write(&all, json!([one]).to_string()).unwrap();
+    };
+    names(&"1".repeat(40), "null");
+    let task = sees("it is closed", &|task| {
+        task["pullRequest"]["stands"] == "closed"
+    });
+    let problem = text(&task["pullRequest"]["problem"]);
+    assert!(
+        problem.contains("something else than what you sent"),
+        "{task}"
+    );
+    assert!(!problem.contains("cannot ask"), "{task}");
+    assert_eq!(task["stage"], "on_its_way");
+
+    names(sent, "\"2026-01-01T00:00:00Z\"");
+    let task = sees("the squash is seen", &|task| task["stage"] == "done");
+    assert_eq!(task["pullRequest"]["stands"], "merged");
+    let words = task["plan"]["words"].as_array().unwrap();
+    let proof = text(&words.last().unwrap()["proof"]);
+    let wanted = format!("has {squashed}, which GitHub names for the merge of pull request #7");
+    assert!(proof.ends_with(&wanted), "{proof}");
 }
 
 #[test]
@@ -871,6 +948,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             number,
             as_sent: true,
             stood: Stood::Open,
+            merged_as: None,
         };
         let there = |request| There {
             branch: Some(true),

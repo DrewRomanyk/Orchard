@@ -223,9 +223,9 @@ function Sent({ task, project, sent, result, may, looking, look }: Looking & { t
       {merged ? <p><b>Your work is in {project && project.base !== sent.base ? "the base branch of the project" : <Name of={sent.base} />}.</b></p>
         : sent.state === "opened" && (
           <p className="text-muted-foreground empty:hidden">
-            {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found it in <Name of={sent.base} />. After a squash or a rebase it cannot tell yet.</>
-              : sent.stands === "closed" ? "It was closed without a merge when Orchard saw it."
-              : may && own && "Merge it on GitHub. Orchard sees a merge commit by itself. After a squash or a rebase it cannot tell yet, and this task stays on its way."}
+            {sent.stands === "merged" ? <>GitHub says so, but Orchard has not found your work in <Name of={sent.base} />. That can take a minute. It cannot tell if somebody changed the pull request first, or merged it somewhere else.</>
+              : sent.stands === "closed" ? "It was closed without a merge."
+              : may && own && "Merge it on GitHub, in whichever way you like. Orchard sees it by itself."}
           </p>
         )}
       {!merged && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
