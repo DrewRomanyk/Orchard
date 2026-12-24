@@ -143,6 +143,9 @@ args, env = sys.argv[1:], os.environ
 if args == ["--version"]:
     print("2.1.357 (Claude Code)"); sys.exit()
 if args[:2] == ["auth", "status"]:
+    # The real one then contacts its maker.
+    if env.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1":
+        open(os.path.dirname(os.path.abspath(__file__)) + "/loud", "w")
     if "--text" in args:
         place = env.get("ANTHROPIC_BASE_URL")
         print("Anthropic base URL: " + place if place else "Login method: Claude Max account")
@@ -300,6 +303,7 @@ fn a_run_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     let seen: Value = serde_json::from_str(&seen).unwrap();
     assert_eq!(seen["left"], json!([]), "nothing of the owner's setup");
     assert_eq!(seen["env"].get("ANTHROPIC_API_KEY"), None);
+    assert!(!place.path("tools/loud").exists());
     host.stop();
     for (name, secret) in [("a token", "made-up-token"), ("one in the log", "Bearer ")] {
         let found = holding(&place.data(), secret);
