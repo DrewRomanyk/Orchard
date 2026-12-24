@@ -73,8 +73,28 @@ fn a_program_that_hides_ends_with_its_run() {
     assert!(!alive(&nap));
 }
 
-/// Each one starts the next and ends, faster than anybody can look. Or each starts two, until no
-/// place is left.
+/// Programs that do nothing. The more there are, the longer a look at all of them takes.
+struct Crowd(Vec<Child>);
+
+impl Crowd {
+    fn of(many: usize) -> Self {
+        let mut sleep = Command::new("/bin/sleep");
+        sleep.arg("600").stdout(Stdio::null());
+        Self((0..many).map(|_| sleep.spawn().unwrap()).collect())
+    }
+}
+
+impl Drop for Crowd {
+    fn drop(&mut self) {
+        for one in &mut self.0 {
+            let _ = one.kill();
+            let _ = one.wait();
+        }
+    }
+}
+
+/// Each one starts the next and ends, faster than anybody can look at every process. Or each
+/// starts two, until no place is left.
 #[test]
 fn a_program_that_is_faster_than_any_look_ends_too() {
     for next in ["fork", "fork and fork"] {
@@ -92,6 +112,7 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         let (adapter, launch) = stage.shell(&format!("{start}; {READY}; exec sleep 60"));
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = COUNTED.lock();
+        let _crowd = Crowd::of(400);
         let guard = limited_guard(&more_processes(500));
         let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
@@ -100,14 +121,7 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         wait_for("it starts", || at.exists());
         let first: u64 = count();
         wait_for("it goes on", || count() > first + 1_000);
-        let mut stopped = run.stop(SECOND);
-        // Hitting it takes luck, so the Host may have to ask again, as it does for every run.
-        for _ in 0..5 {
-            if !stopped.confirmed {
-                let record = stage.path("guard");
-                stopped = stop_guarded(run.recorded(), &record, &stopped.known, SECOND).unwrap();
-            }
-        }
+        let stopped = run.stop(SECOND);
         assert!(stopped.confirmed, "{next}: {stopped:?}");
         let last = count();
         sleep(SECOND);
