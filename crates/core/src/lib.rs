@@ -65,6 +65,17 @@ impl AccountKind {
         }
     }
 
+    /// The same tool on an account that is paid by use. It follows the terms for keys and not those
+    /// for plans, see decision 003. The others know no such account.
+    pub fn route_by_use(self) -> ExecutionRoute {
+        match self {
+            Self::Codex | Self::Claude => ExecutionRoute::Managed {
+                allow_automatic: false,
+            },
+            Self::StandIn | Self::Antigravity => self.route(),
+        }
+    }
+
     /// Whether the tool can say who is signed in. An approval beforehand then needs that, see
     /// decision 003.
     pub fn says_who(self) -> bool {
@@ -279,6 +290,8 @@ mod tests {
             ExecutionRoute::Managed {
                 allow_automatic: true,
             },
+            // The owner lets it start by itself, and a pause holds all the same.
+            AccountKind::Claude.route_by_use(),
             ExecutionRoute::Plugin,
         ];
         for route in routes {
@@ -316,6 +329,39 @@ mod tests {
             assert_eq!(on(by), Disposition::Inbox, "{by:?}");
         }
         assert_eq!(on(Trigger::SharedJob), Disposition::Block);
+    }
+
+    #[test]
+    fn paid_by_use_follows_the_owner_and_not_the_plan_of_the_tool() {
+        use Trigger::*;
+        for kind in [AccountKind::Codex, AccountKind::Claude] {
+            let on = |budget, balanced, trigger| {
+                let policy = RoutePolicy {
+                    budget,
+                    balanced,
+                    ..allowed(kind.route_by_use())
+                };
+                policy.evaluate(trigger, Pace::Runs)
+            };
+            for trigger in [Replacement, ChosenComment, LeadQuestion] {
+                let starts = |budget, balanced| on(budget, balanced, trigger);
+                let yes = Disposition::EligibleForDispatch;
+                assert_eq!(starts(Budget::NoLimit, true), yes, "{trigger:?}");
+                assert_eq!(starts(Budget::NoLimit, false), Disposition::Inbox);
+                assert_eq!(starts(Budget::NotSet, true), Disposition::Inbox);
+            }
+            for trigger in [SharedJob, ExternalMessage, FollowUp] {
+                let answer = on(Budget::NoLimit, true, trigger);
+                assert_eq!(answer, Disposition::Inbox, "{trigger:?}");
+            }
+            for trigger in [OwnerRequest, ApprovedStart] {
+                let answer = on(Budget::NoLimit, false, trigger);
+                assert_eq!(answer, Disposition::EligibleForDispatch, "{trigger:?}");
+            }
+        }
+        for kind in [AccountKind::StandIn, AccountKind::Antigravity] {
+            assert_eq!(kind.route_by_use(), kind.route());
+        }
     }
 
     #[test]

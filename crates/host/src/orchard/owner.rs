@@ -512,6 +512,7 @@ impl OwnerDesk for Orchard {
                 };
                 let why = known.err().map(|why| why.message);
                 let why = why.or_else(|| self.why_not_start(&account.id));
+                let why = why.or_else(|| self.why_not_as_approved(&one, &account));
                 starts.push((one, why));
             }
         }
@@ -1611,6 +1612,25 @@ impl OwnerDesk for Orchard {
         };
         let was = show::spending(set.was);
         did(self.store.set_budget(tap, account, budget, was).await?)?;
+        self.changed();
+        Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn set_starts(&self, owner: &str, account: &str, set: SetStarts) -> Reply<Account> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let view = self.account(account).await?;
+        if self.tools.by_use(account).is_none() {
+            let why = format!(
+                "{} is not paid by use, so you cannot choose this for it.",
+                view.name
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let PaidByUse { mark, number } = set.by_use;
+        let shown = store::PaidByUse { mark, number };
+        let may = set.starts == Starts::Balanced;
+        did(self.store.set_starts(tap, account, may, &shown).await?)?;
         self.changed();
         Ok(self.show_account(&self.account(account).await?))
     }

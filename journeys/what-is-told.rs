@@ -1553,6 +1553,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "number": number, "holds": holds == false }),
             ]
         }
+        Value::Object(shown) if shown.contains_key("mark") => {
+            let (mark, number) = (&shown["mark"], shown["number"].as_i64().unwrap());
+            vec![
+                Value::Null,
+                json!({ "mark": mark, "number": number + 1 }),
+                json!({ "mark": "another", "number": number }),
+            ]
+        }
         Value::Object(shown) if shown.contains_key("tries") => {
             let (id, tries) = (&shown["id"], shown["tries"].as_i64().unwrap());
             vec![
@@ -1694,6 +1702,13 @@ impl Taps<'_> {
 
 const QUICK: &str = "call take_messages {}\n\
      call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+/// The account of [`keep_account`], as the page has it.
+fn paid_by_use(orchard: &Orchard) -> Value {
+    let known = orchard.get("/api/accounts");
+    let mut known = known.as_array().unwrap().iter();
+    known.find(|one| one["name"] == "Work").unwrap().clone()
+}
 
 /// The owner agrees to a plugin and then to an account that it offers.
 fn tap_a_plugin(taps: &mut Taps, place: &Place) {
@@ -1893,11 +1908,28 @@ finish
     );
     place.script("lead", "call get_brief {}\nhang\n");
     attach_the_fake(&place);
+    // A page still shows the account that is paid by use as it was before its command changed.
+    let keep = |command| keep_account(&place, "claude", "https://gateway.example", command);
+    keep("true");
+    let orchard = Orchard::start(&place);
+    let older = paid_by_use(&orchard);
+    orchard.stop();
+    keep("true; true");
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
     };
+    let work = paid_by_use(&orchard);
+    assert_eq!(older["id"], work["id"]);
+    let path = format!("/api/accounts/{}/starts", text(&work["id"]));
+    let old = json!({ "starts": "balanced", "byUse": older["byUse"] });
+    let (status, why) = orchard.refused(&path, &old);
+    assert_eq!(status, 409, "{why}");
+    assert_eq!(paid_by_use(&orchard)["starts"], "ask");
+    let now = json!({ "starts": "balanced", "byUse": work["byUse"] });
+    let may = taps.tap("POST /api/accounts/:id/starts", &path, &now);
+    assert_eq!(may["starts"], "balanced");
     tap_a_plugin(&mut taps, &place);
     let new = json!({
         "name": "Bells", "repo": place.repo(), "git": place.repo().join(".git"), "base": "main",
