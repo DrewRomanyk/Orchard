@@ -2,7 +2,16 @@
   {
     "author": "sam",
     "base": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "checks": [
+      "Tests"
+    ],
     "copy": "sam/timer",
+    "design": "Is it safe to take?",
+    "earlier": {
+      "taskId": "t1",
+      "title": "Review #12: Ring later",
+      "version": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+    },
     "files": [
       {
         "holds": "ordinary",
@@ -34,6 +43,9 @@
       "name": "12",
       "scope": "tide/timer"
     },
+    "keptOut": [
+      "Browser"
+    ],
     "link": "https://github.com/tide/timer/pull/12",
     "more": 0,
     "onto": "next",
@@ -47,6 +59,10 @@
   },
   {
     "base": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "checks": [
+      "Tests"
+    ],
+    "design": "Is it safe to take?",
     "files": [
       {
         "holds": "ordinary",
@@ -78,6 +94,9 @@
       "name": "12",
       "scope": "tide/timer"
     },
+    "keptOut": [
+      "Browser"
+    ],
     "link": "https://github.com/tide/timer/pull/12",
     "more": 0,
     "onto": "next",

@@ -704,7 +704,7 @@ async fn sees_waiting(
 
 /// The owner starts a phase, so its task goes on while the rest of the project stays paused. False
 /// as in [`goes_on`]. The caller then gives up its changes, as it does for a phase that is none.
-async fn knew_the_pause(
+pub(crate) async fn knew_the_pause(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,

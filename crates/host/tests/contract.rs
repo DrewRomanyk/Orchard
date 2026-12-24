@@ -81,8 +81,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Incoming {
         author: None,
         copy: None,
+        earlier: None,
         ..incoming()
     };
+    let alone = Review {
+        author: None,
+        copy: None,
+        follows: None,
+        ..review()
+    };
+    add("EarlierReview", vec![json(&incoming().earlier)]);
+    add("Review", vec![json(&review()), json(&alone)]);
     add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
@@ -478,6 +487,7 @@ fn the_host_reads_what_the_client_sends() {
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
+            "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),

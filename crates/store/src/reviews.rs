@@ -10,7 +10,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::{NewTask, insert, publish},
     values::{from_json, json},
-    workers::{Handed, Order, first_worker},
+    workers::{Handed, Order, first_worker, knew_the_pause, with_pause},
 };
 
 /// What was read of the pull request, as it was on screen at the tap.
@@ -101,7 +101,8 @@ impl Store {
         order: Order<'_>,
     ) -> Result<Tapped<(String, Handed)>> {
         let space = tap.space;
-        let what = order.asks.with(json(&("review", project, sent)));
+        let what = json(&("review", project, order.account, sent));
+        let what = order.asks.with(with_pause(what, order.pause));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -180,6 +181,9 @@ impl Store {
             plan,
             ..order
         };
+        if !knew_the_pause(&mut tx, space, &phases[0], order.pause).await? {
+            return Ok(Refusal::Outdated.into());
+        }
         let by = Trigger::OwnerRequest;
         let first = first_worker(&mut tx, space, &phases[0], review.version, &order, by).await?;
         let handed = match first {

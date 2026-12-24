@@ -336,19 +336,45 @@ sent! {
         more: i64,
         /// How many of all a coding tool would follow.
         steering: i64,
+        /// What a tap on Start approves, in full.
+        design: String,
+        /// The names of the project's checks that can run its code, if the owner wants that.
+        checks: Vec<String>,
+        /// Those that never do, because they open this computer's own network.
+        kept_out: Vec<String>,
         ;
+        /// The newest review of the same pull request, of whatever commit.
+        earlier: EarlierReview,
         /// Absent if that account was removed.
         author: String,
         /// The repository with the branch, if that is not the place. Absent if it was removed too.
         copy: String,
     }
 
-    /// Which thing at the host, in a part of it.
-    struct VersionOf {
-        /// Such as `tide/timer`.
-        scope: String,
-        /// Such as `12`.
-        name: String,
+    struct EarlierReview {
+        task_id: Id,
+        title: String,
+        /// The commit that it was about.
+        version: String,
+    }
+
+    /// The pull request that a task reviews, as it was when the owner started it.
+    struct Review {
+        host: String,
+        id: VersionOf,
+        /// The commit. The whole task is about exactly this one.
+        version: String,
+        base: String,
+        link: String,
+        read_at: String,
+        whose: Whose,
+        /// The names of the checks that run its code.
+        checks: Vec<String>,
+        ;
+        author: String,
+        copy: String,
+        /// The task that reviewed it before.
+        follows: Id,
     }
 
     struct TheirFile {
@@ -477,6 +503,8 @@ sent! {
         left_out: LeftOut,
         /// What the owner can go on without now.
         rest: Rest,
+        /// Set if the task reviews what somebody else wrote.
+        review: Review,
     }
 
     /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
@@ -1595,6 +1623,17 @@ pub struct Asks {
     pub effort: Option<String>,
 }
 
+/// Which thing at the host, in a part of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct VersionOf {
+    /// Such as `tide/timer`.
+    pub scope: String,
+    /// Such as `12`.
+    pub name: String,
+}
+
 /// The flag of a task that exists and that a line of a Lead's list waits for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -1765,6 +1804,24 @@ received! {
     }
 
     struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
+
+    /// One tap for a review: the task, its design as shown, and its first worker. Everything is
+    /// `Incoming` as it was on screen.
+    struct StartReview {
+        request_id: RequestId,
+        id: VersionOf,
+        version: String,
+        design: String,
+        /// `Incoming.checks`, or empty if none of them should run its code.
+        checks: Vec<String>,
+        account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
+        /// `Paused.number` on screen. This task then goes on, and the others stay paused. Absent if
+        /// the project is not paused.
+        pause: Option<i64>,
+        asks: Option<Asks>,
+    }
 
     struct NewTask {
         request_id: RequestId,

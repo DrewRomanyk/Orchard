@@ -25,6 +25,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
+ * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
