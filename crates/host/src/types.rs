@@ -239,7 +239,7 @@ sent! {
         address: String,
         /// Why it ended, in plain words.
         why: String,
-        /// The end of what it printed, once it ended.
+        /// The end of what it printed so far, at most a few seconds old while it runs.
         output: String,
     }
 

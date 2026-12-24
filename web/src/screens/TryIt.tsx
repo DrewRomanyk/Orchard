@@ -113,7 +113,7 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
         </ForNow>
       )}
       {(state === "starting" || state === "open") && <ForNow phase={phase}><Stop key={one.id} one={one} phase={phase} change={change}>Stop trying it</Stop></ForNow>}
-      {state === "ended" && one.output && <Output key={one.id} text={one.output} state="fail" />}
+      {one.output && <Output key={one.id} text={one.output} state={state === "ended" ? "fail" : "running"} live={state !== "ended"} />}
     </>
   );
 }
