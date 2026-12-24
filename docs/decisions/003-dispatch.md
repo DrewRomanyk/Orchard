@@ -43,6 +43,17 @@ A Lead that the owner started may start any workers for its project, including C
 
 **What stays as it is.** A comment from somebody else and an automatic restart never start work on a Claude subscription.
 
+### Which models a tool offers
+
+Orchard keeps no list of models, because such a list gets old. It asks the tool, and only when the owner opens a page that shows the answer. No request goes to a model. The answer counts until the version of the tool or the sign-in changes. Codex does not say who is signed in, so there it counts for an hour.
+
+- **Claude Code** answers the first question that programs around it ask, `initialize`, and then ends because no task follows. It runs with the closed settings of a worker.
+- **Codex** has `codex debug models`. It is meant for finding faults, so it may go one day. Signed in, it first asks OpenAI for a newer list.
+- **Antigravity** lists its models only when signed in. Nobody has looked at that answer yet, so Orchard does not ask.
+- **An account that is paid by use** has the models that the owner named. How hard they can think is not known.
+
+A test looks at the installed programs: `cargo test -p orchard-runner --test real real_tools_say -- --ignored --nocapture`.
+
 ### Approving a task may start it later
 
 **Accepted by Drew on 2026-12-23. Not built yet, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).**

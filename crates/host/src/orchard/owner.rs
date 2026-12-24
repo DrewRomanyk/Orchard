@@ -559,6 +559,19 @@ impl OwnerDesk for Orchard {
         Ok(accounts.iter().map(|a| self.show_account(a)).collect())
     }
 
+    async fn models(&self, account: &str) -> Reply<Models> {
+        self.account(account).await?;
+        if self.of_plugin(account).is_some() {
+            let why = "Its plugin does not tell Orchard which models it has.";
+            return Ok(Models {
+                models: vec![],
+                why: Some(why.into()),
+            });
+        }
+        let (orchard, account) = (self.clone(), account.to_owned());
+        blocking(move || orchard.tools.models(&account)).await
+    }
+
     async fn packs(&self) -> Reply<Vec<Pack>> {
         let own = self.own_pack().await?;
         let orchard = self.clone();

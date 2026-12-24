@@ -994,6 +994,27 @@ sent! {
         answered: bool,
     }
 
+    /// What an account's tool says about its models. Orchard keeps no list of its own.
+    struct Models {
+        /// In the tool's order. Empty if nobody knows, and then `why` says so.
+        models: Vec<Model>,
+        ;
+        why: String,
+    }
+
+    struct Model {
+        /// What a run asks for.
+        name: String,
+        ;
+        /// What people call it.
+        title: String,
+        /// The full name that `name` stands for at the moment.
+        stands_for: String,
+        /// How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+        /// and empty if there is nothing to choose.
+        efforts: Vec<String>,
+    }
+
     struct KeptAnswer {
         /// When the tool said last that it can be used.
         at: String,

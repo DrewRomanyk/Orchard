@@ -1048,6 +1048,16 @@ pub fn project(
     }
 }
 
+pub fn model(model: orchard_runner::Model) -> Model {
+    let title = Some(model.title).filter(|title| !title.is_empty() && *title != model.name);
+    Model {
+        name: model.name,
+        title,
+        stands_for: model.stands_for,
+        efforts: Some(model.efforts),
+    }
+}
+
 pub fn budget(budget: Spending) -> Budget {
     match budget {
         Spending::NotSet => Budget::NotSet,

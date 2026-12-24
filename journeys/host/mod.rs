@@ -188,6 +188,7 @@ impl OwnerDesk for Desk {
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read models(account: &str) -> Models = samples::models();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
         read project_tasks(project: &str) -> Vec<TaskSummary> = vec![samples::summary()];
         read task(task: &str) -> Task = samples::full_task();

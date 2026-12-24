@@ -16,8 +16,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, Codex, Effort, Ending, Event, GuardCommand, Launch,
-    McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
+    Adapter, Antigravity, Assignment, Claude, Codex, Effort, Ending, Event, GuardCommand, Kind,
+    Launch, McpCommand, Name, RunFolder, Toolbox, Waiting, before_mise,
 };
 use own_program::own;
 
@@ -142,6 +142,34 @@ fn a_real_tool_can_use_mise() {
         said.contains("node 0\n") && said.contains("cargo 0\n"),
         "{said}"
     );
+}
+
+/// Claude Code is asked too, because no task and no model has a part in it. A tool that is not on
+/// `PATH` is left out. For a look without anybody's sign-in, give it an empty folder as `HOME`.
+#[test]
+#[ignore = "asks the tools of this computer"]
+fn the_real_tools_say_which_models_they_offer() {
+    let path = env::var("PATH").unwrap();
+    let tools: [Box<dyn Adapter>; 2] = [
+        Box::new(Codex::installed(&path)),
+        Box::new(Claude::installed(&path)),
+    ];
+    let mut asked = 0;
+    for tool in tools {
+        let models = tool.models();
+        println!("{:?} {models:#?}", tool.kind());
+        let program = if tool.kind() == Kind::Codex {
+            "codex"
+        } else {
+            "claude"
+        };
+        if env::split_paths(&path).any(|dir| dir.join(program).is_file()) {
+            let models = models.expect(program);
+            assert!(models.iter().any(|model| !model.efforts.is_empty()));
+            asked += 1;
+        }
+    }
+    assert!(asked > 0, "neither of them is on PATH");
 }
 
 fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> String) -> Ran {

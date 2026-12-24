@@ -781,6 +781,27 @@ export type MissingPlugin = {
   folder: string,
 };
 
+export type Model = {
+  /** What a run asks for. */
+  name: string,
+  /** What people call it. */
+  title?: string,
+  /** The full name that `name` stands for at the moment. */
+  standsFor?: string,
+  /**
+   * How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
+   * and empty if there is nothing to choose.
+   */
+  efforts?: Array<string>,
+};
+
+/** What an account's tool says about its models. Orchard keeps no list of its own. */
+export type Models = {
+  /** In the tool's order. Empty if nobody knows, and then `why` says so. */
+  models: Array<Model>,
+  why?: string,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,

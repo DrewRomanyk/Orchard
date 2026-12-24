@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   AcceptProposal, AcceptRisk, Account, AddBranch, AgreeToPlugin, Answer, Approval, AskFirst, AskLead, BringBack, ByItself, ChangeInitiative, ChangeProject, Changed, Changes, Check, CheckCommand, Complete,
-  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
+  ConfirmAccount, Continue, DeclineProposal, DropTask, FinishPullRequest, HelpRequest, InboxItem, Initiative, InitiativeSummary, LeadMessage, LeaveOut, LeavePullRequest, LogLine, Message, Model, Models, MoveTask, NewInitiative, NewProject, NewRevision, NewTask, Note,
   OpenInitiative, Phase, PhaseResult, Plugin, Preview, Project, Proposal, PullRequest, Receiver, Refusal, RenewChecks, Reopen, Repository, ResultDecision, RunChecks, SayPoint, SeenCheck, SeenInitiative, SendPullRequest, SetBudget, SetHowToTry, SetLead, SetPlan, SetUpstream, SkillText, Start,
   StartByItself, StartPreview, StopCheck, StopPreview, StopTrial, TakeUpTask, Task, TaskSummary, ToolAnswer, Trial, TryCheck, WriteToLead,
 } from "../src/api/types.ts";
@@ -58,6 +58,18 @@ export class Mock {
   toolSays: Partial<Account> = {};
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
+  /** The models of an account, by its ID. */
+  readonly offers = new Map<string, Model[]>([
+    ["acc-codex", [
+      { name: "gpt-large", title: "GPT Large", efforts: ["low", "medium", "high", "xhigh"] },
+      { name: "gpt-small", title: "GPT Small", efforts: ["low", "medium"] },
+    ]],
+    ["acc-claude", [
+      { name: "opus", title: "Opus", standsFor: "claude-opus-9", efforts: ["low", "medium", "high", "max"] },
+      { name: "claude-haiku-9", efforts: [] },
+    ]],
+  ]);
+  askedForModels = 0;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /** Folders that belong to a repository somewhere else. */
@@ -341,6 +353,13 @@ export class Mock {
     return found(this.world.accounts.find((a) => a.id === id));
   }
 
+  /** What each account's tool offers. One without a list does not say. */
+  #models({ id, name }: Account): Models {
+    this.askedForModels += 1;
+    const models = this.offers.get(id);
+    return models ? { models } : { models: [], why: `${name} does not say which models it has.` };
+  }
+
   /** Answers one request under /api. */
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.up) return void req.socket.destroy();
@@ -415,6 +434,7 @@ export class Mock {
     // Only the newest list of a project can wait.
     const waits = (list: Proposal) => list.state === "open" && this.proposals(list.projectId)[0] === list;
     if (kind === "inbox") return { items: this.inbox(), initiatives: this.initiatives.filter(({ state }) => state === "asks").length, plugins: w.plugins.attached.filter((one) => one.holdsAgent).length + w.plugins.missing.length, leads: this.#leadsToStart(), proposals: w.proposals.filter(waits).map(({ projectId }) => projectId) };
+    if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts") return w.accounts;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies SkillText : w.packs;
     if (kind === "bundles") return w.bundles;

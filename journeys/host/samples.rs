@@ -645,6 +645,31 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
     }
 }
 
+pub fn models() -> Models {
+    Models {
+        models: vec![model(), only_a_name()],
+        why: None,
+    }
+}
+
+pub fn model() -> Model {
+    Model {
+        name: s("big"),
+        title: Some(s("Big")),
+        stands_for: Some(s("maker-big-2")),
+        efforts: Some(vec![s("low"), s("high"), s("max")]),
+    }
+}
+
+pub fn only_a_name() -> Model {
+    Model {
+        name: s("gateway-model"),
+        title: None,
+        stands_for: None,
+        efforts: None,
+    }
+}
+
 pub fn tool_answer() -> ToolAnswer {
     ToolAnswer {
         account: an_account(),

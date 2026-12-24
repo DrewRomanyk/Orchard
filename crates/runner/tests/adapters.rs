@@ -1476,6 +1476,65 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
     );
 }
 
+/// Each tool is asked in its own way, and no task and no model has a part in it.
+#[test]
+fn a_tool_says_which_models_it_offers() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = |rest: &str| {
+        let asked = dir.path().join("asked").display().to_string();
+        bare_program(&dir, &format!("echo \"$*\" > '{asked}'\n{rest}"))
+    };
+    let asked = || fs::read_to_string(dir.path().join("asked")).unwrap();
+    let names = |tool: &dyn Adapter| {
+        let models = tool.models()?;
+        let short = |model: orchard_runner::Model| format!("{} {:?}", model.name, model.efforts);
+        Some(models.into_iter().map(short).collect::<Vec<_>>())
+    };
+    let codex = |rest: &str| {
+        let program = note(rest);
+        names(&Codex {
+            program,
+            by_use: None,
+        })
+    };
+    // The real catalog is as long as this.
+    let long = "head -c 1000000 /dev/zero | tr '\\0' x";
+    let model =
+        r#""slug":"six","visibility":"list","supported_reasoning_levels":[{"effort":"max"}]"#;
+    let catalog = format!("printf '{{\"models\":[{{{model},\"told\":\"'; {long}; printf '\"}}]}}'");
+    assert_eq!(codex(&catalog), Some(vec!["six [\"max\"]".into()]));
+    assert_eq!(asked(), "debug models\n");
+    assert_eq!(codex("echo unknown command >&2; exit 2"), None);
+
+    let claude = |rest: &str| {
+        let program = note(rest);
+        names(&Claude {
+            program,
+            by_use: None,
+        })
+    };
+    let answer = r#"{"type":"control_response","response":{"response":{"models":[
+        {"value":"big","supportedEffortLevels":["low"]}]}}}"#
+        .replace('\n', "");
+    // It ends once nobody can write to it any more.
+    let answers = format!("read -r line; case $line in *initialize*) echo '{answer}' ;; esac; cat");
+    assert_eq!(claude(&answers), Some(vec!["big [\"low\"]".into()]));
+    let args = asked();
+    for closed in [
+        "--restricted",
+        "--strict-mcp-config",
+        "\"disableAllHooks\":true",
+    ] {
+        assert!(args.contains(closed), "{args}");
+    }
+    assert_eq!(claude("cat"), None);
+    let antigravity = Antigravity {
+        program: note("exit 1"),
+        home: dir.path().into(),
+    };
+    assert_eq!(names(&antigravity), None);
+}
+
 /// What the owner's terminal sets for a tool, a run does not get. And looking at the report of Codex
 /// sends nothing anywhere.
 #[test]

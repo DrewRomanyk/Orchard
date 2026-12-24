@@ -2,6 +2,7 @@ mod antigravity;
 mod claude;
 mod codex;
 mod gateway;
+mod models;
 mod probe;
 mod stand_in;
 
@@ -14,6 +15,7 @@ use std::{
 pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
+pub use models::{Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask as asked};
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,11 @@ pub trait Adapter: Send + Sync {
     fn kind(&self) -> Kind;
     /// Asks the tool itself. Takes up to half a minute and makes no model call.
     fn available(&self) -> Availability;
+    /// Asks the tool which models it offers. Takes up to some seconds and makes no model call.
+    /// `None` if it does not say.
+    fn models(&self) -> Option<Vec<Model>> {
+        None
+    }
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
     /// A command inside the sandbox that this tool puts around the worker's commands, started

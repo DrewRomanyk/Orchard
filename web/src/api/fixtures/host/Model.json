@@ -1,0 +1,15 @@
+[
+  {
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "name": "big",
+    "standsFor": "maker-big-2",
+    "title": "Big"
+  },
+  {
+    "name": "gateway-model"
+  }
+]

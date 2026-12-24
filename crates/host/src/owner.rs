@@ -100,6 +100,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/accounts", accounts),
+        show!("/api/accounts/{id}/models", models, id),
         show!("/api/packs", packs),
         read(
             "/api/packs/{pack}/skills/{skill}",
