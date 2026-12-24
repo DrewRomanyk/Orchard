@@ -445,7 +445,7 @@ struct ClaudeReader {
     category: String,
     resets: Option<Reset>,
     trouble: Trouble,
-    /// The full name of the model that it asks for.
+    /// The full name of the model that it asks for, until that one answered.
     asked: String,
     model: Option<Answered>,
     is_news: bool,
@@ -515,6 +515,10 @@ impl ClaudeReader {
             return;
         }
         let named = Answered::new(&self.asked, model);
+        if (named.as_ref()).is_some_and(|named| named.instead_of.is_none()) {
+            // Another one later works beside it, and not in its place.
+            self.asked.clear();
+        }
         if named.is_some() && named != self.model {
             (self.model, self.is_news) = (named, true);
         }

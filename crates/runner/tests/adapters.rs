@@ -1299,7 +1299,14 @@ fn claude_names_the_model_of_each_answer() {
     let other = |model: &str| (model.to_owned(), Some(opus.to_owned()));
     let small = "claude-haiku-5-5";
     assert_eq!(said(opus, &[small]), [other(small)]);
-    assert_eq!(said(opus, &[opus, small]), [one(opus), other(small)]);
+    // Once the right one answered, another one works beside it. Also if it has a longer name.
+    assert_eq!(said(opus, &[opus, small]), [one(opus), one(small)]);
+    let long = "claude-opus-5-6[1m]";
+    assert_eq!(
+        said(long, &[opus, small, opus]),
+        [opus, small, opus].map(one)
+    );
+    assert_eq!(said(opus, &[dated, small]), [dated, small].map(one));
     let near = "claude-opus-5-6-fast";
     assert_eq!(said(opus, &[near]), [other(near)]);
     // No name at all, and none that a page could show.
