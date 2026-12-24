@@ -1374,6 +1374,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
+        "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
     };
     let Some(right) = right else {
@@ -1389,9 +1390,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::Object(settings) if settings.contains_key("base") => {
             let mut wrong = vec![Value::Null];
             for (name, value) in settings {
-                let another = match value.is_array() {
-                    true => json!([]),
-                    false => json!("another"),
+                let another = match value {
+                    Value::Bool(yes) => json!(!yes),
+                    Value::Array(all) if all.is_empty() && name == "notPassed" => {
+                        json!([{ "name": "Another", "state": "fail" }])
+                    }
+                    Value::Array(all) if all.is_empty() => json!(["another"]),
+                    Value::Array(_) => json!([]),
+                    _ => json!("another"),
                 };
                 let mut other = right.clone();
                 other[name] = another;
@@ -1405,6 +1411,14 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 Value::Null,
                 json!({ "number": number + 1, "holds": holds }),
                 json!({ "number": number, "holds": holds == false }),
+            ]
+        }
+        Value::Object(shown) if shown.contains_key("tries") => {
+            let (id, tries) = (&shown["id"], shown["tries"].as_i64().unwrap());
+            vec![
+                Value::Null,
+                json!({ "id": id, "tries": tries + 1 }),
+                json!({ "id": "s99", "tries": tries }),
             ]
         }
         Value::Object(_) => vec![Value::Null],
@@ -1431,6 +1445,50 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         }
         Value::Null => vec![],
     }
+}
+
+/// The work is sent, and GitHub's program does not say how that went.
+fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &Value) {
+    let gh = "#!/bin/sh\ncase \"$*\" in *--include*) echo \
+        '{\"full_name\":\"tide/timer\",\"private\":true,\"permissions\":{\"push\":true}}';;\n\
+        *) exit 1;; esac\n";
+    place.program_in_scripts("gh", gh);
+    place.git(&["config", "user.name", "Kim"]);
+    place.git(&["config", "user.email", "kim@example.com"]);
+    let edits = QUICK.replace("call finish_phase", "write sent.txt x\ncall finish_phase");
+    place.script("send-it.implement", &edits);
+    let orchard = taps.orchard;
+    orchard.tap(
+        &format!("{project}/upstream"),
+        &json!({ "upstream": upstream }),
+    );
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Send it");
+    for name in ["Implement", "Verify", "Review"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        orchard.accept(&task, name, true);
+    }
+    let path = format!("/api/tasks/{task}/pull-request");
+    let shown = orchard.get(&path);
+    let send = json!({ "sends": shown["sends"], "title": "Send it", "text": "" });
+    taps.tap("POST /api/tasks/:id/pull-request", &path, &send);
+    let ended = || {
+        let task = orchard.until(&task, "Implement", |_| true);
+        let sent = &task["pullRequest"];
+        (sent["state"] == "half").then(|| sent["shown"].clone())
+    };
+    let shown = loop {
+        if let Some(shown) = ended() {
+            break shown;
+        }
+        sleep(Duration::from_millis(30));
+    };
+    taps.tap(
+        "POST /api/tasks/:id/pull-request/finish",
+        &format!("{path}/finish"),
+        &json!({ "shown": shown }),
+    );
 }
 
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
@@ -1781,6 +1839,7 @@ finish
     taps.tap("POST /api/phases/:id/reopen", &path, &reopen);
     place.script("default", QUICK);
     place.script("implement", QUICK);
+    tap_a_pull_request(&mut taps, &place, &project, &upstream);
     end_work(&mut taps, &project, &id);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();

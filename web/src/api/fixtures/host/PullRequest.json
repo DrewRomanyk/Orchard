@@ -1,9 +1,6 @@
 [
   {
-    "author": "Kim <kim@example.com>",
-    "base": "next",
     "baseCommit": "c0",
-    "branch": "orchard/t1-alarms",
     "changes": {
       "files": [
         {
@@ -24,31 +21,37 @@
       "of": "c1",
       "to": "c1"
     },
-    "credit": "Made with Orchard by Codex",
-    "host": "github.com",
-    "notPassed": [
-      {
-        "name": "Test",
-        "state": "fail"
-      }
-    ],
-    "parent": "c0",
-    "programs": [
-      ".github/workflows/test.yml"
-    ],
+    "instead": {
+      "id": "s1",
+      "tries": 1
+    },
     "programsUnsure": true,
-    "public": false,
-    "repository": "tide/timer",
-    "resultId": "r1",
+    "sends": {
+      "author": "Kim <kim@example.com>",
+      "base": "next",
+      "branch": "orchard/t1-alarms",
+      "credit": "Made with Orchard by Codex",
+      "host": "github.com",
+      "notPassed": [
+        {
+          "name": "Test",
+          "state": "fail"
+        }
+      ],
+      "parent": "c0",
+      "programs": [
+        ".github/workflows/test.yml"
+      ],
+      "public": false,
+      "repository": "tide/timer",
+      "resultId": "r1"
+    },
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12",
     "titleProblem": "The title says \"fixes #12\"."
   },
   {
-    "author": "Kim <kim@example.com>",
-    "base": "next",
     "baseCommit": "c0",
-    "branch": "orchard/t1-alarms",
     "changes": {
       "files": [
         {
@@ -69,21 +72,26 @@
       "of": "c1",
       "to": "c1"
     },
-    "credit": "Made with Orchard by Codex",
-    "host": "github.com",
-    "notPassed": [
-      {
-        "name": "Test",
-        "state": "fail"
-      }
-    ],
-    "parent": "c0",
-    "programs": [
-      ".github/workflows/test.yml"
-    ],
-    "public": false,
-    "repository": "tide/timer",
-    "resultId": "r1",
+    "sends": {
+      "author": "Kim <kim@example.com>",
+      "base": "next",
+      "branch": "orchard/t1-alarms",
+      "credit": "Made with Orchard by Codex",
+      "host": "github.com",
+      "notPassed": [
+        {
+          "name": "Test",
+          "state": "fail"
+        }
+      ],
+      "parent": "c0",
+      "programs": [
+        ".github/workflows/test.yml"
+      ],
+      "public": false,
+      "repository": "tide/timer",
+      "resultId": "r1"
+    },
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12"
   }

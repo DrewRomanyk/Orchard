@@ -437,6 +437,11 @@ export type FileChange = {
 /** `program` can be run, and `ordinary` cannot be run any more. */
 export type FileKind = "program" | "ordinary" | "link";
 
+export type FinishPullRequest = {
+  requestId: string,
+  shown: SendingShown,
+};
+
 export type FolderKind = "bundle" | "pack" | "runner";
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
@@ -727,11 +732,6 @@ export type NewsLine = {
   tasks: Array<string>,
 };
 
-export type NotPassed = {
-  name: string,
-  state: CheckState,
-};
-
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Note = {
   requestId: string,
@@ -998,33 +998,14 @@ export type Publication = {
  * something speaks against it, the answer is a refusal that says what.
  */
 export type PullRequest = {
-  /** The accepted result that it is about. */
-  resultId: string,
-  host: string,
-  repository: string,
-  /** Everybody can read it. */
-  public: boolean,
-  /** The branch it is for, and the newest commit there. */
-  base: string,
+  /** Send it back as it is. If anything of it changed, the tap is refused. */
+  sends: Sends,
+  /**
+   * The newest commit of the branch that it is for. A newer one refuses nothing, because the
+   * same would be sent.
+   */
   baseCommit: string,
-  branch: string,
-  /** The one commit starts from this one and has exactly the accepted files. */
-  parent: string,
-  /**
-   * Name and address, as the owner's own git says. The commit names them as its author and
-   * as its committer.
-   */
-  author: string,
-  /** The last line of the commit. The rest is the title. */
-  credit: string,
   changes: Changes,
-  /**
-   * The changed files that GitHub itself can run. Sending may also start programs that the
-   * task does not change, with the repository's secrets and before anybody merges.
-   */
-  programs: Array<string>,
-  /** Checks that had not passed when it was accepted. */
-  notPassed: Array<NotPassed>,
   /**
    * What the owner can change before it is sent. In the text Orchard broke words apart that
    * would do something on GitHub.
@@ -1033,6 +1014,8 @@ export type PullRequest = {
   text: string,
   /** Why this title cannot be sent as it is. */
   titleProblem?: string,
+  /** One that did not get to the end, and that this one would replace. Send it back too. */
+  instead?: SendingShown,
   /**
    * GitHub takes the files in `programs` only from some sign-ins, and did not say whether
    * from this one. If not, sending fails.
@@ -1224,6 +1207,39 @@ export type SeenWorker = {
   generation: number,
 };
 
+/** The answer comes before anything is sent. Then the task says how far it is. */
+export type SendPullRequest = {
+  requestId: string,
+  /** Both as they were on screen. */
+  sends: Sends,
+  instead?: SendingShown,
+  title: string,
+  text: string,
+};
+
+/** `half` did not get to the end. It goes on only with Finish. */
+export type SendingState = "sending" | "half" | "open";
+
+/** What the owner sent of the task. */
+export type SentPullRequest = {
+  /** Send it back with Finish. */
+  shown: SendingShown,
+  state: SendingState,
+  host: string,
+  repository: string,
+  base: string,
+  branch: string,
+  /** The one that was sent. It has the files of the accepted one, and another ID. */
+  commit: string,
+  title: string,
+  sentAt: string,
+  number?: number,
+  /** Where to read it. */
+  address?: string,
+  /** How far it came and why not further, in a sentence. */
+  problem?: string,
+};
+
 export type Session = {
   signedIn: boolean,
   owner?: string,
@@ -1408,6 +1424,7 @@ export type Task = {
    * the owner approves another one. Absent if there never was one.
    */
   startsBefore?: StartsShown,
+  pullRequest?: SentPullRequest,
   id: string,
   projectId: string,
   title: string,
