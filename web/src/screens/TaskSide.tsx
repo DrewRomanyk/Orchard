@@ -10,7 +10,7 @@ import { OthersWait } from "./Waits.tsx";
  * on a small one. Each part stands for itself, and what waits for the task comes first.
  */
 export function TaskSide({ task, phase, project }: { task: Task; phase: Phase; project: Project | undefined }) {
-  const kept = phase.branch !== undefined && <Kept phase={phase} branch={phase.branch} project={project} />;
+  const kept = phase.branch !== undefined && <Kept phase={phase} branch={phase.branch} project={project} reviews={task.review !== undefined} />;
   return (kept || task.waitedForBy.length > 0) && (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6 font-sans text-base">
       {task.waitedForBy.length > 0 && <Part title="Others wait for this"><OthersWait task={task} /></Part>}
@@ -19,13 +19,14 @@ export function TaskSide({ task, phase, project }: { task: Task; phase: Phase; p
   );
 }
 
-function Kept({ phase, branch, project }: { phase: Phase; branch: string; project: Project | undefined }) {
+function Kept({ phase, branch, project, reviews }: { phase: Phase; branch: string; reviews: boolean; project: Project | undefined }) {
   const { baseCommit, baseMoved, save } = phase;
   return (
     <section aria-label={`Where ${phase.name} is kept`} className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Part title="Branch">
         <p><code><Inert text={branch} /></code></p>
-        {baseCommit && (
+        {/* A review is about one commit for good, so nobody looks for a newer base. */}
+        {baseCommit && !reviews && (
           <p className="text-sm text-muted-foreground">
             Started from <code>{short(baseCommit)}</code>{baseMoved
               ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</>

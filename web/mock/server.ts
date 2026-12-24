@@ -79,6 +79,10 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<T.PullRequest> | string = {};
+  /** What differs in the pull request that somebody opened, or why GitHub names none. */
+  incoming: Partial<T.Incoming> | string = {};
+  /** The last look of each project, which one tap can use. */
+  readonly #looks = new Map<string, T.Incoming>();
   /** What the newest base branch would bring into open work, or why nobody can tell. */
   wouldBring: Partial<T.WouldBring> | T.Refusal = {};
   /** Then nobody knows whether the work fits together with the base branch. */
@@ -598,6 +602,7 @@ export class Mock {
       if (part === "tasks") return summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
+      if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
       if (part === "proposals") return this.proposals(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`);
@@ -644,6 +649,7 @@ export class Mock {
     const [kind, id = "", part, more] = path;
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
+    if (kind === "projects" && part === "reviews") return repeat ? this.#full(this.task(repeat)) : this.#newReview(id, body);
     if (kind === "projects" && part === "initiatives") return this.#initiative(repeat ? this.initiative(repeat) : this.#newInitiative(id, body));
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
@@ -1302,6 +1308,61 @@ export class Mock {
     this.world.tasks.push(task);
     project.openTasks++;
     this.changed([id], [projectId]);
+    return this.#full(task);
+  }
+
+  /** Each look is a new one, and ends the one before. */
+  #incoming(projectId: string, link: string): T.Incoming {
+    const { upstream, checks } = this.project(projectId);
+    if (!upstream) throw new Refused("blocked", "This project has no place on GitHub yet. Name it in the settings of the project.");
+    const number = /\/pull\/(\d+)$/.exec(link)?.[1];
+    if (!number) throw new Refused("invalid", "This is no link to a pull request.");
+    if (typeof this.incoming === "string") throw new Refused("blocked", this.incoming);
+    const { host, repository, branch } = upstream;
+    const version = commitOf(`theirs ${number}`);
+    const earlier = this.world.tasks.findLast((task) => task.projectId === projectId && task.review?.id.name === number);
+    const shown: T.Incoming = {
+      look: randomUUID(), host, id: { scope: repository, name: number }, version, readAt: iso(), link: `https://${host}/${repository}/pull/${number}`,
+      title: "Ring later on Sundays", text: "## Why\n\nNobody wants to wake up then.", textCut: false, onto: branch, base: commitOf("their base"),
+      whose: "others_copy", copy: "sam/timer", author: "sam", more: 0, steering: 1,
+      files: [{ path: "AGENTS.md", was: "changed", holds: "ordinary", steers: true }, { path: "ring.sh", was: "added", holds: "program", steers: false }],
+      design: "", checks: checks.filter((check) => !check.loopback).map((check) => check.name), keptOut: checks.filter((check) => check.loopback).map((check) => check.name),
+      ...(earlier?.review && { earlier: { taskId: earlier.id, title: earlier.title, version: earlier.review.version } }), ...this.incoming,
+    };
+    shown.design ||= `## Outcome\nThe owner knows whether pull request #${number} is safe to take.\n\n## The author's words\n> ${shown.title}`;
+    this.#looks.set(projectId, shown);
+    return shown;
+  }
+
+  #newReview(projectId: string, body: T.StartReview): T.Task {
+    const shown = this.#looks.get(projectId);
+    const same = shown && JSON.stringify([shown.look, shown.id, shown.version, shown.design]) === JSON.stringify([body.look, body.id, body.version, body.design]);
+    if (!same || (body.checks.length > 0 && body.checks.join() !== shown.checks.join())) throw outdated("This is not what Orchard read last. Look at it again.");
+    const account = this.#account(body.accountId);
+    if (shown.whose === "others_copy" && account.plugin !== undefined) throw new Refused("blocked", "This pull request comes from somebody else's copy.");
+    this.#samePerson(body.accountId, body.signedIn);
+    this.#samePause(projectId, body.pause);
+    const { host, id, version, base, link, readAt, whose, author, copy, earlier } = shown;
+    const at = iso();
+    const task: T.Task = {
+      id: `t-${randomUUID()}`, projectId, title: whose === "others_copy" ? `Review #${id.name} from somebody else's copy` : `Review #${id.name}: ${shown.title}`,
+      outcome: `The owner knows whether pull request #${id.name} is safe to take, and what is wrong with it if it is not.`, workflow: "Review a pull request", updatedAt: at, phases: [], requests: [], ...structuredClone(alone),
+      review: { host, id, version, base, link, readAt, whose, checks: body.checks, ...(author !== undefined && { author }), ...(copy !== undefined && { copy }), ...(earlier && { follows: earlier.taskId }) },
+      design: { id: "", title: "", revisions: [{ number: 1, author: this.world.owner, at }], latest: { number: 1, text: shown.design }, publication: { number: 1, revision: 1, by: this.world.owner, at } },
+      phaseDetails: [],
+    };
+    task.design = { ...task.design, id: `${task.id}-design`, title: task.title };
+    task.phaseDetails = [{
+      id: `${task.id}-0`, taskId: task.id, name: "Review", purpose: "Look for what is wrong with it.", proof: "One word, and every finding.", readOnly: true, status: "ready", baseCommit: version, baseMoved: false,
+      needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
+    }];
+    this.#looks.delete(projectId);
+    this.world.texts.set(task.id, new Map([[1, shown.design]]));
+    this.world.tasks.push(task);
+    this.project(projectId).openTasks++;
+    this.#begin(task.phaseDetails[0]!, task, account);
+    if (body.asks) task.phaseDetails[0]!.run!.asks = body.asks;
+    this.changed([task.id], [projectId]);
     return this.#full(task);
   }
 

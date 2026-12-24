@@ -86,7 +86,7 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => /\/pull-request(\/finish)?$/.test(path);
+const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.test(path);
 
 /** The Host may have to ask a tool or a plugin first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
