@@ -11,8 +11,8 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Becomes, Chosen, Commit, Error, Name, OneCommit, Project, Reason, Repository, Request, SignIn,
-    Upstream, author, park, remove,
+    Becomes, Chosen, Commit, Error, Got, Known, Name, OneCommit, Project, Reason, Repository,
+    Request, SignIn, Upstream, author, park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -1878,6 +1878,7 @@ impl There {
             desk,
         };
         fs::write(there.path("all"), "[]").unwrap();
+        fs::write(there.path("by-commit"), "[]").unwrap();
         there.gh("");
         there
     }
@@ -1892,7 +1893,8 @@ impl There {
         let script = format!(
             "#!/bin/sh\ncd '{}'\necho \"$*\" >> asked\ncase \"$*\" in\n\
              *POST*) cat > posted; echo '[{opened}]' > all; {then}\necho '{opened}';;\n\
-             *) cat all;;\nesac\n",
+             *commits*) cat by-commit;;\n\
+             *) [ ! -e away ] || exit 1; cat all;;\nesac\n",
             self.desk.root().display()
         );
         fs::write(self.path("gh"), script).unwrap();
@@ -1900,7 +1902,11 @@ impl There {
     }
 
     fn send(&self) -> Result<u64, orchard_runner::Half> {
-        self.desk.project.send(&self.one)
+        self.send_after(Got::NOTHING)
+    }
+
+    fn send_after(&self, got: Got) -> Result<u64, orchard_runner::Half> {
+        self.desk.project.send(&self.one, got)
     }
 
     fn branches(&self) -> String {
@@ -1972,11 +1978,56 @@ fn a_lost_answer_is_looked_for() {
     let there = There::new();
     there.gh("echo '[]' > all; echo 'gh: Bad (HTTP 502)' >&2; exit 1");
     let half = there.send().unwrap_err();
-    assert!(half.pushed && half.why.contains("HTTP 502"), "{half:?}");
+    assert_eq!(half.got, got(Known::Yes, Known::No));
+    assert!(half.why.contains("HTTP 502"), "{half:?}");
     let before = there.branches();
     there.gh("");
-    assert_eq!(there.send(), Ok(7));
+    assert_eq!(there.send_after(half.got), Ok(7));
     assert_eq!(there.branches(), before);
+
+    // Nobody can be asked any more, so nobody knows.
+    let there = There::new();
+    there.gh("touch away; exit 1");
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Yes, Known::Maybe));
+    let still = there.send_after(half.got).unwrap_err();
+    assert_eq!(still.got, half.got, "nothing new is known");
+
+    // The same for the branch.
+    let there = There::new();
+    let hook = there.git.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nmv '{}' '{}'\nexit 1\n",
+        there.git.display(),
+        there.path("away.git").display()
+    );
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let half = there.send().unwrap_err();
+    assert_eq!(half.got, got(Known::Maybe, Known::No), "{half:?}");
+}
+
+#[test]
+fn one_that_somebody_went_on_with_is_found_by_our_commit() {
+    let there = There::new();
+    let main = there.branches();
+    let head = |branch: &str| serde_json::json!({ "sha": "1".repeat(40), "ref": branch });
+    // They added a commit, merged and removed the branch before Orchard knew the number.
+    let all = serde_json::json!([
+        { "number": 8, "head": head("theirs") },
+        { "number": 9, "head": head("orchard/t1-alarms") },
+    ]);
+    fs::write(there.path("by-commit"), all.to_string()).unwrap();
+    assert_eq!(there.send_after(Got::UNKNOWN), Ok(9));
+    assert_eq!((there.branches(), there.posts()), (main, 0));
+
+    // Before the first try there is nothing to find.
+    assert_eq!(there.send(), Ok(7));
+}
+
+fn got(branch: Known, request: Known) -> Got {
+    Got { branch, request }
 }
 
 #[test]
@@ -1985,10 +2036,11 @@ fn what_somebody_else_has_there_stays_as_it_is() {
     git(&there.git, &["branch", "orchard/t1-alarms", "main"]);
     let before = there.branches();
     let half = there.send().unwrap_err();
-    assert!(
-        !half.pushed && half.why.contains("something else"),
-        "{half:?}"
-    );
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("something else"), "{half:?}");
+    // After a try that sent it, somebody went on with our branch. It is no news that it is there.
+    let sent = got(Known::Yes, Known::No);
+    assert_eq!(there.send_after(sent).unwrap_err().got, sent);
     assert_eq!((there.branches(), there.posts()), (before, 0));
 
     // Somebody makes the branch between the look and the push, so only the push can see it.
@@ -1997,10 +2049,8 @@ fn what_somebody_else_has_there_stays_as_it_is() {
     let hidden = ["config", "uploadpack.hideRefs", "refs/heads/orchard"];
     git(&there.git, &hidden);
     let half = there.send().unwrap_err();
-    assert!(
-        !half.pushed && half.why.contains("could not be sent"),
-        "{half:?}"
-    );
+    assert_eq!(half.got, Got::NOTHING);
+    assert!(half.why.contains("could not be sent"), "{half:?}");
     let main = git(&there.git, &["rev-parse", "main"]);
     let now = git(&there.git, &["rev-parse", "orchard/t1-alarms"]);
     assert_eq!((now, there.posts()), (main, 0));
