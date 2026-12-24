@@ -12,7 +12,7 @@ use super::{Orchard, Reply, SPACE, lock, runner};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The results that were looked for in one commit of the base branch. The answer about them cannot
 /// change until the branch does.
@@ -20,6 +20,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 pub struct Looked {
     head: String,
     results: BTreeSet<String>,
+    /// When the last look began.
+    began: Option<Instant>,
 }
 
 impl Orchard {
@@ -56,12 +58,7 @@ impl Orchard {
         for (name, look) in looks.collect::<Vec<_>>() {
             // It goes on without us, and the next try may find it done.
             if timeout_at(until, look).await.is_err() {
-                let why = format!(
-                    "The repository of {name} did not answer within {} seconds, so nobody knows \
-                     what is merged there. Nothing was started. Try again in a moment.",
-                    PATIENCE.as_secs()
-                );
-                return Err(Refusal::new(Problem::Blocked, why));
+                return Err(no_answer(&name));
             }
         }
         Ok(())
@@ -70,14 +67,23 @@ impl Orchard {
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and
     /// whoever waits for it goes on waiting.
     async fn look_for_merges(&self, project: &ProjectView) {
+        let wanted = Instant::now();
         // One at a time, so an older look never overtakes a newer one.
         let turn = lock(&self.looked)
             .entry(project.id.clone())
             .or_default()
             .clone();
         let mut looked = turn.lock().await;
+        // Everybody who waited takes the first look that began after they wanted it.
+        if looked.began.is_some_and(|began| began >= wanted) {
+            return;
+        }
+        looked.began = Some(Instant::now());
         if self.look(project, &mut looked).await.is_err() {
-            *looked = Looked::default();
+            *looked = Looked {
+                began: looked.began,
+                ..Looked::default()
+            };
             let source = Source::Repository;
             let unread = self.store.cannot_read(SPACE, source, &project.id, None);
             if let Err(error) = unread.await {
@@ -102,6 +108,7 @@ impl Orchard {
         if looked.head != head {
             *looked = Looked {
                 head: head.clone(),
+                began: looked.began,
                 ..Looked::default()
             };
         }
@@ -158,4 +165,13 @@ impl Orchard {
         }
         Ok(())
     }
+}
+
+pub(super) fn no_answer(project: &str) -> Refusal {
+    let why = format!(
+        "The repository of {project} did not answer within {} seconds, so nobody knows what is \
+         merged there. Nothing was started. Try again in a moment.",
+        PATIENCE.as_secs()
+    );
+    Refusal::new(Problem::Blocked, why)
 }

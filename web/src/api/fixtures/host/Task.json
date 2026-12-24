@@ -560,6 +560,22 @@
       }
     ],
     "stage": "open",
+    "startsBefore": {
+      "holds": true,
+      "number": 3
+    },
+    "startsItself": {
+      "accountId": "codex",
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "holds": true,
+      "number": 3,
+      "phaseIds": [
+        "p-1"
+      ],
+      "says": "Build starts by itself with Codex once “Alarms” is merged.",
+      "stuck": "Codex has reached its limit for now."
+    },
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [

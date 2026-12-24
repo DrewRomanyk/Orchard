@@ -30,6 +30,7 @@ impl Adapter for StandIn {
         Availability {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             why_not: why.map(WhyNot::definite),
+            who: None,
         }
     }
 

@@ -171,6 +171,7 @@ impl Adapter for Codex {
             return Availability {
                 version: None,
                 why_not: Some(WhyNot::no_version(&self.program, "Codex")),
+                who: None,
             };
         };
         let limit = Duration::from_secs(10);
@@ -188,6 +189,7 @@ impl Adapter for Codex {
         Availability {
             version: Some(version),
             why_not,
+            who: None,
         }
     }
 

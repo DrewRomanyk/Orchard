@@ -5,6 +5,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
+    beforehand::{ByItself, add, is_as_shown, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -52,6 +53,8 @@ pub struct Approve<'a> {
     pub stops: &'a [(String, i64)],
     /// The results nobody decided yet, which this makes outdated, in any order.
     pub outdates: &'a [String],
+    /// The phases that start by themselves from now on, if the owner says so with the same tap.
+    pub starts: Option<ByItself<'a>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -188,7 +191,7 @@ impl Store {
                 shown.plan,
             ),
             (&closes, &stops, &outdates),
-        ));
+        )) + &told(shown.starts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -239,7 +242,12 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        if (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
+        let same = match shown.starts {
+            Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
+            None => true,
+        };
+        if !same
+            || (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
@@ -283,6 +291,11 @@ impl Store {
             tell_design(&mut tx, space, task, &phase).await?;
         }
         settle(&mut tx, space, &[task], New::default()).await?;
+        if let Some(starts) = shown.starts
+            && let Err(refusal) = add(&mut tx, tap, task, starts).await?
+        {
+            return Ok(refusal.into());
+        }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         let fenced = fenced.into_iter().map(|(phase, generation)| Worker {

@@ -117,6 +117,7 @@ impl Desk {
             closes: &[],
             stops: &[],
             outdates: &[],
+            starts: None,
         };
         done(one.approve(tap(), &task, shown).await?);
         let phases = one.task("home", &task).await?.unwrap().phases;
