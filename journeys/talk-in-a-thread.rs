@@ -328,3 +328,24 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
     assert!(!matches!(phase, Ok(Tapped::Done(_))), "{phase:?}");
     Ok(())
 }
+
+/// Data from before has a view that calls everything in a thread a change of the whole space. Its
+/// number does not matter, because a build that was never merged can have written it.
+#[tokio::test]
+async fn data_from_before_threads_names_the_thread_too() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (kept, _) = desk.begin("Kept", order()).await?;
+    let older = "DROP VIEW phase_owners; CREATE VIEW phase_owners AS SELECT space, id AS phase,
+        iif(task IS NULL, coalesce(project, ''), '') AS project, coalesce(task, '') AS task
+        FROM phases;";
+    sqlx::raw_sql(older).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let store = &desk.store;
+    assert_eq!(store.threads("home").await?[0].id, kept);
+    let cursor = store.changes("home", None).await?.cursor;
+    let (id, _) = desk.begin("One", order()).await?;
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert!(!changes.everything && changes.projects.is_empty());
+    assert!(changes.threads.contains(&id) && !changes.threads.contains(&kept));
+    Ok(())
+}

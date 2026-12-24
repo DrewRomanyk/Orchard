@@ -347,9 +347,9 @@ impl Store {
         Ok(Said::Kept(seq))
     }
 
-    /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an answer. If too many
-    /// wait, it gets the oldest first and nothing after them. The page shows from now on that this
-    /// run read them. `None` means it was fenced.
+    /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an
+    /// answer. If too many wait, it gets the oldest first and nothing after them. The page shows from
+    /// now on that this run read them. `None` means it was fenced.
     pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
         let mut tx = self.write().await?;
         if !may_act(&mut tx, lead).await? {

@@ -712,8 +712,7 @@ WHERE f.files IS NOT NULL;
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
 -- `task` mean the whole space, such as an account. `project` can also be a thread, because no two
--- things have the same ID. The triggers below cover every write, so no
--- caller can forget one.
+-- things have the same ID. The triggers below cover every write, so no caller can forget one.
 CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
