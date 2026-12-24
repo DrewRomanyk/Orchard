@@ -36,7 +36,7 @@ impl Store {
         .bind(connection)
         .bind(author)
         .bind(everyone)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -52,7 +52,7 @@ impl Store {
         .bind(connection)
         .bind(author)
         .bind(everyone)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }

@@ -306,7 +306,7 @@ impl Store {
         .bind(name)
         .bind(project)
         .bind(task)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }

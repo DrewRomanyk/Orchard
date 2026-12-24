@@ -8,8 +8,8 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Adapter, Assignment, Availability, Ending, Exit, Kind, LineKind, LogLine, Reader, Stream,
-    Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
+    Adapter, Assignment, Availability, Ending, Exit, Kind, LONGEST_CALL, LineKind, LogLine, Reader,
+    Stream, Trouble, WhyNot, at, check, environment, failure, for_commands, installed,
     instructions_stay_inside, probe, ran, text,
 };
 use crate::{
@@ -112,7 +112,7 @@ impl Codex {
             items.join(",")
         };
         format!(
-            "mcp_servers.orchard={{command={},args=[{}],enabled_tools=[{}],required=true,default_tools_approval_mode=\"approve\"}}",
+            "mcp_servers.orchard={{command={},args=[{}],enabled_tools=[{}],required=true,tool_timeout_sec={LONGEST_CALL},default_tools_approval_mode=\"approve\"}}",
             quoted(&text(&assignment.mcp.program)),
             list(&assignment.mcp.args),
             list(&assignment.mcp.tools),

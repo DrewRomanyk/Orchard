@@ -221,6 +221,7 @@ fn the_antigravity_command_line_and_settings() {
     let own = root.join("private/run-1/antigravity/.agents/mcp_config.json");
     let servers: Value = serde_json::from_slice(&fs::read(own).unwrap()).unwrap();
     assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
+    assert_eq!(servers["mcpServers"]["orchard"]["timeoutSeconds"], 900);
     for tool in ["get_brief", "finish_phase"] {
         assert_eq!(
             servers["mcpServers"]["orchard"]["tools"][tool]["eager"],

@@ -136,7 +136,8 @@ words! {
     enum Starts { Ask, Balanced, }
     enum LogKind { Said, Ran, Edited, Orchard, Problem, }
     /// `outdated` means that what was on screen is no longer current.
-    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Failed, }
+    /// `busy` means that the same can work in a moment.
+    enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
     enum Verdict { Accept, SendBack, }
 }
 

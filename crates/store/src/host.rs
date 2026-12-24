@@ -187,7 +187,7 @@ impl Store {
         .bind(name)
         .bind(kind_name(kind))
         .bind(balanced)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -294,7 +294,7 @@ impl Store {
         .bind(&worker.phase)
         .bind(worker.generation)
         .bind(call)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -418,7 +418,7 @@ impl Store {
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }
@@ -656,7 +656,7 @@ impl Store {
         .bind(result)
         .bind(problem)
         .bind(branch)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(recorded.rows_affected() == 1)
     }
@@ -669,7 +669,7 @@ impl Store {
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(recorded.rows_affected() == 1)
     }

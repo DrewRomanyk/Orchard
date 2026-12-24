@@ -57,6 +57,7 @@ impl IntoResponse for Refusal {
             Problem::Invalid => StatusCode::BAD_REQUEST,
             Problem::Outdated => StatusCode::CONFLICT,
             Problem::Blocked => StatusCode::UNPROCESSABLE_ENTITY,
+            Problem::Busy => StatusCode::SERVICE_UNAVAILABLE,
             Problem::Failed => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(self)).into_response()

@@ -47,7 +47,7 @@ impl Store {
         .bind(id)
         .bind(name)
         .bind(name_of(&KINDS, kind))
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(())
     }

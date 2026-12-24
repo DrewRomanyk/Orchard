@@ -48,10 +48,26 @@ struct Listed {
     tools: Vec<Value>,
 }
 
-/// How long a Host may be away, for example while it restarts.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long a Host may be away or too busy. That is much longer than a restart takes, because a call
+/// that fails can cost the agent the result of its whole run. Each try has the same ID, so it
+/// counts once.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// A test that waits for a Host in vain says how many seconds it waits. Only for debug builds.
+fn patience() -> Duration {
+    let said = std::env::var("ORCHARD_LOOKS_FOR").ok();
+    let said = said.filter(|_| cfg!(debug_assertions));
+    let seconds = said.and_then(|seconds| seconds.parse().ok());
+    seconds.map_or(PATIENCE, Duration::from_secs)
+}
 /// A save of a large folder takes a while.
 const LONGEST_ANSWER: Duration = Duration::from_secs(5 * 60);
+
+/// A call may have to ask for the list of tools first. The agent has to wait for both.
+const _: () = {
+    let longest = 2 * (PATIENCE.as_secs() + LONGEST_ANSWER.as_secs());
+    assert!(longest < orchard_runner::LONGEST_CALL);
+};
 
 /// Far more than any answer of the Host. It only stops a program that never ends.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
@@ -106,7 +122,7 @@ impl Link {
         )))
     }
 
-    /// Tries again while the Host is away.
+    /// Tries again while the Host is away or too busy.
     async fn persist(
         &self,
         method: Method,
@@ -115,18 +131,23 @@ impl Link {
         body: String,
         perhaps_done: &mut bool,
     ) -> Result<(StatusCode, Bytes), Failure> {
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + patience();
         loop {
+            let mut busy = None;
             // Nothing was sent if this fails.
             if let Ok(stream) = TcpStream::connect(self.run.host).await {
                 let exchange = self.exchange(stream, method.clone(), path, call, body.clone());
                 match timeout(LONGEST_ANSWER, exchange).await {
+                    Ok(Ok(answer)) if answer.0 == StatusCode::SERVICE_UNAVAILABLE => {
+                        busy = Some(answer);
+                    }
                     Ok(Ok(answer)) => return Ok(answer),
                     _ => *perhaps_done = method != Method::GET,
                 }
             }
             if Instant::now() >= deadline {
-                return Err(Failure::Unreachable {
+                // It says itself what to do.
+                return busy.ok_or(Failure::Unreachable {
                     perhaps_done: *perhaps_done,
                 });
             }

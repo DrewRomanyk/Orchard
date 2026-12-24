@@ -163,7 +163,7 @@ impl Store {
         .bind(receipt)
         .bind(space)
         .bind(id)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(settled.rows_affected() == 1)
     }

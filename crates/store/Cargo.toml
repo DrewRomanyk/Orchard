@@ -17,6 +17,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["sync", "time"] }
 
 [[test]]
 name = "recover-approval"

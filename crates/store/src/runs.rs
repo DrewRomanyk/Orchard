@@ -109,7 +109,7 @@ impl Store {
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(recorded.rows_affected() == 1)
     }
@@ -179,7 +179,7 @@ impl Store {
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(recorded.rows_affected() == 1)
     }
@@ -200,29 +200,28 @@ pub(crate) async fn add_lines(
     worker: &Worker,
     lines: &[(LogKind, &str)],
 ) -> Result<i64> {
-    let mut n: i64 =
-        sqlx::query_scalar("SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?")
-            .bind(&worker.space)
-            .bind(&worker.phase)
-            .fetch_one(&mut *tx)
-            .await?;
-    for (kind, text) in lines {
-        n += 1;
+    let shown = lines.iter().map(|(kind, text)| {
         let shown = first(text, LOG_BYTES);
         let cut = if shown.len() < text.len() { "…" } else { "" };
-        sqlx::query(
-            "INSERT INTO log_lines(space,phase,n,generation,kind,text) VALUES (?,?,?,?,?,?)",
-        )
+        [kind.name().to_owned(), format!("{shown}{cut}")]
+    });
+    // One statement for all of them, because everybody else who writes waits for it.
+    sqlx::query(
+        "INSERT INTO log_lines(space,phase,n,generation,kind,text)
+        SELECT ?1,?2,l.key+1+(SELECT coalesce(max(n),0) FROM log_lines WHERE space=?1 AND phase=?2),
+            ?3,l.value->>0,l.value->>1 FROM json_each(?4) l ORDER BY l.key",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(json(&shown.collect::<Vec<_>>()))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query_scalar("SELECT coalesce(max(n),0) FROM log_lines WHERE space=? AND phase=?")
         .bind(&worker.space)
         .bind(&worker.phase)
-        .bind(n)
-        .bind(worker.generation)
-        .bind(kind.name())
-        .bind(format!("{shown}{cut}"))
-        .execute(&mut *tx)
-        .await?;
-    }
-    Ok(n)
+        .fetch_one(tx)
+        .await
 }
 
 pub(crate) async fn fence(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {

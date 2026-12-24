@@ -285,7 +285,7 @@ impl Store {
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(stopped.rows_affected() == 1)
     }

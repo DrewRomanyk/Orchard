@@ -93,6 +93,11 @@ impl WhyNot {
     }
 }
 
+/// For how many seconds an agent waits for the answer to one call. `orchard mcp` has to answer
+/// earlier in every case, also with "not yet". Otherwise the agent takes a call for lost that still
+/// happens. By itself Codex waits for 1 minute, Antigravity for 3 and Claude Code for hours.
+pub const LONGEST_CALL: u64 = 15 * 60;
+
 /// The program that offers Orchard's tools over MCP, such as `orchard mcp --token-file <path>`.
 /// Its arguments can be read by other programs, so the token itself must not be in them.
 #[derive(Debug, Clone)]

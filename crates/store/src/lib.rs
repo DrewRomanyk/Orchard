@@ -51,14 +51,30 @@ pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{Batch, Handed, Order, Progress, Reach, Replaced, Saving, Shown, Worker};
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use sqlx::{
     Connection, Executor, Result, Sqlite, SqliteConnection, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
-pub struct Store(SqlitePool);
+/// SQLite lets one connection write at a time. The others would ask again and again and give up
+/// after a while, and whoever writes without a break could keep them all out. So there is one
+/// connection for writing, and whoever wants it waits in line. The connections for reading refuse
+/// to write.
+pub struct Store(
+    /// For reading.
+    SqlitePool,
+    /// For writing. Use it through [`Store::write`], or for one statement.
+    SqlitePool,
+);
+
+/// How long a change may wait in line. Each one before it takes a moment, also on a very busy
+/// computer.
+const IN_LINE: Duration = Duration::from_secs(120);
+
+/// How long to wait for another program that writes to the same file.
+const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`Store::upgrade`].
@@ -88,12 +104,19 @@ impl Store {
             .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
-            .foreign_keys(true);
-        let pool = SqlitePoolOptions::new()
-            .after_release(|conn, _| Box::pin(holds_no_lock(conn)))
-            .connect_with(options)
+            .foreign_keys(true)
+            .busy_timeout(FOR_OTHERS);
+        let pool =
+            || SqlitePoolOptions::new().after_release(|conn, _| Box::pin(holds_no_lock(conn)));
+        let writing = pool()
+            .max_connections(1)
+            .acquire_timeout(IN_LINE)
+            .connect_with(options.clone())
             .await?;
-        let store = Self(pool);
+        let reading = pool()
+            .connect_with(options.pragma("query_only", "ON"))
+            .await?;
+        let store = Self(reading, writing);
         store.upgrade().await?;
         Ok(store)
     }
@@ -133,18 +156,19 @@ impl Store {
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
         sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
-            .execute(&self.0)
+            .execute(&self.1)
             .await?;
         Ok(())
     }
 
     pub async fn close(self) {
         self.0.close().await;
+        self.1.close().await;
     }
 
     /// Every write takes the lock first, so what it checked still holds when it commits.
     async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
-        self.0.begin_with("BEGIN IMMEDIATE").await
+        self.1.begin_with("BEGIN IMMEDIATE").await
     }
 
     pub async fn advance_design(&self, space: &str, task: &str, revision: i64) -> Result<bool> {
@@ -156,7 +180,7 @@ impl Store {
         .bind(space)
         .bind(task)
         .bind(revision)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(changed.rows_affected() == 1)
     }
@@ -227,9 +251,22 @@ impl Store {
         )
         .bind(space)
         .bind(id)
-        .execute(&self.0)
+        .execute(&self.1)
         .await?;
         Ok(changed.rows_affected() == 1)
+    }
+}
+
+/// Whether the database was only too busy, so the same may work later.
+pub fn is_busy(error: &Error) -> bool {
+    const BUSY: i32 = 5;
+    match error {
+        Error::PoolTimedOut => true,
+        // The lowest byte says it, and the others say more about it.
+        Error::Database(error) => (error.code())
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xff == BUSY),
+        _ => false,
     }
 }
 
@@ -237,9 +274,115 @@ impl Store {
 ///
 /// In sqlx 0.8.6 a caller cancelled just after `begin_with` takes the write lock leaves the
 /// transaction open, and every later write then fails as locked. Remove this once
-/// `a_crash_while_saving_leaves_all_or_nothing` passes without it on a newer sqlx.
+/// `whoever_goes_away_leaves_the_line_open` passes without it on a newer sqlx. A connection for
+/// reading would go on showing that old moment.
 async fn holds_no_lock(conn: &mut SqliteConnection) -> Result<bool> {
     // Lets an ordinary rollback that is already queued finish first.
     conn.ping().await?;
     Ok(!conn.is_in_transaction())
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::ConnectOptions;
+
+    use super::*;
+
+    async fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("orchard.db")).await.unwrap();
+        (dir, store)
+    }
+
+    /// Whoever uses the wrong connection for a change hears it at once, and not on a busy day.
+    #[tokio::test]
+    async fn the_connections_for_reading_refuse_to_write() {
+        let (_dir, store) = store().await;
+        let change = "INSERT INTO changes(space) VALUES ('here')";
+        let refused = sqlx::query(change).execute(&store.0).await.unwrap_err();
+        assert!(refused.to_string().contains("readonly"), "{refused}");
+        assert!(!is_busy(&refused));
+        sqlx::query(change).execute(&store.1).await.unwrap();
+    }
+
+    /// One writer without a break kept the others out until they gave up, after 5 seconds.
+    #[tokio::test]
+    async fn changes_are_written_in_the_order_they_came() {
+        let (_dir, store) = store().await;
+        let slow = store.write().await.unwrap();
+        let store = std::sync::Arc::new(store);
+        let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+        for n in 0..20 {
+            let (theirs, say) = (store.clone(), say.clone());
+            tokio::spawn(async move {
+                let change = theirs.write().await;
+                say.send((n, change.is_ok())).unwrap();
+            });
+            // Until it stands in line.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        drop(slow);
+        for n in 0..20 {
+            assert_eq!(said.recv().await, Some((n, true)));
+        }
+    }
+
+    /// Another program that writes to the same file for long.
+    #[tokio::test]
+    async fn a_busy_database_is_told_from_a_broken_one() {
+        let (dir, store) = store().await;
+        let mut other = SqliteConnectOptions::new()
+            .filename(dir.path().join("orchard.db"))
+            .busy_timeout(Duration::ZERO)
+            .connect()
+            .await
+            .unwrap();
+        let _mine = store.write().await.unwrap();
+        let refused = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
+        assert!(is_busy(&refused.unwrap_err()));
+        let wrong = sqlx::query("SELECT nothing").execute(&mut other).await;
+        assert!(!is_busy(&wrong.unwrap_err()));
+    }
+
+    /// A caller can go away while it waits in line, while it writes and while that ends. If the one
+    /// connection did not come back, nobody could write any more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_goes_away_leaves_the_line_open() {
+        let (_dir, store) = store().await;
+        let store = std::sync::Arc::new(store);
+        let change = "INSERT INTO changes(space,project) VALUES ('here',hex(randomblob(8)))";
+        for round in 0..200_u64 {
+            let callers: Vec<_> = (0..4)
+                .map(|n| {
+                    let store = store.clone();
+                    tokio::spawn(async move {
+                        drop(store.0.begin().await.unwrap());
+                        let mut tx = store.write().await.unwrap();
+                        sqlx::query(change).execute(&mut *tx).await.unwrap();
+                        if n % 2 == 0 {
+                            tx.commit().await.unwrap();
+                        } else {
+                            tx.rollback().await.unwrap();
+                        }
+                    })
+                })
+                .collect();
+            for caller in callers {
+                tokio::time::sleep(Duration::from_micros(round * 7)).await;
+                caller.abort();
+            }
+            let next = tokio::time::timeout(Duration::from_secs(30), store.write());
+            let mut next = next.await.expect("the line is stuck").unwrap();
+            sqlx::query(change).execute(&mut *next).await.unwrap();
+            next.commit().await.unwrap();
+            // Everybody who reads sees what was just written.
+            let count = "SELECT count(*) FROM changes";
+            let written: i64 = sqlx::query_scalar(count).fetch_one(&store.1).await.unwrap();
+            for _ in 0..3 {
+                let seen: i64 = sqlx::query_scalar(count).fetch_one(&store.0).await.unwrap();
+                assert_eq!(seen, written);
+            }
+        }
+    }
 }

@@ -35,6 +35,17 @@ fn at(phase: &Value, rest: &str) -> String {
     format!("/api/phases/{}/{rest}", text(&phase["id"]))
 }
 
+/// The test calls the tools itself, so it can be faster than the Host, which still writes down the
+/// process of the worker. That changes the task too.
+fn until_noted(place: &Place) {
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+}
+
 /// Two options with one name differ only in what follows from them.
 #[test]
 fn a_worker_can_tell_two_options_with_the_same_name_apart() {
@@ -293,6 +304,25 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     let numbers: Vec<_> = lines.iter().map(n).collect();
     assert_eq!(numbers, (1..=last).collect::<Vec<_>>());
     assert!(page("?before=1").is_empty());
+}
+
+/// On a busy computer one write can take seconds. A result that came meanwhile was refused, and the
+/// agent, which had done its work, ended without one.
+#[test]
+fn a_result_waits_for_its_turn_to_be_written() {
+    let (place, orchard, _, task) = a_task("hang\n");
+    let view = orchard.start_phase(&task, BUILD);
+    until_noted(&place);
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        let finish = json!({"summary": "Done", "gaps": []});
+        let result = call(&place, phase(&view, BUILD), "finish_phase", &finish);
+        assert!(result.is_ok(), "{result:?}");
+    });
+    orchard.until_status(&task, BUILD, "result");
+    assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
 #[test]
@@ -1087,15 +1117,7 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
-    // The test calls the tools itself, so it can be faster than the Host, which still notes the
-    // process of the worker. That changes the task too.
-    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !place.rows(not_noted).is_empty() {
-        assert!(Instant::now() < deadline, "the process was never noted");
-        sleep(Duration::from_millis(40));
-    }
-
+    until_noted(&place);
     let (seen, kept) = (orchard.task(task), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
