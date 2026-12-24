@@ -23,7 +23,8 @@ const PATIENCE = 300, STOP_PATIENCE = 3000;
 const LOOK_AGAIN = 250;
 // After its start T3 Code goes on with what it cut off. Until then nobody knows if it will.
 const GOES_ON_WITHIN = 15_000;
-// How long an archived thread takes at most to end its agent.
+// How long an archived thread takes at most to end its agent, and how long a stop goes on while no
+// thread closes.
 const ENDS_WITHIN = 3000;
 // How each agent tool names the effort in T3 Code.
 const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
@@ -399,7 +400,8 @@ class Runner {
    * Asking the agent to stop would only make T3 Code wait until it agrees. */
   async finish(t3, file, notes, now) {
     if (now && !now.archived) this.remember(file, notes, now);
-    const threads = new Set(notes.helpers), until = Date.now() + ENDS_WITHIN;
+    const threads = new Set(notes.helpers);
+    let tried = [], until = null;
     if (notes.thread) threads.add(notes.thread);
     this.lasting.saw(notes.run, threads);
     for (let quiet = false; ;) {
@@ -423,7 +425,12 @@ class Runner {
       let refused = null;
       for (const threadId of open) refused = await this.archive(t3, threadId) ?? refused;
       if (refused) await end([...threads], server().pid);
-      if (Date.now() > until) throw refused ?? new Slow("The agent's own threads do not end.");
+      // On a slow computer one round can take longer than that and still close them all. So the time
+      // starts after it, and again whenever one closed. T3 has an end for all that is asked.
+      const closes = tried.some((one) => !open.includes(one));
+      if (!until || closes) until = Date.now() + ENDS_WITHIN;
+      else if (Date.now() > until) throw refused ?? new Slow("The agent's own threads do not end.");
+      tried = open;
     }
   }
 
