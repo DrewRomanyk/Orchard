@@ -104,7 +104,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await audit(page);
   await drafts.getByRole("link").first().click();
   const about = page.locator(".note").first();
-  await expect(about).toContainText("is paused. The task then waits until the project goes on. You can also pick another project.");
+  await expect(about).toContainText("is paused. Until it goes on, only your own taps start something there. You can also pick another project.");
   await form(page).title.fill("For another one");
   await page.getByLabel("Project").selectOption({ value: other!.id });
   await expect(about).not.toContainText("paused");

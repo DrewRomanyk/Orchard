@@ -82,7 +82,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
       {under.length > 0 && <p>Its design says something under <b>{list(under)}</b>. Look there first. That decides nothing.</p>}
       {somewhere.length > 0 && <p>Its design speaks of <b>{list(somewhere)}</b>, and where is not certain. That decides nothing.</p>}
       {!project ? <p><b>The project that it was for is not here.</b> Pick another one.</p>
-        : project.paused && <p><b><Inert text={project.name} /> is paused.</b> The task then waits until the project goes on.{pick}</p>}
+        : project.paused && <p><b><Inert text={project.name} /> is paused.</b> Until it goes on, only your own taps start something there.{pick}</p>}
     </div>
   );
 }
