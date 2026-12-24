@@ -6,7 +6,28 @@ Decided while building the MVP Host, not yet accepted by Drew. The rules are in 
 
 **A name of its own.** A browser sends a cookie to every port of a name, so any local web server at `localhost` or `127.0.0.1` would receive Orchard's. The owner's side therefore answers only at exactly `http://orchard.localhost:<port>`, and its cookie names no domain, so it stays with that name. At another local name there is only a page that points to the right one. Workers use `127.0.0.1` and nothing else. The Host listens on `127.0.0.1` and `::1` with one port and refuses to start if either is taken, because a browser tries both for the name.
 
-What is left: another local server receives the cookie if the owner opens that server under the same name, `orchard.localhost` with another port. It could then act as the owner. Chrome and curl resolve the name on a Mac without any setting. Safari was not checked.
+Chrome, curl and the WebKit of macOS resolve the name on a Mac without any setting.
+
+**The cookie is only half of a session.** That name alone was not enough. The page of any local server, whatever its own name, can send its tab to `orchard.localhost` with its own port. From the next request on, that server gets the cookie. This was tried in Chrome and in the WebKit of macOS, and the server could act as the owner.
+
+So signing in also gives the page a key, once, in its answer. The page keeps it in `localStorage`, which belongs to the name and the port, and sends it as `X-Orchard-Page-Key` with every request, also to read. The Host keeps only hashes of both halves. One without the other is a stranger, who hears the same as somebody without a session. The key takes the place of the earlier CSRF header. The cookie stays, because no script can read it.
+
+| What happens | What the owner sees |
+|---|---|
+| The answer to signing in is lost | "Orchard did not answer". The code may be used up, and then a new link signs them in. |
+| A reload, a second tab, another browser that signed in | They stay signed in, each browser with its own session |
+| The browser stores nothing, or its storage was emptied | The page works until it loads again. Then it asks for a code. If nothing can be stored, it says so beside the code. |
+| An installed page with storage of its own | It asks for a code once |
+| Orchard starts again | Every session has ended, as before |
+| A page from before this rule is still open | It asks for a code, refuses it with "This page is older than Orchard. Load it again and sign in there", and leaves the code unused |
+
+**A service worker that a stranger left behind is sent away.** While Orchard is off, another program can take its port and leave a script in the browser that answers in place of Orchard's page. With each visit the browser asks for a newer version of that script. An error would let it stay, also in WebKit. The Host answers with one that removes itself, for every address but its own `/sw.js`. After that visit, or already during it, Orchard is back.
+
+What is left:
+
+- **One visit behind such a script.** It has Orchard's own address, so it sees a code that is opened then, and could sign in with it. If it told the browser to keep its script, that can last a day. Whoever opens a link and does not land in Orchard should restart it, which ends every session.
+- **A stranger that has the cookie can sign the owner out,** with the header `Clear-Site-Data`. The owner then needs a new link.
+- **A page can look like Orchard.** Only the address tells them apart.
 
 **Answers carry a proof.** If the Host is gone, another program can take its port. Each run file therefore has a key that the Host derives from its own secret in the data folder. The bridge sends a new nonce with each attempt and believes only an answer with a keyed hash over the method, the path, the call's ID, the nonce, the status and the body. Anything else counts as a lost reply. What is left: such a program still sees the request, with the run's token and what the worker wrote. The token is useless as long as a Host that starts cuts off every earlier run, so keep that rule. A socket inside the private folder would hide the request too.
 

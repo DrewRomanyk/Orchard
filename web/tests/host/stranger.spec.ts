@@ -1,0 +1,58 @@
+import { createServer, request, type IncomingHttpHeaders, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect } from "@playwright/test";
+import { test } from "./real.ts";
+
+/** Sends its own tab to Orchard's name, where a browser gives this program the cookie. */
+const PAGE = `<!doctype html><title>Stranger</title><script>
+if (location.hostname === "orchard.localhost") fetch("/heard").then(() => { document.title = "Heard, and stored here: " + localStorage.length; });
+else location.href = "http://orchard.localhost:" + location.port;
+</script>`;
+
+/** Another program of this computer, or one that an agent wrote, with a page that the owner opens. */
+async function stranger() {
+  const cookies: string[] = [];
+  const answer: RequestListener = (asked, reply) => {
+    if (asked.url === "/heard") cookies.push(asked.headers.cookie ?? "");
+    reply.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+  };
+  const [four, six] = [createServer(answer), createServer(answer)];
+  await new Promise<void>((done) => four.listen(0, "127.0.0.1", done));
+  const { port } = four.address() as AddressInfo;
+  await new Promise<void>((done) => six.listen(port, "::1", done));
+  return { port, cookies, close: () => [four, six].forEach((server) => { server.closeAllConnections(); server.close(); }) };
+}
+
+test("a program that got the owner's cookie can read nothing, change nothing and end nothing", async ({ page, real }) => {
+  await page.goto(real.link);
+  await expect(page.locator("#main")).toBeVisible();
+  const bad = await stranger();
+  try {
+    await page.goto(`http://127.0.0.1:${bad.port}/`);
+    await expect(page).toHaveTitle("Heard, and stored here: 0");
+    const [cookie = ""] = bad.cookies;
+    expect(cookie, "without the cookie this test shows nothing").toMatch(/^orchard_\d+=[0-9a-f]{64}$/);
+
+    // It is no browser, so it writes whatever Orchard's own page would send.
+    const { host, port, origin } = new URL(real.url);
+    const act = (method: string, path: string, more: IncomingHttpHeaders = {}) => new Promise<{ status: number | undefined; cookies: string[] | undefined; body: unknown }>((done, failed) => {
+      const headers = { host, origin, "sec-fetch-site": "same-origin", "content-type": "application/json", cookie, ...more };
+      request({ host: "127.0.0.1", port, method, path, headers }, (answer) => {
+        let body = "";
+        answer.on("data", (part) => { body += part; }).on("end", () => done({ status: answer.statusCode, cookies: answer.headers["set-cookie"], body: JSON.parse(body) }));
+      }).on("error", failed).end(method === "POST" ? "{}" : undefined);
+    });
+    const guess = { "x-orchard-page-key": "0".repeat(64) };
+    const out = { status: 401, cookies: undefined, body: { error: "signed_out", message: "Sign in to Orchard first." } };
+    for (const more of [{}, { "x-orchard-page-key": "" }, guess]) {
+      expect(await act("GET", "/api/session", more)).toEqual({ status: 200, cookies: undefined, body: { signedIn: false } });
+      for (const path of ["/api/inbox", "/api/projects", "/api/events"]) expect(await act("GET", path, more), path).toEqual(out);
+      expect(await act("POST", "/api/projects", more)).toEqual(out);
+      expect(await act("DELETE", "/api/session", more)).toEqual(out);
+    }
+  } finally {
+    bad.close();
+  }
+  await page.goto(real.url);
+  await expect(page.locator("#main"), "the owner is still signed in").toBeVisible();
+});

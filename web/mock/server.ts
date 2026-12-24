@@ -307,28 +307,30 @@ export class Mock {
     try {
       const method = req.method ?? "GET";
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-      const csrf = cookie === undefined ? undefined : this.#sessions.get(cookie);
+      const given = req.headers["x-orchard-page-key"];
+      const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
+      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, csrf ? { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) } : { signedIn: false });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false });
         if (method === "DELETE") {
+          if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
           if (cookie) this.#sessions.delete(cookie);
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
-        if (csrf) return reply(200, { signedIn: true, owner: this.world.owner, csrf, ...(this.demo && { demo: true }) });
+        if (given === undefined) throw new Refused("forbidden", "This page is older than Orchard. Load it again and sign in there. Your code was not used.");
+        if (signedIn) return reply(200, session);
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
-        const session = randomUUID();
-        const token = randomUUID();
-        this.#sessions.set(session, token);
-        return reply(200, { signedIn: true, owner: this.world.owner, csrf: token, ...(this.demo && { demo: true }) }, { "set-cookie": `orchard=${session}; Path=/; HttpOnly; SameSite=Strict` });
+        const [token, pageKey] = [randomUUID(), randomUUID()];
+        this.#sessions.set(token, pageKey);
+        return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
-      if (!csrf) throw new Refused("signed_out", "Your session ended. Sign in again.");
+      if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
       if (method === "GET") return reply(200, this.#read(path, url.searchParams));
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
-      if (req.headers["x-orchard-csrf"] !== csrf) throw new Refused("forbidden", "This did not come from Orchard’s own page.");
       if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));

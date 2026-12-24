@@ -26,7 +26,19 @@ use crate::{
 };
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
-const CSRF: HeaderName = HeaderName::from_static("x-orchard-csrf");
+/// The half of a session that the page keeps. Empty while it has none.
+const PAGE_KEY: HeaderName = HeaderName::from_static("x-orchard-page-key");
+
+/// Every browser sends it with `script` when it asks for a service worker, and no page can.
+const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
+const OWN_SERVICE_WORKER: &str = "/sw.js";
+/// Takes the place of the one left behind, goes, and loads its pages again from here.
+const REMOVE_YOURSELF: &str = "addEventListener('install', () => skipWaiting());
+addEventListener('activate', (event) => event.waitUntil((async () => {
+  await registration.unregister();
+  for (const page of await clients.matchAll({ type: 'window' })) await page.navigate(page.url);
+})()));
+";
 
 /// Only Orchard's own files, and no page may frame it.
 const CONTENT_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -82,6 +94,7 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
     let operation = is_operation(path);
     let asked = is_under(path, "/worker").then(|| Asked::from(&request, &app.key));
     let mut response = match right_name(&request, app.port) {
+        _ if is_left_behind(&request, app.port) => remove_yourself(),
         Ok(()) => next.run(request).await,
         Err(elsewhere) => elsewhere,
     };
@@ -97,6 +110,20 @@ pub async fn everything<D>(State(app): State<App<D>>, request: Request, next: Ne
             .insert(name, HeaderValue::from_static(value));
     }
     response
+}
+
+/// While Orchard is off, another program can take its port and leave a service worker in the
+/// owner's browser. That one stands in front of Orchard's page from then on. With each visit the
+/// browser asks here for a newer script of it, whatever its address. An error would let it stay.
+fn is_left_behind(request: &Request, port: u16) -> bool {
+    only(request.headers(), &SERVICE_WORKER) == Some("script")
+        && name_in(request) == Some(&own_name(port))
+        && request.uri().path() != OWN_SERVICE_WORKER
+}
+
+fn remove_yourself() -> Response {
+    let kind = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
+    (kind, REMOVE_YOURSELF).into_response()
 }
 
 /// The owner uses Orchard's own name and a worker the plain address, so neither side ever sees
@@ -202,6 +229,13 @@ pub async fn anyone<D>(
     next: Next,
 ) -> Result<Response, Refusal> {
     from_orchard_itself(&request, app.port)?;
+    // A page from before this rule would sign in, lose the second half and ask for another code.
+    if is_change(&request) && !request.headers().contains_key(PAGE_KEY) {
+        return Err(forbidden(
+            "This page is older than Orchard. Load it again and sign in there. Your code was not \
+             used.",
+        ));
+    }
     if let Some(visitor) = visitor(&app, request.headers()) {
         known(&request);
         request.extensions_mut().insert(visitor);
@@ -221,10 +255,6 @@ pub async fn owner<D>(
             "Sign in to Orchard first.",
         ));
     };
-    if is_change(&request) && only(request.headers(), &CSRF).map(hash) != Some(hash(&visitor.csrf))
-    {
-        return Err(forbidden("Load Orchard again. This page is out of date."));
-    }
     known(&request);
     request.extensions_mut().insert(visitor);
     Ok(run(&app, request, next, ()).await)
@@ -327,8 +357,12 @@ pub fn cookie_name(port: u16) -> String {
     format!("orchard_{port}")
 }
 
+/// Whoever shows both halves of a session. A browser gives the cookie to every local server at
+/// Orchard's name, whatever its port, so a cookie without the page's key is a stranger's.
+///
 /// Another program on this computer can add cookies of the same name, so try each.
 fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
+    let page_key = only(headers, &PAGE_KEY)?;
     let name = cookie_name(app.port);
     let cookies = headers.get_all(header::COOKIE).iter();
     cookies
@@ -336,7 +370,7 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
         .flat_map(|line| line.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .filter(|(key, _)| *key == name)
-        .find_map(|(_, token)| app.door.session(token))
+        .find_map(|(_, token)| app.door.session(token, page_key))
 }
 
 /// A change runs to its end even if the client goes away, so it never stops halfway. All of it

@@ -117,6 +117,9 @@ test("the page opens if the browser keeps nothing, or something odd", async ({ p
     for (const name of ["getItem", "setItem"] as const) Storage.prototype[name] = () => { throw new DOMException("no", "SecurityError"); };
   });
   await page.reload();
+  // It could not read its half of the sign-in either.
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
   await dark.click();
   await expect(dark).toBeChecked();
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
