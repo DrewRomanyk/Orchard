@@ -30,6 +30,15 @@ export const stateWord: Record<InboxItem["kind"] | "dropped", string> = {
   dropped: "Dropped",
 };
 
+export const initiativeWord: Record<InitiativeState, string> = {
+  empty: "Nothing done yet",
+  under_way: "Under way",
+  asks: "Is it complete?",
+  open_again: "Open again",
+  completing: "Being completed",
+  completed: "Complete",
+};
+
 /** What the status means for the owner: act, watch, wait or nothing. */
 export const phaseTone: Record<PhaseStatus, "act" | "live" | "wait" | "done"> = {
   blocked: "wait",
@@ -154,6 +163,12 @@ export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = ne
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;
+}
+
+/** A day such as 2027-01-30, which is the same day wherever one is. */
+export function dayOf(day: string): string {
+  const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
+  return new Date(year, month - 1, date).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 
 /** Splits a typed command into a program and its arguments. Quotes group words. No shell runs it. */

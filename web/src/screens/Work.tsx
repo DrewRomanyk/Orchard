@@ -93,7 +93,7 @@ function TaskGroup({ group: { name, detail, tasks, projects }, states, about }: 
   );
 }
 
-function WorkRow({ task, project, state, about }: { task: TaskSummary; project: string | undefined; state: State; about: InboxItem[] }) {
+export function WorkRow({ task, project, state, about }: { task: TaskSummary; project: string | undefined; state: State; about: InboxItem[] }) {
   return (
     <li className={`relative grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-1 py-2.25 hover:bg-hover lg:gap-x-4 ${project === undefined
       ? "lg:grid-cols-[1rem_minmax(0,1.4fr)_minmax(0,1fr)_auto]" : "lg:grid-cols-[1rem_minmax(0,.7fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"}`}>

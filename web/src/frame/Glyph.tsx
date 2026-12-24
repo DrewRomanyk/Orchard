@@ -4,7 +4,8 @@ import type { State } from "./state.ts";
 // Drawn for Orchard on a field of 16 by 16. Filled and amber needs the owner. A ring does not. The shape
 // says the same as the color, and whoever uses one also writes the word.
 
-const MARK: Partial<Record<State, string>> = {
+const MARK: Partial<Record<State | "complete", string>> = {
+  complete: "m5.2 8.2 2 2 3.7-4.1",
   question: "M6 6.3a2 2 0 1 1 2.7 1.9c-.5.2-.7.5-.7 1M8 11.6v.1",
   result: "M8 4.6v4.6M5.8 7.4 8 9.6l2.2-2.2M5.6 11.6h4.8",
   approve_design: "M5.5 6h5M5.5 8.2h5M5.5 10.4h3",
@@ -16,14 +17,15 @@ const MARK: Partial<Record<State, string>> = {
 
 const ring = (more: Record<string, string> = {}): ReactNode => <circle cx="8" cy="8" r="6" strokeWidth="1.6" {...more} />;
 
-const RING: Partial<Record<State, [color: string, shape: ReactNode]>> = {
+const RING: Partial<Record<State | "complete", [color: string, shape: ReactNode]>> = {
   working: ["text-working", <>{ring({ opacity: ".3" })}<path d="M8 2a6 6 0 0 1 6 6" strokeWidth="2" /></>],
   waiting: ["text-input", ring({ strokeDasharray: "2.4 2.3" })],
   done: ["text-done", <>{ring()}<path d="m5.4 8.2 1.8 1.8 3.5-3.8" strokeWidth="1.7" /></>],
   dropped: ["text-muted-foreground", <>{ring()}<path d="M5.4 8h5.2" strokeWidth="1.7" /></>],
 };
 
-export function Glyph({ state }: { state: State }) {
+/** `complete` is an initiative that asks whether it is. */
+export function Glyph({ state }: { state: State | "complete" }) {
   const [color, shape] = RING[state] ?? ["text-needs-mark", (
     <>
       <circle cx="8" cy="8" r="7" fill="currentColor" stroke="none" />

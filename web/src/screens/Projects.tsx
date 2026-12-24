@@ -1,13 +1,15 @@
 import { type ReactNode, useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewProject, Project, TaskSummary } from "../api/types.ts";
+import { Glyph } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useUnsure } from "../ui/use.ts";
-import { count, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { count, initiativeWord, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
+import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
@@ -52,6 +54,7 @@ export function ProjectPage({ id }: { id: string }) {
               <Title name={project.name}><Inert text={project.name} /></Title>
               <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
             </div>
+            <Initiatives project={id} />
             <section aria-labelledby="tasks">
               <h2 id="tasks">Tasks</h2>
               <Wait of={tasks} what="tasks">
@@ -94,6 +97,29 @@ export function ProjectPage({ id }: { id: string }) {
 }
 
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
+
+/** Nothing stands here as long as the project has none. */
+function Initiatives({ project }: { project: string }) {
+  const { value, refusal } = useRead(paths.read.initiatives);
+  const mine = value?.filter((one) => one.projectId === project);
+  if (refusal ? false : !mine?.length) return null;
+  return (
+    <section aria-labelledby="initiatives">
+      <h2 id="initiatives">Initiatives</h2>
+      <Wait of={{ value, refusal }} what="initiatives">{() => (
+        <ul className="plain rows">
+          {mine?.map((one) => (
+            <li key={one.id} className="item">
+              <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
+              <p className="flex items-center gap-1.5"><Glyph state={initiativeSign[one.state]} />{initiativeWord[one.state]}</p>
+              <p className="quiet">{count(one.tasks.length, "task")}</p>
+            </li>
+          ))}
+        </ul>
+      )}</Wait>
+    </section>
+  );
+}
 
 function TaskRow({ task }: { task: TaskSummary }) {
   return (
