@@ -1,6 +1,9 @@
 //! What the store knows, in the words of the contract. Nothing here decides anything.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
@@ -15,7 +18,7 @@ use orchard_core::{
 use orchard_packs as packs;
 use orchard_store as store;
 
-use super::{Reply, brief, checks::Now, merges::StartsWithout, upstream::Asked};
+use super::{Reply, attached::quoted, brief, checks::Now, merges::StartsWithout, upstream::Asked};
 use crate::types::*;
 
 /// What a view needs beside the store's answer.
@@ -41,7 +44,42 @@ pub struct Around {
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
     pub unasked: BTreeMap<String, String>,
+    pub copied: Option<Copied>,
 }
+
+/// The owner's folder of a project, and Orchard's own copy of its repository.
+pub struct Copied {
+    pub repo: PathBuf,
+    pub copy: PathBuf,
+}
+
+impl Copied {
+    /// Branches, files and settings of the owner stay as they are. Git would run their own hook for
+    /// a checkout in the new folder, and that could start what the agent wrote, such as with an
+    /// installation. So it runs none from a folder of hooks. Hooks and filters that the owner's
+    /// settings name by a command still run, as for every checkout, because without the filters the
+    /// files could be different ones. Later commands inside that folder do run hooks, and with a
+    /// relative `core.hooksPath` those are the agent's.
+    fn test_it(&self, commit: &str) -> TestIt {
+        let mut folder = self.repo.clone().into_os_string();
+        folder.push(format!("-try-{}", commit.get(..7).unwrap_or(commit)));
+        let git = format!("git -C {}", quoted(self.repo.as_os_str()));
+        let (copy, new) = (quoted(self.copy.as_os_str()), quoted(&folder));
+        TestIt {
+            take: format!(
+                "{git} fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
+                 {copy} {commit} && {git} -c core.hooksPath=/dev/null worktree add --detach {new} \
+                 {commit} || echo '{NOT_TAKEN}'"
+            ),
+            remove: format!("{git} worktree remove {new}"),
+            folder: folder.to_string_lossy().into(),
+        }
+    }
+}
+
+/// Git says why in the line above, but not what to do.
+const NOT_TAKEN: &str = "No folder was made. If git does not find the commit, Orchard does not have \
+                         it any more. Look at the task in Orchard again.";
 
 impl Around {
     fn starts_at(&self) -> Option<&String> {
@@ -581,7 +619,13 @@ fn phase(
                 current: evidence.current,
             })
             .collect(),
-        result: line.result.as_ref().map(result),
+        result: line.result.as_ref().map(|one| PhaseResult {
+            test_it: (around.copied.as_ref())
+                .filter(|_| one.decision.is_none() && !full.read_only)
+                .filter(|_| full.base.as_ref() != Some(&one.commit))
+                .map(|copied| copied.test_it(&one.commit)),
+            ..result(one)
+        }),
         delivery: (line.status == Status::Done && !full.read_only)
             .then(|| delivery(&view.summary, position, around)),
         // Nothing starts from a workflow that cannot be read.
@@ -666,6 +710,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             at: decision.at.clone(),
             note: some(&decision.note),
         }),
+        test_it: None,
     }
 }
 

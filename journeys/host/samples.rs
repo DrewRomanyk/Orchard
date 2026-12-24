@@ -164,6 +164,11 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             at: s(AT),
             note: Some(s("Again, please.")),
         }),
+        test_it: decision.is_none().then(|| TestIt {
+            folder: s("/tide-try-c1"),
+            take: s("git …"),
+            remove: s("git …"),
+        }),
     }
 }
 
