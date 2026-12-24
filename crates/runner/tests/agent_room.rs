@@ -45,6 +45,7 @@ struct Stage {
     root: PathBuf,
     /// `None` in the process that plays the Host.
     _dir: Option<TempDir>,
+    helper: GuardCommand,
 }
 
 impl Stage {
@@ -63,7 +64,11 @@ impl Stage {
     }
 
     fn at(root: PathBuf) -> Self {
-        Self { root, _dir: None }
+        Self {
+            root,
+            _dir: None,
+            helper: helper(),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -108,7 +113,7 @@ impl Stage {
                 readable: &[token],
             },
             &guard(),
-            &helper(),
+            &self.helper,
         )
     }
 
@@ -361,7 +366,6 @@ fn a_host_that_is_killed_leaves_nothing_that_the_next_one_does_not_end() {
 #[test]
 fn a_torn_note_is_no_proof() {
     let (stage, nap) = (Stage::new(), nap("torn"));
-    assert!(stage.nothing_is_left(), "there never was a room");
     let (_run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
     until("it lives", || {
         stage.path("private/notes/home/lives").exists()
@@ -378,7 +382,7 @@ fn a_torn_note_is_no_proof() {
     // nobody could say what it left.
     fs::write(folder.join("guard"), "{").unwrap();
     let guard: Value = serde_json::from_slice(&note).unwrap();
-    let ends = || !Path::new(&format!("/proc/{}", guard["group"])).exists();
+    let ends = || !Path::new(&format!("/proc/{}", guard["guard"]["group"])).exists();
     drop(_run);
     until("the guard ends", ends);
     assert!(
@@ -402,7 +406,7 @@ fn a_guard_that_is_killed_takes_the_room_with_it() {
     let note = fs::read(stage.path("private/runs/p1-1/room.json")).unwrap();
     let guard: Value = serde_json::from_slice(&note).unwrap();
     let killed = Command::new("/bin/kill")
-        .args(["-9", &guard["group"].to_string()])
+        .args(["-9", &guard["guard"]["group"].to_string()])
         .status();
     assert!(killed.unwrap().success());
     ended(&events);
@@ -451,6 +455,208 @@ fn a_room_ends_when_nobody_holds_it() {
     assert_eq!(room.wait().unwrap().code(), Some(127));
     assert_eq!(start().wait().unwrap().code(), Some(127), "it was too late");
     assert!(began.elapsed() < 5 * SECOND);
+}
+
+/// What the names of the kernel do not close, and what could come along from outside.
+#[test]
+fn what_is_left_open_in_a_room_leads_nowhere() {
+    let stage = Stage::new();
+    let program = r#"
+import ctypes, json, os, platform, socket
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+intel = platform.machine() == "x86_64"
+def call(number, *all):
+    ctypes.set_errno(0)
+    return 0 if libc.syscall(number, *all) != -1 else ctypes.get_errno()
+def opens(kind, protocol=0):
+    try: socket.socket(kind, socket.SOCK_RAW if kind == 16 else socket.SOCK_STREAM, protocol).close()
+    except OSError as error: return error.errno
+    return 0
+status = dict(line.split(":\t") for line in open("/proc/self/status").read().splitlines() if ":\t" in line)
+print(json.dumps({
+    "keyrings": [call(250 if intel else 219, 0, -3, 0),
+        call(248 if intel else 217, b"user", b"orchard-test", b"x", 1, -3),
+        call(249 if intel else 218, b"user", b"orchard-test", None, -3)],
+    "parts of the kernel": [call(321 if intel else 280, 0, None, 0), call(298 if intel else 241, None, 0, -1, -1, 0),
+        call(323 if intel else 282, 0), call(425, 1, None)],
+    "machines around, ciphers, the firewall": [opens(40), opens(38), opens(16, 12)],
+    "sockets": [opens(kind) for kind in (1, 2, 10, 16)],
+    "rights": [int(status[name], 16) for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")],
+    "no new ones": status["NoNewPrivs"], "session": os.getsid(0) > 0,
+    "files": [one for one in os.listdir("/proc/self/fd") if int(one) > 2 and os.path.exists("/proc/self/fd/" + one)],
+}), flush=True)
+"#;
+    let (_run, events) = stage.play(program);
+    let (lines, end) = ended(&events);
+    assert_eq!(end.ending, Ending::Finished, "{lines:?}");
+    let said: Value = serde_json::from_str(&lines[0]).unwrap();
+    let expected = json!({
+        "keyrings": [1, 1, 1], "parts of the kernel": [1, 1, 1, 1],
+        "machines around, ciphers, the firewall": [97, 97, 97], "sockets": [0, 0, 0, 0],
+        "rights": [0, 0, 0, 0, 0], "no new ones": "1", "session": true, "files": [],
+    });
+    assert_eq!(said, expected);
+}
+
+/// Bubblewrap asks for that itself. The guard is made to stand still, so that it cannot help.
+#[test]
+fn a_room_dies_with_bubblewrap() {
+    let (stage, nap) = (Stage::new(), nap("outer"));
+    let (run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    let guard = run.recorded().group.to_string();
+    let signal = |what: &str, id: &str| {
+        let sent = Command::new("/bin/kill").args([what, id]).status();
+        assert!(sent.unwrap().success());
+    };
+    let children = fs::read_to_string(format!("/proc/{guard}/task/{guard}/children")).unwrap();
+    signal("-STOP", &guard);
+    signal("-KILL", children.trim());
+    // The Host lets a guard go on that somebody stopped, after about two seconds.
+    let end = Instant::now() + SECOND;
+    while runs(&nap) {
+        assert!(Instant::now() < end, "it goes on");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The program has the time that it was given, although everything in the room is told at once.
+#[test]
+fn a_program_can_save_something_before_the_end() {
+    let stage = Stage::new();
+    let program = "import os, signal, sys, time\n\
+        home = os.environ['HOME']\n\
+        def save(*_):\n    \
+            time.sleep(0.5); open(home + '/saved', 'w').close(); sys.exit(0)\n\
+        signal.signal(signal.SIGTERM, save)\n\
+        open(home + '/lives', 'w').close()\n\
+        while True: time.sleep(1)";
+    let (run, _events) = stage.play(program);
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    assert!(run.stop(5 * SECOND).confirmed);
+    assert!(stage.path("private/notes/home/saved").exists());
+}
+
+/// What has only the usual answer to a signal ends at once.
+#[test]
+fn a_signal_is_normal_again_for_the_program() {
+    let stage = Stage::new();
+    let program = "import signal\n\
+        print([signal.getsignal(one) == signal.SIG_DFL for one in (1, 15)], \
+        signal.getsignal(2) == signal.default_int_handler, flush=True)";
+    let (_run, events) = stage.play(program);
+    assert_eq!(ended(&events).0, ["[True, True] True"]);
+}
+
+#[test]
+fn a_run_gets_one_room_at_most() {
+    let refused = |stage: &Stage| {
+        let why = stage.start(&stage.plan()).err().unwrap().to_string();
+        assert!(why.contains("had a room already, or was ended"), "{why}");
+    };
+    let (stage, nap) = (Stage::new(), nap("first"));
+    let (run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    let note = stage.path("private/runs/p1-1/room.json");
+    let before = fs::read(&note).unwrap();
+    refused(&stage);
+    assert_eq!(fs::read(&note).unwrap(), before);
+    assert!(runs(&nap), "the first one goes on");
+    assert!(run.stop(Duration::from_millis(50)).confirmed);
+    refused(&stage);
+    // An end that comes first is one, too.
+    let stage = Stage::new();
+    fs::write(stage.path("tool/program.py"), "").unwrap();
+    assert!(stage.nothing_is_left());
+    refused(&stage);
+    assert!(stage.nothing_is_left());
+}
+
+/// Whoever is first, an end that is confirmed has nothing after it.
+#[test]
+fn a_start_and_an_end_at_once_take_turns() {
+    for round in 0..12 {
+        let (stage, nap) = (Stage::new(), nap(&format!("turns-{round}")));
+        let program = forks_away(&nap, "time.sleep(60)");
+        fs::write(stage.path("tool/program.py"), program).unwrap();
+        thread::scope(|scope| {
+            let start = scope.spawn(|| stage.start(&stage.plan()));
+            until("the run begins", || stage.path("begins").exists());
+            thread::sleep(Duration::from_micros(round * 300));
+            let end = end_room(&stage.run(), &[], Duration::ZERO).unwrap();
+            let started = start.join().unwrap();
+            assert!(end.confirmed, "{round}");
+            thread::sleep(Duration::from_millis(100));
+            assert!(!runs(&nap), "{round}, started: {}", started.is_ok());
+        });
+    }
+}
+
+#[test]
+fn what_nobody_can_tell_is_not_ended() {
+    let (stage, nap) = (Stage::new(), nap("note"));
+    let (_run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    let note = stage.path("private/runs/p1-1/room.json");
+    // The note of another run.
+    let other = RunFolder::open(&stage.path("private/runs"), &Name::new("p1-2").unwrap()).unwrap();
+    fs::copy(&note, other.path().join("room.json")).unwrap();
+    let why = end_room(&other, &[], SECOND).unwrap_err().to_string();
+    assert!(why.contains("about another run"), "{why}");
+    assert!(runs(&nap));
+    // No note, but a guard that says that something may run.
+    fs::remove_file(&note).unwrap();
+    for _ in 0..2 {
+        let stopped = end_room(&stage.run(), &[], SECOND).unwrap();
+        assert!(!stopped.confirmed && runs(&nap));
+    }
+}
+
+/// A power failure can leave the guard's record empty.
+#[test]
+fn a_room_from_before_the_computer_started_has_ended() {
+    let stage = Stage::new();
+    let (_run, events) = stage.play("");
+    ended(&events);
+    let folder = stage.path("private/runs/p1-1");
+    fs::write(folder.join("guard"), "").unwrap();
+    assert!(end_room(&stage.run(), &[], SECOND).is_err(), "nobody knows");
+    let mut note: Value =
+        serde_json::from_slice(&fs::read(folder.join("room.json")).unwrap()).unwrap();
+    let started = note["guard"]["started"].as_str().unwrap();
+    let ticks = started.split_once(' ').unwrap().0;
+    note["guard"]["started"] = json!(format!("{ticks} 00000000-0000-0000-0000-000000000000"));
+    fs::write(folder.join("room.json"), note.to_string()).unwrap();
+    assert!(stage.nothing_is_left());
+}
+
+/// The first program in the room compares them, so they have to be those of what was looked at.
+#[test]
+fn a_room_is_told_what_it_has_to_be_made_of() {
+    use std::os::unix::fs::MetadataExt;
+    let mut stage = Stage::new();
+    fs::write(stage.path("tool/program.py"), "").unwrap();
+    let tells = stage.path("tells");
+    fs::write(&tells, "#!/bin/sh\necho \"$1\"\n").unwrap();
+    fs::set_permissions(&tells, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    stage.helper.program.clone_from(&tells);
+    let (_run, events) = stage.start(&stage.plan()).unwrap();
+    let told: Vec<(PathBuf, (u64, u64))> = serde_json::from_str(&ended(&events).0[0]).unwrap();
+    for path in ["tool", "tells", "work", "scratch", "private/notes/home"] {
+        let path = stage.path(path);
+        let facts = fs::metadata(&path).unwrap();
+        assert!(told.contains(&(path, (facts.dev(), facts.ino()))));
+    }
+    assert_eq!(told.len(), 7, "and Python and the token");
 }
 
 #[test]

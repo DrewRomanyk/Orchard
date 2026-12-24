@@ -25,8 +25,11 @@ mod inside {
         fs, io,
         os::unix::process::ExitStatusExt,
         process::{Command, Stdio, exit},
+        sync::Arc,
         thread,
     };
+
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
     use crate::{
         group::spawning,
@@ -52,6 +55,11 @@ mod inside {
             leash.wait();
             exit(127);
         });
+        // The program is told to end too, and has some time for that. If this ended first, the room
+        // would be gone. These signals go back to normal in the program.
+        for signal in [SIGTERM, SIGINT, SIGHUP] {
+            signal_hook::flag::register(signal, Arc::default())?;
+        }
         let mut command = Command::new(program);
         command.env_remove(LEASH_END);
         close_fds::set_fds_cloexec(3, &[]);

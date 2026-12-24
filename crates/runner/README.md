@@ -176,13 +176,25 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 `AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds), starts the plugin's program in it and holds it with the guard above. Linux only. The Host does not use it yet.
 
 - **`AgentRoom::try_out`** builds one and a second one in it, as Codex does for its commands. If either fails, it refuses with one reason, and there is no weaker room. A person can see that before: `sh scripts/try-linux-sandbox.sh` ends with a line about it. Ubuntu 24.04 with its restriction for AppArmor was not tried. The profile for bubblewrap there may forbid the second one.
-- **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes its number into `room.json` in the run's private folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used.
+- **`AgentRoom::start`** looks at the plan and the disk again, starts a guard, writes the guard's number and the run's folder into `room.json` in that folder, and only then lets it go. `orchard room` is the first program inside. It compares the number of each file and folder with what was looked at, so nothing that was exchanged meanwhile is used. That a start worked does not mean that the program in the room is ready.
+- **A run gets one room at most.** The note never replaces one, so a second start is refused, and so is any start after an end.
 - **It has no network.** A plan that names a server is refused until a room can reach exactly that one.
-- **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes. Bubblewrap's other half can stay behind if it had started nothing yet. It never will, but `end_room` cannot tell and says that something may be left.
-- **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without the note there never was a room. With a note or a guard's record that cannot be read it fails, and then nobody may take the place.
-- **It is weaker than the room of a check,** because an agent makes namespaces of its own. There is no filter for system calls, and `/proc` can be written to as far as the system lets an ordinary user.
+- **The end has a grace.** Everything in the room is told to end, and the room stays until its program has ended or the time is over.
+- **The room ends with its guard, whatever ends the guard.** Bubblewrap asks the kernel for that too late to rely on it: ended while it starts, it can leave a room that goes on. So the guard holds a pipe open, as for a check, and the first program inside ends the room once it closes.
+- **`end_room`** is for whoever comes next, also after a restart. It needs only the run's folder. Without a note there never was a room, and now none can start. With a note of another run, or evidence that cannot be read, it fails, and then nobody may take the place. Whatever is from before the computer started has ended.
+- **Only the Host calls these two,** for a run that it holds. Nothing here checks who asks. Once the run's folder is removed, nothing remembers that the run had a room.
 
-`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end.
+**The kernel refuses an agent the same as a check:** the keyrings, which the room would inherit from the Host, all sockets but Unix, IP and the list of networks, and `bpf`, `io_uring`, `perf` and `userfaultfd`. Two things are open that a check does not get, because Codex 0.180.0 needs them for its own sandbox: it may make namespaces, and set its limit for copies of memory. On a processor whose filter Orchard does not know there is no room.
+
+What stays open:
+
+- `/proc` can be written to as far as the system lets an ordinary user.
+- In namespaces of its own, an agent reaches more of the kernel than a check does.
+- A program that sets its limit for copies of memory to 0 and then crashes can be collected by the system outside.
+- `/tmp` is memory and has no limit of its own. Bubblewrap can set one only from 0.7.0 on, and the rest works with older ones.
+- If the guard is killed in the first milliseconds, bubblewrap's other half can stay behind. It waits forever and starts nothing, but `end_room` cannot tell. It says that something may be left, and the place stays taken until somebody ends that process.
+
+`tests/agent_room.rs` attacks it from inside and kills the Host at 37 moments, from before the guard to after the end, and the guard at 30 while the room starts.
 
 ## Checks
 

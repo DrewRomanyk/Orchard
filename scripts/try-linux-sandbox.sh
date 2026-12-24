@@ -328,15 +328,15 @@ arch, keyctl, add_key, request_key, bpf, perf, userfaultfd, clone, unshare, sock
 }.get(os.uname().machine) or sys.exit("Orchard does not know this kind of processor yet.")
 
 
-def steps():
-    """The same filter for system calls as in crates/runner/src/sandbox/filter.rs."""
+def steps(for_agent):
+    """The same filters for system calls as in crates/runner/src/sandbox/filter.rs."""
     load, equal, least, bits, answer = 0x20, 0x15, 0x35, 0x45, 0x06
     refuse, unknown, allow, end = 0x50001, 0x50026, 0x7FFF0000, 0x80000000
     yield from [(load, 0, 0, 4), (equal, 1, 0, arch), (answer, 0, 0, end), (load, 0, 0, 0)]
     yield from [(least, 0, 1, 0x40000000), (answer, 0, 0, unknown)]
     for number in [keyctl, add_key, request_key, bpf, perf, userfaultfd, 425, 426, 427]:
         yield from [(equal, 0, 1, number), (answer, 0, 0, refuse)]
-    for number in [clone, unshare]:
+    for number in [] if for_agent else [clone, unshare]:
         yield from [(equal, 0, 4, number), (load, 0, 0, 16), (bits, 0, 1, 0x10000000)]
         yield from [(answer, 0, 0, refuse), (load, 0, 0, 0)]
     for number in sockets:
@@ -344,13 +344,16 @@ def steps():
         yield from [(equal, 6 - n, 0, kind) for n, kind in enumerate([1, 2, 10])]
         yield from [(equal, 0, 2, 16), (load, 0, 0, 32), (equal, 1, 0, 0)]
         yield from [(answer, 0, 0, 0x50061), (load, 0, 0, 0)]
+    if for_agent:
+        yield (answer, 0, 0, allow)
+        return
     yield from [(equal, 0, 4, setrlimit), (load, 0, 0, 16), (equal, 0, 1, 4), (answer, 0, 0, refuse), (load, 0, 0, 0)]
     yield from [(equal, 0, 8, prlimit), (load, 0, 0, 24), (equal, 0, 5, 4), (load, 0, 0, 32), (equal, 0, 2, 0)]
     yield from [(load, 0, 0, 36), (equal, 1, 0, 0), (answer, 0, 0, refuse), (load, 0, 0, 0)]
     yield from [(equal, 0, 1, 435), (answer, 0, 0, unknown), (answer, 0, 0, allow)]
 
 
-filter = b"".join(struct.pack("=HBBI", *step) for step in steps())
+filter, agents_filter = [b"".join(struct.pack("=HBBI", *step) for step in steps(one)) for one in (False, True)]
 
 SYSTEM = "/usr /bin /sbin /lib /lib32 /lib64 /libx32".split()
 SETTINGS = """/etc/alternatives /etc/ca-certificates /etc/crypto-policies /etc/debian_version /etc/group
@@ -374,19 +377,24 @@ def programs_and_settings():
 
 def room_for_an_agent(bwrap):
     """Such a room is for the program of a plugin. An agent in it builds a second one for its commands."""
-    all = "--unshare-user --unshare-all --cap-drop ALL --new-session --die-with-parent".split()
-    all += programs_and_settings()
+    all = "--unshare-user --unshare-all --cap-drop ALL --new-session --seccomp".split()
+    handle = opened(agents_filter)
+    all += [str(handle), *programs_and_settings()]
     all += "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp".split()
     all += ["--ro-bind", bwrap, bwrap, "--remount-ro", "/", "--chdir", "/", "--", bwrap]
-    return [bwrap, *all, *"--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true".split()]
+    return [bwrap, *all, *"--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true".split()], handle
+
+
+def opened(filter):
+    with open(place + "/filter", "wb") as file:
+        file.write(filter)
+    return os.open(place + "/filter", os.O_RDONLY)
 
 
 def room(bwrap, own_list, close):
     """The arguments for bubblewrap, and the open filter that it reads."""
     all = "--unshare-user --unshare-all --cap-drop ALL --die-with-parent --new-session --seccomp".split()
-    with open(place + "/filter", "wb") as file:
-        file.write(filter)
-    handle = os.open(place + "/filter", os.O_RDONLY)
+    handle = opened(filter)
     all += [str(handle), "--as-pid-1"]
     all += programs_and_settings()
     all += ["--proc", "/proc", "--remount-ro", "/proc"] if own_list else ["--ro-bind", "/proc", "/proc"]
@@ -419,7 +427,11 @@ def room(bwrap, own_list, close):
 
 
 def start(way, *program, **how):
-    command, handle = room(*way)
+    return start_in(room(*way), *program, **how)
+
+
+def start_in(room, *program, **how):
+    command, handle = room
     try:
         return run([*command, *program], pass_fds=[handle], **how)
     finally:
@@ -515,7 +527,7 @@ try:
         broken = broken or not good
 finally:
     end_all()
-tried = run(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
+tried = start_in(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
 problem = tried.communicate()[1].strip()
 if tried.returncode == 0 and own_list:
     print("works   A closed room for an agent. Only plugins that ask for one need it.")

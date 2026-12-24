@@ -17,7 +17,11 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{CheckRoom, Sandbox, filter::filter, leads_elsewhere};
+use super::{
+    CheckRoom, Sandbox,
+    filter::{Whose, filter},
+    leads_elsewhere,
+};
 use crate::{
     error::{Result, refused},
     group::spawning,
@@ -329,16 +333,31 @@ fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
 
 /// An agent brings a sandbox of its own for its commands, so it needs what a check does not get:
 /// it may make namespaces, and its process list is not closed to changes. It has terminals, all of
-/// them its own. There is no filter for system calls, because that would forbid all this.
-const AGENT: &str = "--unshare-user --unshare-all --cap-drop ALL --new-session --die-with-parent";
+/// them its own.
+const AGENT: &str = "--unshare-user --unshare-all --cap-drop ALL --new-session";
 
 const AGENT_OWN: &str = "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp";
 /// What an agent does for its commands, to see whether that works.
 const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true";
 
-/// Bubblewrap's arguments for a room around an agent, up to the program in it.
-fn agent(shown: &[(&'static str, &Path)], sandbox: &Sandbox, folder: &Path) -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = AGENT.split(' ').map(Into::into).collect();
+/// The shell's arguments for a room around an agent, up to the program in it. The outer half stays
+/// when everything is asked to stop, so that the agent has its time to end.
+fn agent(
+    shown: &[(&'static str, &Path)],
+    sandbox: &Sandbox,
+    folder: &Path,
+    with_parent: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = ["-c", OPEN_FILTER_AND_STAY, "sh"].map(Into::into).into();
+    let filter = &sandbox.how.written.agents_filter;
+    all.extend([filter.clone(), sandbox.program.clone()]);
+    all.extend(AGENT.split(' ').map(PathBuf::from));
+    all.extend(
+        ["--seccomp", "9"]
+            .into_iter()
+            .chain(with_parent)
+            .map(PathBuf::from),
+    );
     all.extend(programs(&sandbox.how.written.hosts));
     // Before the folders, because one of them can lie in there.
     all.extend(AGENT_OWN.split(' ').map(PathBuf::from));
@@ -358,18 +377,25 @@ pub(super) fn agent_command(
         .iter()
         .map(|(_, path)| Ok(((*path).into(), at(path)?)))
         .collect();
-    Ok((sandbox.program.clone(), agent(shown, sandbox, folder), ids?))
+    let args = agent(shown, sandbox, folder, Some(WITH_PARENT));
+    Ok((SHELL.into(), args, ids?))
 }
 
-/// Builds such a room and a second one in it, as an agent does.
+/// Builds such a room and a second one in it, as an agent does. It ends by itself, like
+/// [`try_out`].
 pub(super) fn try_agent(sandbox: &Sandbox) -> Result<()> {
     if sandbox.how.way != Way::Whole {
         return refused("this container does not let it have a process list of its own.");
     }
     let bwrap = &sandbox.program;
     let output = spawning(
-        Command::new(bwrap)
-            .args(agent(&[("--ro-bind", bwrap)], sandbox, Path::new("/")))
+        Command::new(SHELL)
+            .args(agent(
+                &[("--ro-bind", bwrap)],
+                sandbox,
+                Path::new("/"),
+                None,
+            ))
             .arg(bwrap)
             .args(SECOND_ROOM.split(' '))
             .env_clear()
@@ -442,6 +468,7 @@ pub(crate) fn id(facts: &fs::Metadata) -> Id {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Written {
     filter: PathBuf,
+    agents_filter: PathBuf,
     /// The owner's own list can name servers of a company.
     hosts: PathBuf,
 }
@@ -450,7 +477,8 @@ const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
 
 impl Written {
     fn to(private: &Path) -> Result<Self> {
-        let Some(filter) = filter() else {
+        let filters = filter(Whose::Check).zip(filter(Whose::Agent));
+        let Some((filter, agents_filter)) = filters else {
             return refused("Checks cannot run: Orchard does not know this kind of processor yet.");
         };
         let write = |name: &str, content: &[u8]| -> Result<PathBuf> {
@@ -464,6 +492,7 @@ impl Written {
         };
         Ok(Self {
             filter: write("check-filter", &filter)?,
+            agents_filter: write("agent-filter", &agents_filter)?,
             hosts: write("check-hosts", HOSTS.as_bytes())?,
         })
     }
@@ -631,18 +660,19 @@ mod tests {
         let from = script.find("arch, keyctl").unwrap();
         let to = script.find("SYSTEM = ").unwrap();
         let code = format!(
-            "import os, struct, sys\n{}print(filter.hex())",
+            "import os, struct, sys\n{}print(filter.hex(), agents_filter.hex())",
             &script[from..to]
         );
         let output = Command::new("/usr/bin/python3")
             .args(["-I", "-c", &code])
             .output();
         let theirs = String::from_utf8(output.unwrap().stdout).unwrap();
-        let ours: String = filter()
-            .unwrap()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        assert_eq!(theirs.trim(), ours);
+        let ours = [Whose::Check, Whose::Agent].map(|whose| {
+            let bytes = filter(whose).unwrap();
+            bytes
+                .iter()
+                .fold(String::new(), |all, byte| all + &format!("{byte:02x}"))
+        });
+        assert_eq!(theirs.split_whitespace().collect::<Vec<_>>(), ours);
     }
 }

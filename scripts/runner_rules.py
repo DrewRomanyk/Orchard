@@ -77,6 +77,8 @@ def check_place(request):
 
 # The system as it runs. A service behind a socket there would work for the agent outside its room.
 RUNNING = ("/proc", "/sys", "/dev", "/run", "/var/run")
+# What every room has of its own, or from the system. Something else there would cover it.
+OWN = ("/tmp", "/etc", "/etc/hosts", "/usr")
 
 
 def touches(one, other):
@@ -91,6 +93,7 @@ def check_room(room, home, closed, confirmed=None):
         reaches = any(touches(path, one) for one in closed)
         ensure(not reaches, "It reaches into a folder of Orchard or of another plugin")
         ensure(not any(touches(path, one) for one in RUNNING), "It reaches into the running system")
+        ensure(not any(one == path or inside(one, path) for one in OWN), "Every room has its own there")
     same = confirmed is None or in_any_order(room) == in_any_order(confirmed)
     ensure(same, "The owner confirmed another room")
 

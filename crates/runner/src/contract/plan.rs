@@ -11,6 +11,9 @@ use super::{FullPath, NoAnswer, RoomPlan};
 /// room, and nobody could promise that nothing is left.
 const RUNNING: [&str; 5] = ["/proc", "/sys", "/dev", "/run", "/var/run"];
 
+/// What every room has of its own, or from the system. Something else there would cover it.
+const OWN: [&str; 4] = ["/tmp", "/etc", "/etc/hosts", "/usr"];
+
 type Fits = Result<(), NoAnswer>;
 
 fn ensure(fits: bool, why: &'static str) -> Fits {
@@ -55,6 +58,10 @@ impl RoomPlan {
             ensure(
                 !RUNNING.iter().any(|one| touches(path, Path::new(one))),
                 "It reaches into the running system",
+            )?;
+            ensure(
+                !OWN.iter().any(|one| Path::new(one).starts_with(path)),
+                "Every room has its own there",
             )?;
         }
         ensure(

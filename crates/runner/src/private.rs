@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     error::{Result, refused},
-    git::Name,
+    git::{Name, unique},
 };
 
 /// Where a tool that writes a log of its own puts it, in the run's private folder.
@@ -68,16 +68,47 @@ impl RunFolder {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?
+            .write_all(bytes)?;
+        fs::rename(&new, &path)?;
+        Ok(path)
+    }
+
+    /// Makes the file whole, also for after a power failure. `false` if there is one already, which
+    /// stays as it is, also if two try this at once.
+    pub(crate) fn create(&self, name: &str, bytes: &[u8]) -> Result<bool> {
+        let path = self.dir.join(name);
+        let new = path.with_extension(unique());
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&new)?;
-        file.write_all(bytes)?;
-        // Or a power failure could leave the name with nothing in it.
-        file.sync_all()?;
-        fs::rename(&new, &path)?;
-        Ok(path)
+        let made = file
+            .write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| fs::hard_link(&new, &path));
+        fs::remove_file(&new)?;
+        match made {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            made => {
+                made?;
+                sync_folder_of(&path)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+/// Without this a power failure can take back the name of a new file.
+pub(crate) fn sync_folder_of(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) => fs::File::open(folder)?.sync_all(),
+        None => Ok(()),
     }
 }
 

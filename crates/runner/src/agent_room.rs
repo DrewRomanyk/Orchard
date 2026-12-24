@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
     contract::{NoAnswer, RoomPlan},
@@ -21,8 +23,45 @@ use crate::{
     sandbox::{Sandbox, text},
 };
 
-/// Which process guards the room, in the run's private folder. Written before anything starts.
-const RECORD: &str = "room.json";
+/// In the run's private folder. Written before anything starts, and never replaced. So a run gets
+/// one room at most, and none once it was ended.
+const NOTE: &str = "room.json";
+
+#[derive(Serialize, Deserialize)]
+struct Note {
+    /// The folder of the run, so that no other run's note counts here.
+    run: PathBuf,
+    /// `None` if the run was ended before it had a room.
+    guard: Option<Recorded>,
+}
+
+impl Note {
+    fn read(run: &RunFolder) -> Result<Option<Self>> {
+        let bytes = match fs::read(run.path().join(NOTE)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(note) if note.run == run.path() => Ok(Some(note)),
+            Ok(_) => failed("The note about this room is about another run"),
+            Err(_) => failed("The note about this room cannot be read"),
+        }
+    }
+
+    /// `false` if there is one already.
+    fn create(run: &RunFolder, guard: Option<Recorded>) -> Result<bool> {
+        let run_folder = run.path().into();
+        let note = Self {
+            run: run_folder,
+            guard,
+        };
+        let note = serde_json::to_vec(&note);
+        run.create(
+            NOTE,
+            &note.or_else(|_| refused("Every path must be plain text"))?,
+        )
+    }
+}
 
 /// What one room is made of. All paths are real ones.
 pub struct Needs<'a> {
@@ -54,7 +93,8 @@ impl AgentRoom {
 
     /// Looks at everything again and starts the room. `helper` is how to run
     /// [`crate::in_room::main`], such as `orchard room`. Whatever comes of it, [`end_room`] says
-    /// afterwards whether something is left.
+    /// afterwards whether something is left. That this worked does not mean that the program is
+    /// ready. A run gets one room at most.
     pub fn start(
         &self,
         needs: &Needs<'_>,
@@ -107,25 +147,32 @@ impl AgentRoom {
         let mut guard = guard.clone();
         guard.args.push(HOLDS.into());
         let waiting = Waiting::start(&guard, &run.guard_record())?;
-        let recorded = serde_json::to_vec(waiting.recorded());
-        let recorded = recorded.or_else(|_| failed("The guard has no number"))?;
-        run.write(RECORD, &recorded)?;
+        // If not, dropping the guard ends it. It has started nothing.
+        if !Note::create(run, Some(waiting.recorded().clone()))? {
+            return refused("This run had a room already, or was ended before it got one");
+        }
         waiting.go(&launch, Box::<Said>::default())
     }
 }
 
-/// Ends the room of this run, whoever started it, and says what is left. Nothing if there never was
-/// one. An error means that nobody knows, and then nobody may take its place.
+/// Ends the room of this run, whoever started it, and says what is left. If there never was one,
+/// none can start any more. An error means that nobody knows, and then nobody may take its place.
 /// `known` is what an earlier try returned.
 pub fn end_room(run: &RunFolder, known: &[Seen], grace: Duration) -> Result<Stopped> {
-    let recorded = match fs::read(run.path().join(RECORD)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Stopped::left(vec![])),
-        read => read?,
-    };
-    let Ok(recorded) = serde_json::from_slice::<Recorded>(&recorded) else {
-        return failed("The note about this room cannot be read");
-    };
-    Ok(stop_guarded(&recorded, &run.guard_record(), known, grace)?)
+    let mut note = Note::read(run)?;
+    if note.is_none() && !Note::create(run, None)? {
+        // A start was faster.
+        note = Note::read(run)?;
+    }
+    let guard_record = run.guard_record();
+    if let Some(guard) = note.and_then(|note| note.guard) {
+        return Ok(stop_guarded(&guard, &guard_record, known, grace)?);
+    }
+    // A guard's record without a note is from something that nobody can find.
+    Ok(Stopped {
+        confirmed: !guard_record.try_exists()?,
+        ..Stopped::left(vec![])
+    })
 }
 
 /// What the program printed, which is for whoever looks for a fault.

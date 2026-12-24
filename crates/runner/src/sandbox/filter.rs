@@ -1,5 +1,5 @@
-//! What the kernel refuses a check, as a small program for seccomp. Namespaces close files, the
-//! network and other processes. This closes what they leave open.
+//! What the kernel refuses a check or an agent in a room, as a small program for seccomp. Namespaces
+//! close files, the network and other processes. This closes what they leave open.
 
 use libc::{c_long, c_uint};
 
@@ -47,8 +47,16 @@ const IF_AT_LEAST: c_uint = libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K;
 const IF_ANY_BIT: c_uint = libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K;
 const ANSWER: c_uint = libc::BPF_RET | libc::BPF_K;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Whose {
+    Check,
+    /// It closes in its own commands, so it may make namespaces. Codex also sets the limit for
+    /// copies of its memory, and ends if it may not.
+    Agent,
+}
+
 /// `None` on a processor whose calls nobody has looked up yet.
-pub(super) fn filter() -> Option<Vec<u8>> {
+pub(super) fn filter(whose: Whose) -> Option<Vec<u8>> {
     let mut code = Vec::new();
     // One step: what to do, how many steps to skip if yes and if no, and a value.
     let mut step = |what: c_uint, yes: u8, no: u8, value: u32| {
@@ -72,7 +80,8 @@ pub(super) fn filter() -> Option<Vec<u8>> {
         step(ANSWER, 0, 0, refuse);
     }
     // In a user namespace of its own a check would have rights that it does not have here.
-    for call in [libc::SYS_clone, libc::SYS_unshare] {
+    let closed = [libc::SYS_clone, libc::SYS_unshare];
+    for call in closed.into_iter().filter(|_| whose == Whose::Check) {
         step(IF_EQUAL, 0, 4, number(call));
         step(LOAD, 0, 0, ARGUMENT[0]);
         step(IF_ANY_BIT, 0, 1, libc::CLONE_NEWUSER.unsigned_abs());
@@ -90,6 +99,10 @@ pub(super) fn filter() -> Option<Vec<u8>> {
         step(IF_EQUAL, 1, 0, NETWORKS.1.unsigned_abs());
         step(ANSWER, 0, 0, error(libc::EAFNOSUPPORT));
         step(LOAD, 0, 0, CALL);
+    }
+    if whose == Whose::Agent {
+        step(ANSWER, 0, 0, libc::SECCOMP_RET_ALLOW);
+        return Some(code);
     }
     // The leash set the limit that keeps the system from saving the memory of a crash. Reading it
     // is fine, so the newer call is only refused with a new value.
@@ -129,13 +142,17 @@ mod tests {
 
     /// The answer to one call, with whole arguments.
     fn answer(processor: u32, call: u32, arguments: [u64; 3]) -> u32 {
+        answer_to(Whose::Check, processor, call, arguments)
+    }
+
+    fn answer_to(whose: Whose, processor: u32, call: u32, arguments: [u64; 3]) -> u32 {
         let mut asked = Vec::new();
         asked.extend(call.to_le_bytes());
         asked.extend(processor.to_le_bytes());
         asked.extend([0; 8]);
         asked.extend(arguments.into_iter().flat_map(u64::to_le_bytes));
         let word = |bytes: &[u8]| u32::from_ne_bytes(bytes.try_into().unwrap());
-        let code = filter().unwrap();
+        let code = filter(whose).unwrap();
         let steps: Vec<_> = code.chunks(8).collect();
         let (mut at, mut value) = (0, 0);
         loop {
@@ -214,6 +231,41 @@ mod tests {
                     assert_eq!(said, expected, "{call} {kind} {protocol}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_agent_gets_the_same_answers_but_for_its_own_sandbox() {
+        let calls = (0..600).chain([SECOND_SET, SECOND_SET | 39]);
+        for call in calls {
+            for arguments in [
+                [0; 3],
+                [1, 1, 0],
+                [16, 3, 0],
+                [16, 3, 12],
+                [38, 1, 0],
+                [40, 1, 0],
+            ] {
+                let own = [
+                    libc::SYS_setrlimit,
+                    libc::SYS_prlimit64,
+                    libc::SYS_clone,
+                    libc::SYS_clone3,
+                    libc::SYS_unshare,
+                ];
+                let ours = PROCESSOR.unwrap();
+                let said = answer_to(Whose::Agent, ours, call, arguments);
+                if own.contains(&call.into()) {
+                    assert_eq!(said, ALLOWED, "{call}");
+                } else {
+                    assert_eq!(said, answer(ours, call, arguments), "{call} {arguments:?}");
+                }
+            }
+        }
+        for flags in [0x1000_0011, 0x11] {
+            let clone = libc::SYS_clone.try_into().unwrap();
+            let said = answer_to(Whose::Agent, PROCESSOR.unwrap(), clone, [flags, 0, 0]);
+            assert_eq!(said, ALLOWED);
         }
     }
 

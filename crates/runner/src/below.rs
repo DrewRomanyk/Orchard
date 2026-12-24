@@ -9,7 +9,7 @@
 
 use std::{
     fs,
-    io::{self, BufRead, Stdin},
+    io::{self, BufRead, Stdin, Write},
     os::fd::AsFd,
     path::Path,
     process::ExitCode,
@@ -32,6 +32,7 @@ use crate::{
     group::{Recorded, Seen, State, Stopped, Table, stop_recorded},
     guard::{GRACE, command, spawned},
     leash::hold,
+    private::sync_folder_of,
     run::Launch,
 };
 
@@ -61,8 +62,12 @@ pub(crate) struct Record {
 impl Record {
     fn write(&self, path: &Path) -> io::Result<()> {
         let new = path.with_extension("new");
-        fs::write(&new, serde_json::to_vec(self)?)?;
-        fs::rename(new, path)
+        let mut file = fs::File::create(&new)?;
+        file.write_all(&serde_json::to_vec(self)?)?;
+        // Or a power failure could leave the name with nothing in it.
+        file.sync_all()?;
+        fs::rename(new, path)?;
+        sync_folder_of(path)
     }
 
     /// `None` if nothing was started, or nothing is left.
@@ -260,6 +265,10 @@ pub(crate) fn finish(
             return Ok(Stopped::left(known));
         }
         thread::sleep(TICK);
+    }
+    // Nothing is left from before the computer started, whatever became of the record.
+    if Table::read().is_ok_and(|table| table.began_after(&recorded.started)) {
+        return Ok(Stopped::left(vec![]));
     }
     let Some(record) = Record::read(path)? else {
         // The guard has seen to it, or never started anything. Its number can be a stranger's now.
