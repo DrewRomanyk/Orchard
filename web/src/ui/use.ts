@@ -156,9 +156,14 @@ export function useUnsure(path: string): boolean {
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
-/** Moves the focus once the page has caught up with a change. */
+/** Moves the focus once the page has caught up with a change. Whoever taps something else before that is there already. */
 export function focusOn(id: string): void {
-  setTimeout(() => document.getElementById(id)?.focus({ preventScroll: false }), 60);
+  const stay = () => clearTimeout(timer);
+  const timer = setTimeout(() => {
+    removeEventListener("pointerdown", stay, true);
+    document.getElementById(id)?.focus({ preventScroll: false });
+  }, 60);
+  addEventListener("pointerdown", stay, { capture: true, once: true });
 }
 
 export function useWide(query = "(min-width: 1000px)"): boolean {

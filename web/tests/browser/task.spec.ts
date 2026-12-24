@@ -243,6 +243,28 @@ test("every card of a task fits on a small phone with text twice as large", asyn
   }
 });
 
+test("a quick tap on Go to the end is not taken back by what the tap before it wanted", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByRole("button", { name: "Open its log" })).toBeVisible();
+  // As soon as the button is there, which is before the page moves the focus to what it opened.
+  await page.evaluate(() => {
+    const look = new MutationObserver(() => {
+      const end = [...document.querySelectorAll("button")].find((one) => one.textContent === "Go to the end");
+      if (!end) return;
+      look.disconnect();
+      end.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      end.click();
+    });
+    look.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole("button", { name: "Open its log" }).click();
+  const end = page.getByText(/^The log of worker \d+ ends here\.$/);
+  await expect(end).toBeFocused();
+  await page.waitForTimeout(200);
+  await expect(end).toBeFocused();
+  await expect(end).toBeInViewport();
+});
+
 test("how far one phase's log was unfolded never makes another's look read", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build, task] = mock.phase("t-drafts-build");

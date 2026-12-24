@@ -7,6 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
+import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { list } from "./words.ts";
@@ -69,6 +70,7 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
 }
 
 function Changed({ shown }: { shown: Shown<object> }) {
+  const { online } = useStatus();
   // The round at the start of the tap. If more changed before it ended, that was not read.
   const pressed = useRef<number>(undefined);
   const press = () => { pressed.current = shown.round; };
@@ -76,7 +78,8 @@ function Changed({ shown }: { shown: Shown<object> }) {
   return (
     <div className="changed" role="group" aria-label="What changed">
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
-      <Button variant="outline" onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
+      {/* After a lost connection the news comes in parts. Only all of it can be read. */}
+      <Button variant="outline" disabled={!online} focusableWhenDisabled onPointerDown={press} onKeyDown={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
         onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
     </div>
   );
@@ -89,14 +92,15 @@ export function Place({ id }: { id: string }) {
   const trouble = useSyncExternalStore(troubles.subscribe, () => troubles.at(id), () => undefined);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!trouble?.focus) return;
+    // At the top of the page it stands only because what the owner tapped has gone. The focus may be somewhere better by then.
+    if (!trouble?.focus || id === FRAME && document.activeElement !== document.body) return;
     const seen = box.current;
     seen?.focus({ preventScroll: true });
     // What was refused is loaded again, and may be longer now. The reason stays in sight.
     const follow = new ResizeObserver(() => { if (document.activeElement === seen) seen?.scrollIntoView({ block: "nearest" }); });
     follow.observe(document.body);
     return () => follow.disconnect();
-  }, [trouble]);
+  }, [trouble, id]);
   if (!trouble) return null;
   return (
     <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>

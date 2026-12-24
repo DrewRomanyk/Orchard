@@ -526,15 +526,21 @@ test("starting the Lead is refused if another window was first, and a lost answe
   const { mock } = orchard;
   const lead = mock.project("prj-pack").lead!;
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  let hear = () => {};
+  let heard = Promise.resolve();
+  await page.route("**/api/projects", async (route) => { await heard; await route.fallback(); });
   await orchard.open("needs-you");
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
   const button = row.getByRole("button", { name: "Start the Lead" });
   await expect(button).toHaveAccessibleDescription("");
-  // Another window started it, it ended without an answer, and this page has not heard of it yet.
+  // Another window started it, it ended without an answer, and this page has not heard of it yet. While it still loads
+  // it could hear of it before the tap.
+  heard = new Promise<void>((done) => (hear = done));
   const at = new Date().toISOString();
   lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
+  hear();
   await row.getByRole("button", { name: "I read what changed" }).click();
   await expect(row).toContainText("The Lead’s last run finished at");
   // The tap does not arrive, and then only its answer does not.
@@ -551,6 +557,22 @@ test("starting the Lead is refused if another window was first, and a lost answe
   // The row went by itself, and the focus is not lost with it.
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   expect(lead.run.generation).toBe(2);
+});
+
+test("an answer that is lost only after the row has gone leaves the focus on the heading", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  const heading = page.getByRole("heading", { level: 1 });
+  await page.route("**/lead/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await expect(heading).toBeFocused();
+    await route.abort();
+  });
+  await orchard.open("needs-you");
+  await page.getByRole("row").filter({ hasText: "Your message to the Lead" }).getByRole("button", { name: "Start the Lead" }).click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  await expect(heading).toBeFocused();
 });
 
 test("completing an initiative with open work names each task, stops their workers and needs a yes for exactly that", async ({ page, orchard }) => {
