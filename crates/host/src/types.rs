@@ -1326,6 +1326,8 @@ received! {
     struct Start {
         request_id: RequestId,
         account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         publication: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
@@ -1341,6 +1343,8 @@ received! {
     struct Continue {
         request_id: RequestId,
         account_id: Id,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         publication: i64,
         /// `Task.plan.version` on screen.
         plan: i64,
@@ -1553,6 +1557,8 @@ received! {
         request_id: RequestId,
         version: i64,
         account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
+        signed_in: Option<String>,
         /// The Lead's newest generation on screen, or 0.
         generation: i64,
         /// That run was still going on, so the question goes to it and nothing starts.
@@ -1569,6 +1575,8 @@ received! {
         text: Option<String>,
         /// The Lead's account, which this may start.
         account_id: Id,
+        /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
+        signed_in: Option<String>,
         /// The Lead's newest generation on screen, or 0, and whether it was at work.
         generation: i64,
         working: bool,

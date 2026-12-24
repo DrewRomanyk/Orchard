@@ -760,7 +760,9 @@ impl OwnerDesk for Orchard {
         let account = if write.working || self.store.was_made(tap).await? {
             self.account(&write.account_id).await?
         } else {
-            self.usable(&write.account_id).await?
+            let account = self.usable(&write.account_id).await?;
+            self.same_person(&account.id, &write.signed_in)?;
+            account
         };
         let base = self.empty_notes(project).await?;
         let shown = TalkShown {
@@ -1001,6 +1003,7 @@ impl OwnerDesk for Orchard {
             (task, self.account(&start.account_id).await?)
         } else {
             let ready = self.ready_to_start(phase, &start.account_id, head).await?;
+            self.same_person(&start.account_id, &start.signed_in)?;
             if start.generation != 0 {
                 return Err(outdated("This phase has had a worker."));
             }
@@ -1034,7 +1037,9 @@ impl OwnerDesk for Orchard {
             self.account(&resume.account_id).await?
         } else {
             same_earlier(&view, position, &resume.earlier)?;
-            self.usable(&resume.account_id).await?
+            let account = self.usable(&resume.account_id).await?;
+            self.same_person(&account.id, &resume.signed_in)?;
+            account
         };
         let waiting = messages(&resume.waiting)?;
         let shown = Shown {
@@ -1242,7 +1247,12 @@ impl OwnerDesk for Orchard {
         let account = if self.store.was_made(tap).await? {
             self.account(&ask.account_id).await?
         } else {
-            self.usable(&ask.account_id).await?
+            let account = self.usable(&ask.account_id).await?;
+            // A Lead at work goes on for whoever started it.
+            if !ask.working {
+                self.same_person(&account.id, &ask.signed_in)?;
+            }
+            account
         };
         let base = self.empty_notes(&view.project).await?;
         let shown = LeadShown {

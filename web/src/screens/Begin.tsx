@@ -11,7 +11,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useSeenEnd, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
-import { accountsChanged, approved, designChanged, instructions, notReady, terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, instructions, notReady, terms } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
@@ -187,7 +187,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { accountId: on.id, publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
+        const start = { ...chosenAccount(on), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id) };
         const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {

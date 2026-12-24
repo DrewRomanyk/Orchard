@@ -8,7 +8,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { askingFirst, Kept } from "./AskAgain.tsx";
-import { notReady, terms } from "./facts.ts";
+import { chosenAccount, notReady, terms } from "./facts.ts";
 import { LastRun, leadChanged, LOOK_FIRST, LookedAt, ranAs, Starts } from "./LeadRun.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Above, Line } from "./Needs.tsx";
@@ -60,7 +60,7 @@ function StartLead({ project, lead, talk, focus }: { project: string; lead: Lead
       {account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) =>
         void change.send<LeadMessage[], WriteToLead>(paths.leadTalk(project), {
-          accountId: was.lead.id, generation: was.run?.generation ?? 0, working: false, newest: was.newest, reviewed,
+          ...chosenAccount(was.lead), generation: was.run?.generation ?? 0, working: false, newest: was.newest, reviewed,
         }, { say: "The Lead has started and gets your message", shows: paths.read.leadTalk(project), focus })}>
         {account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Start the Lead"}
       </Act>

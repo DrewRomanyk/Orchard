@@ -160,6 +160,8 @@ export type AskLead = {
   requestId: string,
   version: number,
   accountId: string,
+  /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
+  signedIn?: string,
   /** The Lead's newest generation on screen, or 0. */
   generation: number,
   /** That run was still going on, so the question goes to it and nothing starts. */
@@ -321,6 +323,8 @@ export type ConfirmAccount = {
 export type Continue = {
   requestId: string,
   accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   publication: number,
   /** `Task.plan.version` on screen. */
   plan: number,
@@ -1415,6 +1419,8 @@ export type SkillText = {
 export type Start = {
   requestId: string,
   accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   publication: number,
   /** `Task.plan.version` on screen. */
   plan: number,
@@ -1736,6 +1742,8 @@ export type WriteToLead = {
   text?: string,
   /** The Lead's account, which this may start. */
   accountId: string,
+  /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
+  signedIn?: string,
   /** The Lead's newest generation on screen, or 0, and whether it was at work. */
   generation: number,
   working: boolean,

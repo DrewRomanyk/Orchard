@@ -63,13 +63,23 @@ export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | 
 export const terms = ({ id, name, available, why, pays, reach, budget, starts, asking, limit, risk, signedIn }: Account): Terms =>
   ({ id, name, pays, reach, budget, starts, ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }), ...(signedIn !== undefined && { signedIn }) });
 
+/** The account of a tap, for whoever was signed in on screen. */
+export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });
+
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   !same(was && now && !was.ready ? { ...was, ready: now.ready, signedIn: now.signedIn } : was, now);
 
+const withoutWho = ({ signedIn: _, ...rests }: Terms) => rests;
+
 /** With `chosen`, only that one counts: what the others cost is read when one of them is chosen. */
 export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): string | undefined {
   const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))].filter((a) => chosen === undefined || a.id === chosen);
-  const names = all.filter((a) => termsChanged(was.find((b) => b.id === a.id), now.find((b) => b.id === a.id))).map((a) => a.name);
-  return names.length ? `what ${list(names)} costs or may do` : undefined;
+  const changed = all.flatMap(({ id, name }) => {
+    const [before, after] = [was, now].map((terms) => terms.find((a) => a.id === id));
+    if (!termsChanged(before, after)) return [];
+    return [{ name, onlyWho: before && after && same(withoutWho(before), withoutWho(after)) }];
+  });
+  const [costs, people] = [changed.filter((a) => !a.onlyWho), changed.filter((a) => a.onlyWho)].map((all) => list(all.map((a) => a.name)));
+  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`].filter(Boolean).join(" and ") || undefined;
 }

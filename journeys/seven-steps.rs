@@ -456,7 +456,7 @@ finish
     };
     let refused = |(path, mut body): (String, Value)| {
         switch();
-        body["accountId"] = "codex".into();
+        orchard.choose(&mut body, "codex");
         let (status, said) = orchard.refused(&path, &body);
         assert_eq!(status, 422, "{path}: {said}");
         assert_eq!(said, "Codex is not signed in with ChatGPT.", "{path}");
@@ -509,6 +509,77 @@ finish
     assert!(orchard.stop().success());
 }
 
+/// Two people can have the same tool on one computer. The page shows the account of one of them, and
+/// the Host hears of the other only when it asks the tool for this very tap.
+#[test]
+fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
+    let place = Place::lasting();
+    let says = made_up(&place, "claude");
+    let is = |who: &str| {
+        says(&format!(
+            "echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \
+             \"email\": \"{who}@example.invalid\", \"orgId\": \"7\"}}'"
+        ));
+    };
+    place.script(
+        "implement",
+        r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#,
+    );
+    is("anna");
+    let orchard = Orchard::start_with_old_answers(&place);
+    let project = orchard.add_project(&place);
+    let lead = json!({ "accountId": "claude", "startsItself": false });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let runs = || place.rows("SELECT phase FROM runs").len();
+    let only_for_the_one_shown = |path: &str, mut body: Value| {
+        is("anna");
+        let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
+        assert_eq!(shown["available"], true, "{shown}");
+        orchard.choose(&mut body, "claude");
+        is("ben");
+        let before = runs();
+        let (status, why) = orchard.refused(path, &body);
+        let other = "Another person is signed in to this account now.";
+        assert!(status == 409 && why.starts_with(other), "{path}: {why}");
+        assert_eq!(runs(), before, "{path}");
+        // The owner read that, so this tap is for the other person.
+        orchard.choose(&mut body, "claude");
+        orchard.tap(path, &body);
+        assert_ne!(runs(), before, "{path}");
+    };
+    let task = orchard.add_task(&project, "Quiet hours");
+    let (path, body) = start(&orchard.task(&task), "Implement");
+    only_for_the_one_shown(&path, body);
+    // The made-up tool fails at once.
+    orchard.until_status(&task, "Implement", "stopped");
+    let (path, mut body) = resume(&orchard.task(&task), "Implement");
+    body["reviewed"] = true.into();
+    only_for_the_one_shown(&path, body);
+
+    let write = json!({
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+    });
+    only_for_the_one_shown(&format!("/api/projects/{project}/lead/messages"), write);
+    let began = Instant::now();
+    while orchard.get("/api/projects")[0]["lead"]["run"]["endedAt"].is_null() {
+        assert!(began.elapsed().as_secs() < 60);
+        sleep(Duration::from_millis(100));
+    }
+    let asks = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&asks, "Implement");
+    let question = orchard.until_status(&asks, "Implement", "asks")["requests"][0].clone();
+    let ask = json!({
+        "version": question["version"], "generation": 1, "working": false, "waiting": [],
+        "reviewed": true,
+    });
+    let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
+    only_for_the_one_shown(&path, ask);
+    assert!(orchard.stop().success());
+}
+
 /// A message that no run answered is only a word. Whatever happens around it, the Lead starts on
 /// somebody's Claude plan only when the owner taps.
 #[test]
@@ -542,7 +613,8 @@ finish
     orchard.tap(&set_lead, &on);
     let path = format!("/api/projects/{project}/lead/messages");
     let mut write = json!({
-        "text": "Where are we?", "accountId": "claude", "generation": 0, "working": false,
+        "text": "Where are we?", "accountId": "claude",
+        "signedIn": orchard.signed_in("claude"), "generation": 0, "working": false,
         "newest": 0, "reviewed": false,
     });
     orchard.tap(&path, &write);
@@ -579,6 +651,7 @@ finish
     workers_come_and_go("a Lead that was set again");
 
     write.as_object_mut().unwrap().remove("text");
+    orchard.choose(&mut write, "claude");
     write["generation"] = 1.into();
     write["newest"] = 1.into();
     write["reviewed"] = true.into();
@@ -629,7 +702,7 @@ esac
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "antigravity".into();
+    orchard.choose(&mut body, "antigravity");
     orchard.tap(&path, &body);
     let ended = orchard.until(&task, "Implement", |phase| phase["status"] == "stopped");
     let run = &phase(&ended, "Implement")["run"];
@@ -682,7 +755,7 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
     assert!(text(&shown["kept"]["at"]).ends_with('Z'), "{shown}");
     assert_eq!(account(), shown);
     let (path, mut body) = start(&orchard.task(&task), "Implement");
-    body["accountId"] = "codex".into();
+    orchard.choose(&mut body, "codex");
     let (status, said) = orchard.refused(&path, &body);
     assert_eq!(status, 422, "{said}");
     assert_eq!(said, format!("{why} That can pass, so try again."));
