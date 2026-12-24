@@ -10,7 +10,7 @@ import { short } from "../ui/words.ts";
  * How the owner gets exactly this commit to run tests that no check can. Orchard changes nothing in
  * their repository for it, so there is nothing that could look accepted or that has to be cleaned up.
  */
-export function TestIt({ result, how, phase }: { result: PhaseResult; how: Commands; phase: Phase }) {
+export function TestIt({ result, how, phase, open, onOpen }: { result: PhaseResult; how: Commands; phase: Phase; open: boolean; onOpen: (open: boolean) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useHandsOver(box, `r-${phase.id}`);
   const lines = { take: useRef<HTMLPreElement>(null), remove: useRef<HTMLPreElement>(null) };
@@ -29,8 +29,8 @@ export function TestIt({ result, how, phase }: { result: PhaseResult; how: Comma
     }
   };
   return (
-    <Collapsible ref={box} className="border-t border-border pt-3">
-      <CollapsibleTrigger>Test it yourself</CollapsibleTrigger>
+    <Collapsible ref={box} open={open} onOpenChange={onOpen} className="border-t border-border pt-3">
+      <CollapsibleTrigger id={`test-${phase.id}`}>Test it yourself</CollapsibleTrigger>
       <CollapsibleContent>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
           <p>

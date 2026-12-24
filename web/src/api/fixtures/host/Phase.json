@@ -12,6 +12,7 @@
     "purpose": "Make it work",
     "readOnly": false,
     "status": "ready",
+    "takenUp": [],
     "taskId": "t-1",
     "waiting": [],
     "wentAhead": false
@@ -149,6 +150,14 @@
       "says": "“Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet."
     },
     "status": "ready",
+    "takenUp": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "id": "m-0",
+        "kind": "note",
+        "text": "Keep the old name too."
+      }
+    ],
     "taskId": "t-1",
     "waiting": [
       {

@@ -655,6 +655,7 @@ fn phase(
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
             .map(message)
             .collect(),
+        taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -743,6 +744,9 @@ pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
     shown.iter().map(number).collect()
 }
 
+const OUTDATED: &str = "Said before the current approval, or before earlier work was reopened. \
+    Where it differs, the approved design counts.";
+
 pub fn message(message: &store::MessageView) -> Message {
     let mut text = message.text.clone();
     // Two options may have the same label.
@@ -768,6 +772,7 @@ pub fn message(message: &store::MessageView) -> Message {
             format!("The owner approved the design again. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
+        _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
@@ -1414,6 +1419,28 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_note_says_what_counts_where_it_differs() {
+        let note = |outdated| {
+            message(&store::MessageView {
+                id: 1,
+                kind: "note".into(),
+                about: String::new(),
+                text: "Ring twice.".into(),
+                consequence: String::new(),
+                commit: String::new(),
+                output: String::new(),
+                outdated,
+                author: "Drew".into(),
+                at: String::new(),
+            })
+            .text
+        };
+        assert_eq!(note(false), "Ring twice.");
+        assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
+        assert!(note(true).ends_with("the approved design counts."));
+    }
 
     #[test]
     fn a_moment_is_written_as_the_contract_says() {
