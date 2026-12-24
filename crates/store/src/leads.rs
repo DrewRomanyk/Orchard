@@ -438,8 +438,8 @@ impl Store {
         Ok(progress)
     }
 
-    /// Give the owner every question that was with a Lead for too long, and end each Lead whose
-    /// time is up. The Host must stop the workers this returns. It returns each of them, whichever
+    /// Give the owner every question that was with a Lead for too long, and end each run of a Lead or
+    /// in a thread whose time is up. The Host must stop the workers this returns. It returns each of them, whichever
     /// step found it, until [`Store::end_run`] recorded its end.
     pub async fn hand_up_overdue(&self, space: &str) -> Result<Vec<Worker>> {
         let mut tx = self.write().await?;
@@ -469,7 +469,7 @@ pub(crate) struct Overdue {
     questions: u64,
 }
 
-/// The only place that applies the time limits, for one Lead or for all of a space. Each question
+/// The only place that applies the time limits, for one Lead or thread or for all of a space. Each question
 /// that was with a Lead for too long goes to the owner. A Lead that took such a question, or whose
 /// own time is up, is fenced. One that read a message of the owner and owes the answer only loses the question.
 pub(crate) async fn end_overdue(
@@ -484,7 +484,7 @@ pub(crate) async fn end_overdue(
     let fenced: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE workers AS w SET state='fenced' WHERE space=?1 AND state='active'
         AND phase IN (SELECT id FROM phases WHERE space=?1 AND task IS NULL
-            AND project IS NOT NULL AND id=coalesce(?2,id))
+            AND id=coalesce(?2,id))
         AND (EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=w.space AND q.lead=w.phase
                 AND q.taken=1 AND q.deadline<=?3)
             AND NOT EXISTS (SELECT 1 FROM lead_messages m WHERE m.space=w.space
@@ -530,7 +530,7 @@ pub(crate) async fn end_overdue(
     })
 }
 
-/// Whether this worker may still change anything. A Lead whose time is up is fenced here, so
+/// Whether this worker may still change anything. A Lead or an agent in a thread whose time is up is fenced here, so
 /// commit also if the answer is no.
 pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     end_overdue(tx, &worker.space, Some(&worker.phase)).await?;
@@ -539,7 +539,7 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
 /// never less than before. Once it read a message of the owner, it has all the time that a run may
-/// have. Does nothing for a task's worker.
+/// have, and so does the agent of a thread. Does nothing for a task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -558,8 +558,10 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
         SELECT space, phase, generation, unixepoch(started_at)+60*?1 FROM runs
-        WHERE space=?2 AND phase=?3 AND generation=?4 AND EXISTS (SELECT 1 FROM lead_messages
+        WHERE space=?2 AND phase=?3 AND generation=?4 AND (EXISTS (SELECT 1 FROM lead_messages
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
+            OR EXISTS (SELECT 1 FROM thread_messages
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner'))
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)

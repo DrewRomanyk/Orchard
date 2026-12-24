@@ -103,7 +103,10 @@ async fn the_owner_writes_and_each_message_is_answered_by_a_run_that_reads_it_al
         .await?;
     let view = desk.thread(&id).await?;
     assert_eq!(view.begins, "Why is the build slow?");
-    assert_eq!((view.status, view.waits), (LeadStatus::Working, true));
+    assert_eq!(
+        (view.status, view.waits),
+        (LeadStatus::Working, Some(view.at))
+    );
     let standing = store.standing(&first).await?.unwrap();
     assert_eq!(
         (standing.is_for, standing.read_only),
@@ -124,7 +127,7 @@ async fn the_owner_writes_and_each_message_is_answered_by_a_run_that_reads_it_al
     ));
     assert!(matches!(desk.finishes(&first).await?, Progress::Saved(_)));
     let view = desk.thread(&id).await?;
-    assert_eq!((view.status, view.waits), (LeadStatus::Idle, false));
+    assert_eq!((view.status, view.waits), (LeadStatus::Idle, None));
     // Until nothing of it is left, no other one starts.
     assert!(view.is_ending);
     let early = desk.write(&id, Some("And now?")).await?;
@@ -185,7 +188,8 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
         .await?;
     desk.is_gone(&first).await?;
     let view = desk.thread(&id).await?;
-    assert_eq!((view.status, view.waits), (LeadStatus::Stopped, true));
+    assert_eq!(view.status, LeadStatus::Stopped);
+    assert!(view.waits.is_some());
     assert!(!view.needs_review, "it had no logins of its own");
     let states: Vec<_> = desk.says(&id).await?.into_iter().map(|one| one.1).collect();
     let (answered, waits) = (Some(TalkState::Answered), Some(TalkState::Waits));
@@ -208,6 +212,54 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     Ok(())
 }
 
+/// It has 15 minutes to read the owner's message, and 30 in all once it did.
+#[tokio::test]
+async fn a_run_has_as_much_time_as_one_of_a_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let began = async |worker: &Worker, minutes: i64| -> Result<()> {
+        sqlx::query(
+            "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||?||' minutes')
+            WHERE phase=?",
+        )
+        .bind(minutes)
+        .bind(&worker.phase)
+        .execute(&desk.raw)
+        .await?;
+        Ok(())
+    };
+    let (one, never_read) = desk.begin("One", order()).await?;
+    began(&never_read, 14).await?;
+    assert_eq!(store.hand_up_overdue("home").await?, []);
+    let (_, has_read) = desk.begin("Two", order()).await?;
+    began(&has_read, 14).await?;
+    store.talk_for_lead(&has_read, 20).await?.unwrap();
+    // The owner writes to it before Orchard looks again. It is over, so the page has to be read anew.
+    began(&never_read, 16).await?;
+    assert_eq!(desk.write(&one, Some("More")).await?, OLD);
+    assert_eq!(desk.thread(&one).await?.status, LeadStatus::Stopped);
+    assert_eq!(desk.says(&one).await?.len(), 1);
+    let ended = store.hand_up_overdue("home").await?;
+    assert_eq!(ended, std::slice::from_ref(&never_read));
+    store
+        .end_run(&never_read, Ending::Stopped, "", None)
+        .await?;
+    // The other one read its message at minute 14, so it has until minute 30.
+    let left: i64 = sqlx::query_scalar("SELECT at-unixepoch() FROM run_deadlines WHERE phase=?")
+        .bind(&has_read.phase)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!((15 * 60..=16 * 60).contains(&left), "{left}");
+    sqlx::query("UPDATE run_deadlines SET at=unixepoch() WHERE phase=?")
+        .bind(&has_read.phase)
+        .execute(&desk.raw)
+        .await?;
+    let late = store.reply_to_owner(&has_read, "a", 2, "Two.").await?;
+    assert_eq!(late, LeadSaid::Fenced);
+    assert_eq!(store.hand_up_overdue("home").await?, [has_read]);
+    Ok(())
+}
+
 /// It can guess the number of a message, or a run before it can have had it.
 #[tokio::test]
 async fn an_agent_answers_only_what_it_was_given() -> Result<()> {
@@ -225,7 +277,7 @@ async fn an_agent_answers_only_what_it_was_given() -> Result<()> {
     let said = store.reply_to_owner(&first, "c", one, "More.").await?;
     assert!(matches!(said, LeadSaid::Kept(_)));
     assert_eq!(desk.finishes(&first).await?, Progress::OwnerWaits);
-    assert!(desk.thread(&id).await?.waits);
+    assert!(desk.thread(&id).await?.waits.is_some());
 
     // The first run gets it and dies. The next one has to read it as well.
     store.talk_for_lead(&first, 20).await?.unwrap();

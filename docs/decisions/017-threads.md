@@ -4,7 +4,9 @@ Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/iss
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
-**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the talk again: the last 200 messages with at most 60,000 characters, and every message that waits for an answer. The agent is told how many are left out. No run belongs to two threads.
+**It uses what a Lead has:** the talk, the run and its log, an account with its budget, the choice of model and effort, "Stop", "Ask again" and "I looked at its log". Each message is a new run that reads the talk again: the last 200 messages with at most 60,000 characters together, and every message that waits for an answer, also if it is older or longer. Of those that wait it gets 20 at a time, the oldest first. The agent is told how many messages between these are missing, and how many still wait. No run belongs to two threads.
+
+**A run has the same time as one of a Lead:** 30 minutes, or 15 if it never reads the message. Then Orchard stops it, and the message waits for a tap. Otherwise a run that hangs would hold its account for ever, and the owner would not hear of it.
 
 ## What it reaches
 
@@ -16,7 +18,7 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 
 ## What starts one
 
-Only the owner's tap, on every account. "Send and start" says who pays. A message to an agent at work starts nothing, and the agent reads it before it ends. If the agent ends before that, the message waits for a tap.
+Only the owner's tap, on every account. "Send and start" says who pays. A message to an agent at work starts nothing, and the agent reads it before it ends. If the agent ends before that, the message waits for a tap. A pause belongs to a project, so it never holds a thread.
 
 ## Turning it into a task
 

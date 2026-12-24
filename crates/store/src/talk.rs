@@ -138,7 +138,8 @@ fn view((seq, by, says, at, state): Row) -> TalkView {
 #[derive(Debug, PartialEq, Eq)]
 pub struct TalkForLead {
     pub lines: Vec<TalkView>,
-    /// How many older ones it does not get.
+    /// How many it does not get. They are older than the last `limit`, but one that waits can stand
+    /// before them.
     pub left_out: i64,
     /// How many newer ones of the owner wait until it answered these.
     pub more: i64,

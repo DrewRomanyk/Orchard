@@ -1080,9 +1080,6 @@ sent! {
         at: String,
         /// `stopped` says that the last run did not end normally, also if the owner stopped it.
         status: LeadStatus,
-        /// A message of the owner has no answer and no agent is at work, so it needs a tap.
-        /// `POST /api/threads/:id/messages` without a text starts one for it.
-        waits: bool,
         /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
         /// moment. If it takes long, the log says why.
         is_ending: bool,
@@ -1090,6 +1087,11 @@ sent! {
         needs_review: bool,
         /// The newest one.
         run: Run,
+        ;
+        /// A message of the owner has no answer, no agent is at work and nothing of the last run is
+        /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
+        /// for it. This is when the owner wrote the oldest of them.
+        waits: String,
     }
 
     struct ThreadMessage {

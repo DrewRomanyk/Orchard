@@ -260,8 +260,8 @@ impl Tool {
             Self::TakeMessages => {
                 "Read the `conversation` between you and the owner, oldest first. `from` is `owner` \
                  for them and `lead` for you: earlier runs of this thread wrote that. Answer what \
-                 has the state `with_lead`. If `conversationLeftOut` is there, that many older \
-                 messages are missing, so say it if they could matter. If `conversationMore` is \
+                 has the state `with_lead`. If `conversationLeftOut` is there, that many \
+                 messages between these are missing, so say it if they could matter. If `conversationMore` is \
                  there, that many newer ones wait: call this again once you answered these. Call it \
                  before you start and before you finish, because the owner can write meanwhile."
             }

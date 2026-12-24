@@ -882,7 +882,7 @@ pub fn thread(status: LeadStatus) -> Thread {
         newest: 4,
         at: s(AT),
         status,
-        waits: stopped,
+        waits: stopped.then(|| s(AT)),
         is_ending: false,
         needs_review: stopped,
         run: run(),

@@ -96,7 +96,7 @@ fn the_owner_asks_reads_and_asks_on_without_a_project() {
     assert_eq!(thread["begins"], "Why is the export slow?");
     let first = until(&orchard, &thread, "idle");
     let (ending, waits) = (&first["run"]["ending"], &first["waits"]);
-    assert_eq!((ending, waits), (&json!("finished"), &json!(false)));
+    assert_eq!((ending, waits), (&json!("finished"), &Value::Null));
     // What it left in its folder is kept apart, and the next run begins with nothing.
     assert_eq!(first["run"]["setAside"]["files"], 1);
 
@@ -189,7 +189,7 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     let more = orchard.tap(&at(&thread, "/messages"), &write(&now, Some("Two")));
     assert_eq!(
         (&more["run"]["generation"], &more["waits"]),
-        (&json!(1), &json!(false))
+        (&json!(1), &Value::Null)
     );
     // An older page does not know of it.
     let (status, _) = orchard.refused(&at(&thread, "/messages"), &write(&now, Some("Three")));
@@ -201,7 +201,8 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     let lost = until(&orchard, &thread, "stopped");
     assert_eq!(
         (&lost["run"]["ending"], &lost["waits"]),
-        (&json!("lost"), &json!(true))
+        (&json!("lost"), &now["at"]),
+        "since the oldest one"
     );
     assert_eq!(orchard.get("/api/inbox")["threads"], json!([thread["id"]]));
     let states = orchard.get(&at(&thread, "/messages"));
@@ -224,7 +225,7 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     let stopped = until(&orchard, &thread, "stopped");
     assert_eq!(
         (&stopped["run"]["ending"], &stopped["waits"]),
-        (&json!("stopped"), &json!(true))
+        (&json!("stopped"), &now["at"])
     );
 
     // Every message is read and answered by the next one.
@@ -235,7 +236,7 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     );
     orchard.tap(&at(&thread, "/messages"), &write(&stopped, None));
     let done = until(&orchard, &thread, "idle");
-    assert_eq!(done["waits"], false);
+    assert_eq!(done["waits"], Value::Null);
     assert_eq!(
         says(&orchard, &thread),
         ["owner: One", "owner: Two", "agent: Both."]
@@ -243,6 +244,83 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     assert_eq!(orchard.get("/api/inbox")["threads"], json!([]));
     let (status, why) = orchard.refused(&at(&thread, "/messages"), &write(&done, None));
     assert_eq!(status, 400, "there is nothing to answer: {why}");
+}
+
+/// It has the time of a Lead's run. Without a limit it would hold its account for ever, and nobody
+/// would hear of it.
+#[test]
+fn an_agent_that_hangs_is_stopped_at_its_limit_and_its_message_waits() {
+    let place = Place::new();
+    place.script("thread", "call take_messages {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "One");
+    until_taken(&orchard, &thread);
+    let minutes = place.rows(
+        "SELECT CAST((at-unixepoch(started_at))/60 AS TEXT)
+        FROM run_deadlines JOIN runs USING(space,phase,generation)",
+    );
+    assert_eq!(minutes, ["30"]);
+    place.sql("UPDATE run_deadlines SET at=unixepoch()-1");
+    let over = until(&orchard, &thread, "stopped");
+    assert_eq!(over["run"]["ending"], "stopped");
+    let why = text(&over["run"]["detail"]);
+    assert!(
+        why.contains("in a thread") && why.contains("30 minutes"),
+        "{why}"
+    );
+    assert_eq!(orchard.get("/api/inbox")["threads"], json!([thread["id"]]));
+}
+
+/// What the agent gets of a long talk, and what it hears about the rest.
+#[test]
+fn an_agent_reads_as_much_of_a_long_talk_as_the_page_says() {
+    let place = Place::new();
+    place.script("thread", "hang\n");
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    started(&orchard, "One");
+    let run = run_of(&place, 1);
+    // So many of each, one after the other, and how long each is. `None` is a word of an agent.
+    let reads = |talk: &[(Option<&str>, u32, u32)]| {
+        place.sql("DELETE FROM thread_messages");
+        for (speaker, count, long) in talk {
+            place.sql(&format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{count})
+                INSERT INTO thread_messages(space,phase,speaker,written_by,says,generation,call)
+                SELECT space, phase, '{}', 'one', replace(hex(zeroblob({long})),'00','ä'), {}
+                FROM threads, n",
+                speaker.unwrap_or("agent"),
+                if speaker.is_some() {
+                    "NULL, NULL"
+                } else {
+                    "1, hex(randomblob(8))"
+                },
+            ));
+        }
+        let talk = call(&place, &run, "take_messages", &json!({})).unwrap();
+        let got = talk["conversation"].as_array().unwrap();
+        let waits = got.iter().filter(|one| one["state"] == "with_lead").count();
+        let number = |field: &str| talk[field].as_i64().unwrap_or(0);
+        (
+            got.len(),
+            waits,
+            number("conversationLeftOut"),
+            number("conversationMore"),
+        )
+    };
+    let owner = Some("owner");
+    // Twenty without an answer at a time.
+    assert_eq!(reads(&[(owner, 20, 1)]), (20, 20, 0, 0));
+    assert_eq!(reads(&[(owner, 21, 1)]), (20, 20, 0, 1));
+    // The last 200, and one that waits is there even if it is older.
+    assert_eq!(reads(&[(None, 199, 1), (owner, 1, 1)]), (200, 1, 0, 0));
+    assert_eq!(reads(&[(None, 200, 1), (owner, 1, 1)]), (200, 1, 1, 0));
+    assert_eq!(reads(&[(owner, 1, 1), (None, 201, 1)]), (201, 1, 1, 0));
+    // At most 60,000 characters, but one that waits is there whole.
+    assert_eq!(reads(&[(None, 2, 29_999), (owner, 1, 2)]), (3, 1, 0, 0));
+    assert_eq!(reads(&[(None, 2, 29_999), (owner, 1, 3)]), (2, 1, 1, 0));
+    assert_eq!(reads(&[(None, 1, 1), (owner, 16, 4_000)]), (16, 16, 1, 0));
 }
 
 fn until_taken(orchard: &Orchard, thread: &Value) {

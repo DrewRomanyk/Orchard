@@ -78,6 +78,7 @@ pub enum Why {
     Dropped,
     Paused,
     TooLate,
+    ThreadTooLate,
     /// It began to work without Orchard's tools, and will not find them later.
     NoTools,
     Closing,
@@ -94,6 +95,10 @@ impl Why {
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
+            Self::ThreadTooLate => {
+                "Stopped because its time was up. A run in a thread has 30 minutes, or 15 if it \
+                 never reads your message."
+            }
             Self::NoTools => {
                 "Antigravity started without Orchard's tools. Nothing was changed. Try again."
             }

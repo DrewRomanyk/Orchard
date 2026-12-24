@@ -410,8 +410,9 @@ impl ReaderDesk for Orchard {
                 project: None,
                 task: None,
                 phase: None,
-                since: Some(one.at),
-                said: Some(words(WrittenBy::Owner, &one.begins)),
+                since: one.waits,
+                // The page has the message. `begins` is the first one, which can be answered.
+                said: None,
                 page: self.page(&format!("threads/{}", one.id)),
             });
         }

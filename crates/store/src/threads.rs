@@ -11,7 +11,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
-    leads::{Newest, next_run},
+    leads::{Newest, end_overdue, next_run},
     pauses::For,
     projects::dispatch,
     read::{LeadStatus, RunView, models},
@@ -31,8 +31,8 @@ pub struct ThreadView {
     pub newest: i64,
     /// When that was written.
     pub at: String,
-    /// The owner wrote something that has no answer.
-    pub waits: bool,
+    /// When the owner wrote the oldest message that has no answer.
+    pub waits: Option<String>,
     /// An agent wrote something that the owner did not have on screen yet.
     pub unread: bool,
     /// `Idle` if its newest run ended normally.
@@ -125,6 +125,10 @@ impl Store {
         let Some(phase) = phase_of(&mut tx, space, thread).await? else {
             return Ok(Refusal::Missing.into());
         };
+        if end_overdue(&mut tx, space, Some(&phase)).await?.fenced {
+            tx.commit().await?;
+            return Ok(Refusal::Outdated.into());
+        }
         let (newest, waits): (i64, bool) = sqlx::query_as(
             "SELECT max(seq), max(speaker='owner' AND answer IS NULL) FROM thread_messages
             WHERE space=? AND phase=?",
@@ -269,8 +273,8 @@ const THREADS: &str = concat!(
         w.own_logins=1 AND w.reviewed_by IS NULL AS unseen, n.seq AS newest, n.at,
         (SELECT says FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             ORDER BY m.seq LIMIT 1) AS begins,
-        EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
-            AND m.speaker='owner' AND m.answer IS NULL) AS waits,
+        (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
+            AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.seq>t.seen AND m.speaker='agent') AS unread, ",
     models!(),

@@ -116,13 +116,19 @@ impl Orchard {
         }
     }
 
-    /// Gives the owner what was with a Lead for too long, and ends that Lead.
+    /// Gives the owner what was with a Lead for too long, and ends that Lead. Also ends a run in a
+    /// thread whose time is up.
     pub(super) async fn stop_overdue_leads(&self) {
         let _turn = self.owner_turn.lock().await;
         match self.store.hand_up_overdue(SPACE).await {
             Ok(fenced) => {
                 for worker in fenced {
-                    self.halt(&worker, Why::TooLate);
+                    let is_for = self.standing(&worker).await.map(|found| found.is_for);
+                    let why = match is_for {
+                        Ok(RunFor::Thread) => Why::ThreadTooLate,
+                        _ => Why::TooLate,
+                    };
+                    self.halt(&worker, why);
                 }
             }
             Err(error) => eprintln!("Overdue questions could not be looked up: {error}"),

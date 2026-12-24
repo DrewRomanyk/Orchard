@@ -417,7 +417,7 @@ told! {
         /// Only for a Lead or in a thread. What the owner and its agents wrote, oldest first.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         conversation: Vec<LeadMessage>,
-        /// How many older ones are left out.
+        /// How many are left out. In a thread, one that waits can stand before them.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_left_out: i64,
         /// How many newer ones of the owner wait until these are answered.

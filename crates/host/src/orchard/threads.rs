@@ -83,14 +83,13 @@ impl Orchard {
             self.may_begin(&start.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
-        let account = if self.store.was_made(tap).await? {
-            self.account(&start.account_id).await?
+        let (account, base) = if self.store.was_made(tap).await? {
+            (self.account(&start.account_id).await?, String::new())
         } else {
             let account = self.usable(&start.account_id).await?;
             self.same_person(&account.id, &start.signed_in)?;
-            account
+            (account, self.no_files().await?)
         };
-        let base = self.no_files().await?;
         let order = self.order(&account, 0, 0, &asks);
         let begun = (self.store).start_thread(tap, &start.text, &base, order);
         let id = match did(begun.await?).map_err(about_a_thread)? {
@@ -123,14 +122,14 @@ impl Orchard {
             self.may_begin(&write.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
-        let account = if write.working || self.store.was_made(tap).await? {
-            self.account(&write.account_id).await?
+        // Only a run that starts needs a base.
+        let (account, base) = if write.working || self.store.was_made(tap).await? {
+            (self.account(&write.account_id).await?, String::new())
         } else {
             let account = self.usable(&write.account_id).await?;
             self.same_person(&account.id, &write.signed_in)?;
-            account
+            (account, self.no_files().await?)
         };
-        let base = self.no_files().await?;
         let shown = TalkShown {
             generation: write.generation,
             working: write.working,
@@ -192,7 +191,7 @@ impl Orchard {
     }
 }
 
-/// The newest ones with `most` characters together, and how many older ones that leaves out. What
+/// The newest ones with `most` characters together, and how many others that leaves out. What
 /// waits for an answer always stays.
 fn that_fit(lines: Vec<TalkView>, most: usize) -> (Vec<TalkView>, i64) {
     let waits = |line: &TalkView| {
@@ -230,16 +229,17 @@ fn shown(view: &ThreadView) -> Thread {
             Status::Working => LeadStatus::Working,
             Status::Stopped => LeadStatus::Stopped,
         },
-        waits: needs_a_tap(view),
+        waits: view.waits.clone().filter(|_| needs_a_tap(view)),
         is_ending: view.is_ending,
         needs_review: view.needs_review,
         run: show::run(&view.run),
     }
 }
 
-/// Nothing starts by itself in a thread.
+/// Nothing starts by itself in a thread. While something of the last run is left, a tap would be
+/// refused, so it waits a moment longer.
 pub(super) fn needs_a_tap(view: &ThreadView) -> bool {
-    view.waits && view.status != Status::Working
+    view.waits.is_some() && view.status != Status::Working && !view.is_ending
 }
 
 fn message(view: TalkView) -> ThreadMessage {
@@ -255,6 +255,47 @@ fn message(view: TalkView) -> ThreadMessage {
         text: told.text,
         state: told.state,
     }
+}
+
+#[test]
+fn a_tap_is_asked_for_only_when_it_can_start_something() {
+    let view = |waits: bool, status, is_ending| ThreadView {
+        id: "h1".into(),
+        phase: "p1".into(),
+        begins: "One".into(),
+        newest: 1,
+        at: String::new(),
+        waits: waits.then(String::new),
+        unread: false,
+        status,
+        is_ending,
+        needs_review: false,
+        run: store::RunView {
+            generation: 1,
+            account: "codex".into(),
+            publication: 0,
+            revision: 0,
+            base: String::new(),
+            started_at: String::new(),
+            ended_at: None,
+            ending: None,
+            detail: String::new(),
+            limited_until: None,
+            set_aside: None,
+            stopped: !is_ending,
+            automatic: false,
+            asks: store::Asks::default(),
+            models: None,
+        },
+    };
+    assert!(needs_a_tap(&view(true, Status::Stopped, false)));
+    assert!(needs_a_tap(&view(true, Status::Idle, false)));
+    assert!(!needs_a_tap(&view(false, Status::Stopped, false)));
+    assert!(!needs_a_tap(&view(true, Status::Working, false)));
+    assert!(
+        !needs_a_tap(&view(true, Status::Stopped, true)),
+        "it would be refused"
+    );
 }
 
 #[test]
