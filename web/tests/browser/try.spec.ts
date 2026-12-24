@@ -205,9 +205,9 @@ test("a project that does not say how leads to its settings, and an open questio
 
 test("a tap on Stop never decides about the result, however late it comes", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("tasks/t-late");
+  // Before the page opens. What changes on it has to be read before anything can be accepted.
   mock.phase("t-late-build")[0].checks.forEach((check) => { check.state = "pass"; });
-  mock.changed(["t-late"], []);
+  await orchard.open("tasks/t-late");
   await go(page).click();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
