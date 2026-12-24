@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::{
-    Disposition, RoutePolicy, Trigger,
+    Disposition, RoutePolicy, RunFor, Trigger,
     delivery::QUESTION,
     handoff::Blocked,
     lead::{LastRun, MINUTES, RUN_MINUTES, Skip, may_start_for_owner, may_take},
@@ -366,7 +366,7 @@ impl Store {
     pub async fn finish_lead(&self, lead: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
         let facts = PhaseFacts::read(&mut tx, &lead.space, &lead.phase).await?;
-        if facts.is_some_and(|facts| facts.task.is_some()) {
+        if facts.is_some_and(|facts| !matches!(facts.is_for, RunFor::Lead { .. })) {
             return Ok(Progress::WrongRole);
         }
         if !may_act(&mut tx, lead).await? {
@@ -781,7 +781,7 @@ pub(crate) async fn hand_up(
 /// the Host can have changed what its account may do. A question that the owner gave it needs only
 /// what the owner's own request needs.
 ///
-/// Does nothing for a task's worker.
+/// Does nothing for any other worker.
 pub(crate) async fn withdraw_refused(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -789,10 +789,10 @@ pub(crate) async fn withdraw_refused(
 ) -> Result<()> {
     let space = &worker.space;
     let facts = PhaseFacts::read(tx, space, &worker.phase).await?;
-    let Some(facts) = facts.filter(|facts| facts.task.is_none()) else {
+    let Some(RunFor::Lead { project }) = facts.map(|facts| facts.is_for) else {
         return Ok(());
     };
-    let Some(lead) = Lead::read(tx, space, &facts.project).await? else {
+    let Some(lead) = Lead::read(tx, space, &project).await? else {
         return Ok(());
     };
     // They were counted when they arrived.

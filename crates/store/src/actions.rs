@@ -61,7 +61,7 @@ impl Store {
         }
         let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
         // A Lead has no outside actions.
-        let Some(facts) = facts.filter(|facts| facts.task.is_some()) else {
+        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
             return Ok(Refusal::Missing.into());
         };
         sqlx::query(sql)
@@ -70,7 +70,7 @@ impl Store {
             .bind(kind)
             .execute(&mut *tx)
             .await?;
-        tap.record(&mut tx, &what, phase, Some(&facts.project))
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

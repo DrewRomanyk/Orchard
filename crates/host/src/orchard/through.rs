@@ -4,6 +4,7 @@
 
 use std::{collections::HashSet, path::Path, pin::pin, time::Duration};
 
+use orchard_core::RunFor;
 use orchard_runner::{
     Assignment, Effort, Ending as Exit, Failure, Reset,
     contract::{
@@ -22,7 +23,7 @@ use super::{
     attached::NOT_AGREED,
     blocking, fault, places,
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
-    runs::{End, LAST_WORDS, LEAD, Remains, WORKER, Why},
+    runs::{End, LAST_WORDS, Remains, Why},
 };
 use crate::{
     RunFile, hash, secret,
@@ -133,16 +134,16 @@ impl Orchard {
 
         let standing = self.standing(worker).await?;
         let (task, phase, _) = self.names(&standing, worker).await?;
-        let title = match &standing.task {
-            Some(_) => format!("{task}: {phase}"),
-            None => format!(
-                "Lead of {}",
-                self.project_view(&standing.project).await?.name
-            ),
+        let title = match &standing.is_for {
+            RunFor::Task { .. } => format!("{task}: {phase}"),
+            RunFor::Lead { project } => {
+                format!("Lead of {}", self.project_view(project).await?.name)
+            }
+            RunFor::Thread => return Err(super::no_threads_yet()),
         };
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
-        if standing.task.is_some() {
+        if standing.is_for.task().is_some() {
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
             let tools = move || {
                 let (path, places) = (&orchard.options.path, &orchard.places);
@@ -170,11 +171,7 @@ impl Orchard {
             files: full(&notes)?,
         };
         let title = said(&title).chars().take(200).collect::<String>();
-        let role = if standing.task.is_some() {
-            WORKER
-        } else {
-            LEAD
-        };
+        let role = assignment.task.clone();
         let readable = self.places.readable(worker);
         let demands = Prepare {
             run: ask.run.clone(),

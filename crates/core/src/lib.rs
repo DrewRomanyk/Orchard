@@ -12,8 +12,11 @@ pub mod point;
 pub mod question;
 #[cfg(test)]
 mod random;
+mod run_for;
 pub mod stack;
 pub mod wait;
+
+pub use run_for::RunFor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subscription {
