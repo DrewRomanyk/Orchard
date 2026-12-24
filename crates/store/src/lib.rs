@@ -42,7 +42,7 @@ pub use host::{
     Standing, Worked,
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
-pub use lead_accepts::{LeadAnswer, OfferView, ToOffer};
+pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use pauses::{InProject, PauseShown, PauseView, Paused, Running};
@@ -191,8 +191,10 @@ impl Store {
             return Err(Error::Configuration(why.into()));
         }
         if version < OFFERED {
-            // It has results since then, not only questions. A view holds no data.
+            // The queue has results since then, and both only what the Host itself wrote. A view holds
+            // no data.
             tx.execute("DROP VIEW IF EXISTS lead_queue").await?;
+            tx.execute("DROP VIEW IF EXISTS resting_questions").await?;
         }
         if version < 4 {
             // It moved a task up whenever its merge was read again.

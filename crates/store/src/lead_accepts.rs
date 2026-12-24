@@ -6,21 +6,20 @@ use orchard_core::{
     RoutePolicy,
     accept::{Checks, Seen, Who, doubts},
     delivery::RESULT,
-    document::says_something_about,
-    lead::{MINUTES, Skip},
+    document::Mentions,
+    lead::MINUTES,
     phase::Status,
     review::Word,
     touched::Touched,
 };
-use sqlx::{Error, Result, Row, SqliteConnection};
+use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    checks::{CheckState, required_checks},
+    checks::{CheckState, ProjectCheck, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
-    pauses::For,
     results::{Decided, Proposal},
     values::{from_json, json},
     who_accepts::{InForce, in_force},
@@ -32,12 +31,16 @@ use crate::{
 pub struct ToOffer {
     pub result: String,
     pub project: String,
-    /// Where the work of the phase began.
-    pub base: String,
+    /// Where the work of the phase began, or `None` if nobody knows.
+    pub base: Option<String>,
     pub commit: String,
-    /// What the checks run, each as program and arguments.
-    pub commands: Vec<Vec<String>>,
+    /// The number of the setting that lets the Lead accept it.
+    pub setting: i64,
+    pub checks: Vec<Ran>,
 }
+
+/// A check with the number of its attempt on the commit of a result.
+pub type Ran = (ProjectCheck, i64);
 
 /// How the owner sees that a result is or was with the Lead.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +74,7 @@ pub(crate) enum Which<'a> {
     TakenIn(&'a str),
     HeldIn(&'a str),
     With(&'a str),
+    OfTask(&'a str),
     /// With this Lead or with any, and due by this second.
     Due(Option<&'a str>, i64),
     One(&'a str),
@@ -93,6 +97,11 @@ pub(crate) async fn to_owner(
             i64::MAX,
         ),
         Which::With(id) => ("lead=?3", Some(id), i64::MAX),
+        Which::OfTask(id) => (
+            "asks IN (SELECT id FROM phases WHERE space=?2 AND task=?3)",
+            Some(id),
+            i64::MAX,
+        ),
         Which::Due(id, until) => ("lead=coalesce(?3,lead)", id, until),
         Which::One(id) => ("result=?3", Some(id), i64::MAX),
     };
@@ -128,42 +137,36 @@ impl Store {
     pub async fn results_to_offer(&self, space: &str) -> Result<Vec<ToOffer>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT r.id, r.phase, r.files, f.project, f.started_from,
-            (SELECT json_group_array(json_extract(s.item,'$[1]')) FROM check_states s
-                WHERE s.space=r.space AND s.phase=r.phase AND s.files=r.files) AS commands
+            "SELECT r.id, r.phase, r.files, f.project, f.started_from
             FROM results r JOIN phase_facts f USING(space,phase)
             JOIN tasks t ON t.space=f.space AND t.id=f.task
-            JOIN who_accepts w ON w.space=t.space AND w.project=t.project
-                AND w.snapshot=t.snapshot AND w.ended_at IS NULL AND r.at>=w.set_at
-            WHERE r.space=? AND r.decision IS NULL AND r.superseded=0
+            JOIN counting_settings c ON c.space=t.space AND c.task=t.id
+            JOIN who_accepts w ON w.space=t.space AND w.project=t.project AND w.number=c.number
+            WHERE r.space=? AND r.at>w.set_at AND r.decision IS NULL AND r.superseded=0
             AND r.publication=f.publication
             AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space=t.space AND x.task=t.id
                 AND x.taken_up IS NULL)
             AND NOT EXISTS (SELECT 1 FROM result_offers o WHERE o.space=r.space AND o.result=r.id)
             AND NOT EXISTS (SELECT 1 FROM check_states s WHERE s.space=r.space
                 AND s.phase=r.phase AND s.files=r.files AND s.state IN ('waiting','running'))
-            GROUP BY r.id ORDER BY r.rowid",
+            ORDER BY r.rowid",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
         let mut all = vec![];
         for row in rows {
-            if for_lead(&mut tx, space, row.try_get("phase")?)
-                .await?
-                .is_none()
-            {
+            let (phase, commit): (&str, String) = (row.try_get("phase")?, row.try_get("files")?);
+            let Some(setting) = for_lead(&mut tx, space, phase).await? else {
                 continue;
-            }
-            let commands: Vec<Vec<String>> = from_json(row.try_get("commands")?)?;
-            let commit: String = row.try_get("files")?;
-            let base: Option<String> = row.try_get("started_from")?;
+            };
             all.push(ToOffer {
                 result: row.try_get("id")?,
                 project: row.try_get("project")?,
-                base: base.unwrap_or_else(|| commit.clone()),
+                base: row.try_get("started_from")?,
+                setting: setting.number,
+                checks: ran(&mut tx, space, phase, &commit).await?,
                 commit,
-                commands,
             });
         }
         Ok(all)
@@ -171,14 +174,16 @@ impl Store {
 
     /// Give a result of [`Store::results_to_offer`] to the project's Lead, or let the owner have it
     /// with the reason. A Lead gets it by the rule for questions, and it counts as one. `touched` is
-    /// about exactly its commit. This starts nothing. [`Store::start_lead`] does.
+    /// about exactly its commit and its checks, so this compares what they were with the present. It
+    /// starts nothing. [`Store::start_lead`] does.
     pub async fn offer_result(
         &self,
         space: &str,
-        result: &str,
+        new: &ToOffer,
         touched: &Touched,
         policy: RoutePolicy,
     ) -> Result<bool> {
+        let result = &*new.result;
         let mut tx = self.write().await?;
         let touches = Touches::Result(result);
         if touches.refused(&mut tx, space).await?.is_some() {
@@ -187,22 +192,25 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
-        let Some(setting) = for_lead(&mut tx, space, &found.phase).await? else {
+        let setting = for_lead(&mut tx, space, &found.phase).await?;
+        // One that was given since is another right, and only for results after it.
+        let Some(setting) = setting.filter(|one| one.number == new.setting) else {
             return Ok(false);
         };
-        let new = sqlx::query(
-            "INSERT INTO result_offers(space,result,setting,touched,deadline)
-            VALUES (?,?,?,?,unixepoch()+60*?) ON CONFLICT DO NOTHING",
+        let stored = sqlx::query(
+            "INSERT INTO result_offers(space,result,setting,touched,checks,deadline)
+            VALUES (?,?,?,?,?,unixepoch()+60*?) ON CONFLICT DO NOTHING",
         )
         .bind(space)
         .bind(result)
         .bind(setting.number)
         .bind(kept(touched))
+        .bind(json(&new.checks))
         .bind(MINUTES)
         .execute(&mut *tx)
         .await?;
         let waits = found.facts.status == Status::Result && found.waits(&found.files);
-        if new.rows_affected() == 0 || !waits {
+        if stored.rows_affected() == 0 || !waits {
             return Ok(false);
         }
         let project = &found.facts.project;
@@ -210,20 +218,27 @@ impl Store {
         let because = match &lead {
             None => Some("The project has no Lead.".into()),
             Some(lead) => {
-                let why = may_have(&mut tx, space, lead, &found, result, policy).await?;
-                match why {
-                    Some(why) => Some(why.into()),
-                    None => {
-                        why_owner(
-                            &mut tx,
-                            space,
-                            &found,
-                            result,
-                            &setting,
-                            touched,
-                            &lead.account,
-                        )
-                        .await?
+                let generation =
+                    sqlx::query_scalar("SELECT generation FROM results WHERE space=? AND id=?")
+                        .bind(space)
+                        .bind(result)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                let maker = Worker {
+                    space: space.into(),
+                    phase: found.phase.clone(),
+                    generation,
+                };
+                match lead.may_take_from(&mut tx, policy, &maker).await? {
+                    Err(why) => Some(why.words().into()),
+                    Ok(()) => {
+                        let seen = Offered {
+                            setting,
+                            touched: new.base.as_ref().map(|_| touched.clone()),
+                            checks: new.checks.clone(),
+                        };
+                        let account = &lead.account;
+                        why_owner(&mut tx, space, &found, result, &seen, account).await?
                     }
                 }
             }
@@ -279,7 +294,7 @@ impl Store {
         let space = &lead.space;
         let reason = reason.trim();
         let mut tx = self.write().await?;
-        let (found, touched) = match open_for(&mut tx, lead, result, None, policy).await? {
+        let (found, seen) = match open_for(&mut tx, lead, result, None, policy).await? {
             Ok(open) => open,
             Err(answer) => {
                 // What it may not have any more is with the owner now.
@@ -293,10 +308,6 @@ impl Store {
         if found.facts.status != Status::Result {
             return Ok(LeadAnswer::Missing);
         }
-        let setting = for_lead(&mut tx, space, &found.phase).await?;
-        // The queue has it only as long as its setting counts, and a phase has only one.
-        let setting =
-            setting.ok_or_else(|| Error::Decode("a result is with a Lead by no right".into()))?;
         let account: String = sqlx::query_scalar(
             "SELECT account FROM runs WHERE space=? AND phase=? AND generation=?",
         )
@@ -305,7 +316,7 @@ impl Store {
         .bind(lead.generation)
         .fetch_one(&mut *tx)
         .await?;
-        let why = why_owner(&mut tx, space, &found, result, &setting, &touched, &account).await?;
+        let why = why_owner(&mut tx, space, &found, result, &seen, &account).await?;
         if let Some(why) = why {
             to_owner(&mut tx, space, Which::One(result), &why).await?;
             tx.commit().await?;
@@ -318,7 +329,7 @@ impl Store {
             despite_checks: false,
             role: "lead",
             permission: "setting",
-            setting: Some(setting.number),
+            setting: Some(seen.setting.number),
             generation: Some(lead.generation),
             reason,
         };
@@ -406,35 +417,38 @@ impl Store {
     }
 }
 
+/// What Orchard saw when it offered a result.
+struct Offered {
+    setting: InForce,
+    /// `None` if nobody knows where the work began.
+    touched: Option<Touched>,
+    checks: Vec<Ran>,
+}
+
+/// The checks that count for this phase, as they ran on its current commit.
+async fn ran(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    commit: &str,
+) -> Result<Vec<Ran>> {
+    let all: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT item, attempt FROM check_states WHERE space=? AND phase=? AND files=? ORDER BY place",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(commit)
+    .fetch_all(tx)
+    .await?;
+    let all = all.into_iter();
+    all.map(|(check, attempt)| Ok((from_json(&check)?, attempt)))
+        .collect()
+}
+
 /// The setting of this phase, if it lets the Lead accept.
 async fn for_lead(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<InForce>> {
     let setting = in_force(tx, space, phase).await?;
     Ok(setting.filter(|one| one.accepts.who == Who::LeadWhenSure))
-}
-
-/// Why this Lead gets no results now, by the rule for questions.
-async fn may_have(
-    tx: &mut SqliteConnection,
-    space: &str,
-    lead: &Lead,
-    found: &Proposal,
-    result: &str,
-    policy: RoutePolicy,
-) -> Result<Option<&'static str>> {
-    let by_itself: bool = sqlx::query_scalar(
-        "SELECT w.automatic FROM results r JOIN workers w USING(space,phase,generation)
-        WHERE r.space=? AND r.id=?",
-    )
-    .bind(space)
-    .bind(result)
-    .fetch_one(&mut *tx)
-    .await?;
-    if by_itself {
-        return Ok(Some("You did not start the run that made it."));
-    }
-    let start = For::Phase(&found.phase);
-    let may = lead.may_take(tx, policy, lead.questions, start).await?;
-    Ok(may.err().map(Skip::words))
 }
 
 /// A result that this very run of the Lead was given and that it may still answer. `handed_up` is its
@@ -445,19 +459,20 @@ async fn open_for(
     result: &str,
     handed_up: Option<&str>,
     policy: RoutePolicy,
-) -> Result<std::result::Result<(Proposal, Touched), LeadAnswer>> {
+) -> Result<std::result::Result<(Proposal, Offered), LeadAnswer>> {
     let space = &lead.space;
     if !may_act(tx, lead).await? {
         return Ok(Err(LeadAnswer::Fenced));
     }
     withdraw_refused(tx, lead, policy).await?;
-    type Row = (String, Option<String>, String, bool, bool);
+    type Row = (i64, String, String, Option<String>, String, bool, bool);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT o.touched, o.owner_because, o.lead_note, EXISTS (SELECT 1 FROM lead_queue q
+        "SELECT o.setting, o.touched, o.checks, o.owner_because, o.lead_note, EXISTS (SELECT 1 FROM lead_queue q
             WHERE q.space=o.space AND q.result=o.result AND q.lead=d.phase) AS open,
         EXISTS (SELECT 1 FROM result_decisions x WHERE x.space=o.space AND x.result=o.result
             AND x.role='lead' AND x.generation=d.generation) AS decided
         FROM result_offers o JOIN events e ON e.space=o.space AND e.artifact=o.result AND e.kind=?
+            AND e.connection IS NULL
         JOIN deliveries d ON d.space=e.space AND d.seq=e.seq
         WHERE o.space=? AND o.result=? AND d.phase=? AND d.generation=?",
     )
@@ -468,7 +483,7 @@ async fn open_for(
     .bind(lead.generation)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((touched, because, note, open, decided)) = row else {
+    let Some((number, touched, checks, because, note, open, decided)) = row else {
         return Ok(Err(LeadAnswer::Missing));
     };
     let is_repeat = match handed_up {
@@ -486,10 +501,19 @@ async fn open_for(
         return Ok(Err(LeadAnswer::Missing));
     }
     let found = Proposal::read(tx, space, result).await?;
-    Ok(match found.filter(|found| found.waits(&found.files)) {
-        Some(found) => Ok((found, read(&touched)?)),
-        None => Err(LeadAnswer::Missing),
-    })
+    let Some(found) = found.filter(|found| found.waits(&found.files)) else {
+        return Ok(Err(LeadAnswer::Missing));
+    };
+    let setting = for_lead(tx, space, &found.phase).await?;
+    let Some(setting) = setting.filter(|one| one.number == number) else {
+        return Ok(Err(LeadAnswer::OwnerHasIt(String::new())));
+    };
+    let seen = Offered {
+        setting,
+        touched: Some(read(&touched)?),
+        checks: from_json(&checks)?,
+    };
+    Ok(Ok((found, seen)))
 }
 
 /// Everything that speaks for the owner, as one text, or `None`. All of it is read in the step that
@@ -499,10 +523,10 @@ async fn why_owner(
     space: &str,
     found: &Proposal,
     result: &str,
-    setting: &InForce,
-    touched: &Touched,
+    offered: &Offered,
     account: &str,
 ) -> Result<Option<String>> {
+    let same_checks = ran(tx, space, &found.phase, &found.files).await? == offered.checks;
     let checks = required_checks(tx, space, &found.phase, &found.files).await?;
     let checks = match &checks[..] {
         [] => Checks::None,
@@ -528,14 +552,8 @@ async fn why_owner(
         Some((phase, ..)) => lead_answered(tx, space, phase).await?,
         None => false,
     };
-    let (gaps, sent_back, design): (String, i64, String) = sqlx::query_as(
-        "SELECT r.gaps, (SELECT count(*) FROM results o JOIN result_decisions d
-            ON d.space=o.space AND d.result=o.id
-            WHERE o.space=r.space AND o.phase=r.phase AND d.role='lead' AND o.decision='sent_back'
-            AND o.rowid>(SELECT coalesce(max(b.rowid),0) FROM results b JOIN result_decisions c
-                ON c.space=b.space AND c.result=b.id
-                WHERE b.space=r.space AND b.phase=r.phase AND c.role='owner')),
-        (SELECT v.text FROM phases p
+    let (gaps, design): (String, String) = sqlx::query_as(
+        "SELECT r.gaps, (SELECT v.text FROM phases p
             JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication
             JOIN revisions v ON v.space=u.space AND v.task=u.task AND v.number=u.revision
             WHERE p.space=r.space AND p.id=r.phase)
@@ -552,12 +570,12 @@ async fn why_owner(
         review_steered,
         names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
         lead_answered: lead_answered(tx, space, &found.phase).await?,
-        sent_back: usize::try_from(sent_back).unwrap_or(usize::MAX),
-        design_says: &says_something_about(&design),
-        same_account: setting.lead.as_deref() == Some(account),
-        touched,
+        design: &Mentions::of(&design),
+        same_account: offered.setting.lead.as_deref() == Some(account),
+        same_checks,
+        touched: offered.touched.as_ref(),
     };
-    let all = doubts(&setting.accepts.needs, &seen);
+    let all = doubts(&offered.setting.accepts.needs, &seen);
     let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }

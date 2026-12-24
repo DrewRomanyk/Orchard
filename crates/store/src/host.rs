@@ -420,7 +420,7 @@ impl Store {
     /// Everything this worker was handed, oldest first.
     pub async fn handling(&self, worker: &Worker) -> Result<Vec<Handling>> {
         let rows: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
-            "SELECT d.id, iif(e.kind=?, e.artifact, NULL), d.state='done'
+            "SELECT d.id, iif(e.kind=? AND e.connection IS NULL, e.artifact, NULL), d.state='done'
             FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.phase=?
             AND d.generation=? AND d.state IN ('leased','done') ORDER BY d.id",
         )

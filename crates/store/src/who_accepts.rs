@@ -273,10 +273,9 @@ pub(crate) async fn in_force(
 ) -> Result<Option<InForce>> {
     let found: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
         "SELECT w.number, w.phases, w.lead_account, p.position FROM phases p
-        JOIN tasks t ON t.space=p.space AND t.id=p.task
-        JOIN who_accepts w ON w.space=t.space AND w.project=t.project AND w.snapshot=t.snapshot
-            AND w.ended_at IS NULL
-        WHERE p.space=? AND p.id=? ORDER BY w.number DESC LIMIT 1",
+        JOIN counting_settings c ON c.space=p.space AND c.task=p.task
+        JOIN who_accepts w ON w.space=p.space AND w.project=p.project AND w.number=c.number
+        WHERE p.space=? AND p.id=?",
     )
     .bind(space)
     .bind(phase)

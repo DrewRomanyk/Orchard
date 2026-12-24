@@ -685,6 +685,29 @@ impl Lead {
         ))
     }
 
+    /// Whether a new question or result of this worker may go to this Lead, and count as one more. A
+    /// chain that no owner started ends with the owner.
+    pub async fn may_take_from(
+        &self,
+        tx: &mut SqliteConnection,
+        policy: RoutePolicy,
+        maker: &Worker,
+    ) -> Result<std::result::Result<(), Skip>> {
+        let by_itself: bool = sqlx::query_scalar(
+            "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(&maker.space)
+        .bind(&maker.phase)
+        .bind(maker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if by_itself {
+            return Ok(Err(Skip::NotTheirRun));
+        }
+        let start = For::Phase(&maker.phase);
+        self.may_take(tx, policy, self.questions, start).await
+    }
+
     /// The questions its next run would get, by the delivery that brings each.
     async fn waiting(&self, tx: &mut SqliteConnection) -> Result<BTreeSet<i64>> {
         let ids: Vec<i64> = sqlx::query_scalar(
@@ -750,22 +773,7 @@ pub(crate) async fn route_question(
     let Some(lead) = Lead::read(tx, space, project).await? else {
         return Ok(());
     };
-    let automatic: bool = sqlx::query_scalar(
-        "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
-    )
-    .bind(space)
-    .bind(&worker.phase)
-    .bind(worker.generation)
-    .fetch_one(&mut *tx)
-    .await?;
-    let may_take = match automatic {
-        true => Err(Skip::NotTheirRun),
-        false => {
-            let start = For::Phase(&worker.phase);
-            lead.may_take(tx, policy, lead.questions, start).await?
-        }
-    };
-    if let Err(why) = may_take {
+    if let Err(why) = lead.may_take_from(tx, policy, worker).await? {
         sqlx::query("UPDATE requests SET owner_because=? WHERE space=? AND id=?")
             .bind(why.words())
             .bind(space)
@@ -934,8 +942,8 @@ pub(crate) async fn withdraw_refused(
     Ok(())
 }
 
-/// Take back questions and results that are no longer the Lead's, before it reads them. Those of a dropped task
-/// stay for the time after.
+/// Take back questions and results that are no longer the Lead's, before it reads them. Questions of
+/// a dropped task stay for the time after.
 pub(crate) async fn withdraw_settled(
     tx: &mut SqliteConnection,
     space: &str,
@@ -944,7 +952,8 @@ pub(crate) async fn withdraw_settled(
     sqlx::query(
         "UPDATE deliveries SET state='withdrawn'
         WHERE space=?1 AND phase=?2 AND state='pending'
-        AND seq IN (SELECT seq FROM events WHERE space=?1 AND kind IN (?3,?4))
+        AND seq IN (SELECT seq FROM events WHERE space=?1 AND connection IS NULL
+            AND kind IN (?3,?4))
         AND seq NOT IN (SELECT seq FROM lead_queue WHERE space=?1 AND lead=?2)
         AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=?1)",
     )
