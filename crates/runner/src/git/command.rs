@@ -128,6 +128,19 @@ impl Git {
         self
     }
 
+    /// Reads the settings of whoever owns the repository too, and signs as they do.
+    pub fn for_its_owner(mut self) -> Self {
+        for orchards in [
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+        ] {
+            self.command.env_remove(orchards);
+        }
+        self
+    }
+
     /// Stronger than what Orchard sets for every call.
     pub fn set(mut self, key: &str, value: &str) -> Self {
         self.settings.push((key.into(), value.into()));
@@ -162,46 +175,7 @@ impl Git {
 
     /// Ends git and everything it started after `limit`.
     pub fn output_within(self, limit: Duration, input: &[u8]) -> Result<Output> {
-        let mut command = self.command();
-        command
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = spawning(&mut command)?;
-        let mut stdin = child.stdin.take();
-        thread::scope(|scope| {
-            // Git may stop reading early. Its exit status says whether that matters.
-            scope.spawn(move || stdin.take().map(|mut pipe| pipe.write_all(input)));
-            let group = Pid::from_child(&child);
-            let (ended, wait) = mpsc::channel::<()>();
-            let watch = scope.spawn(move || {
-                let late = wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
-                if late {
-                    // Its status is not collected before this thread ends, so the number is ours.
-                    let _ = kill_process_group(group, Signal::KILL);
-                }
-                late
-            });
-            let (out, err) = (child.stdout.take(), child.stderr.take());
-            let err = scope.spawn(move || read(err));
-            let out = read(out);
-            let err = err.join().unwrap_or_default();
-            drop(ended);
-            let late = watch.join().unwrap_or(true);
-            let status = child.wait()?;
-            if late {
-                return refused(format!(
-                    "Git did not finish within {} seconds",
-                    limit.as_secs()
-                ));
-            }
-            Ok(Output {
-                status,
-                stdout: out,
-                stderr: err,
-            })
-        })
+        output_within("Git", self.command(), limit, input)
     }
 
     pub fn run(self, input: &[u8]) -> Result<Vec<u8>> {
@@ -220,6 +194,54 @@ impl Git {
     pub fn word(self, input: &[u8]) -> Result<String> {
         Ok(String::from_utf8_lossy(&self.run(input)?).trim().into())
     }
+}
+
+/// Ends the program and everything it started after `limit`. `name` is for people.
+pub fn output_within(
+    name: &str,
+    mut command: Command,
+    limit: Duration,
+    input: &[u8],
+) -> Result<Output> {
+    command
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawning(&mut command)?;
+    let mut stdin = child.stdin.take();
+    thread::scope(|scope| {
+        // Git may stop reading early. Its exit status says whether that matters.
+        scope.spawn(move || stdin.take().map(|mut pipe| pipe.write_all(input)));
+        let group = Pid::from_child(&child);
+        let (ended, wait) = mpsc::channel::<()>();
+        let watch = scope.spawn(move || {
+            let late = wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
+            if late {
+                // Its status is not collected before this thread ends, so the number is ours.
+                let _ = kill_process_group(group, Signal::KILL);
+            }
+            late
+        });
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let err = scope.spawn(move || read(err));
+        let out = read(out);
+        let err = err.join().unwrap_or_default();
+        drop(ended);
+        let late = watch.join().unwrap_or(true);
+        let status = child.wait()?;
+        if late {
+            return refused(format!(
+                "{name} did not finish within {} seconds",
+                limit.as_secs()
+            ));
+        }
+        Ok(Output {
+            status,
+            stdout: out,
+            stderr: err,
+        })
+    })
 }
 
 #[cfg(test)]

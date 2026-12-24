@@ -1,6 +1,6 @@
 # 014 · From accepted to the project's branch
 
-Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#questions-for-drew) is open, and until then the picks there count. Built is the first of [the steps](#steps). It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
+Accepted by the project lead on 2026-12-23. Drew's word on [two questions](#questions-for-drew) is open, and until then the picks there count. Built are the first two of [the steps](#steps). It answers the largest gap that the first task of Orchard on itself showed: after Accept, everything is by hand.
 
 ## What is missing today
 
@@ -67,21 +67,7 @@ The border has four calls: look at the place, send the commit, open the pull req
 
 ## The smallest contract
 
-What the page reads (`GET …/results/{id}/publication`), and what the tap sends back unchanged except for title and text:
-
-```json
-{
-  "upstream": { "kind": "github", "host": "github.com", "repository": "tide/timer", "public": false },
-  "base": { "branch": "next", "commit": "9a2f4cf…" },
-  "branch": "orchard/t2-say-what-a-new-visitor-should-do-first",
-  "parent": "ecb0ac5…",
-  "files": "e9081f2…",
-  "author": "Kim <kim@example.com>",
-  "runs": [".github/workflows/test.yml"],
-  "title": "Say what a new visitor should do first",
-  "text": "…"
-}
-```
+The page reads all that would be sent at `GET /api/tasks/{id}/pull-request`, as [`PullRequest`](../../crates/host/src/types.rs) and [an example of it](../../web/src/api/fixtures/host/PullRequest.json). The tap sends it back unchanged except for title and text. If something speaks against sending, the answer is a refusal that says what. A title that cannot be sent is no refusal, because the owner can change it right there.
 
 Then a state: `sending`, `half` (with what is there and what is missing), `open`, `merged` or `closed`, with number and address, the commit that was sent with its time, and when the state was last read.
 
@@ -98,7 +84,7 @@ Merging and auto-merge. Drafts, reviewers and labels. Comments and check results
 Each is one small or medium pull request.
 
 1. A project's place, reading its base branch, and starting from the newer one. **This alone helps at once,** also for merges that somebody made by hand. Built, without two things: the owner types the repository, because Orchard does not read the settings of their folder yet, and only the project's settings say that GitHub cannot be read, not the place beside Start.
-2. What would be sent, only to read, with every refusal.
+2. What would be sent, only to read, with every refusal. Built, except for the refusals about an earlier pull request of the same task, which need the record of step 3.
 3. The tap: record, commit, push, pull request, and going on after a stop. Tested against a folder as the place and a stand-in for `gh`, so no test reaches GitHub.
 4. The page.
 5. Merges by squash, and the state of the pull request.

@@ -4,6 +4,7 @@
 mod program;
 
 use std::{
+    path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -210,6 +211,144 @@ fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
 }
 
 /// The owner merges on GitHub and never pulls. A folder stands in for GitHub.
+/// What would be sent is shown before anything is, and whatever speaks against it is said.
+#[test]
+fn a_pull_request_is_shown_before_anything_is_sent() {
+    let place = Place::new();
+    scripts(&place);
+    let done = r#"{"summary": "Fixes #12, thanks @kim [skip ci]", "gaps": ["No sound"], "handled": "$ids"}"#;
+    place.script(
+        "implement",
+        &format!("call take_messages {{}}\nappend notes.txt x\ncall finish_phase {done}\nfinish\n"),
+    );
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let there = there.to_str().unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there]);
+    // The owner's own settings, and none of whoever runs this test.
+    let home = place.path("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let project = orchard.add_project_with(&place, &json!([]));
+    let alarms = orchard.add_task(&project, "Alarms, fixes #12");
+    let shown = || {
+        orchard
+            .try_get(&format!("/api/tasks/{alarms}/pull-request"))
+            .unwrap()
+    };
+    let refused = |why: &str| {
+        let (code, answer) = shown();
+        assert_eq!(
+            (code, &answer["error"]),
+            (422, &json!("blocked")),
+            "{answer}"
+        );
+        assert!(text(&answer["message"]).contains(why), "{answer}");
+    };
+    refused("no place on GitHub yet");
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({ "upstream": at }),
+    );
+    refused("is not accepted yet");
+    orchard.accept_all(&alarms);
+    refused("gh is not installed");
+
+    // It answers as the real one does, and writes down what it was asked.
+    let asked = place.path("asked");
+    let gh = |answer: &str| {
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\n{answer}\n",
+            asked.display()
+        );
+        place.program_in_scripts("gh", &script);
+    };
+    let says = |other: Value| {
+        let mut all = json!({
+            "full_name": "Tide/timer", "private": true, "permissions": { "push": true },
+        });
+        let other = other.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(other);
+        gh(&format!("echo '{all}'"));
+    };
+    gh("echo 'To get started, run: gh auth login' >&2; exit 4");
+    refused("Run gh auth login --hostname github.com");
+    gh("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
+    refused("There is no tide/timer at github.com");
+    says(json!({ "permissions": { "push": false } }));
+    refused("but not send work there");
+    says(json!({ "archived": true }));
+    refused("is archived");
+    says(json!({ "full_name": "tide/clock" }));
+    refused("is called tide/clock");
+    says(json!({}));
+    refused("Set user.name");
+    let settings = "[user]\nname = Kim\nemail = kim@example.com\n";
+    std::fs::write(home.join(".gitconfig"), settings).unwrap();
+
+    let before = git(Path::new(there), &["for-each-ref"]);
+    let (code, sent) = shown();
+    assert_eq!(code, 200, "{sent}");
+    let main = place.git(&["rev-parse", "main"]);
+    let branch = format!("orchard/{alarms}-alarms-fixes-12");
+    assert_eq!(sent["branch"], *branch);
+    assert_eq!(sent["parent"], *main);
+    assert_eq!(sent["baseCommit"], *main);
+    assert_eq!(sent["author"], "Kim <kim@example.com>");
+    assert_eq!(sent["credit"], "Made with Orchard by Stand-in");
+    assert_eq!(sent["public"], false);
+    assert_eq!(sent["startsPrograms"], false);
+    assert_eq!(sent["changes"]["files"][0]["path"], "notes.txt");
+    assert!(text(&sent["titleProblem"]).contains("fixes #12"), "{sent}");
+    let about = text(&sent["text"]);
+    assert!(
+        about.contains("Fixes issue #12, thanks @ kim (skip ci)"),
+        "{about}"
+    );
+    assert!(about.contains("- No sound"), "{about}");
+    let asked = std::fs::read_to_string(&asked).unwrap();
+    let only = "api --hostname github.com repos/tide/timer";
+    assert!(asked.lines().all(|line| line == only), "{asked}");
+    assert_eq!(
+        git(Path::new(there), &["for-each-ref"]),
+        before,
+        "nothing is sent"
+    );
+
+    // Somebody has a branch of this name, and then one that leaves no room for it.
+    git(Path::new(there), &["branch", &branch, "main"]);
+    let other = text(&shown().1["branch"]).to_owned();
+    assert!(other.starts_with(&branch.replace('/', "-")), "{other}");
+    git(Path::new(there), &["branch", "-D", &branch]);
+    git(Path::new(there), &["branch", "orchard", "main"]);
+    assert_eq!(shown().1["branch"], *other);
+    git(Path::new(there), &["branch", &other, "main"]);
+    refused("already, and Orchard did not send them");
+
+    // The next task starts from something that is only here.
+    place.add_to_main("own.txt", "Mine");
+    let bells = orchard.add_task(&project, "Bells");
+    orchard.accept_all(&bells);
+    let (code, answer) = orchard
+        .try_get(&format!("/api/tasks/{bells}/pull-request"))
+        .unwrap();
+    assert_eq!(code, 422, "{answer}");
+    let why = text(&answer["message"]);
+    assert!(
+        why.contains("1 commit that is not in main at tide/timer"),
+        "{why}"
+    );
+
+    // Somebody merged the first one by hand.
+    let accepted = branch_of(&orchard, &place, &alarms);
+    place.git(&["push", "--quiet", there, &format!("{accepted}:main")]);
+    until("it is merged", || {
+        let (code, answer) = shown();
+        code == 422 && text(&answer["message"]).contains("already")
+    });
+}
+
 #[test]
 fn a_merge_on_github_is_seen_and_built_on_without_a_pull() {
     let place = Place::new();

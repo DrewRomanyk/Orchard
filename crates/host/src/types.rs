@@ -920,6 +920,42 @@ sent! {
         patch: String,
     }
 
+    /// All that a pull request for a finished task would send, before anything is sent. If
+    /// something speaks against it, the answer is a refusal that says what.
+    struct PullRequest {
+        /// The accepted result that it is about.
+        result_id: Id,
+        host: String,
+        repository: String,
+        /// Everybody can read it.
+        public: bool,
+        /// The branch it is for, and the newest commit there.
+        base: String,
+        base_commit: String,
+        branch: String,
+        /// The one commit starts from this one and has exactly the accepted files.
+        parent: String,
+        /// Name and address, as the owner's own git says. They are on the commit.
+        author: String,
+        /// The last line of the commit. The rest is the title.
+        credit: String,
+        changes: Changes,
+        /// Sending can start programs there with the repository's secrets, before anybody merges.
+        starts_programs: bool,
+        /// The files of these programs that the task changes.
+        programs: Vec<String>,
+        /// Checks that had not passed when it was accepted.
+        not_passed: Vec<NotPassed>,
+        /// What the owner can change before it is sent.
+        title: String,
+        text: String,
+        ;
+        /// Why this title cannot be sent as it is.
+        title_problem: String,
+    }
+
+    struct NotPassed { name: String, state: CheckState, }
+
     /// Any refusal. Nothing changed. Show `message`, then load the state again.
     struct Refusal { error: Problem, message: String, }
 

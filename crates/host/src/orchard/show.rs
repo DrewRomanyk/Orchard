@@ -919,6 +919,11 @@ pub fn branch_name(task: &store::TaskSummary, position: usize) -> String {
     format!("orchard/{task}-{phase}")
 }
 
+/// The branch of the whole task, for its pull request.
+pub fn task_branch(task: &store::TaskSummary) -> String {
+    format!("orchard/{}", task_part(&task.id, &task.title))
+}
+
 /// The name that the runner's `Branch::beside` makes.
 pub fn other_name(branch: &str, result: &str) -> String {
     format!("{}-{result}", branch.replace('/', "-"))

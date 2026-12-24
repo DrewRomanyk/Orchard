@@ -324,7 +324,7 @@ impl Orchard {
         Ok(lines.into_iter().map(show::log_line).collect())
     }
 
-    async fn compare(
+    pub(super) async fn compare(
         &self,
         copy: orchard_runner::Project,
         of: String,
@@ -450,6 +450,10 @@ impl OwnerDesk for Orchard {
             }
         })
         .await
+    }
+
+    async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
+        self.would_send(task).await
     }
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {

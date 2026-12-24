@@ -5,7 +5,9 @@ mod common;
 use std::{fs, os::unix::fs::PermissionsExt, os::unix::fs::symlink, path::Path, process::Command};
 
 use common::{Desk, branch, fingerprint, git, phase};
-use orchard_runner::{Chosen, Commit, Error, Name, Project, Reason, Repository, park, remove};
+use orchard_runner::{
+    Chosen, Commit, Error, Name, Project, Reason, Repository, Runs, author, park, remove,
+};
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
@@ -1654,4 +1656,45 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     assert!(theirs.exists() && !dead.exists());
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+#[test]
+fn what_a_place_would_run_is_seen_in_the_work_and_before_it() {
+    let desk = Desk::new();
+    let runs = |any, changed: &[&str]| Runs {
+        any,
+        changed: changed.iter().map(ToString::to_string).collect(),
+    };
+    desk.write(".github/workflows.md", "No program");
+    let plain = desk.save();
+    let (base, project) = (&desk.base, &desk.project);
+    assert_eq!(project.runs(base, base, &plain).unwrap(), runs(false, &[]));
+    desk.write(".github/workflows/test.yml", "on: push");
+    let with = desk.save();
+    let changed = runs(true, &[".github/workflows/test.yml"]);
+    assert_eq!(project.runs(base, &plain, &with).unwrap(), changed);
+    // One that was there before runs too, also if only the place has it.
+    assert_eq!(project.runs(base, &with, &with).unwrap(), runs(true, &[]));
+    assert_eq!(project.runs(&with, base, &plain).unwrap(), runs(true, &[]));
+}
+
+#[test]
+fn an_author_is_only_who_the_owner_says() {
+    let desk = Desk::new();
+    let own = desk.owner.join(".git");
+    let home = desk.root().join("home");
+    fs::create_dir(&home).unwrap();
+    let env = [("HOME".to_owned(), home.display().to_string())];
+    assert!(refused(author(&own, &env)).contains("Set user.name"));
+    let work = home.join("work");
+    fs::write(&work, "[user]\nemail = kim@work.example\n").unwrap();
+    let real = own.canonicalize().unwrap();
+    let settings = format!(
+        "[user]\nname = Kim\nemail = kim@example.com\n[includeIf \"gitdir:{}\"]\npath = {}\n",
+        real.display(),
+        work.display()
+    );
+    fs::write(home.join(".gitconfig"), settings).unwrap();
+    // Many people have another address for the folders of their work.
+    assert_eq!(author(&own, &env).unwrap(), "Kim <kim@work.example>");
 }

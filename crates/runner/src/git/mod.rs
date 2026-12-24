@@ -4,6 +4,7 @@ mod files;
 mod folder;
 mod owner;
 mod plain;
+mod sending;
 mod unlock;
 mod upstream;
 
@@ -19,6 +20,7 @@ pub use files::{LeftOut, Reason};
 pub(crate) use folder::empty_repository;
 pub use folder::{park, remove};
 pub use owner::{Chosen, Repository};
+pub use sending::{Place, Runs, author};
 pub use upstream::{Newer, SignIn, Upstream};
 
 use crate::error::{Error, Result, failed, refused};
