@@ -157,7 +157,7 @@ fn misfit(why: &Misfit, list: &List, workflows: &Workflows, tasks: &[TaskLine]) 
         Unfit::DesignWaits(on) => format!(
             "The design of “{its}” cannot be approved with this list, because designing still \
              waits for “{}”. It has to stay a draft.",
-            names.title(on)
+            title(on)
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {
