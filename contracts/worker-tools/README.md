@@ -1,6 +1,6 @@
 # What a run can send
 
-The input of each tool that `orchard mcp` offers and that has no contract of its own. The [Host](../../crates/host/src/tools.rs) adds the descriptions, offers a run only the tools of its role and checks every call against the schema here before anything happens. `get_brief` and `take_messages` take nothing.
+The input of each tool that `orchard mcp` offers and that has no contract of its own. The [Host](../../crates/host/src/tools.rs) adds the descriptions, offers a run only the tools of its role and checks every call against the schema here before anything happens. `get_brief`, `take_messages` and `read_plan` take nothing.
 
 | Tool | Role | Ends the run |
 |---|---|---|
@@ -17,6 +17,10 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token.
 
 The listed schema is simpler than the contract, because model providers refuse references and conditions at the top level. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
+
+## The plan
+
+A Lead reads its project with `read_plan`: the open tasks with their phases, their flag and what they wait for, the newest finished ones, the initiatives that can still get tasks, and the workflows and accounts that a new task could use. It has every ID that [a list of new tasks](../proposal/README.md) has to name. An account of a plugin is left out, because nothing starts by itself there. It never says who is signed in.
 
 ## The brief again
 

@@ -417,6 +417,21 @@ impl WorkerDesk for Desk {
         .await
     }
 
+    async fn read_plan(&self, _: &Worker) -> Reply<ProjectPlan> {
+        Ok(ProjectPlan {
+            tasks: vec![],
+            tasks_left_out: 0,
+            finished: vec![],
+            finished_left_out: 0,
+            initiatives: vec![],
+            workflows: vec![],
+            accounts: vec![OfferedAccount {
+                id: "stand-in".into(),
+                name: "Stand-in".into(),
+            }],
+        })
+    }
+
     async fn answer_question(
         &self,
         by: &Worker,
