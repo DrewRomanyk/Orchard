@@ -476,9 +476,7 @@ impl Orchard {
             copy.copy(&commit, &folder)?;
             fs::create_dir_all(&scratch)?;
             fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-            let tools = orchard
-                .programs
-                .of(&orchard.options.path, &orchard.places, &folder);
+            let tools = orchard.programs.of(&orchard.options.path, &folder);
             let mut read = tools.readable;
             if let Some((project, head)) = project {
                 project.copy(&head, &readable)?;

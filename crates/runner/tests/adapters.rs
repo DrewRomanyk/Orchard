@@ -454,6 +454,30 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
     }
 }
 
+/// Its flag for more folders takes nothing else. What its commands may read is another list.
+#[test]
+fn claude_code_gets_a_single_file_only_for_its_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mise = root.join("mise");
+    fs::write(&mise, "").unwrap();
+    let mut assignment = assignment(&dir);
+    assignment.files.push(mise.clone());
+    let claude = claude();
+    let args = claude.prepare(&assignment).unwrap().args;
+    let added = |path: &Path| {
+        let path = path.to_str().unwrap();
+        args.windows(2).any(|two| two == ["--add-dir", path])
+    };
+    assert!(added(&assignment.readable[0]) && !added(&mise));
+    let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    for list in ["allowRead", "denyWrite"] {
+        let list = settings["sandbox"]["filesystem"][list].as_array().unwrap();
+        assert!(list.contains(&mise.to_str().unwrap().into()), "{list:?}");
+    }
+}
+
 /// The Host lists the tools once, and one of them can remove a file of its own until a worker
 /// starts.
 #[test]

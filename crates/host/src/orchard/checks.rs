@@ -333,9 +333,7 @@ impl Orchard {
         network: Network,
     ) -> orchard_runner::Result<CheckRoom> {
         copy.copy(commit, &attempt.copy())?;
-        let mut tools = self
-            .programs
-            .of(&self.options.path, &self.places, &attempt.copy());
+        let mut tools = self.programs.of(&self.options.path, &attempt.copy());
         // Everything that gets these runs inside the sandbox. mise trusts every folder there as
         // long as `CI` is set, so they only matter to a check that takes that away.
         let trust = mise_trust(&attempt.copy(), &attempt.scratch());
