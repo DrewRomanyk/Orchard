@@ -556,7 +556,7 @@ mod tests {
         let (send, events) = std::sync::mpsc::channel();
         let mut log = Log::new(Box::new(Mute), send);
         log.kept = MOST_LINES + 1;
-        let mut signs = |log: &mut Log| {
+        let signs = |log: &mut Log| {
             log.read(Stream::Out, b"...");
             events
                 .try_iter()
