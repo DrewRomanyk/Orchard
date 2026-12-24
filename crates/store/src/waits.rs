@@ -162,10 +162,18 @@ pub(crate) async fn set(
     }
     let now = known.waits.iter().map(|(listed, _)| listed.clone());
     let now: Vec<_> = now.collect();
-    if by == By::Lead && !lead_may_set(known.approved(), (known.flag(), &now), (plan.flag, &next)) {
+    let new_flag = known.flag.as_deref() != plan.flag;
+    // Another task may start by itself once this flag is on, and the owner approved that for the flag
+    // of then. So only they change it.
+    let awaited = new_flag && known.flag.is_some() && {
+        let mut others = board.tasks.iter().flat_map(Known::list);
+        others.any(|wait| wait.on == task && wait.until >= Point::FlagSome)
+    };
+    let lead_may =
+        || !awaited && lead_may_set(known.approved(), (known.flag(), &now), (plan.flag, &next));
+    if by == By::Lead && !lead_may() {
         return Ok(Planned::OwnerDecides);
     }
-    let new_flag = known.flag.as_deref() != plan.flag;
     let flag_at = if new_flag {
         Some(tick(tx).await?)
     } else {

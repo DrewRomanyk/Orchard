@@ -18,6 +18,8 @@ use std::{
 };
 
 use common::room::{Room, wrapped};
+#[cfg(target_os = "macos")]
+use orchard_runner::Network;
 use orchard_runner::{Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -325,9 +327,21 @@ fn there_is_no_network() {
     assert!(!room.sh(ask));
     assert!(!room.sh(name));
     // Only this computer opens up, and only when asked for.
-    room.room.loopback = true;
+    room.room.network = Network::Loopback;
     assert!(room.sh(&get));
     assert!(!room.sh(ask));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nobody_in_there_sees_who_else_is_connected() {
+    let room = Room::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let look = format!("/usr/sbin/lsof -nP -iTCP:{port}");
+    let sees = |command: &mut Command| command.output().unwrap().status.success();
+    assert!(sees(Command::new("/bin/sh").args(["-c", &look])));
+    assert!(!room.sh(&look));
 }
 
 #[test]

@@ -8,7 +8,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { type Change, useSeenEnd } from "../ui/use.ts";
 import { howItEnded } from "../ui/words.ts";
 import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, notReady, terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, notReady, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log, logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
@@ -114,7 +114,7 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
       {starts && account && <Kept account={account} />}
       <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} onAct={(was) => {
         const told = written?.told ?? {
-          ...(text && { text }), accountId: was.lead.id, generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed,
+          ...(text && { text }), ...chosenAccount(was.lead), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed,
         };
         const over = () => written?.tell(undefined);
         if (text) written?.tell(told);

@@ -12,7 +12,6 @@
           "title": "Export button",
           "outcome": "Somebody can export the month that they look at.",
           "workflow": "engineering/build-a-change",
-          "flag": null,
           "waits": [],
           "design": { "text": "One button exports the month on screen.", "accept": false },
           "starts": { "account": "claude", "phases": ["Implement"] }

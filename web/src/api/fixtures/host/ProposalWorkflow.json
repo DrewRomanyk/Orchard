@@ -1,0 +1,35 @@
+[
+  {
+    "id": "engineering/build-a-change",
+    "name": "Build a change",
+    "pack": "engineering",
+    "packFrom": "orchard",
+    "phases": [
+      {
+        "name": "Build",
+        "proof": "The cases",
+        "purpose": "Make it work",
+        "readOnly": false,
+        "skills": [
+          "review"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "engineering/build-a-change",
+    "name": "Build a change",
+    "pack": "engineering",
+    "phases": [
+      {
+        "name": "Build",
+        "proof": "The cases",
+        "purpose": "Make it work",
+        "readOnly": false,
+        "skills": [
+          "review"
+        ]
+      }
+    ]
+  }
+]
