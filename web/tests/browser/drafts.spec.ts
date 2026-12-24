@@ -255,8 +255,9 @@ test("all of a draft is in sight in a browser that cannot fit a field to its tex
   leave(orchard.mock, { title: long.repeat(2).trim(), outcome: long.repeat(9), design: `## Outcome\n\n${long.repeat(12)}\n\n${long.repeat(12)}` });
   await orchard.open("projects/prj-orchard/new?draft=1");
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.evaluate(() => { for (const el of document.querySelectorAll("textarea")) el.classList.remove("grows"); });
   const { title, outcome, design } = form(page);
+  await expect(design).toBeVisible();
+  await page.evaluate(() => { for (const el of document.querySelectorAll("textarea")) el.classList.remove("grows"); });
   for (const field of [title, outcome, design]) await allInSight(field);
 });
 

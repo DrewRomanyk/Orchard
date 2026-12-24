@@ -71,7 +71,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
       {texts.length > 0 && (
         <section aria-labelledby="kept" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           <h2 id="kept">What stood in your form</h2>
-          <p>It is only on this page, and nothing was sent of it since.</p>
+          <p>It is only on this page. No other page and no list has it.</p>
           {texts.map(([name, text]) => (
             <div key={name} className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">
               <h3>{name}</h3>

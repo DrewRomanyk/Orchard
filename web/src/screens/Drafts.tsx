@@ -102,7 +102,7 @@ export function AsksFirst({ asks, what, says, children }: { asks: boolean; what:
   return (
     <div className="note">
       <p>{says}</p>
-      <div className="btns">
+      <div className="btns mt-2.5">
         <Button ref={keep} variant="outline" onClick={() => { ask(false); focusOn(id); }}>Keep my changes</Button>
         {children}
       </div>
