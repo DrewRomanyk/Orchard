@@ -1328,6 +1328,7 @@ impl OwnerDesk for Orchard {
         };
         did(self.store.take_up(tap, task, shown).await?)?;
         self.changed();
+        self.check(&self.task_view(task).await?.summary.project);
         self.full_task(task).await
     }
 }

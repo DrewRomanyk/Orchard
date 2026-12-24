@@ -1010,7 +1010,8 @@ fn writers() -> BTreeSet<String> {
         for method in text.split("\n    pub async fn ").skip(1) {
             let body = method.split("\n    }\n").next().unwrap();
             let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
-            let locks = body.contains("self.write()") || body.contains("self.change(");
+            let code: String = body.split_whitespace().collect();
+            let locks = code.contains("self.write()") || code.contains("self.change(");
             let taps = body.contains("tap: Tap<'_>");
             if taps || (locks && writes.iter().any(|word| body.contains(word))) {
                 names.insert(body.split(['(', '<']).next().unwrap().to_owned());

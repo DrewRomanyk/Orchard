@@ -273,7 +273,14 @@ fn limits(schema: &Value) -> String {
     // The longest first, because those are the texts a model writes itself.
     let limits = by_limit.into_iter().rev();
     limits
-        .map(|(most, names)| format!(" At most {most} characters: {}.", names.join(", ")))
+        .map(|(most, names)| {
+            // A model cannot count characters, and one wrote 1208 where 1200 were allowed.
+            let words = match most {
+                400.. => format!(" (about {} words)", most / 80 * 10),
+                _ => String::new(),
+            };
+            format!(" At most {most} characters{words}: {}.", names.join(", "))
+        })
         .collect()
 }
 
@@ -344,7 +351,7 @@ mod tests {
                 .to_owned()
         };
         let finish = said(Tool::FinishPhase);
-        let texts = "At most 1200 characters: each entry of `gaps`, `summary`.";
+        let texts = "At most 1200 characters (about 150 words): each entry of `gaps`, `summary`.";
         assert!(finish.contains(texts), "{finish}");
         assert!(said(Tool::PassUp).contains("`reworded.situation`"));
         for tool in Tool::ALL {

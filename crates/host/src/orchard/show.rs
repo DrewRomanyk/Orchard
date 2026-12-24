@@ -443,7 +443,10 @@ fn phase(
             .flat_map(|snapshot| brief::told_about(view, position, snapshot))
             .map(|(.., result)| result.id.clone())
             .collect(),
-        waiting: full.waiting.iter().map(message).collect(),
+        waiting: (full.waiting.iter())
+            .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
+            .map(message)
+            .collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
