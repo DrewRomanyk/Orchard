@@ -1488,7 +1488,12 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
     let path = "/api/plugins/fake/accounts";
     let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
-    assert!(confirmed["accounts"][0]["account"].is_string());
+    let account = text(&confirmed["accounts"][0]["account"]);
+    let path = format!("/api/accounts/{account}/risk");
+    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
+    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
+    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
+    assert!(without["risk"].is_null(), "the fake proves its end");
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.

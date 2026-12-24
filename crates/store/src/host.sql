@@ -187,6 +187,54 @@ CREATE TABLE IF NOT EXISTS plugin_accounts (
     FOREIGN KEY (space, plugin) REFERENCES plugins (space, id)
 ) STRICT;
 
+-- Each time the owner accepted that nobody can prove that everything of a run on this account has
+-- ended, or took that back. Confirming the account again after a change takes it back too. The one
+-- with the highest number holds, whatever the clock says.
+CREATE TABLE IF NOT EXISTS accepted_risks (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    accepts INTEGER NOT NULL CHECK (accepts IN (0, 1)),
+    at TEXT NOT NULL,
+    PRIMARY KEY (space, account, number),
+    FOREIGN KEY (space, account) REFERENCES plugin_accounts (space, account)
+) STRICT;
+
+-- The runs that were there when the owner took it back. For them it still counts.
+CREATE TABLE IF NOT EXISTS covered_runs (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    accepted_at TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+-- Runs whose place was given away because of that, and not because nothing was left of them.
+CREATE TABLE IF NOT EXISTS unproven_ends (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    accepted_at TEXT NOT NULL,
+    why TEXT NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+-- Runs of a plugin whose agent may still be working. Two of one task never do that side by side.
+CREATE VIEW IF NOT EXISTS unsettled AS
+SELECT p.space, p.task, p.id AS phase FROM plugin_runs r
+    JOIN workers w ON w.space = r.space AND w.phase = r.phase AND w.generation = r.generation
+    JOIN phases p ON p.space = r.space AND p.id = r.phase
+WHERE r.go_at IS NOT NULL AND w.stopped = 0;
+
+-- What holds now for each account of a plugin. `risk` is the number of the newest change.
+CREATE VIEW IF NOT EXISTS risks AS
+SELECT a.space, a.account, coalesce(r.number, 0) AS risk, iif(r.accepts, r.at, NULL) AS risk_accepted_at
+FROM plugin_accounts a LEFT JOIN accepted_risks r ON r.space = a.space AND r.account = a.account
+    AND r.number = (SELECT max(number) FROM accepted_risks n
+        WHERE n.space = a.space AND n.account = a.account);
+
 -- What each run was on. `let_go` is the only answer to whether an agent of it can have run.
 CREATE VIEW IF NOT EXISTS ran_on AS
 SELECT r.space, r.phase, r.generation, p.plugin, p.run, p.after,
