@@ -447,10 +447,13 @@ fn a_brief_says_which_model_a_plugin_named_for_the_work_before() {
     shop.place.script("implement", "hang\n");
     let next = shop.on_it(start(&shop.host.task(&task), "Verify"));
     let brief = call(&shop.place, phase(&next, "Verify"), "get_brief", &json!({})).unwrap();
+    let by = &brief["earlier"][0]["by"];
     assert_eq!(
-        brief["earlier"][0]["by"]["model"],
+        by["model"],
         "It was asked for gpt-one, and did not say which one answered."
     );
+    // Who pays says nothing about the tool.
+    assert_eq!(by["tool"], "Unknown. A plugin ran it.");
     shop.host.stop();
 }
 
