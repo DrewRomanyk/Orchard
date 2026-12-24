@@ -1679,10 +1679,10 @@ export type Run = {
   asks?: Asks,
   /**
    * When the tool last wrote anything, while a phase's worker runs. That can be more than the
-   * log shows. Absent before the first time, for a Lead and in a thread. An open page hears of it once a
-   * minute at least. A long command gives no sign, and a tool that tries again after an
-   * error of its provider gives one. So minutes of silence are no proof that it hangs, and
-   * a sign is none that it gets on.
+   * log shows. Absent before the first time, for a Lead and in a thread. An open page hears of
+   * it once a minute at least. A long command gives no sign, and a tool that tries again
+   * after an error of its provider gives one. So minutes of silence are no proof that it
+   * hangs, and a sign is none that it gets on.
    */
   lastSign?: string,
   endedAt?: string,
@@ -2303,6 +2303,11 @@ export type Thread = {
    * `POST /api/threads/:id/messages` without a text starts one for it.
    */
   waits: boolean,
+  /**
+   * Orchard still cleans up after the last run, so no other one can start yet. That takes a
+   * moment. If it takes long, the log says why.
+   */
+  isEnding: boolean,
   /** The next run needs the owner to say that they looked at what the last one did. */
   needsReview: boolean,
   /** The newest one. */

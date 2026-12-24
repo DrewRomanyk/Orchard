@@ -1266,6 +1266,7 @@ fn task(id: &str) -> Changed {
     Changed {
         tasks: vec![id.into()],
         projects: vec![],
+        threads: vec![],
     }
 }
 

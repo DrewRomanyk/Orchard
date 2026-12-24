@@ -115,7 +115,7 @@ fn the_owner_asks_reads_and_asks_on_without_a_project() {
     assert_eq!(says(&orchard, &thread), talk);
     // Its own words went to the second run, and its brief names no project.
     let read = log(&orchard, &thread);
-    assert_eq!(read.matches("The cache is missing.").count(), 2, "{read}");
+    assert_eq!(read.matches("The cache is missing.").count(), 1, "{read}");
     assert!(read.contains("\"phase\": \"Thread\""), "{read}");
     assert!(!read.contains("\"project\""), "{read}");
 
@@ -125,8 +125,12 @@ fn the_owner_asks_reads_and_asks_on_without_a_project() {
     let named = format!("\"threads\":[\"{}\"]", text(&thread["id"]));
     assert!(heard.try_iter().any(|event| event.contains(&named)));
     for folder in ["work", "scratch", "readable", "private/runs"] {
-        let left = fs::read_dir(place.data().join(folder));
-        assert_eq!(left.map_or(0, Iterator::count), 0, "{folder}");
+        // They go once the owner can already write again.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while fs::read_dir(place.data().join(folder)).is_ok_and(|left| left.count() > 0) {
+            assert!(Instant::now() < deadline, "something stays in {folder}");
+            sleep(Duration::from_millis(40));
+        }
     }
     assert!(orchard.stop().success());
 }

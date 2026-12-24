@@ -3,6 +3,7 @@
     "at": "2026-12-21T22:20:00Z",
     "begins": "Why is the export slow?",
     "id": "h1",
+    "isEnding": false,
     "needsReview": false,
     "newest": 4,
     "run": {
@@ -24,6 +25,7 @@
     "at": "2026-12-21T22:20:00Z",
     "begins": "Why is the export slow?",
     "id": "h1",
+    "isEnding": false,
     "needsReview": false,
     "newest": 4,
     "run": {
@@ -45,6 +47,7 @@
     "at": "2026-12-21T22:20:00Z",
     "begins": "Why is the export slow?",
     "id": "h1",
+    "isEnding": false,
     "needsReview": true,
     "newest": 4,
     "run": {

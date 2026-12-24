@@ -407,7 +407,7 @@ impl WorkerDesk for Desk {
         self.note(format!("brief {:?}", worker.role));
         Ok(Brief {
             returned: None,
-            project: "Orchard".into(),
+            project: Some("Orchard".into()),
             task: None,
             phase: "Build".into(),
             purpose: "Make it work".into(),
