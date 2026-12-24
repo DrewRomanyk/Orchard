@@ -141,6 +141,7 @@ pub fn phase() -> Phase {
         evidence: vec![],
         earlier: vec![],
         waiting: vec![],
+        taken_up: vec![],
         blocked_by: None,
         starts_without: None,
         branch: None,
@@ -194,6 +195,12 @@ pub fn full_phase() -> Phase {
             text: s("Keep it."),
             at: s(AT),
         }),
+        taken_up: vec![Message {
+            id: s("m-0"),
+            kind: MessageKind::Note,
+            text: s("Keep the old name too."),
+            at: s(AT),
+        }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
