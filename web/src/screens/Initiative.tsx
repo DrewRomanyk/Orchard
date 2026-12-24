@@ -15,9 +15,11 @@ import { useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
 import { WorkRow } from "./Work.tsx";
 
-export const initiativeSign: Record<InitiativeState, State | "complete"> = {
-  empty: "waiting", under_way: "working", asks: "complete", open_again: "waiting", completing: "working", completed: "done",
+const SIGN: Record<Exclude<InitiativeState, "asks">, State> = {
+  empty: "waiting", under_way: "working", open_again: "waiting", completing: "working", completed: "done",
 };
+/** `asks` is whether the inbox says that it asks. In a paused project it does not. */
+export const initiativeSign = (state: InitiativeState, asks: boolean): State | "complete" => (asks ? "complete" : state === "asks" ? "waiting" : SIGN[state]);
 
 export function InitiativePage({ id }: { id: string }) {
   const initiative = useRead(paths.read.initiative(id));
@@ -27,14 +29,14 @@ export function InitiativePage({ id }: { id: string }) {
     <WaitPage of={useMemo(() => together({ initiative, work }), [initiative, work])} name="initiative">
       {({ initiative, work: { projects, tasks, inbox } }) => (
         <Page initiative={initiative} project={projects.find((p) => p.id === initiative.projectId)?.name}
-          tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} />
+          tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} asks={inbox.asks.includes(id)} />
       )}
     </WaitPage>
   );
 }
 
-function Page({ initiative, project, tasks, all, states, inbox }: {
-  initiative: Initiative; project: string | undefined; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[];
+function Page({ initiative, project, tasks, all, states, inbox, asks }: {
+  initiative: Initiative; project: string | undefined; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[]; asks: boolean;
 }) {
   const { state, name, goal, reachedWhen, wantedBy, running, warning } = initiative;
   const about = useMemo(() => Map.groupBy(inbox, (item) => item.taskId), [inbox]);
@@ -45,8 +47,8 @@ function Page({ initiative, project, tasks, all, states, inbox }: {
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
         <p className="text-sm"><a className="text-primary" href={href(["projects", initiative.projectId])}>{project === undefined ? "Project" : <Inert text={project} />}</a></p>
-        <p className={`flex gap-1.5 leading-5 font-semibold ${state === "asks" ? "text-needs" : ""}`}>
-          <span className="flex h-5 items-center"><Glyph state={initiativeSign[state]} /></span>{initiativeWord(initiative)}
+        <p className={`flex gap-1.5 leading-5 font-semibold ${asks ? "text-needs" : ""}`}>
+          <span className="flex h-5 items-center"><Glyph state={initiativeSign(state, asks)} /></span>{initiativeWord(initiative)}
         </p>
         <Title name={name} className="font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
       </div>
@@ -57,7 +59,7 @@ function Page({ initiative, project, tasks, all, states, inbox }: {
       ]} />
       {!over && <p><a className="text-primary" href={href(["initiatives", initiative.id, "change"])}>Change it</a></p>}
       {over ? <Over initiative={initiative} /> : state === "asks" || state === "open_again" ? (
-        <section className={cardVariants({ tone: state === "asks" ? "needs" : "calm" })} aria-labelledby="complete">
+        <section className={cardVariants({ tone: asks ? "needs" : "calm" })} aria-labelledby="complete">
           <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "You opened this again"}</h2>
           <p>{state === "asks" ? "Nothing in it is open any more. Compare what it delivered with its goal." : "Nothing in it is open, and nothing was delivered or dropped since. Orchard asks again once something was."}</p>
           <Delivered tasks={tasks} />

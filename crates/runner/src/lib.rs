@@ -50,5 +50,7 @@ pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
 pub use text::plain;
-pub use toolbox::{Outcome, Toolbox, Tried, Where, before_mise, mise_trust, try_programs};
+pub use toolbox::{
+    Outcome, Toolbox, Tried, Where, before_mise, mise_trust, small_file, try_programs,
+};
 pub use way_out::{Reach, Tools};
