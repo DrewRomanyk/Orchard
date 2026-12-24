@@ -1118,46 +1118,75 @@ fn better(orchard: &Orchard, task: &str, note: &str) {
     }
 }
 
+/// The data as version 16 had it, when a task could have only one pull request.
+const ONE_FOR_EACH_TASK: &str = "ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
+    ALTER TABLE sendings DROP COLUMN later;
+    CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';
+    PRAGMA user_version = 16; UPDATE clock SET last=last";
+
+/// As at GitHub, an open pull request has whatever its branch has. While `lags` is there, the push
+/// gets no answer and the pull request shows nothing of it.
+fn follows_its_branch(there: &Path, github: &Path) {
+    let follows = format!(
+        "cd '{}'\nwhile read old new ref; do\n\
+         touch arrived; [ ! -e lags ] || {{ while [ -e lags ]; do sleep 0.05; done; exit; }}\n\
+         for one in all 7; do\n\
+         grep -q '\"state\":\"open\"' $one 2>/dev/null || continue\n\
+         sed \"s/$old/$new/\" $one > new && mv new $one\ndone\ndone\n\
+         [ ! -e reopens ] || mv reopens 7",
+        github.display()
+    );
+    hook(there, "post-receive", &follows);
+}
+
+fn hook(there: &Path, name: &str, script: &str) {
+    let hook = there.join("hooks").join(name);
+    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The tap for what the page shows, with nothing changed by the owner.
+fn send_all(would: &Value) -> Value {
+    let mut body = json!({
+        "sends": would["sends"], "title": would["title"], "text": would["text"],
+    });
+    if !would["instead"].is_null() {
+        body["instead"] = would["instead"].clone();
+    }
+    body
+}
+
+fn why_not(orchard: &Orchard, path: &str) -> String {
+    let (code, why) = orchard.try_get(path).unwrap();
+    assert_eq!(code, 422, "{why}");
+    text(&why["message"]).to_owned()
+}
+
 /// Somebody finds something at GitHub. What the owner accepts next goes onto the same pull request,
-/// as long as nobody else changed it. After a merge it opens another one.
+/// and nothing that others did there is touched.
 #[test]
 fn a_later_result_goes_onto_the_open_pull_request() {
     let place = Place::new();
+    place.add_to_main("more.txt", "More\n");
     let (there, github) = made_up_github(&place);
-    // As at GitHub, an open pull request has whatever its branch has.
-    let hook = there.join("hooks/post-receive");
-    let all = github.join("all");
-    let follows = format!(
-        "#!/bin/sh\ncd '{}'\ngrep -q '\"state\":\"open\"' all || exit 0\nwhile read old new ref; do\n\
-         sed \"s/$old/$new/\" all > new && mv new all\ndone\n",
-        github.display()
-    );
-    std::fs::write(&hook, follows).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&there, &["branch", "older", "main~1"]);
+    follows_its_branch(&there, &github);
     let orchard = Orchard::start(&place);
-    let (_, task) = finished_task(&orchard, &place);
+    let (project, task) = finished_task(&orchard, &place);
     let path = format!("/api/tasks/{task}/pull-request");
-    let sent = || orchard.task(&task)["pullRequest"].clone();
-    let send = |would: &Value| {
-        let mut body = json!({
-            "sends": would["sends"], "title": would["title"], "text": would["text"],
-        });
-        if !would["instead"].is_null() {
-            body["instead"] = would["instead"].clone();
-        }
-        body
-    };
-    let why_not = || {
-        let (code, why) = orchard.try_get(&path).unwrap();
-        assert_eq!(code, 422, "{why}");
-        text(&why["message"]).to_owned()
-    };
-    orchard.tap(&path, &send(&orchard.get(&path)));
+    orchard.tap(&path, &send_all(&orchard.get(&path)));
     let first = ended(&orchard, &task, 1);
     assert_eq!(
         (&first["number"], &first["onto"]),
         (&json!(7), &json!(false))
     );
+    // Whoever has one from before can send a later result too.
+    orchard.stop();
+    place.sql(ONE_FOR_EACH_TASK);
+    let orchard = Orchard::start(&place);
+    let sent = || orchard.task(&task)["pullRequest"].clone();
+    let send = |would: &Value| orchard.tap(&path, &send_all(would));
+    let why_not = || why_not(&orchard, &path);
     assert!(why_not().contains("#7 was opened for this result already"));
 
     better(&orchard, &task, "Quieter.");
@@ -1171,15 +1200,14 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     assert_eq!(would["text"], "");
     assert_eq!(would["instead"], first["shown"]);
     assert_eq!(would["changes"]["files"][0]["added"], 1, "only what is new");
-    let mut words = send(&would);
+    let mut words = send_all(&would);
     words["text"] = "Mine".into();
     assert_eq!(orchard.refused(&path, &words).0, 400);
 
     // GitHub does not take it, and the owner lets it go on. Nothing is there twice.
+    hook(&there, "pre-receive", "exit 1");
     let refuses = there.join("hooks/pre-receive");
-    std::fs::write(&refuses, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&refuses, std::fs::Permissions::from_mode(0o755)).unwrap();
-    orchard.tap(&path, &send(&would));
+    send(&would);
     let half = ended(&orchard, &task, 1);
     assert_eq!(
         (&half["state"], &half["onto"]),
@@ -1191,8 +1219,12 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     let anew = orchard.get(&path);
     assert_eq!((&anew["sends"], &anew["instead"]), (sends, &half["shown"]));
     std::fs::remove_file(&refuses).unwrap();
-    let finish = json!({ "shown": half["shown"] });
-    orchard.tap(&format!("{path}/finish"), &finish);
+    let finish = |half: &Value| {
+        let shown = json!({ "shown": half["shown"] });
+        (format!("{path}/finish"), shown)
+    };
+    let (at, shown) = finish(&half);
+    orchard.tap(&at, &shown);
     let second = ended(&orchard, &task, 2);
     assert_eq!(
         (&second["state"], &second["number"], &second["changed"]),
@@ -1228,7 +1260,9 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     // They merge it all the same. What is new comes after that, in another pull request.
     git(&mine, &["checkout", "--quiet", "main"]);
     git(&mine, &["merge", "--quiet", "--no-ff", "-m", "It", branch]);
-    git(&mine, &["push", "--quiet", "origin", "main"]);
+    let push = || git(&mine, &["push", "--quiet", "origin", "main"]);
+    push();
+    let all = github.join("all");
     let merged = std::fs::read_to_string(&all).unwrap();
     let merged = merged.replace("open", "closed");
     let merged = merged.replace(
@@ -1248,28 +1282,210 @@ fn a_later_result_goes_onto_the_open_pull_request() {
     assert_eq!(would["conflicts"], json!([]));
     let says = "It comes after #7, which was merged.\n\n";
     assert!(text(&would["text"]).starts_with(says), "{would}");
-    orchard.tap(&path, &send(&would));
+    send(&would);
     let third = ended(&orchard, &task, 1);
     assert_eq!(
-        (&third["state"], &third["number"]),
-        (&json!("opened"), &json!(8))
+        (&third["state"], &third["number"], &third["left"]),
+        (&json!("opened"), &json!(8), &json!([]))
     );
     assert_eq!(has(), theirs, "nothing of theirs was touched");
 
-    // Number 8 is closed. What was merged with number 7 is still there.
+    // Somebody takes the merge of number 7 back, while number 8 is open on top of it. That one can
+    // be merged without a conflict, and then only a part of the work would be there.
     better(&orchard, &task, "Once more.");
+    let would = orchard.get(&path);
+    assert_eq!(
+        (&would["sends"]["onto"], &would["sends"]["parent"]),
+        (&json!(8), &third["commit"])
+    );
+    hook(&there, "pre-receive", "exit 1");
+    send(&would);
+    let half = ended(&orchard, &task, 1);
+    std::fs::remove_file(&refuses).unwrap();
+    git(&mine, &["revert", "--no-edit", "-m", "1", "HEAD"]);
+    push();
+    assert!(why_not().contains("somebody took it back"));
+    let (at, shown) = finish(&half);
+    let (code, why) = orchard.refused(&at, &shown);
+    assert!(
+        code == 422 && why.contains("somebody took it back"),
+        "{why}"
+    );
+    git(&mine, &["revert", "--no-edit", "HEAD"]);
+    push();
+    orchard.tap(&at, &shown);
+    let fourth = ended(&orchard, &task, 2);
+    assert_eq!(
+        (&fourth["state"], &fourth["number"]),
+        (&json!("opened"), &json!(8))
+    );
+
+    // Number 8 is closed. What was merged with number 7 is still there. Their names are not used
+    // again, also if their branches are gone, and also for the same result.
     let closed = std::fs::read_to_string(&all).unwrap();
     std::fs::write(&all, closed.replace("open", "closed")).unwrap();
+    git(&there, &["branch", "-D", branch, text(&third["branch"])]);
+    let anew = orchard.get(&path);
+    assert_eq!(anew["sends"]["parent"], second["commit"]);
+    assert!(text(&anew["text"]).starts_with("It comes after #8, which was closed."));
+    better(&orchard, &task, "And once more.");
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["parent"], second["commit"]);
-    assert!(text(&would["text"]).starts_with("It comes after #8, which was closed."));
-    // Somebody takes the merge back. Only a part of the work would come now.
-    git(&mine, &["revert", "--no-edit", "-m", "1", "HEAD"]);
-    git(&mine, &["push", "--quiet", "origin", "main"]);
-    until("the way back is seen", || {
-        let (code, why) = orchard.try_get(&path).unwrap();
-        code == 422 && text(&why["message"]).contains("somebody took it back")
-    });
+    for one in [&anew, &would] {
+        let name = &one["sends"]["branch"];
+        assert!(*name != first["branch"] && *name != third["branch"]);
+    }
+
+    // The project's work goes to an older branch now, which does not even have the start.
+    let upstream = format!("/api/projects/{project}/upstream");
+    let named =
+        |branch| json!({ "host": "github.com", "repository": "tide/timer", "branch": branch });
+    let moves = json!({ "upstream": named("older"), "was": named("main") });
+    orchard.tap(&upstream, &moves);
+    let why = why_not();
+    assert!(why.contains("1 commit that is not in older"), "{why}");
+}
+
+/// Orchard ends right after the later commit arrived, and GitHub's pull request does not show it
+/// yet. That is no "no".
+#[test]
+fn a_later_commit_that_arrived_right_before_a_stop_is_found() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    orchard.tap(&path, &send_all(&orchard.get(&path)));
+    let first = ended(&orchard, &task, 1);
+    better(&orchard, &task, "Quieter.");
+    std::fs::remove_file(github.join("arrived")).unwrap();
+    std::fs::write(github.join("lags"), "").unwrap();
+    orchard.tap(&path, &send_all(&orchard.get(&path)));
+    until("the push arrived", || github.join("arrived").exists());
+    orchard.stop_with("-KILL");
+    std::fs::remove_file(github.join("lags")).unwrap();
+
+    let orchard = Orchard::start(&place);
+    let why = why_not(&orchard, &path);
+    let says = "can still arrive in pull request #7. Finish it, or send it anew in 10 minutes.";
+    assert!(why.contains(says), "{why}");
+    let half = ended(&orchard, &task, 1);
+    let says = "Nobody knows whether the pull request has it.";
+    assert!(text(&half["problem"]).contains(says), "{half}");
+    // Now GitHub shows it.
+    let all = github.join("all");
+    let shows = std::fs::read_to_string(&all).unwrap();
+    let shows = shows.replace(text(&first["commit"]), text(&half["commit"]));
+    std::fs::write(&all, shows).unwrap();
+    assert!(why_not(&orchard, &path).contains("#7 was opened for this result already"));
+    let second = ended(&orchard, &task, 1);
+    assert_eq!(
+        (&second["state"], &second["number"]),
+        (&json!("opened"), &json!(7))
+    );
+}
+
+/// The pull request was closed, and the next one did not get to the end. Then somebody opens the
+/// first one again. A task never has two that are open.
+#[test]
+fn one_that_is_open_again_gets_the_work_and_no_second_one_is_opened() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    let send = |would: &Value| orchard.tap(&path, &send_all(would));
+    let posts = || {
+        let asked = std::fs::read_to_string(github.join("asked")).unwrap();
+        asked.matches("POST").count()
+    };
+    send(&orchard.get(&path));
+    let first = ended(&orchard, &task, 1);
+    let open = std::fs::read_to_string(github.join("all")).unwrap();
+    let closed = open.replace("open", "closed");
+    let seven = |now: &str| std::fs::write(github.join("7"), now).unwrap();
+    std::fs::write(github.join("all"), &closed).unwrap();
+    std::fs::write(github.join("number"), "8").unwrap();
+    seven(&closed);
+    better(&orchard, &task, "Quieter.");
+    std::fs::write(github.join("refuses"), "").unwrap();
+    send(&orchard.get(&path));
+    let half = ended(&orchard, &task, 1);
+    assert_eq!((&half["state"], posts()), (&json!("half"), 2));
+    std::fs::remove_file(github.join("refuses")).unwrap();
+
+    seven(&open);
+    let (finish, shown) = (format!("{path}/finish"), json!({ "shown": half["shown"] }));
+    let (code, why) = orchard.refused(&finish, &shown);
+    let says = "#7 at tide/timer is open again";
+    assert!(code == 422 && why.contains(says), "{why}");
+    assert_eq!(orchard.get(&path)["sends"]["onto"], 7);
+
+    // It is opened again while Orchard sends another one anew.
+    seven(&closed);
+    let would = orchard.get(&path);
+    assert!(would["sends"].get("onto").is_none(), "{would}");
+    std::fs::write(github.join("reopens"), &open).unwrap();
+    send(&would);
+    let half = ended(&orchard, &task, 1);
+    assert!(text(&half["problem"]).contains(says), "{half}");
+    assert_eq!((&half["state"], posts()), (&json!("half"), 2));
+
+    let would = orchard.get(&path);
+    assert_eq!(
+        (&would["sends"]["onto"], &would["sends"]["parent"]),
+        (&json!(7), &first["commit"])
+    );
+    send(&would);
+    let last = ended(&orchard, &task, 1);
+    assert_eq!(
+        (&last["state"], &last["number"]),
+        (&json!("opened"), &json!(7)),
+        "{last}"
+    );
+}
+
+/// The open pull request changes a program of GitHub's, and the later result takes all of that back.
+/// So it is the same as at the start, and still something to send and to be warned about.
+#[test]
+fn a_later_result_can_take_everything_back() {
+    let place = Place::new();
+    let program = ".github/workflows/check.yml";
+    scripts(&place);
+    let file = place.repo().join(program);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "name: check\n").unwrap();
+    place.git(&["add", program]);
+    place.git(&["commit", "--quiet", "-m", "Check"]);
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    let writes = |name: &str| {
+        let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}";
+        let write = format!("write {program} name: {name}");
+        let script = format!("call take_messages {{}}\n{write}\n{done}\nfinish\n");
+        place.script("implement", &script);
+    };
+    writes("other");
+    let orchard = Orchard::start(&place);
+    let (_, task) = finished_task(&orchard, &place);
+    let path = format!("/api/tasks/{task}/pull-request");
+    let would = orchard.get(&path);
+    assert_eq!(would["sends"]["programs"], json!([program]));
+    orchard.tap(&path, &send_all(&would));
+    let first = ended(&orchard, &task, 1);
+    writes("check");
+    better(&orchard, &task, "Not like this.");
+    let would = orchard.get(&path);
+    assert_eq!(
+        (&would["sends"]["onto"], &would["sends"]["programs"]),
+        (&json!(7), &json!([program]))
+    );
+    orchard.tap(&path, &send_all(&would));
+    assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
+    let tree = |of: &str| git(&there, &["rev-parse", &format!("{of}^{{tree}}")]);
+    assert_eq!(tree(text(&first["branch"])), tree("main"));
 }
 
 /// It is merged and not done, because its flag is off. So there is nothing to send any more. Then
@@ -1605,11 +1821,10 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     // version that did not ask whether the company can.
     let orchard = {
         orchard.stop();
+        place.sql(ONE_FOR_EACH_TASK);
         place.sql(
             "ALTER TABLE sendings DROP COLUMN internal; ALTER TABLE sendings DROP COLUMN merged_as;
-            ALTER TABLE sendings DROP COLUMN let_be; ALTER TABLE sendings DROP COLUMN onto;
-            DROP INDEX sent_once; ALTER TABLE sendings DROP COLUMN later;
-            CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';
+            ALTER TABLE sendings DROP COLUMN let_be;
             PRAGMA user_version = 13;
             UPDATE clock SET last=last",
         );

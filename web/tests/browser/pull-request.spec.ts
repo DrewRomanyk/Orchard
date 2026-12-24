@@ -283,6 +283,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   const { commit } = task.pullRequest!;
 
   later(task);
+  mock.wouldSend = { conflicts: ["notes.txt"] };
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Send the later result…" }).click();
   await expect(part.getByRole("heading", { name: "Pull request" })).toBeFocused();
@@ -294,6 +295,8 @@ test("a later result goes onto the open pull request, and opens another one afte
   const line = part.getByLabel("First line of the commit");
   await expect(line).toHaveValue(`${task.title}: later changes`);
   await expect(part).toContainText("The title and text of #7 stay as they are.");
+  await expect(part).toContainText("next has other changes that do not fit together with it, in this file:notes.txt");
+  await expect(part).toContainText("You can still send it, but nobody can merge #7 there until");
   await audit(page);
   await line.fill("Ring louder");
   mock.github = "lost";
@@ -310,6 +313,15 @@ test("a later result goes onto the open pull request, and opens another one afte
   mock.sent(task);
   await expect(part).toContainText("Opened: #7 at tide/timer");
   await expect(part).toContainText("Last commitRing louder");
+
+  // After the later commit, another pull request needs a whole text. Nobody has sent that before.
+  task.pullRequest!.stands = "closed";
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Open another pull request…" }).click();
+  await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #7, which was closed\.\n\n\S/);
+  await expect(part).toContainText("Orchard took words apart");
+  await part.getByRole("button", { name: "Not now" }).click();
+  task.pullRequest!.stands = "open";
 
   // Somebody goes on with it there. The Host says what to do, and what the owner sees goes along with it.
   later(task, "res-even-later");

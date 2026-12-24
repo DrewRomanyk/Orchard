@@ -227,16 +227,20 @@ impl Project {
         Ok(conflicts.is_empty() && tree == self.tree(there)?)
     }
 
-    /// The newest commit below `sent`, or `sent` itself, that `there` has. `None` if they have
-    /// nothing in common.
-    pub fn newest_there(&self, sent: &Commit, there: &Commit) -> Result<Option<Commit>> {
+    /// The newest commit after `start`, up to `sent`, that `there` has, or else `start`. What they
+    /// have in common can also be older than that, and then everything since would go along.
+    pub fn newest_there(&self, start: &Commit, sent: &Commit, there: &Commit) -> Result<Commit> {
         let said = self
             .git()
             .args(["merge-base", sent.as_str(), there.as_str()])
             .output(b"")?;
         match said.status.code() {
-            Some(0) => Commit::parse(String::from_utf8_lossy(&said.stdout).trim()).map(Some),
-            Some(1) => Ok(None),
+            Some(0) => {
+                let newest = Commit::parse(String::from_utf8_lossy(&said.stdout).trim())?;
+                let is_later = self.is_ancestor(start, &newest)?;
+                Ok(if is_later { newest } else { start.clone() })
+            }
+            Some(1) => Ok(start.clone()),
             _ => failed(format!("git: {}", self::said(&said.stderr, 300))),
         }
     }

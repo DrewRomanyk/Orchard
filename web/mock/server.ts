@@ -621,6 +621,8 @@ export class Mock {
     this.changed([id], [task.projectId]);
   }
 
+  /** The number of the next pull request at GitHub. */
+  #nextNumber = 7;
   /** What was sent for each task. */
   #texts = new Map<string, { title: string; text: string; parent: string }>();
 
@@ -632,23 +634,25 @@ export class Mock {
     const { host, repository, branch } = upstream;
     const earlier = task.pullRequest;
     if (earlier?.state === "sending") throw new Refused("blocked", "Orchard is sending this task's work right now.");
-    if (earlier?.stands && earlier.stands !== "closed" && earlier.resultId === last.result.id) throw new Refused("blocked", `Pull request #${earlier.number} was opened for this result already.`);
+    if (earlier?.stands === "merged" && earlier.resultId === last.result.id) throw new Refused("blocked", `Pull request #${earlier.number} was merged with this result, so there is nothing to send. If Orchard does not find your work in ${earlier.base}, say it by hand.`);
+    if (earlier?.stands === "open" && earlier.resultId === last.result.id) throw new Refused("blocked", `Pull request #${earlier.number} was opened for this result already.`);
     if (earlier?.stands === "open" && earlier.changed) throw new Refused("blocked", `Somebody changed the branch ${earlier.branch} at ${repository}, for example with “Update branch”. This result does not have that, so Orchard sends nothing there. Close pull request #${earlier.number} at GitHub. Then Orchard can open a new one.`);
     if (task.stage === "done" || this.#merged(task).includes(last.result.id)) throw new Refused("blocked", "This task is merged already.");
     const own = `orchard/${task.id}`;
     const { sends, ...more } = this.wouldSend;
-    const before = earlier?.resultId === last.result.id ? this.#texts.get(task.id) : undefined;
     // An open one gets the next commit. Also if that did not get to the end before.
     const onto = earlier?.stands === "open" || (earlier?.state === "half" && earlier.onto) ? earlier?.number : undefined;
+    // A later commit has no text of its own.
+    const before = earlier?.resultId === last.result.id && earlier.onto === Boolean(onto) ? this.#texts.get(task.id) : undefined;
     const over = earlier?.stands && !onto ? `It comes after #${earlier.number}, which was ${earlier.stands}.\n\n` : "";
-    const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : task.phaseDetails[0]?.baseCommit;
+    const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
         resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: onto ? found(earlier).branch : earlier ? `${own}-2` : own, parent: found(parent),
         author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto && { onto }), ...sends,
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
-      changes: { of: "sent", from: found(task.phaseDetails[0]?.baseCommit), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
+      changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: onto ? `${task.title}: later changes` : task.title, text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
       leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text }), ...more,
     };
@@ -688,7 +692,8 @@ export class Mock {
   /** GitHub answered, or not. */
   sent(task: Task): void {
     const one = found(task.pullRequest);
-    const number = one.onto ? one.number : one.left.length ? 8 : 7;
+    const number = one.onto ? one.number : this.#nextNumber;
+    if (this.github === "takes" && !one.onto) this.#nextNumber++;
     if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number, address: `https://${one.host}/${one.repository}/pull/${number}` });
     else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });

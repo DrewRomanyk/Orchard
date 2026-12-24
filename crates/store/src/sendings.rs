@@ -231,7 +231,10 @@ pub(crate) async fn sending(
         JOIN sendings n ON n.space=o.space AND n.task=o.task AND n.state<>'set_aside'
             AND n.later IS NULL
         WHERE o.space=? AND o.task=? AND (o.state='set_aside' OR o.later IS NOT NULL)
-            AND o.branch_there<>'no' AND o.stood IS NOT 'merged'
+            AND o.branch_there<>'no'
+            AND NOT EXISTS (SELECT 1 FROM sendings m WHERE m.space=o.space AND m.task=o.task
+                AND (m.host,m.repository,m.number)=(o.host,o.repository,o.number)
+                AND m.stood='merged')
             AND (o.host,o.repository,o.branch)<>(n.host,n.repository,n.branch)
         ORDER BY o.host, o.repository, o.branch",
     )
@@ -703,6 +706,19 @@ impl Store {
         Ok(all)
     }
 
+    /// All that was opened for a task or went onto one that was open, the newest first.
+    pub async fn opened_so_far(&self, space: &str, task: &str) -> Result<Vec<NewSending>> {
+        let all = sqlx::query(
+            "SELECT * FROM sendings WHERE space=? AND task=? AND state='opened'
+            ORDER BY rowid DESC",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&self.0)
+        .await?;
+        all.iter().map(what).collect()
+    }
+
     /// The tasks with one that is half there, and of which something is not known.
     pub async fn unsure_sendings(&self, space: &str) -> Result<Vec<String>> {
         sqlx::query_scalar(
@@ -719,9 +735,10 @@ impl Store {
         let mut tx = self.write().await?;
         let now = tick(&mut tx).await?;
         sqlx::query(
-            // Nobody asks for a pull request before it is written down that the branch arrived.
+            // Nobody asks for a pull request before it is written down that the branch arrived. One
+            // that is open gets a later commit without being asked.
             "UPDATE sendings SET state='half', problem=?, unsure_since=?,
-            request_there=iif(branch_there='yes','maybe',request_there),
+            request_there=iif(branch_there='yes' OR onto IS NOT NULL,'maybe',request_there),
             branch_there=iif(branch_there='yes','yes','maybe') WHERE state='sending'",
         )
         .bind(STOPPED)
