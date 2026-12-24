@@ -241,7 +241,7 @@ export function story(now = Date.now()): World {
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
-    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [],
+    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,

@@ -631,6 +631,10 @@ sent! {
         /// Messages the next or current worker has not handled yet. A check that passed is left out,
         /// because nobody has to do anything about it. The worker still hears of it.
         waiting: Vec<Message>,
+        /// What the owner or the Lead said since the last accepted result and a worker marked as
+        /// handled, oldest first. The brief has it, so the next worker can still read it. What is
+        /// from before an accepted result does not come back if that is reopened.
+        taken_up: Vec<Message>,
         ;
         blocked_by: String,
         /// Set if the next worker would start without a merge that this phase waited for, or if
