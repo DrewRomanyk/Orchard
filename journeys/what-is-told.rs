@@ -1087,6 +1087,15 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
+    // The test calls the tools itself, so it can be faster than the Host, which still notes the
+    // process of the worker. That changes the task too.
+    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !place.rows(not_noted).is_empty() {
+        assert!(Instant::now() < deadline, "the process was never noted");
+        sleep(Duration::from_millis(40));
+    }
+
     let (seen, kept) = (orchard.task(task), everything(&place));
     let mut second = tool(&view, name, "get_brief", json!({}));
     assert_eq!(second, tool(&view, name, "get_brief", json!({})));
