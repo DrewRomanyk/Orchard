@@ -487,6 +487,11 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. `GET /api/initiatives` has them as `asks`.
    */
   initiatives: number,
+  /**
+   * The projects in which a message to the Lead waits for a tap of the owner, because
+   * nothing starts it by itself. `POST /api/projects/:id/lead/messages` without a text does.
+   */
+  leads: Array<string>,
 };
 
 export type InboxItem = {

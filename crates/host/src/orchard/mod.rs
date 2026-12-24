@@ -267,6 +267,10 @@ impl Orchard {
         self.ask_tools(Ask::Often);
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
+            // The last Host can have died before it did this.
+            if project.lead.is_some_and(|lead| !lead.waiting.is_empty()) {
+                self.spawn(|orchard| async move { orchard.wake_lead(&project.id).await });
+            }
         }
         Ok(())
     }

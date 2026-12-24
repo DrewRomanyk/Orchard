@@ -390,6 +390,7 @@ impl OwnerDesk for Orchard {
         Ok(Inbox {
             items,
             initiatives: asking,
+            leads: self.store.leads_to_start(SPACE).await?,
         })
     }
 

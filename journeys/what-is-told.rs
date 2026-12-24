@@ -1929,6 +1929,47 @@ hang
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }
 
+/// Whatever left the message, a Host that starts tells the owner, and one tap gets the answer.
+#[test]
+fn the_owner_learns_that_a_message_waits_for_their_tap() {
+    let place = Place::new();
+    place.script(
+        "lead",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Two.\"}\n\
+         call finish {\"note\": \"Told the owner.\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
+    orchard.stop();
+    place.sql(
+        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
+        SELECT p.space, p.project, 'owner', 'owner', 'What is left?', p.id
+        FROM phases p WHERE p.task IS NULL",
+    );
+
+    let orchard = Orchard::start(&place);
+    sleep(Duration::from_secs(1));
+    let lead = orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(lead["run"], Value::Null, "only a tap starts it");
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([project]));
+    let path = format!("/api/projects/{project}/lead/messages");
+    let newest = orchard.get(&path)[0]["n"].clone();
+    let start = json!({
+        "accountId": STAND_IN, "generation": 0, "working": false, "newest": newest,
+        "reviewed": false,
+    });
+    orchard.tap(&path, &start);
+    let began = Instant::now();
+    while orchard.get("/api/projects")[0]["lead"]["run"]["endedAt"].is_null() {
+        assert!(began.elapsed().as_secs() < 20);
+        sleep(Duration::from_millis(40));
+    }
+    assert_eq!(orchard.get(&path)[1]["text"], "Two.");
+    assert_eq!(orchard.get("/api/inbox")["leads"], json!([]));
+}
+
 /// Orchard's reason for giving a question to the owner is not something the Lead said. The owner can
 /// still ask the Lead, which costs what any other start does.
 #[test]

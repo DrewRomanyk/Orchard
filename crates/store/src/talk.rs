@@ -1,7 +1,11 @@
 //! What the owner and a project's Lead write to each other. It belongs to the project, so it
 //! outlives every run of the Lead.
 
-use orchard_core::{Disposition, Trigger, handoff::Blocked, lead::may_start_for_owner};
+use orchard_core::{
+    Disposition, Trigger,
+    handoff::Blocked,
+    lead::{LastRun, may_start_for_owner},
+};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
@@ -153,7 +157,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let generation = lead.worker.as_ref().map_or(0, |last| last.generation);
-        let working = lead.last == orchard_core::lead::LastRun::Working;
+        let working = lead.last == LastRun::Working;
         let now = (generation, working, newest);
         if now != (shown.generation, shown.working, shown.newest) || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
@@ -339,6 +343,31 @@ impl Store {
             lines: rows.into_iter().map(view).collect(),
             more: (waits - AT_ONCE).max(0),
         }))
+    }
+
+    /// The projects in which a message of the owner has no answer, and only their tap starts the
+    /// Lead. It leaves out one whose Lead is at work, still stops, or has questions that wait:
+    /// those start it soon or go to the owner. See [`Store::start_lead`].
+    pub async fn leads_to_start(&self, space: &str) -> Result<Vec<String>> {
+        let mut tx = self.0.begin().await?;
+        let projects: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT project FROM lead_messages m
+            WHERE space=? AND speaker='owner' AND answer IS NULL AND NOT EXISTS
+                (SELECT 1 FROM lead_queue q WHERE q.space=m.space AND q.project=m.project
+                AND q.taken=0)
+            ORDER BY project",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut idle = vec![];
+        for project in projects {
+            let lead = Lead::read(&mut tx, space, &project).await?;
+            if lead.is_some_and(|lead| lead.settled && lead.last != LastRun::Working) {
+                idle.push(project);
+            }
+        }
+        Ok(idle)
     }
 
     /// The last `limit` messages of a project before one of them, or of all, oldest first.
