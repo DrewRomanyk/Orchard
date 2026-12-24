@@ -117,7 +117,7 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 | | The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`. See [what a worker can weaken](#what-a-worker-can-weaken). |
 | | Orchard cannot tell what the change touches, because nobody knows where the work began |
 | | A check changed or ran again after Orchard looked at the change |
-| | The Lead cannot read all of the change, because it is too long or no text |
+| | The Lead cannot read all of the change, because it is too long or no text, or Orchard cannot read it |
 | Design, and accept in a task with such a design | It says something under Money, Permissions, Personal data or Release. An empty heading is no sign, and neither is one with only "None", "Nothing" or "No". If Orchard cannot tell what stands under which heading, one of these words anywhere is the sign. |
 | Design | It changes Outcome, Acceptance or Scope of a design that the owner approved |
 
@@ -153,7 +153,7 @@ What a Lead, or a text that it reads, could try. The [rules](../../crates/core/s
 |---|---|
 | Accept without a setting, after it was taken back, or with its old number after it was given again | The number is compared from the moment Orchard finds the result until the step that stores the answer |
 | Accept a phase, a workflow or a project that the setting does not cover | It counts for one phase, one text and one project. The Host reads the workflow and its marks from the pack and never from the page. |
-| Accept something else than it read | Its answer names one result, which has one commit and one approval. Checks and reviews are read again in the step that stores it, and a check that ran again is another one. If an earlier review is replaced, that outdates every later result. |
+| Accept something else than it read, or what its tool cut away | It reads in [parts that no tool cuts](../../contracts/worker-tools/README.md#the-lead-and-a-result), and its yes is refused until it was given all of them. Its answer names one result, which has one commit and one approval. Checks and reviews are read again in the step that stores it, and a check that ran again is another one. If an earlier review is replaced, that outdates every later result. |
 | Accept despite a check | Its tool has no word for it, and any check that did not pass goes to the owner |
 | Accept its own work | Only a worker of a phase makes a result, and only the project's Lead has the tool. A run never changes between the two. |
 | Steer the review, or accept what rests on its own answer | An answer of the Lead in that phase sends the result to the owner, until the owner answered it themselves |

@@ -42,6 +42,9 @@ pub struct ToOffer {
 /// A check with the number of its attempt on the commit of a result.
 pub type Ran = (ProjectCheck, i64);
 
+/// Nobody can judge what nobody can show.
+const UNREADABLE: &str = "Orchard could not read the change.";
+
 /// How the owner sees that a result is or was with the Lead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfferView {
@@ -57,6 +60,8 @@ pub struct OfferView {
 pub enum LeadAnswer {
     /// It is stored. The same call again gives the same.
     Done,
+    /// This run accepted it before and now leaves it to the owner. The yes stands.
+    AcceptedAlready,
     /// Nothing was accepted, and the owner decides. This says why in plain words, or is empty if the
     /// owner did something themselves.
     OwnerHasIt(String),
@@ -138,9 +143,10 @@ fn read(touched: &str) -> Result<Touched> {
 }
 
 impl Store {
-    /// The results that came since the owner let the Lead accept such ones, oldest first. Each has
-    /// all its checks behind it, and nobody was given it yet. Pass each to [`Store::offer_result`].
-    pub async fn results_to_offer(&self, space: &str) -> Result<Vec<ToOffer>> {
+    /// The results of a project that came since the owner let the Lead accept such ones, oldest
+    /// first. Each has all its checks behind it, and nobody was given it yet. Pass each to
+    /// [`Store::offer_result`].
+    pub async fn results_to_offer(&self, space: &str, project: &str) -> Result<Vec<ToOffer>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
             "SELECT r.id, r.phase, r.files, f.project, f.started_from
@@ -148,7 +154,7 @@ impl Store {
             JOIN tasks t ON t.space=f.space AND t.id=f.task
             JOIN counting_settings c ON c.space=t.space AND c.task=t.id
             JOIN who_accepts w ON w.space=t.space AND w.project=t.project AND w.number=c.number
-            WHERE r.space=? AND r.at>w.set_at AND r.decision IS NULL AND r.superseded=0
+            WHERE r.space=? AND t.project=? AND r.at>w.set_at AND r.decision IS NULL AND r.superseded=0
             AND r.publication=f.publication
             AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space=t.space AND x.task=t.id
                 AND x.taken_up IS NULL)
@@ -158,6 +164,7 @@ impl Store {
             ORDER BY r.rowid",
         )
         .bind(space)
+        .bind(project)
         .fetch_all(&mut *tx)
         .await?;
         let mut all = vec![];
@@ -180,13 +187,13 @@ impl Store {
 
     /// Give a result of [`Store::results_to_offer`] to the project's Lead, or let the owner have it
     /// with the reason. A Lead gets it by the rule for questions, and it counts as one. `touched` is
-    /// about exactly its commit and its checks, so this compares what they were with the present. It
-    /// starts nothing. [`Store::start_lead`] does.
+    /// about exactly its commit and its checks, so this compares what they were with the present, or
+    /// `None` if Orchard could not read the change. It starts nothing. [`Store::start_lead`] does.
     pub async fn offer_result(
         &self,
         space: &str,
         new: &ToOffer,
-        touched: &Touched,
+        touched: Option<&Touched>,
         policy: RoutePolicy,
     ) -> Result<bool> {
         let result = &*new.result;
@@ -210,7 +217,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(setting.number)
-        .bind(kept(touched))
+        .bind(kept(touched.unwrap_or(&Touched::default())))
         .bind(json(&new.checks))
         .bind(MINUTES)
         .execute(&mut *tx)
@@ -221,9 +228,10 @@ impl Store {
         }
         let project = &found.facts.project;
         let lead = Lead::read(&mut tx, space, project).await?;
-        let because = match &lead {
-            None => Some("The project has no Lead.".into()),
-            Some(lead) => {
+        let because = match (&lead, touched) {
+            (None, _) => Some("The project has no Lead.".into()),
+            (_, None) => Some(UNREADABLE.into()),
+            (Some(lead), Some(touched)) => {
                 let generation =
                     sqlx::query_scalar("SELECT generation FROM results WHERE space=? AND id=?")
                         .bind(space)
@@ -286,6 +294,13 @@ impl Store {
         }
         tx.commit().await?;
         Ok(given)
+    }
+
+    /// The Lead was given this result, and now Orchard cannot show it what changed.
+    pub async fn give_unreadable(&self, space: &str, result: &str) -> Result<()> {
+        let mut tx = self.write().await?;
+        to_owner(&mut tx, space, Which::One(result), UNREADABLE).await?;
+        tx.commit().await
     }
 
     /// The Lead accepts a result that it was given, with its reason. Everything that would give it to
@@ -476,8 +491,9 @@ async fn open_for(
     let row: Option<Row> = sqlx::query_as(
         "SELECT o.setting, o.touched, o.checks, o.owner_because, o.lead_note, EXISTS (SELECT 1 FROM lead_queue q
             WHERE q.space=o.space AND q.result=o.result AND q.lead=d.phase) AS open,
-        EXISTS (SELECT 1 FROM result_decisions x WHERE x.space=o.space AND x.result=o.result
-            AND x.role='lead' AND x.generation=d.generation) AS decided
+        EXISTS (SELECT 1 FROM result_decisions x JOIN results r ON r.space=x.space AND r.id=x.result
+            WHERE x.space=o.space AND x.result=o.result AND x.role='lead'
+            AND x.generation=d.generation AND r.superseded=0) AS decided
         FROM result_offers o JOIN events e ON e.space=o.space AND e.artifact=o.result AND e.kind=?
             AND e.connection IS NULL
         JOIN deliveries d ON d.space=e.space AND d.seq=e.seq
@@ -500,6 +516,9 @@ async fn open_for(
     if is_repeat {
         // The answer to the first call was lost.
         return Ok(Err(LeadAnswer::Done));
+    }
+    if decided {
+        return Ok(Err(LeadAnswer::AcceptedAlready));
     }
     if !open {
         return Ok(Err(LeadAnswer::OwnerHasIt(because.unwrap_or_default())));

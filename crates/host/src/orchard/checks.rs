@@ -48,10 +48,36 @@ const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
 /// Follows the reason why a check was ended early.
 const PRINTED: &str = "The end of what it printed until then:";
 
+/// The projects that something is done for, once at a time. True means that it was asked for again
+/// meanwhile.
+#[derive(Default)]
+pub struct OneEach(Mutex<HashMap<String, bool>>);
+
+impl OneEach {
+    /// False if it is done already. Then it is done once more after that.
+    pub fn begins(&self, project: &str) -> bool {
+        let mut busy = lock(&self.0);
+        let is_busy = busy.contains_key(project);
+        busy.insert(project.into(), is_busy);
+        !is_busy
+    }
+
+    /// Whether to do it once more. If not, the next one begins anew.
+    pub fn goes_on(&self, project: &str, is_closing: bool) -> bool {
+        let mut busy = lock(&self.0);
+        let again = !is_closing && busy.get(project) == Some(&true);
+        match again {
+            true => busy.insert(project.into(), false),
+            false => busy.remove(project),
+        };
+        again
+    }
+}
+
 #[derive(Default)]
 pub struct Checks {
-    /// The projects whose checks run now. True means that something was added meanwhile.
-    busy: Mutex<HashMap<String, bool>>,
+    /// The projects whose checks run now.
+    busy: OneEach,
     /// The one check that runs in each project. A check of an earlier Host starts over, so
     /// nothing has to outlive this one.
     now: Mutex<HashMap<String, Now>>,
@@ -107,13 +133,9 @@ impl Outcome {
 impl Orchard {
     /// Runs whatever waits in this project. Returns at once.
     pub(super) fn check(&self, project: &str) {
-        let mut running = lock(&self.checks.busy);
-        if let Some(again) = running.get_mut(project) {
-            *again = true;
+        if !self.checks.busy.begins(project) {
             return;
         }
-        running.insert(project.into(), false);
-        drop(running);
         let project = project.to_owned();
         self.spawn(|orchard| orchard.run_checks_of(project));
     }
@@ -127,27 +149,12 @@ impl Orchard {
             if let Err(refusal) = &ran {
                 eprintln!("The checks of {project} stopped: {}", refusal.message);
             }
-            if ran.unwrap_or(false) {
-                continue;
+            // A result can have waited for exactly this check, or needs none.
+            self.offer_results(&project);
+            if !ran.unwrap_or(false) && !self.checks.busy.goes_on(&project, self.is_closing()) {
+                return;
             }
-            if self.is_asked_again(&project) {
-                continue;
-            }
-            // All that ran by now is known, so what waited for it can be offered.
-            self.offer_results(&project).await;
-            return;
         }
-    }
-
-    /// Whether something came for this project meanwhile. If not, nobody runs its checks any more.
-    fn is_asked_again(&self, project: &str) -> bool {
-        let mut running = lock(&self.checks.busy);
-        let again = !self.is_closing() && running.get(project) == Some(&true);
-        match again {
-            true => running.insert(project.into(), false),
-            false => running.remove(project),
-        };
-        again
     }
 
     /// False if nothing waits.

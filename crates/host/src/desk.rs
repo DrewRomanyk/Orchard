@@ -229,6 +229,8 @@ desk! {
         propose_tasks(worker: &Worker, call: &str, list: ProposeTasks) -> ListProposed;
         answer_question(worker: &Worker, call: &str, answer: AnswerQuestion) -> Settled;
         pass_up(worker: &Worker, call: &str, pass: PassUp) -> Settled;
+        /// One part of a result that the Lead may accept.
+        read_result(worker: &Worker, read: ReadResult) -> ResultPart;
         /// Accepts a result by the right that the owner gave for its phase, or leaves it to them.
         answer_result(worker: &Worker, call: &str, answer: AnswerResult) -> ResultAnswered;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
@@ -399,7 +401,7 @@ told! {
         questions: Vec<Question>,
         /// Only for a Lead, and only those that the owner lets it accept.
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        results: Vec<ResultToAnswer>,
+        results: Vec<ResultToRead>,
         /// Only for a Lead. What happened to the tasks of its project since its last finished run.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         news: Vec<NewsLine>,
@@ -441,28 +443,31 @@ told! {
         design: ApprovedDesign,
     }
 
-    /// A result that a Lead may accept, with all that it needs to judge it.
-    struct ResultToAnswer {
+    /// A result that a Lead may accept. It reads it in parts, and answers after the last one.
+    struct ResultToRead {
         result_id: Id,
+        task: String,
         phase: String,
-        /// What the phase was for, and what its worker had to show.
-        purpose: String,
-        proof: String,
-        design: ApprovedDesign,
-        commit: String,
-        /// The worker's own words, and so are the gaps and the evidence.
-        summary: String,
-        evidence: Vec<String>,
-        checks: Vec<String>,
-        /// The word of each review of this commit, oldest first.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        reviews: Vec<String>,
-        /// Tests, scripts and settings that this phase changed itself, by their names. What passed
-        /// can say less then.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        changed_tests: Vec<String>,
-        /// Everything that this phase changed. Empty for one that only reads.
-        changes: Vec<FileChange>,
+        parts: usize,
+    }
+
+    struct ResultPart {
+        result_id: Id,
+        part: usize,
+        /// How many there are.
+        of: usize,
+        pieces: Vec<ResultPiece>,
+    }
+
+    struct ResultPiece {
+        about: About,
+        /// Such as the path of a file.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// It goes on with the text at the end of the part before.
+        #[serde(skip_serializing_if = "is_false")]
+        continued: bool,
+        text: String,
     }
 
     /// What there is in a Lead's project, and what a new task there could use.
@@ -658,7 +663,8 @@ told! {
     /// The number of the list.
     #[derive(Deserialize)]
     struct ListProposed { proposal: i64, }
-    /// With the owner, `because` says why. Nothing was accepted then.
+    /// With the owner, `because` says why, and nothing was accepted. With the Lead, it says that an
+    /// earlier yes stands.
     #[derive(Deserialize)]
     struct ResultAnswered {
         result_id: Id,
@@ -749,6 +755,8 @@ taken! {
         reworded: Option<Reworded>,
     }
 
+    struct ReadResult { result_id: Id, part: usize, }
+
     struct AnswerResult { result_id: Id, answer: LeadWord, reason: String, }
 
     struct ReplyToOwner { answers: i64, text: String, }
@@ -794,6 +802,24 @@ taken! {
     }
 
     struct Finish { note: String, #[serde(default)] handled: Vec<Id>, }
+}
+
+/// What a piece of a result is about, in the order in which a Lead reads them. What the worker says
+/// of its own work has a name that says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum About {
+    Phase,
+    Design,
+    Commit,
+    Change,
+    /// Tests, scripts and settings that this phase changed itself, by their names. What passed can
+    /// say less then.
+    ChangedTests,
+    Checks,
+    Reviews,
+    WorkerSays,
+    WorkerEvidence,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

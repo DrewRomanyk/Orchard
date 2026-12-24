@@ -548,6 +548,16 @@ impl WorkerDesk for Desk {
         .await
     }
 
+    async fn read_result(&self, _: &Worker, read: ReadResult) -> Reply<ResultPart> {
+        self.note(format!("read result {} {}", read.result_id, read.part));
+        Ok(ResultPart {
+            result_id: read.result_id,
+            part: read.part,
+            of: 1,
+            pieces: vec![],
+        })
+    }
+
     async fn answer_result(
         &self,
         by: &Worker,

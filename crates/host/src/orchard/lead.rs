@@ -1,15 +1,10 @@
 //! The project's Lead: the only worker that starts without a tap, and only through the store's
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
-use orchard_core::{AccountKind, Budget, RoutePolicy, touched::Touched};
-use orchard_runner::{Commit, steers};
-use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
+use orchard_core::{AccountKind, Budget, RoutePolicy};
+use orchard_store::{AccountView, LeadStarted, LeadView, ToOffer, Worker};
 
-use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why, show};
-use crate::types::FileChange;
-
-/// How many bytes of what changed a Lead gets with one result.
-const PATCHES: usize = 60_000;
+use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
 
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
@@ -96,82 +91,67 @@ impl Orchard {
     }
 
     /// Gives each new result of a project to its Lead, where the owner lets it accept and nothing
-    /// speaks against it. The owner has every other one, also if this fails.
-    pub(super) async fn offer_results(&self, project: &str) {
+    /// speaks against it. The owner has every other one. Returns at once.
+    pub(super) fn offer_results(&self, project: &str) {
+        if !self.offering.begins(project) {
+            return;
+        }
+        let project = project.to_owned();
+        self.spawn(|orchard| async move {
+            loop {
+                orchard.look_at_results(&project).await;
+                if !orchard.offering.goes_on(&project, orchard.is_closing()) {
+                    return;
+                }
+            }
+        });
+    }
+
+    async fn look_at_results(&self, project: &str) {
         if self.is_closing() {
             return;
         }
-        match self.try_offer(project).await {
-            Ok(false) => {}
-            Ok(true) => self.wake_lead(project).await,
-            Err(refusal) => {
-                eprintln!(
-                    "Results of {project} stay with the owner: {}",
-                    refusal.message
-                );
+        let new = match self.store.results_to_offer(SPACE, project).await {
+            Ok(new) => new,
+            Err(error) => {
+                eprintln!("The results of {project} stay with the owner: {error}");
+                return;
             }
-        }
-    }
-
-    async fn try_offer(&self, project: &str) -> Reply<bool> {
+        };
         let mut given = false;
-        for new in self.store.results_to_offer(SPACE).await? {
-            if new.project != project {
-                continue;
+        for one in new {
+            // The others do not wait for one that fails.
+            match self.offer(&one).await {
+                Ok(with_lead) => given |= with_lead,
+                Err(refusal) => {
+                    let why = refusal.message;
+                    eprintln!("A result of {project} stays with the owner: {why}");
+                }
             }
-            // Without a start the store gives it to the owner.
-            let base = new.base.as_deref().unwrap_or(&new.commit);
-            let (files, unread) = self.to_read(project, base, &new.commit).await?;
-            let changed = files.into_iter().map(|file| {
-                let steers = steers(&file.path);
-                (file.path, steers)
-            });
-            let commands = new.checks.iter().map(|(check, _)| check.command.clone());
-            let touched = Touched {
-                unread,
-                ..Touched::of(&changed.collect::<Vec<_>>(), &commands.collect::<Vec<_>>())
-            };
-            let policy = self.lead_policy(project).await?;
-            let offered = (self.store).offer_result(SPACE, &new, &touched, policy);
-            given |= offered.await?;
             self.changed();
         }
-        Ok(given)
+        if given {
+            let project = project.to_owned();
+            self.spawn(|orchard| async move { orchard.wake_lead(&project).await });
+        }
     }
 
-    /// The whole change of a result for a Lead, and the files of which it cannot read all. With one
-    /// of those the result is the owner's.
-    pub(super) async fn to_read(
-        &self,
-        project: &str,
-        base: &str,
-        commit: &str,
-    ) -> Reply<(Vec<FileChange>, Vec<String>)> {
-        let copy = self.copy_of(project).await?;
-        let (base, commit) = (base.to_owned(), commit.to_owned());
-        let changes =
-            runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
-        let changes = changes.await?;
-        let more = changes
-            .more
-            .into_iter()
-            .map(|file| orchard_runner::FileChange {
-                path: file.path,
-                added: file.added,
-                removed: file.removed,
-                patch: None,
-                becomes: file.becomes,
-            });
-        let mut room = PATCHES;
-        let files = changes.files.into_iter().chain(more).map(|mut file| {
-            file.patch = file.patch.filter(|patch| patch.len() <= room);
-            room -= file.patch.as_ref().map_or(0, String::len);
-            show::changed(file)
-        });
-        let files: Vec<_> = files.collect();
-        let unread = files.iter().filter(|file| file.patch.is_none());
-        let unread = unread.map(|file| file.path.clone()).collect();
-        Ok((files, unread))
+    async fn offer(&self, new: &ToOffer) -> Reply<bool> {
+        // Without a start the store gives it to the owner.
+        let base = new.base.as_deref().unwrap_or(&new.commit);
+        let touched = self.touched(&new.project, base, &new.commit, &new.checks);
+        let touched = match touched.await {
+            Ok(touched) => Some(touched),
+            // The next start looks again.
+            Err(refusal) if self.is_closing() => return Err(refusal),
+            Err(refusal) => {
+                eprintln!("Orchard cannot read a change: {}", refusal.message);
+                None
+            }
+        };
+        let policy = self.lead_policy(&new.project).await?;
+        let offered = (self.store).offer_result(SPACE, new, touched.as_ref(), policy);
+        Ok(offered.await?)
     }
 
     /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by
