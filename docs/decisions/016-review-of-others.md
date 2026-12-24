@@ -24,6 +24,7 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 |---|---|---|
 | What git sends, and the changed files on the disk, each | 200 MB | GitHub takes no file above 100 MB, so two of the largest fit. Orchard's own number. |
 | New commits | 10,000, and 8 MB for all that they say | Git reads each as a whole to see how they hang together, and a few with endless texts would fill the memory. Orchard's own number. |
+| One commit, folder or file | 128 MB of memory while it arrives | A few MB can unpack to any size, and git does that before anybody can ask how large it is. GitHub's largest file fits. |
 | Changed files | 3,000 | GitHub's own list ends there |
 | Folders inside of each other, and the length of a path | 100, and 1,024 characters | No Mac takes a longer path |
 | Files and folders in all folders that changed | 200,000, and 64 MB for their lists | A few hundred bytes of folders inside of each other can stand for more files than there is time or memory for, or for no file at all. Orchard's own number. |
@@ -33,7 +34,7 @@ The fetch runs no hook, follows no submodule and no other address, and leaves fi
 
 Orchard looks at everything in a folder of its own first, and stops the fetch as soon as it is too large. Only what passed goes into its copy of the project, as whole packs that arrived already. So a refused one leaves nothing on the disk, and one that is cut short leaves no part of a pack.
 
-Whoever makes commits by hand can write what git never would: a folder with one name twice, entries in another order, a name that is a path, or `.git`. Each tool reads those in another way, so the list could show one thing and the disk get another. Orchard refuses all of them.
+Whoever makes commits by hand can write what git never would: a folder with one name twice, entries in another order, a name that is a path, `.git`, or another spelling of what kind of file it is. Each tool reads those in another way, so the list could show one thing and the disk get another. Orchard refuses all of them.
 
 ## The review
 

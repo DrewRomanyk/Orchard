@@ -29,6 +29,9 @@ const TEXT: usize = 20_000;
 /// together, and one can have a text of any length.
 const MOST_COMMITS: usize = 10_000;
 const LARGEST_COMMITS: u64 = 8 * 1024 * 1024;
+/// The most memory that git may take at once while something arrives, which is one commit, folder or
+/// file. A little of what was sent can stand for any size. GitHub's largest file fits.
+const LARGEST_PIECE: &str = "128m";
 const FETCHING: Duration = Duration::from_secs(60);
 /// For everything that is looked up in what arrived. It ends in a moment, so this is for what nobody
 /// thought of.
@@ -43,6 +46,10 @@ const DEEPEST: usize = 100;
 const LONGEST_PATH: usize = 1024;
 /// Of one file or folder. No usual disk takes a longer one.
 const LONGEST_NAME: usize = 255;
+
+/// Git ends itself when it would take more. Only its own tests name this, so a test here looks
+/// whether it still holds.
+const PIECES: &str = "GIT_ALLOC_LIMIT";
 
 /// The commits in the folder for the fetch. Nobody else sees these names.
 const THEIRS: &str = "refs/heads/theirs";
@@ -264,6 +271,7 @@ impl Project {
             };
             let fetched = there
                 .toward(place, Some(sign_in))
+                .env(PIECES, LARGEST_PIECE)
                 // Always as one pack, never as loose files.
                 .set("fetch.unpackLimit", "1")
                 .args(FETCH)
@@ -271,6 +279,11 @@ impl Project {
                 .arg(&place.address)
                 .arg(wanted)
                 .output_while(FETCHING, &fits)?;
+            if said(&fetched.stderr, 5000).contains("attempting to allocate") {
+                return refused(format!(
+                    "{what} has something in it that is larger than Orchard lets git read."
+                ));
+            }
             if !fetched.status.success() {
                 return Ok(Err(format!(
                     "{what} could not be read from {}: {}",
@@ -432,10 +445,10 @@ impl Project {
                         below.push((format!("{path}/"), from, to));
                     }
                     let file = |one: Option<&Entry>| match one {
-                        Some(one) if one.mode != FOLDER => kind(one).map(Some),
-                        _ => Ok(None),
+                        Some(one) if one.mode != FOLDER => Some(kind(one)),
+                        _ => None,
                     };
-                    let (was, is) = (file(old)?, file(new)?);
+                    let (was, is) = (file(old), file(new));
                     let (how, kind) = match (was, is) {
                         (None, None) => continue,
                         (None, Some(kind)) => (How::Added, kind),
@@ -578,6 +591,11 @@ struct Entry {
 /// How git calls a folder in another one.
 const FOLDER: &str = "40000";
 
+/// Everything that git writes, and what a very old one wrote for a file. Git takes any number here
+/// and drops what is too much of it, so another spelling can be a file to one reader and a folder to
+/// the next.
+const MODES: [&str; 6] = [FOLDER, "100644", "100755", "100664", "120000", "160000"];
+
 /// `<id> tree <size>`, then the entries: a mode, a name, a zero and the 20 bytes of an ID. With it
 /// what comes after. `listed` counts the entries of all folders so far.
 fn read_folder<'a>(said: &'a [u8], listed: &mut usize) -> Result<(Entries, &'a [u8])> {
@@ -594,6 +612,13 @@ fn read_folder<'a>(said: &'a [u8], listed: &mut usize) -> Result<(Entries, &'a [
         *listed += 1;
         if *listed > MOST_ENTRIES {
             return refused(too_deep());
+        }
+        if !MODES.iter().any(|known| known.as_bytes() == mode) {
+            return refused(format!(
+                "The pull request writes a file or a folder in a way that git does not use any more \
+                 (mode {}), so Orchard does not read it.",
+                plain(mode, 20)
+            ));
         }
         // As a path it would lead somewhere else than the list says, and git takes it.
         if name.is_empty() || name.contains(&b'/') {
@@ -642,23 +667,13 @@ fn one_entry(inside: &[u8]) -> Option<First<'_>> {
     Some((&inside[..space], inside.get(space + 1..zero)?, id, rest))
 }
 
-fn kind(of: &Entry) -> Result<FileKind> {
-    Ok(match &*of.mode {
+fn kind(of: &Entry) -> FileKind {
+    match &*of.mode {
         "120000" => FileKind::Link,
         "160000" => FileKind::Submodule,
-        // An old git wrote others too, and git reads them as one of these two.
-        mode if mode.starts_with("100") => match u32::from_str_radix(mode, 8) {
-            Ok(mode) if mode & 0o100 != 0 => FileKind::Program,
-            _ => FileKind::Ordinary,
-        },
-        mode => {
-            return refused(format!(
-                "The pull request writes a file or a folder in a way that git does not use any more \
-                 (mode {}), so Orchard does not read it.",
-                plain(mode.as_bytes(), 20)
-            ));
-        }
-    })
+        "100755" => FileKind::Program,
+        _ => FileKind::Ordinary,
+    }
 }
 
 fn left(until: Instant) -> Duration {
@@ -993,6 +1008,34 @@ mod tests {
         assert_eq!(there.left_over(), 0);
     }
 
+    /// Before anybody can ask how large it is, git has to unpack it.
+    #[test]
+    fn one_endless_commit_does_not_fill_the_memory_while_it_arrives() {
+        let there = There::new();
+        let tree = format!("{}^{{tree}}", there.base);
+        let commit = there.git().args(["commit-tree", &tree, "-m"]).arg("x");
+        let small = commit.word(b"").unwrap();
+        let commit = there.git().args(["commit-tree", &tree]);
+        let huge = commit.word(&vec![b'x'; 140_000_000]).unwrap();
+        there.point("refs/pull/12/head", &Commit::parse(&huge).unwrap());
+        let theirs = Commit::parse(&huge).unwrap();
+        there.says("last", "open", &theirs, &there.base);
+        let why = there.why(LARGEST);
+        assert!(why.contains("larger than Orchard lets git read"), "{why}");
+        assert!(!there.has(&theirs));
+        assert_eq!(there.left_over(), 0);
+        // Here the other side has the same limit, because it is on this computer. So the side that
+        // receives is asked alone too.
+        for (id, arrives) in [(small, true), (huge, false)] {
+            let pack = there.git().args(["pack-objects", "--stdout", "--quiet"]);
+            let pack = pack.run(id.as_bytes()).unwrap();
+            assert!(pack.len() < 1_000_000);
+            let receive = there.copy.git().env(PIECES, LARGEST_PIECE);
+            let receive = receive.args(["index-pack", "--stdin"]);
+            assert_eq!(receive.output(&pack).unwrap().status.success(), arrives);
+        }
+    }
+
     /// Git shows, checks out and lists each of these in another way.
     #[test]
     fn folders_that_hide_something_are_refused() {
@@ -1039,6 +1082,10 @@ mod tests {
             (folder(&[("100644", "a/b", &blob)]), "name is a path"),
             (folder(&[("100644", &long, &blob)]), "longer paths"),
             (folder(&[("040000", "d", &old)]), "mode 040000"),
+            // To git a folder, a link and a submodule, because it drops the first digits.
+            (folder(&[("10040000", "d", &new)]), "mode 10040000"),
+            (folder(&[("10120000", "d", &blob)]), "mode 10120000"),
+            (folder(&[("10160000", "d", &blob)]), "mode 10160000"),
         ] {
             let theirs = there.commit_of(&theirs, &[&there.base]);
             there.point("refs/pull/12/head", &theirs);
