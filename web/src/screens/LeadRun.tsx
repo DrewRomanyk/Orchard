@@ -6,7 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { type Change, useSeenEnd } from "../ui/use.ts";
-import { howItEnded } from "../ui/words.ts";
+import { howItEnded, tooLong } from "../ui/words.ts";
 import { askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, chosenAccount, notReady, terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -97,12 +97,11 @@ export function ToLead({ project, lead, talk, written, focus, change }: {
     talk: named((was, now) => (now.some(({ n, from }) => (from === "lead" || !written) && n > (was.at(-1)?.n ?? 0)) ? "what you and the Lead wrote" : undefined)),
   });
   const [reviewed, setReviewed] = useConfirmed(shown);
-  const off = text.length > LONGEST_MESSAGE ? `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`
-    : idle ? "Write your message first."
+  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? "Write your message first."
     : !starts ? undefined
     : account && notReady(account) ? notReady(account)
     : needsReview && !reviewed ? LOOK_FIRST
-    : undefined;
+    : undefined);
   return (
     <>
       {starts ? account && <Starts account={account} />
