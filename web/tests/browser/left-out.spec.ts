@@ -160,3 +160,14 @@ test("it is said where others waited for it, and nothing comes back after a merg
   await expect(part).toContainText("It is merged like this. So you cannot bring it back.");
   await expect(part.getByRole("button")).toHaveCount(0);
 });
+
+test("nobody accepts or tries what a phase that was left out had proposed", async ({ page, orchard }) => {
+  const { task, review } = left(orchard);
+  const { decision: _, ...result } = task.phaseDetails[0]!.result!;
+  review.result = { ...result, id: "res-old" };
+  await orchard.open(`tasks/t-index?phase=${review.id}`);
+  const card = page.getByRole("article", { name: "Result of Review" });
+  await expect(card).toContainText("You went on without this phase, so nobody decides about this any more.");
+  await expect(card.getByRole("button", { name: /Accept|Send back|Try it/ })).toHaveCount(0);
+  await expect(card.getByRole("region", { name: "Try it yourself" })).toHaveCount(0);
+});

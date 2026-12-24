@@ -52,7 +52,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const { task } = view;
   const checks = checksFor(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
-  const overtaken = ["working", "stopped", "continue"].includes(phase.status);
+  const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const claims = phase.evidence.length;
   const old = phase.evidence.filter((e) => !e.current).length;
   const open = !result.decision;
@@ -90,6 +90,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       </p>
       {result.decision ? <Decided result={result} phase={phase} dropped={task.stage === "dropped"} />
         : task.stage === "dropped" ? <p className="note">You had not decided about this before the task was dropped.</p>
+        : phase.status === "left_out" ? <p className="note"><b>Outdated.</b> You went on without this phase, so nobody decides about this any more.</p>
         : current && overtaken ? <p className="note"><b>Outdated.</b> The next worker first handles what you wrote after this was made. Then it proposes a result again.</p>
         : current ? <Decide result={result} phase={phase} view={view} checks={checks} />
         : <p className="note"><b>Outdated.</b> The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.</p>}
