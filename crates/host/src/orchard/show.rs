@@ -433,7 +433,10 @@ fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
         shown: sending(one),
         state,
         result_id: what.result.clone(),
-        changed: matches!(&one.state, store::SendingState::Opened { as_sent: false, .. }),
+        changed: matches!(
+            &one.state,
+            store::SendingState::Opened { as_sent: false, .. }
+        ),
         stands: match &one.state {
             store::SendingState::Opened { stood, .. } => Some(match stood {
                 store::Stood::Open => Stands::Open,

@@ -258,7 +258,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [],
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false,
   };
   mock.sent(task);
   await expect(page).toHaveURL(/send=1/);
@@ -317,7 +317,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);

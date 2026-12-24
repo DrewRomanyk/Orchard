@@ -106,7 +106,10 @@ impl Orchard {
                 began: now,
                 failed: answer.as_ref().map_or(failed + 1, |_| 0),
                 silent,
-                problem: answer.as_ref().err().map(|why| problem.as_ref().unwrap_or(why).clone()),
+                problem: answer
+                    .as_ref()
+                    .err()
+                    .map(|why| problem.as_ref().unwrap_or(why).clone()),
             };
             let news = after.problem != problem;
             lock(&self.followed).insert(one.id.clone(), after);

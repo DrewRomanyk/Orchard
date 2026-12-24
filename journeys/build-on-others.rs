@@ -33,8 +33,7 @@ fn waits_for(orchard: &Orchard, task: &str, other: &str) {
 
 fn waits_for_all(orchard: &Orchard, task: &str, others: &[&str]) {
     let version = orchard.task(task)["plan"]["version"].clone();
-    let wait =
-        |on| json!({ "on": on, "step": "phase", "phase": "Implement", "until": "merged" });
+    let wait = |on| json!({ "on": on, "step": "phase", "phase": "Implement", "until": "merged" });
     let waits: Vec<_> = others.iter().map(wait).collect();
     let plan = json!({ "version": version, "waits": waits });
     orchard.tap(&format!("/api/tasks/{task}/waits"), &plan);
@@ -765,12 +764,9 @@ fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
         std::fs::write(github.join(number), one.replace(was, is)).unwrap();
     };
     let chimes = orchard.add_task(&project, "Chimes");
-    let sees = |what: &str, seen: &dyn Fn() -> bool| {
-        until(what, || {
-            let (path, body) = start(&orchard.task(&chimes), "Implement");
-            orchard.try_tap(&path, &body).unwrap();
-            seen()
-        });
+    let try_start = || {
+        let (path, body) = start(&orchard.task(&chimes), "Implement");
+        orchard.try_tap(&path, &body).unwrap();
     };
     let sent = |task: &str| orchard.task(task)["pullRequest"].clone();
 
@@ -778,16 +774,22 @@ fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
     waits_for(&orchard, &chimes, &bells);
     std::fs::write(github.join("silent-7"), "").unwrap();
     now("8", "open", "closed");
-    sees("it is closed", &|| sent(&bells)["stands"] == "closed");
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "closed");
 
     // Now it does, and that one is gone. The other one can be asked all the same.
     waits_for_all(&orchard, &chimes, &[&alarms, &bells]);
     std::fs::rename(github.join("silent-7"), github.join("gone-7")).unwrap();
     now("8", "closed", "open");
-    sees("it is open again", &|| sent(&bells)["stands"] == "open");
-    sees("nobody can say how the first one stands", &|| {
-        !sent(&alarms)["problem"].is_null()
-    });
+    // Nobody asks twice within these.
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert_eq!(sent(&bells)["stands"], "open");
+    let problem = sent(&alarms)["problem"].clone();
+    assert!(
+        text(&problem).contains("There is no tide/timer"),
+        "{problem}"
+    );
 
     // The owner says that one is merged, and drops the other one. Nobody asks about them again.
     let shown = orchard.task(&alarms);
@@ -799,9 +801,9 @@ fn a_start_asks_about_what_it_waits_for_and_about_nothing_that_is_over() {
     let drop = dropping(&orchard.task(&bells));
     orchard.tap(&format!("/api/tasks/{bells}/drop"), &drop);
     std::fs::remove_file(github.join("asked")).unwrap();
-    sees("it no longer says that nobody can ask", &|| {
-        sent(&alarms)["problem"].is_null()
-    });
+    sleep(Duration::from_secs(5));
+    try_start();
+    assert!(sent(&alarms)["problem"].is_null());
     let asked = std::fs::read_to_string(github.join("asked")).unwrap_or_default();
     assert!(!asked.contains("pulls/"), "{asked}");
 }
