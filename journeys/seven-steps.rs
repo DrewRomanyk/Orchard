@@ -542,6 +542,8 @@ fn the_owner_chooses_the_model_of_the_lead() {
     let path = format!("/api/projects/{project}/lead");
     let by_itself =
         |asks: Value| json!({ "accountId": "codex", "startsItself": true, "asks": asks });
+    // Before the tool said anything, nobody knows its list, and then any name is taken.
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
     // Nobody looks on when a question starts it, so a name has to be one of the list.
     let (status, why) = orchard.refused(&path, &by_itself(json!({ "model": "seven" })));
     assert_eq!(status, 422);
