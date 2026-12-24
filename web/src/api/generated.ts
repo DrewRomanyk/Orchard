@@ -446,6 +446,14 @@ export type DesignRevision = {
   text: string,
 };
 
+/** What the owner runs so that checks find their downloads. Orchard never does. */
+export type Downloads = {
+  /** One for each lock file that Orchard knows, those at the top of the repository first. */
+  preparing: Array<Preparing>,
+  /** How many more there are. */
+  more: number,
+};
+
 /** Nothing of the task can start until it is taken up again. Its work is kept. */
 export type DropTask = {
   requestId: string,
@@ -819,6 +827,8 @@ export type Models = {
   /** In the tool's order. Empty if nobody knows, and then `why` says so. */
   models: Array<OfferedModel>,
   why?: string,
+  /** Who left some out, if that is not all there are. The owner can write another name. */
+  cutBy?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */
@@ -1156,6 +1166,16 @@ export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "f
  * - `no_flag`: that task has no flag, so it never has this point.
  */
 export type PointRead = "reached" | "not_yet" | "unknown" | "dropped" | "no_flag";
+
+export type Preparing = {
+  /** The path of the lock file. A name from the repository, so inert text. */
+  file: string,
+  tool: string,
+  /** For a terminal of the owner, in their own copy. */
+  command: string,
+  /** An example of a check that uses those downloads: a program and its arguments. */
+  check: Array<string>,
+};
 
 /**
  * A result that the owner tries in their browser. It proves nothing, and Orchard forgets it when

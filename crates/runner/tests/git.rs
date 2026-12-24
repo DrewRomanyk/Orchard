@@ -500,6 +500,11 @@ fn links_are_stored_as_links_and_never_followed() {
             "120000 link"
         ]
     );
+    let named = desk
+        .project
+        .files_named(&saved, |name| ["a.txt", "link"].contains(&name));
+    let named: Vec<_> = named.unwrap().into_iter().map(|file| file.path).collect();
+    assert_eq!(named, ["a.txt"]);
     let dir = desk.root().join("private/project.git");
     let all = git(
         &dir,

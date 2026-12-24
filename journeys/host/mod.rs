@@ -199,6 +199,7 @@ impl OwnerDesk for Desk {
         read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
+        read downloads(project: &str) -> Downloads = samples::downloads();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
 

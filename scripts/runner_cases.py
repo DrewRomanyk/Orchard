@@ -213,8 +213,9 @@ class World:
         self.case.assertEqual(answer["is"], "room")
         place, others = self.demands["place"], self.bench.other_plugins()
         ours = (place["private"], place["folder"], place["scratch"], self.bench.data, *others)
-        check_room(answer, str(self.bench.home()), [str(one) for one in ours], confirmed)
-        check_disk(answer)
+        where = str(self.bench.home()), [str(one) for one in ours]
+        check_room(answer, *where, confirmed)
+        check_disk(answer, *where)
         return answer
 
     def look(self, after=None, wait=0):
@@ -288,6 +289,22 @@ class RunnerCases(unittest.TestCase):
         world.room(confirmed)
         other = world.ask("room", run=None, account="of somebody else")
         self.assertEqual(other["is"], "refused")
+        self.assertNotIn(world.bench.secret(), world.told())
+        self.assertEqual(world.bench.starts(), 0)
+
+    def test_what_it_lists_can_be_asked_for_and_the_list_starts_nothing(self):
+        world = self.world()
+        self.needs(world, "models")
+        told = world.ask("models", run=None, account=world.demands["account"])
+        self.assertEqual(told["is"], "models")
+        for number, model in enumerate((told["models"][0], told["models"][-1])):
+            effort = (model["efforts"] or [None])[-1]
+            run = self.world()
+            asked = run.prepare(model=model["name"], effort=effort)
+            self.assertEqual(asked["is"], "prepared", (number, model))
+            self.assertEqual(run.bench.starts(), 0)
+        other = world.ask("models", run=None, account="of somebody else")
+        self.assertEqual(other["is"], "unknown")
         self.assertNotIn(world.bench.secret(), world.told())
         self.assertEqual(world.bench.starts(), 0)
 

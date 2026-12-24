@@ -77,6 +77,8 @@ def check_place(request):
 
 # The system as it runs. A service behind a socket there would work for the agent outside its room.
 RUNNING = ("/proc", "/sys", "/dev", "/run", "/var/run")
+# What every room has of its own, or from the system. Something else there would cover it.
+OWN = ("/tmp", "/etc", "/etc/hosts", "/usr")
 
 
 def touches(one, other):
@@ -91,6 +93,7 @@ def check_room(room, home, closed, confirmed=None):
         reaches = any(touches(path, one) for one in closed)
         ensure(not reaches, "It reaches into a folder of Orchard or of another plugin")
         ensure(not any(touches(path, one) for one in RUNNING), "It reaches into the running system")
+        ensure(not any(one == path or inside(one, path) for one in OWN), "Every room has its own there")
     same = confirmed is None or in_any_order(room) == in_any_order(confirmed)
     ensure(same, "The owner confirmed another room")
 
@@ -100,14 +103,26 @@ def in_any_order(room):
     return room | {name: sorted(room[name]) for name in ("readable", "servers")}
 
 
-def check_disk(room):
-    """The same names lead there, and to something that a room can hold."""
+def is_or_holds(path, other):
+    """The same folder can be mounted with another name, so this asks for the disk and the number on it."""
+    above = [other]
+    while os.path.dirname(above[-1]) != above[-1]:
+        above.append(os.path.dirname(above[-1]))
+    return any(os.path.exists(one) and os.path.samefile(path, one) for one in above)
+
+
+def check_disk(room, home, closed):
+    """The same names lead there, to something that a room can hold, and not to a closed folder with
+    another name."""
     for path in (room["program"], *room["readable"]):
         ensure(os.path.exists(path), "Something of it is not there")
         ensure(os.path.realpath(path) == path, "It goes through a link")
         kind = os.stat(path).st_mode
         plain = stat.S_ISREG(kind) or stat.S_ISDIR(kind) and path != room["program"]
         ensure(plain, "It is another kind of file")
+        ensure(not is_or_holds(path, home), "It is the home folder, or that is in it")
+        reaches = any(is_or_holds(path, one) or os.path.exists(one) and is_or_holds(one, path) for one in closed)
+        ensure(not reaches, "It reaches into a folder of Orchard or of another plugin")
 
 
 def is_vague(end):
@@ -145,6 +160,9 @@ class Talk:
             return self.describe(answer["accounts"])
         if request["call"] == "room":
             return None
+        if request["call"] == "models":
+            names = [one["name"] for one in answer.get("models", [])]
+            return ensure(len(set(names)) == len(names), "Two models share a name")
         run = self.runs.setdefault(request["run"], {
             "files": request["files"], "demands": None, "thread": None, "turn": None,
             "end": None, "wishes": {}, "unnamed": set(), "settled": set(), "asked": 0, "next": None,

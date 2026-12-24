@@ -2,6 +2,7 @@
 //! Read the README beside this crate for what each tool's sandbox does and does not stop.
 
 mod adapter;
+mod agent_room;
 mod attempt;
 #[cfg(target_os = "linux")]
 mod below;
@@ -13,6 +14,7 @@ mod error;
 mod git;
 mod group;
 pub mod guard;
+pub mod in_room;
 pub mod leash;
 pub mod limits;
 mod port;
@@ -30,11 +32,12 @@ pub use adapter::{
     Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind, LogLine, McpCommand, Model, Reader, Reset,
     StandIn, Stream, TokenCommand, WhyNot, is_a_model, run_to_end, told_to_stop, tool_log_says_why,
 };
+pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
     Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
-    Half, Joined, Kept, Known, LeftOut, Looked, Name, Newer, OneCommit, Onto, Opened, Place,
+    Half, Joined, Kept, Known, LeftOut, Looked, Name, Named, Newer, OneCommit, Onto, Opened, Place,
     Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
     Words, WouldJoin, Written, author, park, remove,
 };

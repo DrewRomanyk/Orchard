@@ -14,9 +14,9 @@ use std::{
 
 use orchard_runner::contract::{
     Answer, Argument, Count, Decide, Description, EACH_ASKED, Few, FullPath, Hint, Id,
-    LONGEST_LINE, Left, Limit, Look, Looked, MOST_ASKED, Message, Moment, Name, NoAnswer, Planned,
-    Prepare, Prepared, Reply, Request, RoomFor, RoomPlan, Run, RunId, Runner, Set, Settled,
-    Started, Talk, Wait, Why, Words, ask,
+    LONGEST_LINE, Left, Limit, Listed, Look, Looked, MOST_ASKED, Message, ModelsOf, Moment, Name,
+    NoAnswer, Planned, Prepare, Prepared, Reply, Request, RoomFor, RoomPlan, Run, RunId, Runner,
+    Set, Settled, Started, Talk, Wait, Why, Words, ask,
 };
 use serde_json::{Value, json};
 
@@ -198,17 +198,26 @@ fn a_room_holds_only_what_is_really_there() {
     let mut line = load("refused-rooms.json")["room"].clone();
     line["program"] = json!(at("tool/host"));
     line["readable"] = json!([at("tool"), at("sign-in")]);
-    assert_eq!(plan(&line).unwrap().check_disk(), Ok(()));
+    // A hard link stands in for a second mount, which needs rights.
+    for (name, other) in [("home", "the-home"), ("closed", "the-closed")] {
+        fs::write(at(name), "").unwrap();
+        fs::hard_link(at(name), at(other)).unwrap();
+    }
+    let (home, closed) = (at("home"), at("closed"));
+    let look = |plan: RoomPlan| plan.check_disk(Path::new(&home), &[Path::new(&closed)]);
+    assert_eq!(look(plan(&line).unwrap()), Ok(()));
     for (key, value) in [
         ("readable", json!([at("link")])),
         ("program", json!(at("link/host"))),
         ("readable", json!([at("gone")])),
         ("readable", json!([at("socket")])),
         ("program", json!(at("tool"))),
+        ("readable", json!([at("the-home")])),
+        ("readable", json!([at("the-closed")])),
     ] {
         let mut changed = line.clone();
         changed[key] = value.clone();
-        let told = plan(&changed).unwrap().check_disk();
+        let told = look(plan(&changed).unwrap());
         assert!(is_contradiction(told), "{key}: {value}");
     }
 }
@@ -529,6 +538,7 @@ fn every_list_ends_where_its_schema_says() {
         (1, "room/properties/args", "room", "/args"),
         (1, "room/properties/readable", "room", "/readable"),
         (1, "room/properties/servers", "room", "/servers"),
+        (1, "models/properties/models", "models", "/models"),
     ];
     for (side, place, call, way) in tried {
         let list = schemas[side].pointer(&format!("/$defs/{place}")).unwrap();
@@ -642,6 +652,7 @@ impl Runner for Script {
         decide, Decide, Decide, Settled;
         answer, Reply, Answer, Settled;
         room, RoomFor, Room, Planned;
+        models, ModelsOf, Models, Listed;
     }
 }
 
@@ -706,6 +717,9 @@ fn an_optional_call_that_a_runner_does_not_have_does_nothing() {
     let (asked, _) = said(&json!("room"), &Value::Null);
     let told = ask(&Plain, &request(&asked), &soon()).unwrap();
     assert!(matches!(told, Answer::Room(Planned::Refused { .. })));
+    let (asked, _) = said(&json!("models"), &Value::Null);
+    let told = ask(&Plain, &request(&asked), &soon()).unwrap();
+    assert!(matches!(told, Answer::Models(Listed::Unknown { .. })));
 }
 
 /// Whoever freed the run's place has to know that it was too early.

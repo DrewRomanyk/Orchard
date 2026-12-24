@@ -171,7 +171,7 @@ pub struct Assignment {
     pub env: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effort {
     Low,
@@ -187,6 +187,14 @@ impl Effort {
             "medium" => Some(Self::Medium),
             "high" => Some(Self::High),
             _ => None,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
         }
     }
 }
@@ -316,7 +324,7 @@ impl Ending {
     }
 
     /// For a tool that ended without saying how.
-    fn unexplained(exit: Exit, last_error: &str) -> Self {
+    pub(crate) fn unexplained(exit: Exit, last_error: &str) -> Self {
         let how = match (exit.code, exit.signal) {
             // The guard reports a signal as 128 and its number.
             (Some(code @ 129..=159), _) => format!("It was ended by signal {}", code - 128),

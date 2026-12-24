@@ -28,6 +28,12 @@ const GOES_ON_WITHIN = 15_000;
 const ENDS_WITHIN = 3000;
 // How each agent tool names the effort in T3 Code.
 const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
+// Those that Orchard can ask for. T3 Code has more.
+const EFFORTS = ["low", "medium", "high"];
+const effortsOf = (model, driver) =>
+  model.options?.find((option) => option.id === EFFORT[driver])?.values ?? [];
+// What the contract takes as the name of a model, and how many of them.
+const A_MODEL = /^(?!-)[!-~]{1,200}$/, MOST_MODELS = 100;
 const OFFERED = ["codex", "antigravity", "claudeAgent"];
 // Nobody tried yet if the questions of Claude Code arrive as questions and not as permissions.
 const ANSWERS = ["codex", "antigravity", "acpRegistry"];
@@ -62,6 +68,7 @@ class Runner {
   async reply(ask) {
     try {
       if (ask.call === "describe") return await this.describe();
+      if (ask.call === "models") return await this.models(ask);
       if (ask.call === "look") return await this.waitForNews(ask);
       const patience = ask.call === "stop" ? STOP_PATIENCE : PATIENCE;
       return await alone(ask.files, patience, () => this[ask.call](ask, new Notes(ask)));
@@ -131,7 +138,7 @@ class Runner {
             effort: EFFORT[driver] ? "yes" : "no", seesSent: "no", confirmStop: "no",
             goesOn: "yes",
           },
-          calls: ANSWERS.includes(driver) ? ["answer"] : [],
+          calls: ANSWERS.includes(driver) ? ["models", "answer"] : ["models"],
         };
       });
   }
@@ -143,10 +150,39 @@ class Runner {
     return why ? { is: "no", why } : { is: "yes" };
   }
 
+  account(id) {
+    const account = this.accounts().find((one) => one.id === id);
+    if (!account) throw new Unfit("There is no such account now.");
+    return account;
+  }
+
+  /** What T3 Code offers for it now. It leaves out models, also from what it finds. */
+  async offer(t3, { provider }, search) {
+    const offers = (await t3.call("orchestrator_capabilities", search ? { search } : {})).providers;
+    const ready = this.ready(provider, offers, null);
+    if (ready.is !== "yes") throw new Unfit(ready.why);
+    const offer = offers.find((one) => one.providerInstanceId === provider.instanceId);
+    return { ...offer, models: offer.models ?? [] };
+  }
+
+  /** Only a help for the owner. They can ask for any other model that T3 Code knows. */
+  async models(ask) {
+    const account = this.account(ask.account), { driver } = account.provider;
+    const { models: found } = await this.offer(this.t3(), account);
+    const isFirst = (one, at) => found.findIndex(({ id }) => id === one.id) === at;
+    const fit = found.filter((one, at) => A_MODEL.test(one.id) && isFirst(one, at));
+    const models = fit.slice(0, MOST_MODELS).map((one) => ({
+      name: one.id, title: label(one.label, 80),
+      efforts: EFFORTS.filter((effort) => effortsOf(one, driver).includes(effort)),
+    }));
+    if (!models.length) throw new Unfit("T3 Code names no model for this account.");
+    // T3 Code leaves some out, and nothing promises that it always says so.
+    return { is: "models", models, all: false };
+  }
+
   /** What T3 Code has to be told to get what was asked for. Refuses what it cannot promise. */
   async selection(t3, ask) {
-    const account = this.accounts().find((one) => one.id === ask.account);
-    if (!account) throw new Unfit("There is no such account now.");
+    const account = this.account(ask.account);
     const { pays, reach, can, provider: { instanceId, driver } } = account;
     if (pays !== ask.pays) throw new Unfit("Somebody else pays than the owner confirmed.");
     if (reach !== ask.reach) throw new Unfit("It reaches more than the owner confirmed.");
@@ -159,20 +195,27 @@ class Runner {
         throw new Unfit(`This runner cannot promise ${ability}.`);
       }
     }
-    const search = ask.model ? { search: ask.model } : {};
-    const offers = (await t3.call("orchestrator_capabilities", search)).providers;
-    const ready = this.ready(account.provider, offers, null);
-    if (ready.is !== "yes") throw new Unfit(ready.why);
-    const { models } = offers.find((one) => one.providerInstanceId === instanceId);
-    if (!models?.length) throw new Unfit("T3 Code names no model for this account.");
-    const model = ask.model ? models.find((one) => one.id === ask.model) : models[0];
-    if (!model) throw new Unfit("T3 Code does not offer this model.");
-    const efforts = model.options?.find((option) => option.id === EFFORT[driver])?.values;
-    if (ask.effort && !efforts?.includes(ask.effort)) {
+    const model = await this.model(t3, account, ask.model);
+    if (ask.effort && !effortsOf(model, driver).includes(ask.effort)) {
       throw new Unfit("This model does not have this effort.");
     }
     const options = ask.effort && { options: { [EFFORT[driver]]: ask.effort } };
     return { instanceId, model: model.id, ...options };
+  }
+
+  async model(t3, account, name) {
+    if (!name) {
+      const [first] = (await this.offer(t3, account)).models;
+      if (!first) throw new Unfit("T3 Code names no model for this account.");
+      return first;
+    }
+    // A short name is part of many others, and then what is found can lack the model itself.
+    for (const search of [name, null]) {
+      const { models } = await this.offer(t3, account, search);
+      const model = models.find((one) => one.id === name);
+      if (model) return model;
+    }
+    throw new Unfit("T3 Code does not offer this model.");
   }
 
   // Starting.

@@ -6,7 +6,7 @@ use std::{
     env, fs,
     io::{self, PipeWriter, Read},
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::{fs::OpenOptionsExt, process::ExitStatusExt},
     },
     path::{Path, PathBuf},
@@ -15,6 +15,7 @@ use std::{
 };
 
 use rustix::{
+    event::{PollFd, PollFlags, poll},
     io::{FdFlags, fcntl_dupfd_cloexec, fcntl_setfd},
     process::{
         Pid, Resource, Rlimit, Signal, WaitOptions, getpid, getrlimit,
@@ -35,17 +36,17 @@ pub(super) fn inner(child: &Child) -> Option<Pid> {
 }
 
 /// Names the open file that tells the inner half whether this one is still there.
-const LEASH_END: &str = "ORCHARD_LEASH_END";
+pub(crate) const LEASH_END: &str = "ORCHARD_LEASH_END";
 
 /// The end of a pipe that only the outer half has. The kernel closes it with that one, however it
 /// ends.
-pub(super) struct Held {
+pub(crate) struct Held {
     _alive: PipeWriter,
     _end: OwnedFd,
 }
 
 /// Lets the inner half see when this one is gone, and sets what it cannot set itself.
-pub(super) fn hold(command: &mut Command) -> io::Result<Held> {
+pub(crate) fn hold(command: &mut Command) -> io::Result<Held> {
     without_copies_of_memory()?;
     let (end, alive) = io::pipe()?;
     // Above the numbers that a shell uses for itself, and the 9 of the filter.
@@ -111,10 +112,10 @@ pub(super) fn inside(args: &[String]) -> io::Result<u8> {
 }
 
 /// The other end of what [`hold`] made.
-struct Leash(fs::File);
+pub(crate) struct Leash(fs::File);
 
 impl Leash {
-    fn find() -> io::Result<Self> {
+    pub(crate) fn find() -> io::Result<Self> {
         let missing = || io::Error::other("Orchard starts this itself");
         let end: u32 = env::var(LEASH_END)
             .ok()
@@ -128,9 +129,19 @@ impl Leash {
     }
 
     /// Nobody ever writes into it. So there is nothing yet, or it has ended.
-    fn is_gone(&mut self) -> bool {
+    pub(crate) fn is_gone(&mut self) -> bool {
         let read = self.0.read(&mut [0]);
         !read.is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    }
+
+    /// Comes back once it is gone.
+    pub(crate) fn wait(mut self) {
+        while !self.is_gone() {
+            let mut end = [PollFd::from_borrowed_fd(self.0.as_fd(), PollFlags::IN)];
+            if poll(&mut end, None).is_err() {
+                thread::sleep(TICK);
+            }
+        }
     }
 }
 
