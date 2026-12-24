@@ -397,7 +397,7 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
 });
 
 test("nothing can be decided about a dropped task", async ({ page, orchard }) => {
-  for (const id of ["t-late", "t-guide"]) {
+  for (const id of ["t-late", "t-guide", "t-logs"]) {
     const task = orchard.mock.world.tasks.find((t) => t.id === id)!;
     task.stage = "dropped";
     task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
@@ -406,6 +406,7 @@ test("nothing can be decided about a dropped task", async ({ page, orchard }) =>
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
       await expect(page.getByRole("main")).toContainText("Dropped");
       await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
+      await expect(page.getByText("Let phases start by themselves")).toHaveCount(0);
     }
   }
 });
@@ -472,7 +473,7 @@ test("an accepted task can be dropped and taken up, which opens its completed in
   await main.getByRole("button", { name: "Take it up again" }).click();
   await expect(main.getByRole("heading", { name: "This task is dropped" })).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/take-up", body: { resultId, opens: { id: "i-done", version: 3 } } });
-  expect([task.stage, mock.initiatives.at(-1)!.state]).toEqual(["on_its_way", "open_again"]);
+  expect([task.stage, mock.initiatives.at(-1)!.state]).toEqual(["on_its_way", "under_way"]);
 });
 
 /** Opens a task whose worker gave its last sign so many seconds ago, on a device whose clock stands still at `now`. */

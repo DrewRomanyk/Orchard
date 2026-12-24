@@ -47,7 +47,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const folds = useFolds();
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
-  const count = work.inbox && work.needs !== undefined ? work.needs + work.inbox.initiatives : undefined;
   const target = newTaskIn(work, here);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
@@ -76,7 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <div className="warning"><Place id={FRAME} /></div>
-      <Needs count={count} say={voice.say} />
+      <Needs count={work.needs} say={voice.say} />
       <Notices inbox={work.inbox} projects={work.projects} />
       <p className="unseen" role="status" key={said.n % 2}>{said.text}</p>
     </VoiceContext>
