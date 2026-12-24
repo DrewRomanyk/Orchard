@@ -39,6 +39,11 @@ export type Account = {
    * what to do.
    */
   needsRestart?: boolean,
+  /**
+   * Present if the tool never says who is signed in. The owner has to read it before they
+   * approve that something starts by itself on it.
+   */
+  runsAs?: string,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";

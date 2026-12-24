@@ -565,6 +565,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         kept: available.then(kept_answer),
         needs_restart: None,
+        runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
     }
 }
 

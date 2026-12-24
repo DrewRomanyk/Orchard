@@ -331,7 +331,9 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             at: moment(one.at),
             holds: one.ended.is_none(),
             says: one.says.clone(),
-            stuck: one.phases.iter().find_map(|phase| around.stuck(phase)),
+            stuck: (one.phases.iter())
+                .filter(|_| one.ended.is_none())
+                .find_map(|phase| around.stuck(phase)),
         }),
         starts_before: Some(design.plan.starts_shown)
             .filter(|shown| shown.number > 0)
