@@ -442,7 +442,7 @@ mod tests {
     fn nothing_runs_or_stays_without_a_yes_or_without_a_token() {
         let desk = Desk::new();
         let marker = desk.0.path().join("ran");
-        let script = format!("echo one > '{}'; echo one two", marker.display());
+        let script = format!("echo one > '{}'; echo one $((1 + 1))", marker.display());
         let maker = ["--address", "maker", "--"];
         let args = [&ADD[..4], &maker, &["sh", "-c", &script]].concat();
         for answer in ["", "\n", "n\n", "sure\n"] {
