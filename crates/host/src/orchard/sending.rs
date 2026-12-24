@@ -14,7 +14,7 @@ use orchard_store::{
     CheckState, CheckView, IN_LINE, NewSending, PhaseView, ProjectView, ResultView, SendingState,
     SendingView, Stood, TaskView, There as Has, UpstreamView, within,
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::{
     Orchard, Reply, SPACE, fault, lock,
@@ -29,7 +29,8 @@ use crate::types::{
 
 /// How long something can still arrive after its answer was lost. GitHub ends its own work on a
 /// question after ten seconds. A `gh` or a push that an ended Host left behind can wait for a
-/// network much longer, so this is minutes and not seconds.
+/// network much longer, so this is minutes and not seconds. The time of day can jump, so the Host
+/// measures it by itself, and begins anew after a restart.
 const SETTLES: Duration = Duration::from_secs(600);
 
 /// GitHub takes no longer ones.
@@ -168,19 +169,6 @@ pub(super) fn title_problem(title: &str) -> Option<String> {
     ))
 }
 
-/// How many milliseconds something can still arrive.
-fn left_to_settle(since: i64, now: i64) -> i64 {
-    let settles = i64::try_from(SETTLES.as_millis()).unwrap_or(i64::MAX);
-    // A clock that was set back must not make it longer.
-    (since.saturating_add(settles) - now).clamp(0, settles)
-}
-
-/// It can still arrive, so it can still turn out well without the owner.
-fn can_arrive(one: &SendingView) -> bool {
-    one.unsure_since
-        .is_some_and(|since| left_to_settle(since, now()) > 0)
-}
-
 fn named(project: &ProjectView) -> Reply<&UpstreamView> {
     (project.upstream.as_ref()).ok_or_else(|| {
         blocked("This project has no place on GitHub yet. Name one in its settings.")
@@ -304,10 +292,7 @@ impl Orchard {
             None => None,
             Some(one) => match one.state {
                 SendingState::Half { .. } if one.there.request.is_none() => {
-                    let left = one
-                        .unsure_since
-                        .map_or(0, |since| left_to_settle(since, now()));
-                    let left = (left / 60_000 + i64::from(left % 60_000 > 0)).max(1);
+                    let left = self.can_arrive_for(one).as_secs().div_ceil(60).max(1);
                     let minutes = if left == 1 { "minute" } else { "minutes" };
                     return Err(blocked(format!(
                         "The pull request from before can still arrive, and a new one would be a \
@@ -574,13 +559,28 @@ impl Orchard {
         )))
     }
 
+    /// How long what was sent can still arrive, so that it turns out well without the owner. The first
+    /// question about a try begins the time, so that nobody has to have seen its end.
+    fn can_arrive_for(&self, one: &SendingView) -> Duration {
+        if !one.there.is_unsure() || fault::waited() {
+            return Duration::ZERO;
+        }
+        let mut settling = lock(&self.settling);
+        let known = settling
+            .get(&one.id)
+            .filter(|(tries, _)| *tries == one.tries);
+        let since = known.map_or_else(Instant::now, |(_, since)| *since);
+        settling.insert(one.id.clone(), (one.tries, since));
+        SETTLES.saturating_sub(since.elapsed())
+    }
+
     /// Asks what is there of one that is half there, and writes it down. It sends nothing. Two of
     /// these can overlap.
     async fn look_at_sending(&self, project: &str, one: &SendingView) -> Reply<()> {
         let SendingState::Half { seen, .. } = &one.state else {
             return Ok(());
         };
-        let settled = !can_arrive(one);
+        let settled = self.can_arrive_for(one).is_zero();
         let got = before(one.there);
         let look = async {
             let (request, copy) = (self.request(one)?, self.copy_of(project).await?);
@@ -631,7 +631,8 @@ impl Orchard {
         let mut all = self.store.half_sendings(SPACE).await?;
         let unsure = lock(&self.unsure).clone();
         all.retain(|(_, one)| {
-            !one.there.is_unsure() || !can_arrive(one) && unsure.get(&one.id) == Some(&one.tries)
+            let settled = self.can_arrive_for(one).is_zero();
+            !one.there.is_unsure() || settled && unsure.get(&one.id) == Some(&one.tries)
         });
         Ok(all)
     }
@@ -693,6 +694,7 @@ impl Orchard {
                 }
             };
             orchard.keep_how_far(&one, &state, there).await;
+            lock(&orchard.settling).insert(one.id.clone(), (one.tries, Instant::now()));
             orchard.changed();
         });
     }

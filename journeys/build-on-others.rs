@@ -752,6 +752,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         "another try that failed is news"
     );
 
+    let waited = place.path("waited");
     // The owner agreed to send it to a repository that only a few could read. The data is of a
     // version that did not ask whether the company can.
     let orchard = {
@@ -761,7 +762,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             ALTER TABLE sendings DROP COLUMN let_be; PRAGMA user_version = 13;
             UPDATE clock SET last=last",
         );
-        Orchard::start(&place)
+        Orchard::start_as(&place, Some(("ORCHARD_WAITED", waited.to_str().unwrap())))
     };
     assert_eq!(orchard.task(&task)["pullRequest"], half);
     let shown = json!({ "shown": half["shown"] });
@@ -816,9 +817,19 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
     );
     assert!(rows(&orchard).is_empty());
 
+    // The time of day says that it was long ago, but it can jump.
+    place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    cannot_look(&orchard);
+    assert_eq!(problem_of(&orchard), half["problem"]);
+    show();
+    let (code, why) = orchard.try_get(&path).unwrap();
+    let why = text(&why["message"]);
+    assert!(code == 422 && why.contains("in 10 minutes"), "{why}");
+    hide();
+
     // Ten minutes later GitHub does not answer. Only the owner can go on now, and hears why. Nobody
     // is called before Orchard has looked, such as after a night with the computer closed.
-    place.sql("UPDATE sendings SET unsure_since=0 WHERE state='half'");
+    std::fs::write(&waited, "").unwrap();
     assert!(rows(&orchard).is_empty());
     let why = cannot_look(&orchard);
     let waits = orchard.task(&task)["pullRequest"].clone();
