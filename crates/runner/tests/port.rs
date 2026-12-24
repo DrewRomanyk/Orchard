@@ -163,6 +163,19 @@ fn without_a_running_leash_nobody_knows_whose_it_is() {
     drop(stranger);
 }
 
+/// Its record stays as it was, and the numbers in it can belong to others by now.
+#[test]
+fn a_leash_that_was_ended_by_force_vouches_for_nobody() {
+    let port = free();
+    let mut server = Server::start(LISTEN, port, "127.0.0.1");
+    let stranger = TcpListener::bind(("::1", port)).unwrap();
+    server.leash.kill().unwrap();
+    server.leash.wait().unwrap();
+    let why = server.attempt.who_listens(port).unwrap_err().to_string();
+    assert!(why.contains("does not run"), "{why}");
+    drop(stranger);
+}
+
 /// Starts the server in a group of its own, and goes on with `then`.
 fn detached(then: &str) -> String {
     format!(
@@ -195,6 +208,12 @@ fn a_room_with_one_port_reaches_no_other() {
     };
     let connect = |port: u16| format!("/usr/bin/nc -w 3 -z 127.0.0.1 {port}");
     assert!(room.sh(&listen(own)));
+    // Nobody looks at those.
+    let udp = format!(
+        "node -e \"require('node:dgram').createSocket('udp4').on('error',()=>process.exit(1))\
+         .bind({own},'127.0.0.1',()=>process.exit(0))\""
+    );
+    assert!(!room.sh(&udp));
     assert!(!room.sh(&listen(free())));
     assert!(!room.sh(&connect(other)));
     assert!(!room.sh("/usr/bin/nc -w 3 -z 1.1.1.1 443"));

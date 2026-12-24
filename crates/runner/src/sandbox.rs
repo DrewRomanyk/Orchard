@@ -67,7 +67,7 @@ pub enum Network {
     /// Every server on this computer, which tests of a server need. So it also reaches other
     /// local services. Ask the owner.
     Loopback,
-    /// Only this port of this computer, to listen and to connect. For a server that the owner
+    /// Only this TCP port of this computer, to listen and to connect. For a server that the owner
     /// opens in a browser. See [`crate::Attempt::who_listens`].
     ///
     /// macOS cannot tell a server on this computer's own address from one on all addresses. So here

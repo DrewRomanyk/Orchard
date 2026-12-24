@@ -89,8 +89,8 @@ impl CheckRoom {
         profile.push_str(OWN_FOLDERS);
         match self.network {
             Network::Closed => {}
-            Network::Loopback => profile.push_str(&local("*")),
-            Network::Port(port) => profile.push_str(&local(&port.to_string())),
+            Network::Loopback => profile.push_str(&local("ip", "*")),
+            Network::Port(port) => profile.push_str(&local("tcp", &port.to_string())),
         }
         profile.push_str(PRIVATE);
         profile
@@ -140,10 +140,10 @@ const PRIVATE: &str = r#"(deny file-read* file-write* (subpath (param "PRIVATE")
 "#;
 
 /// `localhost` also covers listening on all addresses. There is no word for this computer only.
-fn local(port: &str) -> String {
+fn local(kind: &str, port: &str) -> String {
     format!(
-        "(allow network-bind network-inbound (local ip \"localhost:{port}\"))
-(allow network-outbound (remote ip \"localhost:{port}\"))
+        "(allow network-bind network-inbound (local {kind} \"localhost:{port}\"))
+(allow network-outbound (remote {kind} \"localhost:{port}\"))
 "
     )
 }

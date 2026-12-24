@@ -18,7 +18,9 @@ use std::{
 };
 
 use common::room::{Room, wrapped};
-use orchard_runner::{Network, Sandbox, Toolbox};
+#[cfg(target_os = "macos")]
+use orchard_runner::Network;
+use orchard_runner::{Sandbox, Toolbox};
 
 const MAC: bool = cfg!(target_os = "macos");
 
