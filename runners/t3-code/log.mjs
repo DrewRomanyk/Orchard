@@ -17,6 +17,18 @@ const json = (text) => {
 
 export const isOpen = (run) => OPEN.includes(run.status);
 
+/** A call of a tool in one line. What went in and what came back would bury the rest of the log, and
+ * the answers of Orchard's own tools hold the whole design. Only why a call failed is told. */
+function call(item, text) {
+  // T3 Code cuts long texts off, so this is no whole JSON then.
+  const [, name] = /^\{"toolName":"([^"\\]+)"/.exec(item.text ?? "") ?? [];
+  const isOwn = name?.startsWith("orchard."), shown = name?.replace(".", " ") ?? text;
+  if (item.status !== "failed") return [isOwn ? "orchard" : "ran", shown];
+  const { output, error } = json(item.text) ?? {}, said = [output].flat().map((part) => part?.text);
+  const why = cut([error, output, ...said].find((one) => cut(one)), 1000);
+  return ["problem", why ? `${shown}: ${why}` : `${shown} failed.`];
+}
+
 /** What it says and which kind that is, or nothing if it is no news for Orchard. */
 function meaning(item, first) {
   const text = [item.title, item.text].find((one) => cut(one)) ?? "";
@@ -30,10 +42,7 @@ function meaning(item, first) {
     case "notification": return [item.runId === first ? "said" : "problem", item.text || text];
     case "user_message":
       return item.position === 0 ? [] : ["said", `Somebody wrote in T3 Code: ${item.text}`];
-    case "dynamic_tool": {
-      const tool = String(json(item.text)?.toolName ?? text);
-      return [tool.startsWith("orchard.") ? "orchard" : "ran", item.text || text];
-    }
+    case "dynamic_tool": return call(item, text);
     // T3 Code wakes the agent when this one is done, so the log names what it waits for.
     case "subagent": return ["ran", `Started a helper: ${text}`];
     // They are shown as a state, or say nothing about the work.

@@ -554,7 +554,18 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         earlier: &[],
         waiting: &desk.waiting(&build).await?,
     };
-    let next = desk.one.resume(tap(), &build, shown, Desk::order(1));
+    // Somebody else goes on with it.
+    let agy = AccountKind::Antigravity;
+    desk.one.save_account("home", "agy", "Agy", agy).await?;
+    let free = desk
+        .one
+        .set_budget(tap(), "agy", Budget::NoLimit, Budget::NotSet);
+    done(free.await?);
+    let order = Order {
+        account: "agy",
+        ..Desk::order(1)
+    };
+    let next = desk.one.resume(tap(), &build, shown, order);
     let worker = done(next.await?).worker;
     desk.one.lease(&worker, OPEN).await?;
     let finished = desk.one.finish(&worker, saving(1, "c2"), "Louder", &[]);
@@ -588,6 +599,24 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     }
     assert_eq!(desk.two.compared_with("home", &build, "c3").await?, None);
 
+    // Everybody counts whose saved work is in a commit, or only those after an earlier one.
+    let codex = (1, "codex", Some("Done"));
+    let agy = (2, "agy", Some("Louder"));
+    for (commit, since, made) in [
+        ("c1", None, vec![codex]),
+        ("c2", None, vec![codex, agy]),
+        ("c2", Some("c1"), vec![agy]),
+        ("c2", Some("elsewhere"), vec![codex, agy]),
+        ("c2", Some("c2"), vec![]),
+        ("c3", None, vec![]),
+    ] {
+        let all = desk.two.made_by("home", &build, commit, since).await?;
+        let all = all
+            .iter()
+            .map(|one| (one.generation, &*one.account, one.summary.as_deref()));
+        assert_eq!(all.collect::<Vec<_>>(), made, "{commit} since {since:?}");
+    }
+
     // A read-only phase has no commit of its own to give.
     let review = desk.start(1, "c2").await?;
     let finished = desk.one.finish(&review, saving(0, "c2"), "Fine", &[]);
@@ -595,6 +624,8 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         panic!("not proposed")
     };
     desk.accept(&result, "c2").await?;
+    let only_read = desk.two.made_by("home", &desk.phases[1], "c2", None);
+    assert_eq!(only_read.await?, []);
     desk.one
         .record_given("home", &second, "other", Given::There)
         .await?;

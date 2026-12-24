@@ -19,6 +19,7 @@ import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop, Dropped, opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut, undecided, worker, workerChanged } from "./facts.ts";
 import { Merged } from "./Merged.tsx";
+import { begins, stepOf } from "./Next.tsx";
 import { Outdates, Question } from "./Question.tsx";
 import type { Reading } from "./DesignView.tsx";
 import { LeftOutPart } from "./LeftOut.tsx";
@@ -38,6 +39,8 @@ export interface TaskView {
   accounts: Account[] | undefined;
   /** Opens it beside the task, or as a tab of the page if it is one already or the screen is small. */
   show: (what: Show, more?: Params) => void;
+  /** Opens what comes next in this phase, in the overview. */
+  open: (phase: Phase) => void;
 }
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
@@ -124,7 +127,14 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     last.current = tab;
   }, [tab, beside]);
 
-  const view: TaskView = { task, project, projectUnread, accounts, show };
+  const view: TaskView = {
+    task, project, projectUnread, accounts, show,
+    open: (next) => {
+      opener.current = null;
+      go(address({ ...moved, show: undefined, phase: next.id, question: undefined, correct: undefined, of: undefined }), { replace: true });
+      focusOn(stepOf(next));
+    },
+  };
   const [revision, of] = [Number(params.get("rev")) || undefined, params.get("of") ?? undefined];
   const { publication, edit, latest } = task.design;
   const dropped = task.stage === "dropped";
@@ -163,6 +173,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {phase && <Body key={phase.id} phase={phase} view={view} question={params.get("question")} correct={params.has("correct")} />}
             <LeftOutPart task={task} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
+            {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
             <Merged task={task} />
             <StartsItself task={task} accounts={accounts} />
@@ -209,9 +220,6 @@ function TaskTabs({ chosen }: { chosen: Show | undefined }) {
     </TabsList>
   );
 }
-
-/** The next step is to start a worker or to go on with another one. The card for that says what the plan says. */
-const begins = (phase: Phase) => ["ready", "stopped", "continue"].includes(phase.status);
 
 /** Other tasks hold this phase back. Then the list of them stands above it instead of one sentence. */
 const heldByOthers = (phase: Phase, task: Task) => phase.status === "blocked" && task.plan.waits.length > 0 && phase.blockedBy !== undefined && phase.blockedBy === task.plan.says;
