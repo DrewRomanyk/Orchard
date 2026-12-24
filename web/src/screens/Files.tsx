@@ -23,7 +23,7 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
         <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <Inert text={file.path} />
-            {isBinary(file) ? <span className="ml-2.5 text-sm font-normal text-muted-foreground">binary</span> : <Much of={file} />}
+            <Much of={file} binary={isBinary(file)} />
           </Summary>
           {isBinary(file)
             ? <p className="px-3 pb-2.5">Git takes this file for binary, so its content is not shown here.{reviewed && " The reviewer’s git does show it."}</p>
@@ -37,8 +37,8 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
   );
 }
 
-function Much({ of }: { of: ChangedName }) {
-  return <span className="ml-2.5 text-sm font-normal"><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span>{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
+function Much({ of, binary = false }: { of: ChangedName; binary?: boolean }) {
+  return <span className="ml-2.5 text-sm font-normal">{binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
 }
 
 /** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */

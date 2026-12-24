@@ -1,6 +1,6 @@
 # 016 · Review a pull request of somebody else
 
-Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109). The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet. Built is [step 1](#steps): the Host can read a pull request. No page offers it, and nothing reviews one yet.
+Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109). The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet. Built are [steps 1 and 2](#steps): the owner looks at a pull request on a page of the project and starts its review there.
 
 ## What the owner gets
 

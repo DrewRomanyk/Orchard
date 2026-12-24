@@ -146,9 +146,9 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   await expect(page.getByRole("heading", { name: "Try it yourself" })).toHaveCount(0);
 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
-  mock.world.changes.set(phase.save!.commit, [{ path: "ring.txt", added: 0, removed: 0 }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
+  mock.world.changes.set(phase.save!.commit, [{ path: "ring.txt", added: 0, removed: 0, becomes: "program" }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
   await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
   const files = page.getByRole("tabpanel", { name: "Changes" });
-  await expect(files).toContainText("ring.txtbinaryGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
+  await expect(files).toContainText("ring.txtbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
   await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
 });
