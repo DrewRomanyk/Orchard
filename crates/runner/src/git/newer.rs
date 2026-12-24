@@ -71,10 +71,10 @@ impl Project {
         sent: &[Sent],
         note: &str,
     ) -> Result<Option<Joined>> {
+        self.goes_on(start, newer)?;
         if self.is_ancestor(newer, work)? {
             return Ok(None);
         }
-        self.goes_on(start, newer)?;
         let (commit, conflicts) = if self.is_ancestor(work, newer)? {
             (newer.clone(), Names::new())
         } else {
@@ -97,9 +97,10 @@ impl Project {
         match self.contained(std::slice::from_ref(start), newer)?.first() {
             Some(Some(true)) => Ok(()),
             Some(Some(false)) => refused(
-                "The base branch does not have the commit any more that this work began at, \
-                 because somebody rewrote its history. So Orchard cannot bring it in: it could not \
-                 tell this task's work from what others did. Make a new task that starts there.",
+                "The base branch does not have the commit that this work began at. Somebody \
+                 rewrote its history, or the project has another base branch now. So Orchard cannot \
+                 bring it in: it could not tell this task's work from what others did. Make a new \
+                 task that starts there.",
             ),
             _ => refused(
                 "The history in your folder is cut off, so Orchard cannot tell whether the base \

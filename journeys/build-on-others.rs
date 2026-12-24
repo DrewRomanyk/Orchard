@@ -1900,6 +1900,18 @@ fn the_side_of_the_task_can_be_all_that_solves_a_conflict() {
     let (_, task) = finished_task(&orchard, &place);
     let task = Shared::new(&orchard, &place, &there, &github, &task);
     let (_, first) = task.send();
+
+    // Others add a file and take it out again. The pull request has nothing to learn from that.
+    task.somebody_writes("extra.txt", "Theirs\n");
+    let newest = task.somebody_removes("extra.txt");
+    task.goes_on_with(&newest);
+    task.rest();
+    let why = why_not(&orchard, &task.path);
+    assert!(
+        why.contains("the same files as what you sent before"),
+        "{why}"
+    );
+
     let programs = ".github/workflows/theirs.yml";
     task.somebody_does(|mine| {
         std::fs::create_dir_all(mine.join(".github/workflows")).unwrap();
