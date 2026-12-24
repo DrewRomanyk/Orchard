@@ -595,6 +595,7 @@ pub fn lead(status: LeadStatus) -> Lead {
     Lead {
         account_id: s("codex"),
         starts_itself: true,
+        asks: working.then(asks),
         status,
         left: 9,
         needs_review: status == LeadStatus::Stopped,
@@ -877,7 +878,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetLead",
             json!({"requestId": "1", "accountId": "a", "startsItself": true,
-            "was": {"accountId": "codex", "startsItself": true}, "working": 2}),
+            "was": {"accountId": "codex", "startsItself": true, "asks": asks()}, "working": 2,
+            "asks": asks()}),
         ),
         (
             "NewTask",

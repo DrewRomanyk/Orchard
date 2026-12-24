@@ -42,7 +42,7 @@ pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use plugins::{KnownPlugin, Offered, PluginAccount, PluginFolder, PluginRun};
-pub use projects::{NewProject, Settings};
+pub use projects::{LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
     StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,

@@ -112,6 +112,7 @@ pub struct LeadView {
     pub phase: String,
     pub account: String,
     pub starts_itself: bool,
+    pub asks: Asks,
     pub status: LeadStatus,
     pub run: Option<RunView>,
     /// The questions it has not handled, oldest first. A next run gets those that are left.
@@ -1049,6 +1050,7 @@ async fn lead(
             .map(MessageView::from)
             .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
+        asks: lead.asks,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,

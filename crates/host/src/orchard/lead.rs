@@ -2,7 +2,7 @@
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy};
-use orchard_store::{AccountView, LeadStarted, Worker};
+use orchard_store::{AccountView, LeadStarted, LeadView, Worker};
 
 use super::{Orchard, Reply, SPACE, fault, runner, runs::Why};
 
@@ -48,21 +48,28 @@ impl Orchard {
     }
 
     async fn try_wake_lead(&self, project: &str) -> Reply<()> {
-        let (lead, ready, _turn) = loop {
+        let (lead, ready, offered, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
             // If it may not start by itself, the store says no in any case.
             let ready = !asked.starts_itself || self.ask_before_start(&asked.account).await.is_ok();
+            let asks = self.has_what_is_asked(&asked.account, &asked.asks);
+            let offered = !asked.starts_itself || !ready || asks.await.is_ok();
             let turn = self.owner_turn.lock().await;
             let Some(lead) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
             // The owner can choose another account while the tool thinks.
-            if (&lead.account, lead.starts_itself) == (&asked.account, asked.starts_itself) {
-                break (lead, ready, turn);
+            let setting =
+                |lead: &LeadView| (lead.account.clone(), lead.starts_itself, lead.asks.clone());
+            if setting(&lead) == setting(&asked) {
+                break (lead, ready, offered, turn);
             }
         };
+        if !offered {
+            return Ok(self.store.lead_is_not_offered(SPACE, project).await?);
+        }
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
@@ -74,6 +81,14 @@ impl Orchard {
             self.launch(handed.worker, account.id, who);
         }
         Ok(())
+    }
+
+    /// Before a tap that starts the Lead.
+    pub(super) async fn lead_can_ask(&self, project: &str) -> Reply<()> {
+        match self.project_view(project).await?.lead {
+            Some(lead) => self.can_ask(&lead.account, &lead.asks).await,
+            None => Ok(()),
+        }
     }
 
     /// Gives the owner what was with a Lead for too long, and ends that Lead.

@@ -514,6 +514,73 @@ finish
     assert!(orchard.stop().success());
 }
 
+/// The Lead asks its tool for what the owner chose, also when a question starts it.
+#[test]
+fn the_owner_chooses_the_model_of_the_lead() {
+    let place = Place::lasting();
+    let says = made_up_codex(&place);
+    says(
+        "case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
+    );
+    let offers = |name: &str| {
+        let list = json!({ "models": [{ "slug": name, "visibility": "list",
+            "supported_reasoning_levels": [{ "effort": "low" }] }] });
+        std::fs::write(place.path("tools/models"), list.to_string()).unwrap();
+    };
+    offers("six");
+    place.script("implement", ASKS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let path = format!("/api/projects/{project}/lead");
+    let by_itself =
+        |asks: Value| json!({ "accountId": "codex", "startsItself": true, "asks": asks });
+    // Nobody looks on when a question starts it, so a name has to be one of the list.
+    let (status, why) = orchard.refused(&path, &by_itself(json!({ "model": "seven" })));
+    assert_eq!(status, 422);
+    assert!(
+        why.starts_with("Codex does not list the model seven."),
+        "{why}"
+    );
+    let asks = json!({ "model": "six", "effort": "low" });
+    let shown = orchard.tap(&path, &by_itself(asks.clone()));
+    assert_eq!(shown["lead"]["asks"], asks);
+    orchard.stop();
+
+    // The tool has another list by the time that a worker asks.
+    offers("five");
+    let orchard = Orchard::start(&place);
+    let lead = || orchard.get("/api/projects")[0]["lead"].clone();
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, "Implement");
+    let began = Instant::now();
+    let question = loop {
+        let now = orchard.task(&task);
+        if now["requests"][0]["with"] == "owner" {
+            break now["requests"][0].clone();
+        }
+        assert!(began.elapsed().as_secs() < 60, "{:#}", now["requests"]);
+        sleep(Duration::from_millis(100));
+    };
+    let because = "The Lead's tool does not list the model or the effort that you chose for it.";
+    assert_eq!(question["ownerBecause"], because);
+    assert_eq!(lead()["run"], Value::Null);
+
+    // Whoever changes it says what was on screen, also of this.
+    let mut new = by_itself(json!({ "model": "five" }));
+    new["was"] = json!({ "accountId": "codex", "startsItself": true });
+    assert_eq!(orchard.refused(&path, &new).0, 409);
+    new["was"]["asks"] = asks;
+    assert_eq!(orchard.tap(&path, &new)["lead"]["asks"], new["asks"]);
+    let write = json!({
+        "accountId": "codex", "signedIn": orchard.signed_in("codex"), "text": "Where are we?",
+        "generation": 0, "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
+    assert_eq!(lead()["run"]["asks"], new["asks"]);
+}
+
 /// Two people can have the same tool on one computer. The page shows the account of one of them, and
 /// the Host hears of the other only when it asks the tool for this very tap.
 #[test]

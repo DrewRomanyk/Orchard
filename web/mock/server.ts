@@ -265,7 +265,7 @@ export class Mock {
     if (!working) {
       lead.needsReview = false;
       lead.status = "working";
-      lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0 };
+      lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
       this.#log(`lead ${projectId}`, "orchard", "Started for your message.");
       const { generation } = lead.run;
       const goesOn = () => lead.run?.generation === generation && lead.status === "working";
@@ -1353,7 +1353,7 @@ export class Mock {
     r.version++;
     lead.needsReview = false;
     lead.status = "working";
-    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision };
+    lead.run = { generation: (lead.run?.generation ?? 0) + 1, accountId: lead.accountId, startedAt: iso(), publication: r.publication, revision: r.revision, ...(lead.asks && { asks: lead.asks }) };
     this.#log(`lead ${task.projectId}`, "orchard", `Took the question: ${r.ask}`);
     this.#later(6, () => r.with === "lead" && this.leadPassesUp(r.id, { leadNote: "Both readings fit the design, so this one is yours." }));
   }
@@ -1495,14 +1495,16 @@ export class Mock {
 
   #setLead(project: Project, body: SetLead): void {
     const { lead } = project;
-    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself) throw outdated("The Lead was changed after this was shown.");
+    if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
     if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);
       if (body.startsItself && account.starts === "ask") throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      const { detail: _, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
-      project.lead = { ...before, accountId: account.id, startsItself: body.startsItself };
+      if (body.startsItself) this.#canAskAlone(account, body.asks);
+      else this.#canAsk(account, body.asks);
+      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
+      project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }
     this.changed([], [project.id]);
   }

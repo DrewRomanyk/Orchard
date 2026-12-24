@@ -693,6 +693,8 @@ export type Lead = {
   needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
+  /** What its next run asks its tool for. Absent if the owner chose nothing. */
+  asks?: Asks,
   run?: Run,
   /** Why a question would skip the Lead now, in plain words. */
   detail?: string,
@@ -719,6 +721,7 @@ export type LeadMessage = {
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
+  asks?: Asks,
 };
 
 export type LeadStatus = "idle" | "working" | "stopped";
@@ -1693,6 +1696,8 @@ export type SetLead = {
   was?: LeadShown,
   /** The generation of the Lead's run if one was going on. */
   working?: number,
+  /** What it asks its tool for, from its next run on. */
+  asks?: Asks,
 };
 
 /** The whole plan beside the design. It replaces what was there. */

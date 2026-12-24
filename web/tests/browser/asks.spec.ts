@@ -139,3 +139,42 @@ test("the owner chooses the model for what a list of the Lead starts by itself",
   const made = mock.world.tasks.find((task) => task.title === "Write a month as CSV")!;
   expect(made.startsItself?.asks ?? made.phaseDetails[0]!.run?.asks).toEqual({ model: "gpt-small" });
 });
+
+test("the owner chooses the model of the Lead with its account, and it counts from the next run", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const project = mock.project("prj-pack");
+  project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] };
+  await orchard.open("projects/prj-pack");
+  const change = page.getByRole("button", { name: "Change the Lead" });
+  const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await change.click();
+  await expect(panel).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+  await panel.getByText("Choose the model and the effort").click();
+  await panel.getByRole("radio", { name: /GPT Large/ }).check();
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await change.click();
+  await expect(panel).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+
+  await panel.getByText("Choose the model and the effort").click();
+  await panel.getByRole("radio", { name: /GPT Large/ }).check();
+  Object.assign(project.lead, { status: "working", run: { generation: 1, accountId: "acc-codex", startedAt: "2026-12-23T10:00:00Z", publication: 0, revision: 0 } });
+  mock.changed([], [project.id]);
+  await expect(panel).toContainText("The Lead at work goes on with what it has. Its next run asks for this.");
+  await audit(page);
+  await panel.getByRole("button", { name: "I read what changed" }).click();
+  await panel.getByRole("button", { name: "Save this Lead" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Asks forgpt-large, with the effort that Codex takes by itself");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
+
+  // The same choice is there when the owner comes back, and goes along as what they saw.
+  await change.click();
+  await expect(panel).toContainText(`${asksFor} gpt-large, with the effort that Codex takes by itself.`);
+  await panel.getByRole("radio", { name: /Claude Code/ }).check();
+  await expect(panel).toContainText(`${asksFor} the model and effort that Claude Code takes by itself.`);
+  await panel.getByRole("button", { name: "Save this Lead" }).click();
+  await expect(panel).toHaveCount(0);
+  const { body } = orchard.sent().at(-1)!;
+  expect(body.asks).toBeUndefined();
+  expect(body.was).toEqual({ accountId: "acc-codex", startsItself: false, asks: { model: "gpt-large" } });
+});

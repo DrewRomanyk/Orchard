@@ -16,6 +16,10 @@
   },
   {
     "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
     "detail": "It is busy.",
     "left": 9,
     "needsReview": false,

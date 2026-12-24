@@ -20,6 +20,8 @@ export interface Asking {
 export interface Choosing {
   of: (account: string | undefined) => Asking;
   ask: (account: string, next: Asking) => void;
+  /** The owner leaves without sending it. */
+  drop: () => void;
   /** The draft that holds it. Whoever sends the choice names it, so that it goes. */
   draft: string;
 }
@@ -31,6 +33,7 @@ export function useAsks(about: string, first: (account: string) => Asks | undefi
   const before = (account: string): Asking => ({ asks: first(account) ?? {}, other: false });
   return {
     draft,
+    drop: () => keep(undefined),
     of: (account) => (account === undefined ? { asks: {}, other: false } : kept[account] ?? before(account)),
     ask: (account, next) => {
       const others = Object.entries(kept).filter(([id]) => id !== account);

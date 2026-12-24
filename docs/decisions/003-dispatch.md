@@ -59,7 +59,7 @@ Orchard keeps no list of models, because such a list gets old. It asks the tool,
 - **A name that is not in the list goes to the tool as it is,** because a list can be older than a model. An effort that the tool's list does not give to the model starts nothing. Codex would pass on any word, and Claude Code would go on without it.
 - **A plugin** gets a model or one of three efforts if it says that it can choose them.
 - **What was asked for is kept with the run.** It is no proof of what answered.
-- **Not built yet:** a choice for the Lead. It takes what the tool takes by itself.
+- **The Lead's choice is part of its setting** and counts from its next run on. If a question may start the Lead, the model has to be in the tool's list, as for other work that starts by itself. If the list no longer has it, the Lead does not start and its questions go to the owner with that reason. A tap that starts the Lead lets the tool decide about the name.
 
 A test looks at the installed programs: `cargo test -p orchard-runner --test real real_tools_say -- --ignored --nocapture`.
 

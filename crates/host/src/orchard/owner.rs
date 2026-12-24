@@ -11,9 +11,9 @@ use std::{
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
-    self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadShown, NewPhase,
-    Order, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown, StartsByItself,
-    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
+    self as store, Accept, Approve, Choice, Completing, Decide, Dropping, LeadSetting, LeadShown,
+    NewPhase, Order, Plan, ProjectView, Receiver, Refusal as No, Says, Settings, Shown,
+    StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes,
 };
 
 use super::{
@@ -813,13 +813,29 @@ impl OwnerDesk for Orchard {
     }
 
     async fn set_lead(&self, owner: &str, project: &str, set: SetLead) -> Reply<Project> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &set.request_id);
-        let account = set.account_id.as_deref();
-        let was = set.was.as_ref();
-        let was = was.map(|shown| (&*shown.account_id, shown.starts_itself));
-        let done =
-            (self.store).set_lead(tap, project, account, set.starts_itself, was, set.working);
+        let asks = asks::asked(set.asks.as_ref());
+        let new = set.account_id.as_deref().map(|account| LeadSetting {
+            account,
+            starts_itself: set.starts_itself,
+            asks: &asks,
+        });
+        match new {
+            Some(new) if new.starts_itself => self.can_ask_alone(tap, new.account, &asks).await?,
+            Some(new) if !self.store.was_made(tap).await? => {
+                self.can_ask(new.account, &asks).await?;
+            }
+            _ => {}
+        }
+        let _turn = self.owner_turn.lock().await;
+        let asked = set.was.as_ref().and_then(|shown| shown.asks.as_ref());
+        let asked = asks::asked(asked);
+        let was = set.was.as_ref().map(|shown| LeadSetting {
+            account: &shown.account_id,
+            starts_itself: shown.starts_itself,
+            asks: &asked,
+        });
+        let done = (self.store).choose_lead(tap, project, new, was, set.working);
         if let Did::Now(Some(fenced)) = did(done.await?)? {
             self.halt(&fenced, Why::LeadChanged);
         }
@@ -853,6 +869,7 @@ impl OwnerDesk for Orchard {
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.ask_before_start(&write.account_id).await?;
+            self.lead_can_ask(project).await?;
         }
         let _turn = self.owner_turn.lock().await;
         let account = if write.working || self.store.was_made(tap).await? {
@@ -870,10 +887,9 @@ impl OwnerDesk for Orchard {
             reviewed: write.reviewed,
             newest: write.newest,
         };
-        let (text, order) = (
-            write.text.as_deref(),
-            self.order(&account, 0, 0, &store::Asks::NOTHING),
-        );
+        // What the Lead asks its tool for is its own setting, which the store reads.
+        let order = self.order(&account, 0, 0, &store::Asks::NOTHING);
+        let text = write.text.as_deref();
         let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
@@ -1387,6 +1403,10 @@ impl OwnerDesk for Orchard {
         // A tap that comes again starts nothing, so nobody has to be ready for it.
         if !self.store.was_made(tap).await? {
             self.ask_before_start(&ask.account_id).await?;
+            if !ask.working {
+                let project = self.request_view(request).await?.project;
+                self.lead_can_ask(&project).await?;
+            }
         }
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;

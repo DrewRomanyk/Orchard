@@ -710,6 +710,16 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let before = "ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;";
+    let lead = desk
+        .one
+        .set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let stored: String =
+        sqlx::query_scalar("SELECT what FROM commands WHERE what LIKE '%\"lead\"%'")
+            .fetch_one(&desk.raw)
+            .await?;
+    let always = format!(r#"["lead","{}","codex",false,null,null]"#, desk.project);
+    assert_eq!(stored, always, "as it was always stored");
     // One of number 0 is from before there were numbers.
     for number in [17, 0] {
         sqlx::raw_sql(before).execute(&desk.raw).await?;

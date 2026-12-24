@@ -288,6 +288,8 @@ sent! {
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
+        /// What its next run asks its tool for. Absent if the owner chose nothing.
+        asks: Asks,
         run: Run,
         /// Why a question would skip the Lead now, in plain words.
         detail: String,
@@ -1562,9 +1564,11 @@ received! {
         was: Option<LeadShown>,
         /// The generation of the Lead's run if one was going on.
         working: Option<i64>,
+        /// What it asks its tool for, from its next run on.
+        asks: Option<Asks>,
     }
 
-    struct LeadShown { account_id: Id, starts_itself: bool, }
+    struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
 
     struct NewTask {
         request_id: RequestId,
