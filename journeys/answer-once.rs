@@ -2791,7 +2791,14 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     assert_eq!(next, "plugin-t3-code-2");
 
     // The plugin says something else about the first one, and the owner confirms that too. Their
-    // budget stays as long as the same one pays.
+    // budget stays as long as the same one pays. What they accepted about the risk does not, and a
+    // screen from before accepts nothing for what is there now.
+    let risk = async || -> Result<(i64, bool)> {
+        let one = team.two.plugin_accounts("home").await?.remove(0);
+        Ok((one.risk, one.risk_accepted_at.is_some()))
+    };
+    assert_eq!(risk().await?, (0, false));
+    done(team.one.accept_risk(tap(), &id, true, 0).await?);
     set_budget(&team.one, &id, Budget::NoLimit).await?;
     let changed = Offered {
         shown: "a bit different",
@@ -2804,6 +2811,7 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
         Ok(all.iter().find(|account| account.id == id).unwrap().budget)
     };
     assert_eq!(budget().await?, Budget::NoLimit);
+    assert_eq!(risk().await?, (2, false));
     let changed = Offered {
         kind: AccountKind::Claude,
         pays: "claude_plan",
@@ -2813,6 +2821,9 @@ async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() 
     let same = done(team.one.confirm_account(tap(), changed).await?);
     assert_eq!(same, id);
     assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
+    let old = team.two.accept_risk(tap(), &id, true, 2).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(risk().await?, (3, false));
 
     let known = team.two.plugin_accounts("home").await?;
     assert_eq!(

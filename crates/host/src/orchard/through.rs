@@ -223,8 +223,8 @@ impl Orchard {
         }
         fault::point("prepared");
 
-        // A stop of the owner comes before this, and then nothing starts, or after the plugin is
-        // being asked. In between the plugin would hear of the stop first.
+        // A stop of the owner that comes before this lets nothing start. A later one can still come
+        // before the plugin hears of `go`. Then Orchard waits for the answer and stops the agent.
         let turn = self.owner_turn.clone().lock_owned().await;
         if patience.told.borrow().is_some() {
             return Ok(None);

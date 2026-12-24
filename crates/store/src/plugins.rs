@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use sqlx::Result;
+use sqlx::{Result, SqliteConnection};
 
 use orchard_core::AccountKind;
 
@@ -73,7 +73,8 @@ pub struct PluginAccount {
     pub reach: String,
     pub shown: String,
     pub confirmed_at: String,
-    /// How often the owner changed what the next one says. See [`Store::accept_risk`].
+    /// Goes up when the owner changes what the next one says, and when they confirm the account
+    /// again. See [`Store::accept_risk`].
     pub risk: i64,
     /// Since when they accept an end that nobody can prove.
     pub risk_accepted_at: Option<String>,
@@ -194,7 +195,8 @@ impl Store {
 
     /// The owner confirmed exactly this. Returns Orchard's ID of the account. It never starts by
     /// itself and has no budget at first. If the plugin says something else about it since, they
-    /// can confirm it again, and the ID stays. If somebody else pays now, the budget is gone.
+    /// can confirm it again, and the ID stays. What they accepted about the risk then counts only for
+    /// the runs that are there. If somebody else pays now, the budget is gone.
     pub async fn confirm_account(
         &self,
         tap: Tap<'_>,
@@ -232,6 +234,7 @@ impl Store {
                 .bind(tap.space)
                 .fetch_all(&mut *tx)
                 .await?;
+        let is_other = known.is_some();
         // A budget is about one bill.
         let same_bill = known.as_ref().is_none_or(|(_, _, before)| before == pays);
         let id = known.map(|(id, _, _)| id).unwrap_or_else(|| {
@@ -272,6 +275,11 @@ impl Store {
         .bind(shown)
         .execute(&mut *tx)
         .await?;
+        if is_other {
+            // Whoever pays or works there now, the owner accepted nothing about them yet.
+            let risk = risk_of(&mut tx, tap.space, &id).await?;
+            change_risk(&mut tx, tap.space, &id, risk.unwrap_or_default(), false).await?;
+        }
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -332,40 +340,13 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let now: Option<(i64, Option<String>)> =
-            sqlx::query_as("SELECT risk,risk_accepted_at FROM risks WHERE space=? AND account=?")
-                .bind(tap.space)
-                .bind(account)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((newest, accepted_at)) = now else {
+        let Some(now) = risk_of(&mut tx, tap.space, account).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if newest != number || accept == accepted_at.is_some() {
+        if now.0 != number || accept == now.1.is_some() {
             return Ok(Refusal::Outdated.into());
         }
-        if let Some(at) = accepted_at {
-            sqlx::query(
-                "INSERT INTO covered_runs(space,phase,generation,accepted_at)
-                SELECT space,phase,generation,? FROM runs WHERE space=? AND account=?
-                ON CONFLICT DO NOTHING",
-            )
-            .bind(at)
-            .bind(tap.space)
-            .bind(account)
-            .execute(&mut *tx)
-            .await?;
-        }
-        sqlx::query(
-            "INSERT INTO accepted_risks(space,account,number,accepts,at)
-            VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        )
-        .bind(tap.space)
-        .bind(account)
-        .bind(newest + 1)
-        .bind(accept)
-        .execute(&mut *tx)
-        .await?;
+        change_risk(&mut tx, tap.space, account, now, accept).await?;
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -516,6 +497,52 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+}
+
+/// The number of the newest change, and since when the owner accepts the risk, if they do.
+type Risk = (i64, Option<String>);
+
+/// Nothing if this is no account of a plugin.
+async fn risk_of(db: &mut SqliteConnection, space: &str, account: &str) -> Result<Option<Risk>> {
+    sqlx::query_as("SELECT risk,risk_accepted_at FROM risks WHERE space=? AND account=?")
+        .bind(space)
+        .bind(account)
+        .fetch_optional(db)
+        .await
+}
+
+/// Raises the number, so a screen from before changes nothing. A yes that ends still counts for the
+/// runs that are there now.
+async fn change_risk(
+    db: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    (newest, accepted_at): Risk,
+    accept: bool,
+) -> Result<()> {
+    if let Some(at) = accepted_at {
+        sqlx::query(
+            "INSERT INTO covered_runs(space,phase,generation,accepted_at)
+            SELECT space,phase,generation,? FROM runs WHERE space=? AND account=?
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(at)
+        .bind(space)
+        .bind(account)
+        .execute(&mut *db)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO accepted_risks(space,account,number,accepts,at)
+        VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+    )
+    .bind(space)
+    .bind(account)
+    .bind(newest + 1)
+    .bind(accept)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// `name`, or `name-2` and so on if that is taken.
