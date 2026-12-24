@@ -31,10 +31,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");
     await audit(page);
 
+    await expect(page.getByRole("main")).toContainText("1 of 3 starts by itself, on Codex. You decide at the end.");
+    await page.getByRole("button", { name: "at the end" }).click();
+    await expect(page.getByRole("heading", { name: "What happens if you accept" })).toBeFocused();
+
     // What the tap approves is open. A draft is one tap away.
     const [format, kept, button] = [line(page, "Write a month as CSV"), line(page, "Name the kept edits in the export"), line(page, "Export button")];
     await expect(format).toContainText("A month becomes one CSV file.");
-    await expect(format.getByRole("radio", { name: /By itself with Codex · The Lead suggests this/ })).toBeChecked();
+    await expect(format.getByRole("radio", { name: /By themselves with Codex · The Lead suggests this/ })).toBeChecked();
     await expect(kept).toContainText("It asks you before each start.");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
@@ -47,12 +51,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(decide(page)).toContainText("All 3 tasks are created in Orchard, and their work starts from the branch next.");
     // Which agents start, on which account, when and who pays, in one place beside the tap.
     await expect(decide(page)).toContainText("You approve 2 designs of “Write a month as CSV” and “Name the kept edits in the export”, and that");
-    for (const { name } of mock.project("prj-orchard").checks) await expect(decide(page)).toContainText(name);
+    for (const { name, command } of mock.project("prj-orchard").checks) await expect(decide(page)).toContainText(`${name}: ${command.join(" ")}`);
     await expect(decide(page)).toContainText("The design of “Export button” stays a draft.");
     const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
-    await expect(starts).toContainText("This starts 2 agents on Codex without another tap, for Build and Review of “Write a month as CSV”.");
+    await expect(starts).toContainText("This starts 2 agents on Codex without another tap.");
     await expect(starts.getByRole("listitem")).toHaveText(["“Write a month as CSV”: Build starts right after your tap. Review starts once the phase before is accepted."]);
     await expect(starts).toContainText("Your ChatGPT plan.");
+    await expect(decide(page)).toContainText("For a task it all ends if its design, its flag, what it waits for or the account changes.");
     await expect(starts).toContainText("Runs asOrchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
     await expect(starts).toContainText("Changes files" + "Build of “Write a month as CSV”");
     await expect(format).toContainText("Build and review. Pack: engineering");
@@ -80,9 +85,9 @@ test("the owner chooses who starts each task, and nothing starts where they want
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
   // It says why an account cannot be chosen.
-  await expect(format.getByRole("radio", { name: /By itself with Claude Code/ })).toBeDisabled();
+  await expect(format.getByRole("radio", { name: /By themselves with Claude Code/ })).toBeDisabled();
   await expect(format).toContainText("First decide what Claude Code may spend.");
-  await format.getByRole("radio", { name: /By itself with Stand-in/ }).check();
+  await format.getByRole("radio", { name: /By themselves with Stand-in/ }).check();
   await expect(decide(page).getByRole("group", { name: /^Starts with/ })).toHaveAccessibleName("Starts with Stand-in");
   await format.getByRole("radio", { name: /Ask me first/ }).check();
   await expect(decide(page)).toContainText("Nothing starts. Each task asks you first.");
@@ -139,15 +144,73 @@ test("each line says when it starts, and the tap holds if somebody else signed i
   mock.world.proposals[0]!.tasks[1]!.waits[1]!.reached = true;
   mock.changed([], ["prj-orchard"]);
   await expect(with_.getByRole("listitem").nth(1)).toContainText("Build starts right after your tap.");
-  await expect(changed(page)).toContainText("what a task of this list waits for");
+  await expect(changed(page)).toContainText("something about a task of this list");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await expect(accept(page), "the focus goes on to what was held back").toBeFocused();
   codex.signedIn = "somebody-2";
   mock.changed();
+  await expect(changed(page)).toContainText("Changed while you were here: who is signed in to Codex. Nothing was sent.");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard).at(-1)!.body["starts"]).toMatchObject([{ signedIn: "somebody-2" }, { signedIn: "somebody-2" }, { signedIn: "somebody-2" }]);
+});
+
+test("at its limit an account starts nothing right after the tap", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [format, , button] = mock.proposes().tasks;
+  mock.proposes({ tasks: [format!, { ...format!, key: "later", title: "Later", waits: [button!.waits[1]!] }] });
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false };
+  await orchard.open(AT);
+  const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
+  await expect(starts.getByRole("listitem")).toHaveText([
+    "“Write a month as CSV”: Build starts once Codex is past its limit. Review starts once the phase before is accepted.",
+    "“Later”: Build starts once no wait holds it back and Codex is past its limit. Review starts once the phase before is accepted and no wait holds it back.",
+  ]);
+  await expect(starts).toContainText("Codex is at its usage limit, probably until");
+  await expect(decide(page)).not.toContainText("right after your tap");
+});
+
+test("nothing can start by itself on a tool that does not say who is signed in", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.proposes();
+  delete mock.world.accounts.find(({ id }) => id === "acc-codex")!.runsAs;
+  await orchard.open(AT);
+  const format = line(page, "Write a month as CSV");
+  await expect(format.getByRole("radio", { name: /By themselves with Codex/ })).toBeDisabled();
+  await expect(format).toContainText("This tool does not say who is signed in at the moment.");
+  await expect(accept(page)).toHaveAccessibleDescription(/^“Write a month as CSV” cannot start by itself\. This tool does not say/);
+  await format.getByRole("radio", { name: /Ask me first/ }).check();
+  await expect(page.getByRole("main")).toContainText("Nothing starts by itself. You decide at the end.");
+  await expect(accept(page)).toHaveAccessibleDescription("");
+});
+
+test("only one of the two taps is possible at a time, and the focus stays when another window decides", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const list = mock.proposes();
+  await orchard.open(AT);
+  const decline = decide(page).getByRole("button", { name: "Decline the list" });
+  mock.slow = 1000;
+  await accept(page).click();
+  await expect(decline).toHaveAccessibleDescription("Off while the list is being accepted.");
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+
+  mock.proposes({ tasks: list.tasks.map(({ taskId: _, ...one }) => one) });
+  await decline.click();
+  await expect(accept(page)).toHaveAccessibleDescription("Off while the list is being declined.");
+  await expect(page.getByText("Declined", { exact: true })).toBeVisible();
+  mock.slow = 0;
+
+  for (const what of ["button", "choice"]) {
+    const next = mock.proposes();
+    await expect(page.getByText("Needs your decision")).toBeVisible();
+    await (what === "button" ? decline : line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ })).focus();
+    next.state = "declined";
+    mock.changed([], ["prj-orchard"]);
+    await expect(page.getByText("Declined", { exact: true })).toBeVisible();
+    await expect(title(page)).toBeFocused();
+  }
 });
 
 test("a newer list is never accepted by a tap that was meant for the older one", async ({ page, orchard }) => {
@@ -160,7 +223,7 @@ test("a newer list is never accepted by a tap that was meant for the older one",
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(decide(page).getByRole("button", { name: "Decline the list" })).toHaveAccessibleDescription("Off until you have read what changed.");
   // What they chose for the old list says nothing about this one.
-  await expect(line(page, "Write a month as CSV").getByRole("radio", { name: /By itself with Codex/ })).toBeChecked();
+  await expect(line(page, "Write a month as CSV").getByRole("radio", { name: /By themselves with Codex/ })).toBeChecked();
   await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
   await changed(page).first().getByRole("button", { name: "I read what changed" }).click();
   await accept(page).click();
@@ -231,6 +294,7 @@ test("a long design is shown as a whole before it can be approved, and names sta
   await expect(page.getByText("The very end.")).toHaveCount(0);
   await page.getByRole("button", { name: "Show all of it" }).click();
   await expect(page.getByText("The very end.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Its design" })).toBeFocused();
   await expect(button).toHaveAccessibleDescription("");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });

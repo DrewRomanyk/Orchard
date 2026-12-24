@@ -70,9 +70,16 @@ export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
 /** What does not come from the tool itself. */
 const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
 
+const withoutWho = ({ signedIn: _, runsAs: __, ...rests }: Terms) => rests;
+
 /** With `chosen`, only that one counts: what the others cost is read when one of them is chosen. */
 export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): string | undefined {
   const all = [...now, ...was.filter((a) => !now.some((b) => b.id === a.id))].filter((a) => chosen === undefined || a.id === chosen);
-  const names = all.filter((a) => termsChanged(was.find((b) => b.id === a.id), now.find((b) => b.id === a.id))).map((a) => a.name);
-  return names.length ? `what ${list(names)} costs or may do` : undefined;
+  const changed = all.flatMap(({ id, name }) => {
+    const [before, after] = [was, now].map((terms) => terms.find((a) => a.id === id));
+    if (!termsChanged(before, after)) return [];
+    return [{ name, onlyWho: before && after && same(withoutWho(before), withoutWho(after)) }];
+  });
+  const [costs, people] = [changed.filter((a) => !a.onlyWho), changed.filter((a) => a.onlyWho)].map((all) => list(all.map((a) => a.name)));
+  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`].filter(Boolean).join(" and ") || undefined;
 }

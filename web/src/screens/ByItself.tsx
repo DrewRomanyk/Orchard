@@ -56,7 +56,9 @@ const PLUGIN = "Nothing starts by itself on an account of a plugin.";
 /** Why nothing can start by itself on an account now. */
 export const whyNotItself = (account: Account): string | undefined =>
   account.plugin !== undefined ? PLUGIN : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
-    : account.budget === "spent" ? "This account’s budget is used up." : undefined);
+    : account.budget === "spent" ? "This account’s budget is used up."
+    // Either the Host can tell people apart, or its sentence says that it cannot. If neither is there, the tool only did not answer that.
+    : account.signedIn === undefined && account.runsAs === undefined ? "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start." : undefined);
 
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
@@ -103,7 +105,7 @@ export function Starting({ id, task, accounts, chosen, choose }: { id: string; t
         <>
           <p>
             <b>This starts {names.length === 1 ? "an agent" : `${names.length} agents`} on <Inert text={account.name} /> without another tap,</b> for <Inert text={list(names.map((p) => p.name))} />.{" "}
-            {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. That can be right after your tap.
+            {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. {account.limit ? <>Not before <Inert text={account.name} /> is past its limit.</> : "That can be right after your tap."}
             {account.starts === "ask" && " Anything you did not approve like this still asks you."}
           </p>
           <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
