@@ -16,8 +16,8 @@ async function tap(change: (mock: Mock, tap: Tap) => void): Promise<{ mock: Mock
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   try {
     const entry = await fetch(`${url}/session`, { method: "POST", body: JSON.stringify({ code: mock.code }) });
-    const { csrf } = (await entry.json()) as { csrf: string };
-    const headers = { cookie: entry.headers.get("set-cookie")!.split(";")[0]!, "x-orchard-csrf": csrf };
+    const { pageKey } = (await entry.json()) as { pageKey: string };
+    const headers = { cookie: entry.headers.get("set-cookie")!.split(";")[0]!, "x-orchard-page-key": pageKey };
     const path = `${url}/projects/prj-orchard/proposals`;
     const [list] = (await (await fetch(path, { headers })).json()) as Proposal[];
     const body: Tap = { proposal: list!.number, base: list!.base, flags: list!.flags, starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] };
