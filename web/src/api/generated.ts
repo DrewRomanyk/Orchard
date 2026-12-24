@@ -31,6 +31,11 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /**
+   * True if asking the tool again cannot help before Orchard was started again. `why` says
+   * what to do.
+   */
+  needsRestart?: boolean,
 };
 
 export type AccountKind = "stand_in" | "codex" | "antigravity" | "claude";
@@ -1145,6 +1150,14 @@ export type TaskSummary = {
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   initiativeId?: string,
+};
+
+/** What came of asking a tool now. */
+export type ToolAnswer = {
+  account: Account,
+  at: string,
+  /** If not, the tool is still thinking. Orchard goes on waiting, and `account` is from before. */
+  answered: boolean,
 };
 
 /** A command that the owner tried before making it a check. Orchard forgets it when it stops. */

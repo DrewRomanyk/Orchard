@@ -148,17 +148,18 @@ function checkChoice() {
     [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],
     [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["killed"]],
     [["contracts/waits/cases.json"], all, ["contracts"]],
+    [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], some("host", "packs"), ["web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], some("host"), ["web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["contracts", "killed", "pack", "web"], EVERY_SPEC]),
+      .map(file => [["README.md", file], all, ["contracts", "killed", "pack", "runners", "web"], EVERY_SPEC]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["contracts", "killed", "pack", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["contracts", "killed", "pack", "runners", "web"].filter(name => need[name]), others, files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.

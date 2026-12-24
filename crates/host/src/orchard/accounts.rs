@@ -237,6 +237,16 @@ impl Tools {
         Some(self.why_not_start(id).unwrap_or_else(slow))
     }
 
+    /// Whether the tool said anything since then, also that it is slow or failed.
+    pub fn answered_since(&self, id: &str, called: Instant) -> bool {
+        self.find(id).is_none_or(|tool| {
+            matches!(tool.how, How::Script { .. })
+                || lock(&tool.answer)
+                    .asked
+                    .is_some_and(|asked| asked >= called)
+        })
+    }
+
     fn is_sure(&self, id: &str, counts: impl FnOnce(Instant) -> bool) -> bool {
         let Some(tool) = self.find(id) else {
             return true;
@@ -344,6 +354,10 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
+            // Orchard looks for a program and at its own folder only when it starts.
+            needs_restart: tool
+                .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
+                .then_some(true),
         }
     }
 }
@@ -558,6 +572,10 @@ mod tests {
         let missing = shown(&tools, "codex");
         assert!(missing.why.unwrap().contains("was not found"));
         assert_eq!(missing.limit, None);
+        assert_eq!(
+            (missing.needs_restart, limited.needs_restart),
+            (Some(true), None)
+        );
     }
 
     #[test]
@@ -782,12 +800,15 @@ mod tests {
         let (orchard, tool, feed, _dir) = orchard().await;
         *lock(&tool.takes) = Duration::from_millis(1500);
         let mut news = feed.listen();
+        let called = Instant::now();
         orchard.ask_in_time("codex").await;
         assert!(orchard.tools.why_not("codex").is_some(), "it still thinks");
+        assert!(!orchard.tools.answered_since("codex", called));
         assert!(!news.has_changed().unwrap());
         let heard = tokio::time::timeout(Duration::from_secs(20), news.changed());
         assert!(heard.await.is_ok());
         assert_eq!(orchard.tools.why_not("codex"), None);
+        assert!(orchard.tools.answered_since("codex", called));
     }
 
     #[tokio::test]

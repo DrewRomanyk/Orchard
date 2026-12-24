@@ -270,7 +270,7 @@ pub fn git(folder: &Path, args: &[&str]) -> String {
 }
 
 /// Only what checks need, so that no real agent tool is found.
-fn path() -> String {
+pub fn path() -> String {
     let all = env::var("PATH").unwrap();
     let node = env::split_paths(&all).find(|folder| folder.join("node").is_file());
     let node = node.expect("run-checks needs node");

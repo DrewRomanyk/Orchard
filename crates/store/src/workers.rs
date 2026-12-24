@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// One worker of one phase. Take it from the worker's session, never from its messages.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Worker {
     pub space: String,
     pub phase: String,

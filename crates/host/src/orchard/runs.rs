@@ -19,7 +19,7 @@ use orchard_runner::{
     LineKind, McpCommand, Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Waiting, park,
     stop_guarded,
 };
-use orchard_store::{Ending, LogKind, NO_RESET, Process, SetAside, Standing, Worker};
+use orchard_store::{Ending, LogKind, NO_RESET, PluginRun, Process, SetAside, Standing, Worker};
 use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep, sleep_until},
@@ -90,8 +90,13 @@ impl Why {
 }
 
 pub type Key = (String, i64);
-/// A run's process group, and what was seen of it when it could not be stopped.
-pub type Remains = (Recorded, Vec<Seen>);
+/// What has to be gone before anyone takes a run's place.
+pub enum Remains {
+    /// Its process group, and what was seen of it when it could not be stopped.
+    Process(Recorded, Vec<Seen>),
+    /// Only its plugin can say.
+    Plugin(PluginRun),
+}
 
 /// The runs this process looks after.
 #[derive(Default)]
@@ -248,10 +253,11 @@ impl Orchard {
     ) {
         let ended = self.run(&worker, &account, &mut told).await;
         let why = *told.borrow();
-        let (end, process) = match ended {
+        let (end, remains) = match ended {
             Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
             Ok(Some((ended, process))) => {
-                let left = (!ended.stopped.confirmed).then_some((process, ended.stopped.known));
+                let left = (!ended.stopped.confirmed)
+                    .then_some(Remains::Process(process, ended.stopped.known));
                 (self.meaning(&worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
@@ -259,11 +265,8 @@ impl Orchard {
                 (End::new(Ending::Failed, detail), None)
             }
         };
-        if let Err(refusal) = self.settle(&worker, end, process).await {
-            // The owner sees why no new worker can start here. Another try follows by itself.
-            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
-            let line = [(LogKind::Problem, &*line)];
-            self.write_down(&worker, &line).await;
+        if let Err(refusal) = self.settle(&worker, end, remains).await {
+            self.not_finished(&worker, &refusal).await;
         }
         self.live.remove(&worker);
         self.programs.forget(&worker);
@@ -496,6 +499,20 @@ impl Orchard {
         self.changed();
     }
 
+    /// The owner sees why no new worker can start here. Another try follows by itself, so each
+    /// reason is said once.
+    pub(super) async fn not_finished(&self, worker: &Worker, refusal: &Refusal) {
+        // Each run that ends then ends with this, and the next Host takes it up.
+        if self.is_closing() {
+            return;
+        }
+        let said = (worker.clone(), refusal.message.clone());
+        if lock(&self.not_finished).insert(said) {
+            let line = format!("Orchard could not finish this run yet. {}", refusal.message);
+            self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+        }
+    }
+
     /// What the end of a process says about the run.
     async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
         match why {
@@ -574,8 +591,12 @@ impl Orchard {
         }
         fault::point("run ended");
         self.changed();
-        if let Some((process, known)) = remains {
-            self.make_sure(worker, process, known).await?;
+        match remains {
+            Some(Remains::Process(process, known)) => {
+                self.make_sure(worker, process, known).await?;
+            }
+            Some(Remains::Plugin(run)) => self.end_through_plugin(worker, &run).await?,
+            None => {}
         }
         self.store.confirm_stopped(worker).await?;
         fault::point("run stopped");
@@ -765,10 +786,11 @@ impl Orchard {
         }
         self.note_kept(worker).await?;
         self.keep_tool_log(worker).await?;
-        let used: [PathBuf; 3] = [
+        let used: [PathBuf; 4] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
+            self.places.plugin_notes().join(places::run_name(worker)),
         ];
         blocking(move || {
             used.iter()
@@ -861,7 +883,7 @@ fn files(count: i64) -> String {
     }
 }
 
-fn log_kind(kind: LineKind) -> LogKind {
+pub(super) fn log_kind(kind: LineKind) -> LogKind {
     match kind {
         LineKind::Said => LogKind::Said,
         LineKind::Ran => LogKind::Ran,

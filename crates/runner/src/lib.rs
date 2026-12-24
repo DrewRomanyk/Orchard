@@ -36,4 +36,5 @@ pub use guard::stop_guarded;
 pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Sandbox};
+pub use text::plain;
 pub use toolbox::{Outcome, Toolbox, Tried, Where, before_mise, mise_trust, try_programs};

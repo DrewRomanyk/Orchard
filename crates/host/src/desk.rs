@@ -99,7 +99,7 @@ desk! {
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
         /// Asks its tool now whether it is ready.
-        ask_tool(owner: &str, account: &str, ask: AskTool) -> Account;
+        ask_tool(owner: &str, account: &str, ask: AskTool) -> ToolAnswer;
 
         add_initiative(owner: &str, project: &str, new: NewInitiative) -> Initiative;
         change_initiative(owner: &str, initiative: &str, change: ChangeInitiative) -> Initiative;
