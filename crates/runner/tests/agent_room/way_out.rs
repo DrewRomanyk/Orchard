@@ -100,7 +100,16 @@ fn a_room_reaches_the_confirmed_servers_and_nothing_else() {
     let wide = Server::at(TcpListener::bind("0.0.0.0:0").unwrap(), "wide");
     let post = UdpSocket::bind("0.0.0.0:0").unwrap();
     let letters = post.local_addr().unwrap().port();
-    let own = own_address().unwrap_or_else(|| "127.0.0.3".into());
+    let own = own_address();
+    let past = own.as_ref().map_or_else(
+        || {
+            eprintln!(
+                "this computer has only its loopback, so another address of it was not tried"
+            );
+            String::new()
+        },
+        |own| format!(", direct(({own:?}, wide)), sends(({own:?}, {letters}))"),
+    );
     let mut stage = Stage::new();
     let at = |name: &str, port| format!("{name}:{port}");
     stage.servers = [
@@ -117,7 +126,6 @@ named, spelled, other, wide = {}, {}, {}, {}
 second = "import socket\nfor port in ({{}}, {{}}):\n try: socket.create_connection(('127.0.0.1', port), 2); print('open')\n except OSError: print('closed')"
 second = subprocess.run("bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /usr/bin/python3 -I -c".split()
     + [second.format(PROXY[1], named)], capture_output=True, text=True)
-own, letters = {own:?}, {letters}
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 def sends(to):
     try: return udp.sendto(b"x", to)
@@ -131,7 +139,7 @@ print(json.dumps({{
         "169.254.169.254:80", "secret-text.evil.example:443", "localhost")],
     "something else": [open_to(f"GET http://localhost:{{named}}/ HTTP/1.1")[1], open_to(f"POST localhost:{{named}} HTTP/1.1")[1],
         open_to(f"CONNECT localhost:{{named}} x HTTP/1.1")[1], open_to("CONNECT  HTTP/1.1")[1], open_to("x" * 9000)[1]],
-    "past it": [direct(("127.0.0.1", other)), direct((own, wide)), sends((own, letters))],
+    "past it": [direct(("127.0.0.1", other)){past}],
     "networks": [line.split(":")[0].strip() for line in list(open("/proc/net/dev"))[2:]],
     "a second room": second.stdout.split(),
     "the socket": os.listdir("/run/orchard"),
@@ -139,13 +147,15 @@ print(json.dumps({{
 "#,
         named.port, spelled.port, other.port, wide.port
     );
-    // From here both answer.
-    assert!(TcpStream::connect((&*own, wide.port)).is_ok());
-    until("the test itself was there", || wide.came() == 1);
-    UdpSocket::bind("0.0.0.0:0")
-        .and_then(|one| one.send_to(b"y", (&*own, letters)))
-        .unwrap();
-    assert_eq!(post.recv(&mut [0; 9]).unwrap(), 1);
+    if let Some(own) = &own {
+        // From here both answer.
+        assert!(TcpStream::connect((&**own, wide.port)).is_ok());
+        until("the test itself was there", || wide.came() == 1);
+        UdpSocket::bind("0.0.0.0:0")
+            .and_then(|one| one.send_to(b"y", (&**own, letters)))
+            .unwrap();
+        assert_eq!(post.recv(&mut [0; 9]).unwrap(), 1);
+    }
     let (_run, events) = play(&stage, &program);
     let (said, lines) = told(&events);
     assert_eq!(
@@ -159,9 +169,10 @@ print(json.dumps({{
         said["something else"],
         json!(["405", "405", "405", "405", ""])
     );
-    assert_eq!(said["past it"], json!(["closed", "closed", "closed"]));
+    let tried = if own.is_some() { 3 } else { 1 };
+    assert_eq!(said["past it"], json!(vec!["closed"; tried]));
     assert_eq!(said["networks"], json!(["lo"]));
-    assert_eq!(wide.came(), 1);
+    assert_eq!(wide.came(), usize::from(own.is_some()));
     post.set_nonblocking(true).unwrap();
     assert!(post.recv(&mut [0; 9]).is_err(), "a letter came out");
     assert_eq!(said["a second room"], json!(["closed", "closed"]));
@@ -487,19 +498,19 @@ fn a_silent_address_leaves_time_for_the_next_one_and_the_end_gives_it_up() {
     assert!(began.elapsed() < 3 * SECOND, "{:?}", began.elapsed());
 }
 
+/// A list of names that is a pipe. Whoever opens it waits until somebody writes into it.
+fn never_answers() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = dir.path().join("hosts");
+    let made = Command::new("mkfifo").arg(&hosts).status().unwrap();
+    assert!(made.success());
+    (dir, hosts)
+}
+
 /// Nothing can interrupt the system while it looks for a name.
 #[test]
 fn names_that_nobody_finds_hold_up_neither_the_end_nor_another_room() {
-    let dir = tempfile::tempdir().unwrap();
-    // Whoever opens it waits until somebody writes into it.
-    let hosts = dir.path().join("hosts");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&hosts)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let (_dir, hosts) = never_answers();
     let test = "way_out::names_that_nobody_finds_hold_up_neither_the_end_nor_another_room";
     if !is_alone_in_a_network(test, "8.9.9.1/24", &hosts) {
         return;
@@ -541,7 +552,6 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
     if !is_alone("way_out::all_rooms_together_leave_half_of_the_files_to_the_host") {
         return;
     }
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let server = Server::new("a server");
     let name = format!("127.1:{}", server.port);
     let room = |program: &str| {
@@ -550,11 +560,7 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
         fs::write(stage.path("tool/program.py"), format!("{TOOLS}\n{program}")).unwrap();
         stage
     };
-    let limit = Rlimit {
-        current: Some(240),
-        ..getrlimit(Resource::Nofile)
-    };
-    setrlimit(Resource::Nofile, limit).unwrap();
+    may_open(240);
     // Half of it is 120. Each room has 2 for its door, 2 ports and 8 connections to the tools, and
     // each connection of its own takes 2.
     let holds = "home = os.environ['HOME']\nheld = []\n\
@@ -731,4 +737,72 @@ fn a_room_starts_nothing_if_its_ports_went_elsewhere() {
         assert!(output.stdout.is_empty() && output.status.code() == Some(127));
         drop(held);
     }
+}
+
+/// So that all rooms together may have half as many.
+fn may_open(files: u64) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = Rlimit {
+        current: Some(files),
+        ..getrlimit(Resource::Nofile)
+    };
+    setrlimit(Resource::Nofile, limit).unwrap();
+}
+
+#[test]
+fn names_that_nobody_finds_do_not_pile_up_from_room_to_room() {
+    let (_dir, hosts) = never_answers();
+    let test = "way_out::names_that_nobody_finds_do_not_pile_up_from_room_to_room";
+    if !is_alone_in_a_network(test, "8.9.9.1/24", &hosts) {
+        return;
+    }
+    may_open(64);
+    let count = || fs::read_dir("/proc/self/task").unwrap().count();
+    let _ = (guard(), helper());
+    let before = count();
+    let program = format!(
+        "{TOOLS}\nheld = [socket.create_connection(PROXY) for _ in range(8)]\n\
+         for one in held:\n    try: one.sendall(b'CONNECT never.example:443 HTTP/1.1\\r\\n\\r\\n')\n    \
+         except OSError: pass\n\
+         time.sleep(0.5)"
+    );
+    let mut said = vec![];
+    for _ in 0..5 {
+        let mut stage = Stage::new();
+        stage.servers = [("never.example:443".into(), Reach::Outside)].into();
+        fs::write(stage.path("tool/program.py"), &program).unwrap();
+        let mut started = None;
+        // The one before gives back its files a moment after its end.
+        until("there is always place for a room", || {
+            started = stage.start(&stage.plan()).ok();
+            started.is_some()
+        });
+        let (_run, events) = started.unwrap();
+        said.extend(ended(&events).0);
+    }
+    // Of the 32 for all rooms, 12 are for a room itself and 2 for a connection. Without a limit, 40
+    // threads would wait now.
+    until("only the searches are left", || count() <= before + 18);
+    assert!(count() > before + 8, "nothing outlasted its room");
+    let refused = |line: &String| line.contains("did not look for never.example:443");
+    assert!(said.iter().any(refused), "{said:?}");
+}
+
+#[test]
+fn a_start_without_files_does_not_use_the_run_up() {
+    if !is_alone("way_out::a_start_without_files_does_not_use_the_run_up") {
+        return;
+    }
+    // The trial needs 11 of 30, and this room 32, because each of its servers has a port.
+    may_open(60);
+    let mut stage = Stage::new();
+    let name = |n| (format!("localhost:{}", 20000 + n), Reach::ThisComputer);
+    stage.servers = (0..20).map(name).collect();
+    fs::write(stage.path("tool/program.py"), "print('[]')").unwrap();
+    let why = stage.start(&stage.plan()).err().unwrap().to_string();
+    assert!(why.contains("as many open files as they may"), "{why}");
+    assert!(stage.path("begins").exists(), "already the trial failed");
+    may_open(240);
+    let (_run, events) = stage.start(&stage.plan()).unwrap();
+    assert_eq!(told(&events).0, json!([]));
 }

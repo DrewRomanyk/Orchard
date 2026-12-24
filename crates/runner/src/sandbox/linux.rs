@@ -397,9 +397,10 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
     }
     let bwrap = &sandbox.program;
     let program = helper.program.canonicalize()?;
+    let files = WayOut::files(&BTreeMap::new(), None)?;
     let door = sandbox.private.join(format!("door-{}", unique()));
     fs::create_dir(&door)?;
-    let way_out = WayOut::open(&door, BTreeMap::new(), None);
+    let way_out = WayOut::open(&door, BTreeMap::new(), None, files);
     let shown = [bwrap.as_path(), &program].map(|path| ("--ro-bind", path));
     let inside = Inside {
         made_of: vec![],

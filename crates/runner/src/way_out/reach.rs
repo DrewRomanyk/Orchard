@@ -45,7 +45,8 @@ impl Here {
         let known = match address {
             IpAddr::V4(four) => kind_of_four(four),
             IpAddr::V6(six) => match four_in(six) {
-                Some(four) => return self.kind(four.into()),
+                // Where the inner one is says also where this one leads.
+                Some(four) => self.kind(four.into()),
                 None => kind_of_six(six),
             },
         }?;
@@ -58,8 +59,10 @@ impl Here {
     }
 }
 
-/// Whether the first `bits` are the same.
+/// Whether the first `bits` are the same. A network of version 6 has at least 64 for its devices, and
+/// one of them can have its own address alone in the list. So more than the first 64 say nothing.
 fn shares(one: IpAddr, other: IpAddr, bits: u8) -> bool {
+    let bits = if one.is_ipv6() { bits.min(64) } else { bits };
     let differ = match (one, other) {
         (IpAddr::V4(one), IpAddr::V4(other)) => (one.to_bits() ^ other.to_bits()).leading_zeros(),
         (IpAddr::V6(one), IpAddr::V6(other)) => (one.to_bits() ^ other.to_bits()).leading_zeros(),
@@ -117,6 +120,8 @@ mod tests {
             one("10.255.0.7", 24),
             one("8.9.9.1", 30),
             one("2a00:1:2:3::1", 64),
+            one("2a00:1:2:5::1", 128),
+            one("2002:101:101:7::1", 64),
         ])
     }
 
@@ -131,19 +136,19 @@ mod tests {
             (
                 Some(Outside),
                 "8.9.9.4 2a00:1:2:4::2 1.1.1.1 172.15.0.1 172.32.0.1 100.63.0.1 100.128.0.1 192.0.1.1 2606:4700::1111 \
-                 ::ffff:1.1.1.1 64:ff9b::1.1.1.1 2002:101:101::1",
+                 ::ffff:1.1.1.1 64:ff9b::1.1.1.1 2002:101:101::1 2a00:1:2:6::1",
             ),
             (
                 Some(OwnNetwork),
                 "10.255.0.1 172.16.0.9 172.31.9.9 192.168.77.1 100.64.0.1 100.127.255.1 198.18.0.1 \
                  fc00::1 fd12:3456::1 fec0::1 8.9.9.2 2a00:1:2:3::2 2a00:1:2:3:ffff::9 \
                  ::ffff:8.9.9.2 ::ffff:10.255.0.1 64:ff9b::10.255.0.1 2002:aff:1::1 \
-                 64:ff9b:1::1",
+                 64:ff9b:1::1 2a00:1:2:5::2 2a00:1:2:5:ffff::9 2002:101:101:7::2",
             ),
             (
                 Some(ThisComputer),
                 "10.255.0.7 8.9.9.1 2a00:1:2:3::1 ::ffff:8.9.9.1 127.0.0.1 127.9.9.9 0.0.0.0 ::1 :: ::ffff:127.0.0.1 ::ffff:0.0.0.0 \
-                 64:ff9b::127.0.0.1 2002:7f00:1::1",
+                 64:ff9b::127.0.0.1 2002:7f00:1::1 2a00:1:2:5::1 2002:101:101:7::1",
             ),
             (
                 None,
