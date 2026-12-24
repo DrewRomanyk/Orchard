@@ -28,6 +28,7 @@ pub(super) enum StartedBy {
 /// What a first worker starts with, as it is under the owner's turn.
 pub(super) struct Ready {
     pub view: TaskView,
+    pub position: usize,
     pub account: AccountView,
     pub base: String,
     /// The results that the worker is told about.
@@ -60,9 +61,33 @@ impl Orchard {
             }
             StartedBy::Itself => {
                 let head = self.look_and_read(&view, position).await?;
+                // Before the tool, so that it is not asked for nothing again and again.
+                let (view, position) = self.phase_in_task(phase).await?;
+                let start = head.as_ref().and_then(|head| head.commit.as_ref().ok());
+                if let Some(base) = view.phases[position].base.as_ref().or(start) {
+                    self.has_its_merges(&view, position, base).await?;
+                }
                 self.ask_right_now(account).await?;
                 Ok(head)
             }
+        }
+    }
+
+    /// Whoever waited for a merge needs its code. So a phase that would start without it, or where
+    /// nobody can tell, does not start by itself.
+    pub(super) async fn has_its_merges(
+        &self,
+        view: &TaskView,
+        position: usize,
+        base: &str,
+    ) -> Reply<()> {
+        let project = self.project_view(&view.summary.project).await?;
+        match self.without(view, position, base, &project).await? {
+            Some(without) if without.needs_owner => {
+                let why = format!("{} Start it yourself if that is fine.", without.says);
+                Err(Refusal::new(Problem::Blocked, why))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -113,6 +138,7 @@ impl Orchard {
         let earlier = told(&view, position)?;
         Ok(Ready {
             view,
+            position,
             account,
             base,
             earlier,

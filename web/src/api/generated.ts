@@ -813,6 +813,12 @@ export type Phase = {
    */
   waiting: Array<Message>,
   blockedBy?: string,
+  /**
+   * Set if the next worker would start without a merge that this phase waited for, or if
+   * nobody can tell, in plain words. Say it beside Start and Continue. It holds nothing back
+   * but a start by itself.
+   */
+  startsWithout?: string,
   /** The branch that Orchard adds this phase's accepted work to the owner's repository as. */
   branch?: string,
   /** The exact commit the work started from or would start from. */

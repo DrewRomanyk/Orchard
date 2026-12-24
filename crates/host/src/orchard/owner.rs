@@ -3,7 +3,10 @@
 //! The store compares what was on screen and makes the change. What it does not compare yet is
 //! compared here first, and `owner_turn` keeps other changes of the owner out in between.
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use orchard_core::{Budget as Spending, handoff::Blocked, phase::Blocker, question::Refused};
 use orchard_runner::Commit;
@@ -234,6 +237,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             stuck: lock(&self.stuck).clone(),
+            without: BTreeMap::new(),
         })
     }
 
@@ -247,7 +251,9 @@ impl Orchard {
     async fn full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
-        Ok(show::task(&view, &self.around(Some(&project)).await?))
+        let mut around = self.around(Some(&project)).await?;
+        around.without = self.all_without(&view, &project, &around).await?;
+        Ok(show::task(&view, &around))
     }
 
     async fn full_project(&self, project: &str) -> Reply<Project> {

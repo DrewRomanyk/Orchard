@@ -79,6 +79,9 @@ impl Orchard {
             return Ok(());
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
+        // A merge can have come since it was looked at.
+        self.has_its_merges(&ready.view, ready.position, &ready.base)
+            .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
             ..self.order(&ready.account, 0, ready.view.summary.plan.version)

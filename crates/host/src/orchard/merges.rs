@@ -1,14 +1,25 @@
 //! Whether accepted work is in the base branch of its project. Only the repository says so, and a
 //! commit that is not there proves nothing, because a squash makes another one. See decision 009.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
-use orchard_core::point::{Point, Source};
+use orchard_core::{
+    phase::Status,
+    point::{Point, Reading, Source},
+    wait::{StartsFrom, Step, Without},
+};
 use orchard_runner::Commit;
 use orchard_store::{ProjectView, Report, Taken, TaskView};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Orchard, Reply, SPACE, lock, runner, upstream::name};
+use super::{
+    Orchard, Reply, SPACE, lock, runner,
+    show::{self, Around},
+    upstream::name,
+};
 use crate::types::{Problem, Refusal};
 
 /// How long a start waits for all the repositories that it asks.
@@ -23,6 +34,13 @@ pub struct Looked {
     results: BTreeSet<String>,
     /// When the last look began.
     began: Option<Instant>,
+}
+
+/// A merge that a phase waited for is not where it starts, or nobody can tell.
+pub(super) struct StartsWithout {
+    pub says: String,
+    /// It does not start by itself like this.
+    pub needs_owner: bool,
 }
 
 impl Orchard {
@@ -69,6 +87,88 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    /// What each phase that can get another worker would start without, in a sentence, by phase.
+    pub(super) async fn all_without(
+        &self,
+        view: &TaskView,
+        project: &ProjectView,
+        around: &Around,
+    ) -> Reply<BTreeMap<String, String>> {
+        let mut all = BTreeMap::new();
+        for (position, phase) in view.summary.phases.iter().enumerate() {
+            if matches!(phase.status, Status::Working | Status::Done) {
+                continue;
+            }
+            if let Some(base) = show::base(view, position, around)
+                && let Some(without) = self.without(view, position, &base, project).await?
+            {
+                all.insert(phase.id.clone(), without.says);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Asks git whether the commit that the next worker of a phase starts from has every merge that
+    /// the phase waited for. `base` is where the work on it started or would start. `None` if it
+    /// has them all. The work of another project is never in this one, so nothing is said about it.
+    pub(super) async fn without(
+        &self,
+        view: &TaskView,
+        position: usize,
+        base: &str,
+        project: &ProjectView,
+    ) -> Reply<Option<StartsWithout>> {
+        let step = Step::Phase(u32::try_from(position + 1).unwrap_or(u32::MAX));
+        let waits = view.summary.plan.waits.iter().filter(|one| {
+            let is_merge = one.wait.until >= Point::Merged && one.reads == Reading::Reached;
+            is_merge && one.wait.step <= step
+        });
+        // Whether the base branch shows the merge, by task.
+        let merged: BTreeMap<_, _> = waits.map(|one| (&one.wait.on, !one.not_in_base)).collect();
+        if merged.is_empty() {
+            return Ok(None);
+        }
+        let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
+        accepted.retain(|one| merged.contains_key(&one.task));
+        if accepted.is_empty() {
+            return Ok(None);
+        }
+        let full = &view.phases[position];
+        let branch = project.upstream.as_ref().map(name);
+        let from = match (&full.save, position.checked_sub(1)) {
+            (Some(_), _) => StartsFrom::Save,
+            (None, Some(before)) => StartsFrom::Phase(&view.summary.phases[before].name),
+            (None, None) if full.base.is_some() => StartsFrom::Beginning,
+            (None, None) => StartsFrom::Branch(branch.as_ref().unwrap_or(&project.base)),
+        };
+        let start = Commit::parse(full.save.as_ref().map_or(base, |save| &save.commit))?;
+        let commits = accepted.iter().map(|one| Commit::parse(&one.commit));
+        let commits = commits.collect::<orchard_runner::Result<Vec<_>>>()?;
+        let has = match self.copy_of(&project.id).await {
+            Ok(copy) => runner(move || copy.contained(&commits, &start)).await,
+            Err(refusal) => Err(refusal),
+        };
+        // The task can still be read then, and nobody can tell.
+        let has = has.unwrap_or_else(|_| vec![None; accepted.len()]);
+        let tasks = self.store.task_lines(SPACE, Some(&project.id)).await?;
+        let mut without = Without::default();
+        for (one, has) in accepted.iter().zip(has) {
+            let title = tasks.iter().find(|task| task.id == one.task);
+            let title = title.map_or(&*one.task, |task| &*task.title);
+            match has {
+                Some(true) => {}
+                // A squash makes another commit, so its absence proves nothing.
+                Some(false) if merged[&one.task] => without.missing.push(title),
+                Some(false) | None => without.unknown.push(title),
+            }
+        }
+        let says = without.says(&view.summary.phases[position].name, from);
+        Ok(says.map(|says| StartsWithout {
+            says,
+            needs_owner: without.needs_owner(from),
+        }))
     }
 
     /// Writes down what the base branch has. If nobody can tell, that is written down too, and

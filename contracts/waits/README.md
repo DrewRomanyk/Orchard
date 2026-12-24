@@ -48,7 +48,20 @@ Each word about a point outside Orchard is kept with its source, its number, the
 
 A connector adds a source and changes no rule. It reports what it saw and never that a step may start.
 
-**A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge, and does not warn about this yet.
+**A merge brings its code only to a step that starts from the base branch**, which is the first phase of a task. A later phase starts from the accepted work of the phase before it, and Continue from the last save of its own phase. They may start once the merge is there, but they do not get that code by it. `notInBase` says only whether the repository shows the merge.
+
+So the Host asks git whether the commit that a step would start from contains each accepted commit that it waited for, and `startsWithout` of the phase says what is not there:
+
+> “Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet.
+
+If no branch shows the merge, as after a squash, or the history is cut off, nobody can tell, and it says that instead. It says nothing about a task of another project, because that code never is in this one.
+
+| The next worker starts from | The merge is not there | Nobody can tell |
+|---|---|---|
+| The base branch | Not by itself | By itself too, because whoever said that it is merged spoke about this branch |
+| Accepted work or a save | Not by itself | Not by itself |
+
+The owner can start it all the same. Orchard does not bring the merge in.
 
 ## What it says
 

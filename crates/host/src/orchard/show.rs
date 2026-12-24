@@ -37,6 +37,8 @@ pub struct Around {
     pub last_signs: BTreeMap<(String, i64), i64>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
+    /// What a phase would start without, in a sentence, by phase.
+    pub without: BTreeMap<String, String>,
 }
 
 impl Around {
@@ -398,6 +400,7 @@ fn phase(
             }),
             _ => None,
         },
+        starts_without: around.without.get(&line.id).cloned(),
         branch: (!full.read_only && !full.runs.is_empty())
             .then(|| holder(&view.summary, position, around)),
         base_moved: first

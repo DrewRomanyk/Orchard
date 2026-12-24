@@ -137,6 +137,7 @@ pub fn phase() -> Phase {
         earlier: vec![],
         waiting: vec![],
         blocked_by: None,
+        starts_without: None,
         branch: None,
         base_commit: None,
         base_problem: None,
@@ -184,6 +185,10 @@ pub fn full_phase() -> Phase {
             at: s(AT),
         }),
         blocked_by: Some(s("Its design is not approved.")),
+        starts_without: Some(s(
+            "“Alarms” is merged, but Verify starts from the work of Implement, which does not have \
+             it yet.",
+        )),
         branch: Some(s("orchard/task-build")),
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
