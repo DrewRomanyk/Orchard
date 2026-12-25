@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind,
     LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure,
-    gateway, installed, instructions_stay_inside, models, probe, spellings, steers, takes_any_case,
-    text,
+    gateway, has, installed, instructions_stay_inside, models, probe, spellings, steers,
+    takes_any_case, text,
 };
 use crate::{
     claude_names::STEERS,
@@ -477,11 +477,15 @@ impl Reader for ClaudeReader {
                 if self.category.is_empty() {
                     // It recovered, so an earlier limit does not explain what comes later.
                     self.resets = None;
+                    self.trouble.went_on();
                 }
                 self.name(at(&event, "/message/model"));
                 blocks(&event).filter_map(did).collect()
             }
-            ("user", _) => blocks(&event).filter_map(went_wrong).collect(),
+            ("user", _) => {
+                self.trouble.went_on();
+                blocks(&event).filter_map(went_wrong).collect()
+            }
             ("rate_limit_event", _) => {
                 let info = &event["rate_limit_info"];
                 if info["status"] == "rejected" {
@@ -533,33 +537,48 @@ impl ClaudeReader {
         if event["is_error"] == false && at(event, "/subtype") == "success" {
             return Ending::Finished;
         }
+        // Some results have no text, only these.
+        let errors = event["errors"].as_array().into_iter().flatten();
+        let errors = errors.filter_map(Value::as_str);
+        let errors: Vec<_> = errors.filter(|error| !error.trim().is_empty()).collect();
+        let all = errors.join("; ");
+        let detail = match (said, &*all) {
+            ("", "") => at(event, "/subtype"),
+            ("", all) => all,
+            (said, _) => said,
+        };
         // It goes on about a script and a command of its own, which the owner has neither of here.
-        if said.starts_with("Your apiKeyHelper script is failing") {
+        if detail.starts_with("Your apiKeyHelper script is failing") {
             return Ending::failed(Failure::SignedOut, "Claude Code got no token");
         }
-        let detail = match said {
-            "" => at(event, "/subtype"),
-            said => said,
-        };
-        Ending::failed(self.failure(detail), detail)
-    }
-
-    fn failure(&mut self, said: &str) -> Failure {
-        let guess = failure(said);
-        match self.category.as_str() {
+        let failure = match self.category.as_str() {
             // A 429 can also be a short pause. Only a limit has a reset time or says so.
-            "rate_limit" => match (self.resets.take(), guess) {
+            "rate_limit" => match (self.resets.take(), failure(detail)) {
                 (Some(at), _) => Failure::UsageLimit { resets: Some(at) },
-                (None, limit @ Failure::UsageLimit { .. }) => limit,
-                (None, _) => Failure::Connection,
+                (None, Failure::UsageLimit { .. }) => return Ending::said(detail),
+                (None, _) => return Ending::unsure(Failure::Connection, detail),
             },
             "billing_error" => Failure::UsageLimit { resets: None },
-            "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" => {
-                Failure::SignedOut
+            // It gives this code also if the account may not do it. Then it goes on: "if your
+            // sign-in is current, ask your admin about your access".
+            "authentication_failed"
+                if ["403", "sign-in is current"]
+                    .iter()
+                    .any(|words| has(&detail.to_lowercase(), words)) =>
+            {
+                return Ending::unsure(Failure::SignedOut, detail);
             }
+            "authentication_failed" => Failure::SignedOut,
+            // Signing in again changes neither. Its own words say more.
+            "oauth_org_not_allowed" | "account_on_hold" => Failure::Unknown,
             "overloaded" | "server_error" => Failure::Connection,
-            _ => guess,
-        }
+            // Nobody knows which of them ended it.
+            _ if said.is_empty() && errors.len() > 1 => {
+                return Ending::unsure(Failure::Unknown, detail);
+            }
+            _ => return Ending::said(detail),
+        };
+        Ending::failed(failure, detail)
     }
 }
 
