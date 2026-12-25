@@ -143,7 +143,7 @@ beforeEach(() => {
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   // Another worktree may build until the lock is free. So what is touched before that is too old.
   for (const name of ["lockf", "flock"]) {
-    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\ntouch -t 200001010000 shared.txt\nexec "$@"\n`);
+    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\necho $PPID > "${root}/asked-by"\ntouch -t 200001010000 shared.txt\nexec "$@"\n`);
   }
   write(join(root, "year-2010"), "");
   execFileSync("touch", ["-t", "201001010000", join(root, "year-2010")]);
@@ -295,6 +295,13 @@ test("check writes nothing down if the files changed meanwhile", () => {
   refuses(/belongs to no commit/, "check", "one");
   assert.deepEqual(hub().statuses, []);
   refuses(/Somebody changed files/, "check", "one");
+});
+
+test("check writes nothing down if somebody stops it", () => {
+  train();
+  write(join(root, "check"), `kill -TERM "$(cat "${root}/asked-by")"\nsleep 30\n`);
+  refuses(/Stopped before the end/, "check", "one");
+  assert.deepEqual([hub().statuses, hub().comments], [[], []]);
 });
 
 test("merge needs a passed result of both computers", () => {

@@ -162,11 +162,18 @@ function locked(folder, log, command) {
     env: { ...process.env, CARGO_TARGET_DIR: join(home, "target"), ORCHARD_JOIN_LOG: log },
   });
   // The lock, the shell and the check are one group, and the check ends what it started itself.
-  const stop = (signal) => process.kill(-child.pid, signal);
+  let stopped = false;
+  const stop = (signal) => {
+    stopped = true;
+    process.kill(-child.pid, signal);
+  };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   signals.forEach(signal => process.on(signal, stop));
-  return new Promise((done, failed) => child.on("error", failed).on("close", done))
-    .finally(() => signals.forEach(signal => process.off(signal, stop)));
+  return new Promise((done, failed) => child.on("error", failed).on("close", done)).then((code) => {
+    signals.forEach(signal => process.off(signal, stop));
+    // It says nothing about the commit.
+    return stopped ? refuse("Stopped before the end. Nothing was written down.") : code;
+  });
 }
 
 const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
