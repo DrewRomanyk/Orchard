@@ -70,6 +70,9 @@ impl Orchard {
         let input = read_input(action, new.input)?;
         // Nobody looks and nobody else acts until it is known how this one ended.
         let turn = self.artifacts.turn(artifact).await;
+        if !again {
+            self.still_named(artifact, action, &input).await?;
+        }
         let words = words(action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind();

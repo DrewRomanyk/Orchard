@@ -5,8 +5,8 @@ import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Field, Quote } from "../ui/parts.tsx";
-import { valueSaid } from "../ui/kinds.ts";
+import { Field, Quote, When } from "../ui/parts.tsx";
+import { entriesFor, valueSaid } from "../ui/kinds.ts";
 
 type Value = string | number | boolean;
 export const valueOf = (input: InputValue[], name: string): Value | undefined => input.find((one) => one.name === name)?.value;
@@ -15,29 +15,49 @@ export const withValue = (input: InputValue[], name: string, value: Value | unde
   [...input.filter((one) => one.name !== name), ...(value === undefined ? [] : [{ name, value }])];
 
 /** What an action of a kind asks for, as fields of Orchard's own. */
-export function KindInputs({ of, input, set, entries = [] }: { of: KindInput[]; input: InputValue[]; set: (next: InputValue[]) => void; entries?: ArtifactEntry[] }) {
+export function KindInputs({ of, input, set, entries }: { of: KindInput[]; input: InputValue[]; set: (next: InputValue[]) => void; entries: ArtifactEntry[] }) {
   return of.map((one) => <OneInput key={one.name} of={one} value={valueOf(input, one.name)} set={(value) => set(withValue(input, one.name, value))} entries={entries} />);
 }
 
-export function OneInput({ of, value, set, entries = [] }: { of: KindInput; value: Value | undefined; set: (value: Value | undefined) => void; entries?: ArtifactEntry[] }) {
+/** So many stand there before the owner asks for all. */
+const FIRST = 4;
+
+/** Nobody can read the ID of an entry, so the owner chooses one by its words. */
+function WhichEntry({ of, value, set, entries }: { of: KindInput; value: Value | undefined; set: (value: Value | undefined) => void; entries: ArtifactEntry[] }) {
+  const id = useId();
+  const [all, showAll] = useState(false);
+  const there = entriesFor(of, entries);
+  const chosen = there.find((one) => one.id === value);
+  // What a draft or a button named stands first, and the list does not jump when the owner chooses.
+  const [first] = useState(chosen?.id);
+  const sorted = [...there].sort((a, b) => Number(b.id === first) - Number(a.id === first));
+  const shown = all ? sorted : sorted.filter((one, at) => at < FIRST || one === chosen);
+  const more = sorted.length - shown.length;
+  return (
+    <fieldset className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
+      <legend className="mb-1.5 font-semibold"><Inert text={`${of.title}${of.optional ? " (optional)" : ""}`} /></legend>
+      {value !== undefined && !chosen && <p className="note">What this was about is not there any more.</p>}
+      {there.length === 0 ? <p className="text-muted-foreground">There is none now.</p> : (
+        <Choices>
+          {of.optional && <Choice group={id} checked={value === undefined} onChoose={() => set(undefined)} title="None" />}
+          {shown.map((one) => (
+            <Choice key={one.id} group={id} checked={one === chosen} onChoose={() => set(one.id)} title={<><Inert text={one.by ?? "Somebody"} />{one.at && <span className="font-normal text-muted-foreground"> · <When at={one.at} /></span>}</>}>
+              {one.place && <span className="block font-mono wrap-anywhere"><Inert text={one.place} /></span>}
+              <span className={one === chosen ? "block wrap-anywhere" : "line-clamp-2 wrap-anywhere"}><Quote text={one.text} /></span>
+            </Choice>
+          ))}
+        </Choices>
+      )}
+      {more > 0 && <button type="button" className="link min-h-6 text-sm touch:min-h-touch" onClick={() => showAll(true)}>Show {more} more</button>}
+    </fieldset>
+  );
+}
+
+export function OneInput({ of, value, set, entries }: { of: KindInput; value: Value | undefined; set: (value: Value | undefined) => void; entries: ArtifactEntry[] }) {
   const { title, type, values, optional, atLeast, atMost } = of;
   const id = useId();
-  /** The owner writes the ID themselves. Then the field stays, because one ID can be the beginning of another. */
-  const [writes, setWrites] = useState(false);
   const label = `${title}${optional ? " (optional)" : ""}`;
-  // An input can name something that stands in the artifact. Nobody can read its ID, so its words stand here.
-  const about = type === "text" && typeof value === "string" ? entries.find((entry) => entry.id === value) : undefined;
-  const words = about && <p className="line-clamp-3 border-l-3 border-input pl-3 text-muted-foreground">{about.by && <><Inert text={about.by} />: </>}<Quote text={about.text} /></p>;
-  if (about && !writes) {
-    const other = () => { setWrites(true); set(undefined); };
-    return (
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-        <p className="font-semibold">It is about this</p>
-        {words}
-        <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={other}>{optional ? "Leave this out" : "Name another one"}</button>
-      </div>
-    );
-  }
+  if (of.entries.length) return <WhichEntry of={of} value={value} set={set} entries={entries} />;
   if (type === "yes_no") return <Tick checked={value === true} onTick={(yes) => set(yes || !optional ? yes : undefined)}><Inert text={title} /></Tick>;
   if (type === "choice" && values.length <= 5 && values.some((one) => valueSaid(of, one).length > 20)) {
     return (
@@ -77,9 +97,9 @@ export function OneInput({ of, value, set, entries = [] }: { of: KindInput; valu
       )}</Field>
     );
   }
-  const field = <Field label={label}>{(ids) => type === "long_text" || String(value ?? "").includes("\n")
-    ? <Textarea {...ids} rows={4} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)} />
-    : <Input {...ids} value={String(value ?? "")} onChange={(e) => { setWrites(true); set(e.target.value || undefined); }} />}</Field>;
-  // Always inside the same box, or the field would lose the cursor when the words come.
-  return <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">{field}{words}</div>;
+  return (
+    <Field label={label}>{(ids) => type === "long_text" || String(value ?? "").includes("\n")
+      ? <Textarea {...ids} rows={4} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)} />
+      : <Input {...ids} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)} />}</Field>
+  );
 }

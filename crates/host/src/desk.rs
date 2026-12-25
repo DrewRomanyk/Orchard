@@ -57,6 +57,10 @@ desk! {
         panel(address: &str) -> String;
         /// Sorts of artifacts, each from one folder. This runs nothing.
         kinds() -> Kinds;
+        /// Copies a folder, so that the owner can agree to it. This runs nothing.
+        bring_kind(owner: &str, new: BringKind) -> Kinds;
+        /// Deletes Orchard's copy of it.
+        take_out_kind(owner: &str, kind: &str, out: TakeOutKind) -> Kinds;
         /// From then on Orchard may run its program, as long as its files are those on screen.
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;

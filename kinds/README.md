@@ -6,4 +6,8 @@ Each folder is one kind of artifact, such as pull requests. Orchard knows none o
 orchard check-kind kinds/<name>
 ```
 
-Orchard finds the kinds here, and those in `kinds/` of its data folder. None runs before the owner read what it reaches and allowed exactly its files.
+Orchard finds the kinds here. **Bring in your own by its folder:** Settings, Kinds of artifacts, "Add one", and the full path of the folder. Orchard copies it, so nothing that is written there later runs by itself. None runs before the owner read what it reaches and allowed exactly its files.
+
+The same path again, or another folder with the same `name`, is an update. What the owner agreed to stays in force until they agree to the new files. On its card a kind can also be taken out again. The folder itself is never touched.
+
+A folder in `kinds/` of the data folder is found too, without a copy. Every change of a file there stops that kind until the owner agrees again.

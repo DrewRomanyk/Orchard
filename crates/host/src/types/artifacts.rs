@@ -107,8 +107,8 @@ sent! {
         /// were read last.
         missing: Vec<Id>,
         attached: Vec<Kind>,
-        /// A folder with a `kind.json` in here is attached when the page asks again. Its program does
-        /// not run before the owner agrees.
+        /// A folder with a `kind.json` in here is attached as well when the page asks again. Its program
+        /// does not run before the owner agrees.
         folder: String,
     }
 
@@ -142,7 +142,15 @@ sent! {
         people: Vec<ChosenPerson>,
         /// The same for everybody.
         everyone: bool,
+        /// What stands still without it. Only for a kind that can be taken out, which is one with
+        /// `copiedFrom`.
+        uses: Vec<KindUse>,
         ;
+        /// The folder that the owner named. Orchard runs a copy of its own, in `folder`.
+        copied_from: String,
+        /// A newer copy, which runs only once the owner agrees to it. Until then this one stays in
+        /// force. Its `changed` says which files are other ones.
+        newer: Box<Kind>,
         icon: String,
         /// The command whose output it gets as a token.
         token: String,
@@ -153,6 +161,14 @@ sent! {
         yes_at: String,
         /// Why it could not look at anything the last time.
         why: String,
+    }
+
+    /// An artifact that is linked, or a rule of the owner.
+    struct KindUse {
+        id: Id,
+        says: String,
+        ;
+        artifact_id: Id,
     }
 
     struct KindFinds { says: String, example: String, }
@@ -205,6 +221,9 @@ sent! {
         of: FieldType,
         values: Vec<String>,
         value_titles: BTreeMap<String, String>,
+        /// If there are any, the value is the `id` of an entry with one of these as its `sort`, which
+        /// has to be there now.
+        entries: Vec<String>,
         optional: bool,
         ;
         /// The field whose present value the form begins with. Only what is sent counts.
@@ -488,10 +507,26 @@ sent! {
 }
 
 received! {
+    /// Orchard copies this folder. The same kind again is an update.
+    struct BringKind {
+        request_id: RequestId,
+        /// The full path on the computer where Orchard runs.
+        folder: String,
+    }
+
     struct AgreeToKind {
         request_id: RequestId,
-        /// `Kind.shown` on screen, so it is a yes to exactly those files.
+        /// `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`.
         shown: String,
+    }
+
+    /// It also takes back the yes.
+    struct TakeOutKind {
+        request_id: RequestId,
+        /// `Kind.shown` on screen. If it is the one of `newer`, only that copy goes, and the yes stays.
+        shown: String,
+        /// The `id` of each of `Kind.uses` on screen. Nothing else of it is compared.
+        uses: Vec<Id>,
     }
 
     struct TakeBackKind {

@@ -169,6 +169,11 @@ impl OwnerDesk for Desk {
         }
     }
 
+    async fn bring_kind(&self, owner: &str, new: BringKind) -> Reply<Kinds> {
+        self.note(format!("{owner} bring_kind {}", new.request_id.as_str()));
+        Ok(samples::kinds())
+    }
+
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
         self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
         Ok(samples::artifact())
@@ -248,6 +253,7 @@ impl OwnerDesk for Desk {
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
+        tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
         tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();

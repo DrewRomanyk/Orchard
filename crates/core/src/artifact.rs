@@ -633,6 +633,8 @@ pub struct Input {
     pub optional: bool,
     /// The field whose value its form begins with. What the owner sends counts.
     pub starts_with: Option<String>,
+    /// If there are any, it is the ID of an entry of one of these sorts.
+    pub entries: Vec<String>,
 }
 
 impl Input {
@@ -667,6 +669,27 @@ pub fn check_input(inputs: &[Input], given: &Values) -> Result<(), String> {
             None => return Err(format!("{} is missing.", input.title)),
             Some(value) if input.takes(value) => {}
             Some(_) => return Err(format!("{} cannot be this value.", input.title)),
+        }
+    }
+    Ok(())
+}
+
+/// Whether each input that names an entry names one that is there. `sort_of` gives the sort of an
+/// entry in the reading that somebody decided on. The error names the first that does not.
+pub fn check_entries<'a>(
+    inputs: &[Input],
+    given: &Values,
+    sort_of: impl Fn(&str) -> Option<&'a str>,
+) -> Result<(), String> {
+    for input in inputs.iter().filter(|input| !input.entries.is_empty()) {
+        let names = |value: &Value| match value {
+            Value::Text(id) => {
+                sort_of(id).is_some_and(|sort| input.entries.iter().any(|one| one == sort))
+            }
+            _ => false,
+        };
+        if given.get(&input.name).is_some_and(|value| !names(value)) {
+            return Err(format!("{} names nothing that is there now.", input.title));
         }
     }
     Ok(())

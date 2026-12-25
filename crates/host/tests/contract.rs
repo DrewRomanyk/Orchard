@@ -419,8 +419,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         agreed_at: None,
         yes_at: None,
         why: None,
+        copied_from: None,
         ..kind()
     };
+    let updated = kinds().attached.remove(0);
     let new_one = ArtifactSummary {
         icon: None,
         link: None,
@@ -500,7 +502,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     vec![
         ("Kinds", vec![json(&kinds())]),
-        ("Kind", vec![json(&kind()), json(&new_kind)]),
+        ("Kind", vec![json(&updated), json(&new_kind)]),
         ("Found", vec![json(&found())]),
         (
             "FoundArtifact",
@@ -588,6 +590,7 @@ const PARTS: &[&str] = &[
     "KindField",
     "KindFinds",
     "KindInput",
+    "KindUse",
     "PanelAt",
     "RuleHere",
     "WaitsOn",
@@ -774,6 +777,8 @@ fn the_host_reads_what_the_client_sends() {
             "SendPullRequest" => reads::<SendPullRequest>(name, &body, required),
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
+            "BringKind" => reads::<BringKind>(name, &body, required),
+            "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),

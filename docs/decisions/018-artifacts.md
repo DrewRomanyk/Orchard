@@ -24,7 +24,7 @@ The fourth row is the price. For work that waits for a state to change it is the
 
 **Orchard draws and records each approval itself.** No kind, panel, agent or text can give one. A yes is for one artifact, action, input and version, with these files of the kind, and it is stored before the program runs.
 
-**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. Orchard compares them before it fetches a token and again right before each start, so a call that waited does not run on an old look. It is a look and no lock, and no private copy: whoever can write into the folder can already run programs as the owner. What no look would notice cannot be the program: `.git` is refused, and `.DS_Store` cannot be named. The Finder writes that one whenever somebody opens the folder, so to count it would ask for a new yes for nothing. What the program says is text of others: only closed fields pass to an agent as facts.
+**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. Orchard compares them before it fetches a token and again right before each start, so a call that waited does not run on an old look. It is a look and no lock, and it is made for a copy of Orchard’s own too: whoever can write into the folder can already run programs as the owner. What no look would notice cannot be the program: `.git` is refused, and `.DS_Store` cannot be named. The Finder writes that one whenever somebody opens the folder, so to count it would ask for a new yes for nothing. What the program says is text of others: only closed fields pass to an agent as facts.
 
 ## A panel of its own
 
@@ -64,5 +64,5 @@ A program can die after it merged and before it said so. Orchard then says `unsu
 
 - **No webhooks.** Orchard is no public address. It looks every minute or so while a task is open, and at once when somebody asks.
 - **No kind runs somewhere else.** A closed room for programs like [the one for agents](006-who-runs-agents.md) would be worth more than each promise here. It is not built.
-- **No list of kinds to install from.** The owner copies a folder.
+- **No list of kinds to install from.** The owner names a folder, and Orchard copies it. It is a copy because agents write in the folder of a kind that somebody works on. An update waits as a second copy, and only the yes in the database says which one runs. So a crash never leaves half of an update in force.
 - **A moment is no gate.** A kind hears that a result is ready and can propose something. It cannot hold it up. What has to be true before a result counts is a [check](007-checks-and-releases.md).

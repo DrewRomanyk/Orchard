@@ -440,7 +440,37 @@ fn percent() -> Input {
         at_most: Some(100.0),
         optional: false,
         starts_with: Some("percent".into()),
+        entries: vec![],
     }
+}
+
+#[test]
+fn an_input_names_an_entry_of_its_sort_that_is_there() {
+    let input = Input {
+        name: "about".into(),
+        title: "Remark".into(),
+        of: Type::Text,
+        optional: true,
+        entries: vec!["remark".into(), "question".into()],
+        ..percent()
+    };
+    let inputs = [percent(), input];
+    let sort_of = |id: &str| match id {
+        "r1" => Some("remark"),
+        "q1" => Some("question"),
+        "a1" => Some("answer"),
+        _ => None,
+    };
+    let check = |given: Values| check_entries(&inputs, &given, sort_of);
+    for fits in ["r1", "q1"] {
+        assert_eq!(check(of([("about", word(fits))])), Ok(()), "{fits}");
+    }
+    for wrong in [word("a1"), word("r"), word(""), number(1.0)] {
+        let why = check(of([("about", wrong)])).unwrap_err();
+        assert_eq!(why, "Remark names nothing that is there now.");
+    }
+    // Whether one may be missing is for `check_input`. Any other text names nothing.
+    assert_eq!(check(of([("percent", word("r9"))])), Ok(()));
 }
 
 fn titled() -> Vec<Titled> {

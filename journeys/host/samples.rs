@@ -1286,6 +1286,14 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        (
+            "BringKind",
+            json!({"requestId": "1", "folder": "/Users/drew/code/switch-file"}),
+        ),
+        (
+            "TakeOutKind",
+            json!({"requestId": "1", "shown": "f1", "uses": ["a-1"]}),
+        ),
         ("AgreeToKind", json!({"requestId": "1", "shown": "f1"})),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -1897,6 +1905,7 @@ pub fn percent() -> KindInput {
         of: FieldType::Number,
         values: vec![],
         value_titles: BTreeMap::new(),
+        entries: vec![],
         optional: false,
         starts_with: Some(s("percent")),
         at_least: Some(Scalar::Number(0.into())),
@@ -1968,6 +1977,13 @@ pub fn kind() -> Kind {
         agreed_at: Some(s(AT)),
         yes_at: Some(s(AT)),
         why: Some(s("It got no token.")),
+        uses: vec![KindUse {
+            id: s("a-1"),
+            says: s("new-menu"),
+            artifact_id: Some(s("a-1")),
+        }],
+        copied_from: Some(s("/Users/drew/code/switch-file")),
+        newer: None,
     }
 }
 
@@ -1991,7 +2007,10 @@ pub fn kinds() -> Kinds {
     Kinds {
         refused: vec![refused(FolderKind::Kind)],
         missing: vec![s("example/letter")],
-        attached: vec![kind()],
+        attached: vec![Kind {
+            newer: Some(Box::new(kind())),
+            ..kind()
+        }],
         folder: s("/Users/drew/orchard/kinds"),
     }
 }

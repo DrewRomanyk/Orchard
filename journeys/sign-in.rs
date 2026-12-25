@@ -727,6 +727,8 @@ const DOES: &[(&str, &str)] = &[
         "Drew take_back_account x 1",
     ),
     ("GET /api/kinds", ""),
+    ("POST /api/kinds", "Drew bring_kind 1"),
+    ("POST /api/kinds/:kind/take-out", "Drew take_out_kind x 1"),
     ("POST /api/kinds/:kind/agree", "Drew agree_to_kind x 1"),
     ("POST /api/kinds/:kind/take-back", "Drew take_back_kind x 1"),
     ("POST /api/kinds/:kind/people", "Drew choose_person x 1"),
@@ -1071,6 +1073,8 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/readers/:id/take-back",
             // It starts and decides nothing, and an old page cannot take back what a newer one said.
             "POST /api/threads/:id/seen",
+            // It gives no right, and an update waits beside what is in force.
+            "POST /api/kinds",
             // The person or the artifact is named by the ID that its source gave it, and a second time
             // changes nothing.
             "POST /api/kinds/:kind/people",

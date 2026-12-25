@@ -14,7 +14,9 @@ use orchard_store::{KindYes, OfEvent, OfKind};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Orchard, Reply, SPACE, blocking, nothing_here,
+    Orchard, Reply, SPACE, blocking,
+    kinds_copied::Copies,
+    nothing_here,
     owner::{did, outdated, tap},
     show::moment,
 };
@@ -27,11 +29,33 @@ pub(super) struct Known {
     pub digest: String,
     files: BTreeMap<String, String>,
     panel: Option<Vec<u8>>,
-    own: bool,
+    pub own: bool,
     pub yes: Option<KindYes>,
+    /// The folder that the owner named, if this is Orchard's own copy of it.
+    pub copied_from: Option<String>,
+    /// A newer copy, which waits for the owner's yes.
+    pub newer: Option<Box<Known>>,
 }
 
 impl Known {
+    pub fn of(kind: packs::Kind, own: bool, yes: Option<KindYes>) -> Result<Self, Invalid> {
+        let files = kind.files()?;
+        let each = files.iter().map(|(place, content)| {
+            let place = place.to_string_lossy().into_owned();
+            (place, secret::hex(&Sha256::digest(content)))
+        });
+        Ok(Self {
+            digest: digest(&files),
+            files: each.collect(),
+            panel: packs::Kind::panel(&files).map(<[u8]>::to_vec),
+            own,
+            yes,
+            kind: Arc::new(kind),
+            copied_from: None,
+            newer: None,
+        })
+    }
+
     /// The owner agreed to exactly these files, so its program may run.
     pub fn may_run(&self) -> bool {
         let yes = self.yes.as_ref();
@@ -141,9 +165,11 @@ fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
     secret::hex(&all.finalize())
 }
 
-fn read(own: &Path, attached: &Path, yeses: Vec<KindYes>) -> AllKinds {
+fn read(own: &Path, attached: &Path, copied: &Path, yeses: Vec<KindYes>) -> AllKinds {
     let own: Vec<_> = inside(own);
-    let folders = [own.clone(), inside(attached)].concat();
+    let copied = Copies::read(copied);
+    let copies = copied.iter().map(|one| one.main(&yeses)).collect();
+    let folders = [own.clone(), inside(attached), copies].concat();
     let own: BTreeSet<_> = (own.iter())
         .filter_map(|folder| folder.canonicalize().ok())
         .collect();
@@ -156,29 +182,17 @@ fn read(own: &Path, attached: &Path, yeses: Vec<KindYes>) -> AllKinds {
     let holding = holding.map(|yes| yes.kind.clone()).collect();
     let mut known = Vec::new();
     for kind in loaded.ready {
-        let files = match kind.files() {
-            Ok(files) => files,
-            Err(invalid) => {
-                refused.push(invalid);
-                continue;
-            }
-        };
-        let each = files.iter().map(|(place, content)| {
-            let place = place.to_string_lossy().into_owned();
-            (place, secret::hex(&Sha256::digest(content)))
-        });
-        let each = each.collect();
-        known.push(Arc::new(Known {
-            digest: digest(&files),
-            files: each,
-            panel: packs::Kind::panel(&files).map(<[u8]>::to_vec),
-            own: own.contains(kind.folder()),
-            yes: yes.remove(&kind.name),
-            kind: Arc::new(kind),
-        }));
+        let (is_own, yes) = (own.contains(kind.folder()), yes.remove(&kind.name));
+        match Known::of(kind, is_own, yes) {
+            Ok(one) => known.push(one),
+            Err(invalid) => refused.push(invalid),
+        }
+    }
+    for known in &mut known {
+        copied.iter().for_each(|copies| copies.join(known));
     }
     AllKinds {
-        known,
+        known: known.into_iter().map(Arc::new).collect(),
         refused,
         holding,
     }
@@ -193,7 +207,8 @@ impl Orchard {
     pub(super) async fn all_kinds(&self) -> Reply<AllKinds> {
         let yeses = self.store.kind_yeses(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
-        blocking(move || read(&own, &attached, yeses)).await
+        let copied = self.copied_kinds();
+        blocking(move || read(&own, &attached, &copied, yeses)).await
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,
@@ -267,14 +282,17 @@ impl Orchard {
         missing.sort();
         missing.dedup();
         let chosen = self.store.chosen_people(SPACE).await?;
+        let mut attached = Vec::new();
+        for known in &all.known {
+            let mut one = show(known, &chosen, self.artifacts.why(&known.kind.name));
+            if known.copied_from.is_some() {
+                one.uses = self.uses_of(known).await?;
+            }
+            attached.push(one);
+        }
         Ok(Kinds {
             missing,
-            attached: (all.known.iter())
-                .map(|known| {
-                    let why = self.artifacts.why(&known.kind.name);
-                    show(known, &chosen, why)
-                })
-                .collect(),
+            attached,
             refused: (all.refused.into_iter())
                 .map(|refused| Refused {
                     what: FolderKind::Kind,
@@ -295,6 +313,10 @@ impl Orchard {
         let _turn = self.owner_turn.lock().await;
         let all = self.all_kinds().await?;
         let known = all.named(kind).ok_or_else(|| nothing_here("kind"))?;
+        let newer = known.newer.as_deref();
+        let known = newer
+            .filter(|one| one.digest == agree.shown)
+            .unwrap_or(known);
         let tap = tap(owner, &agree.request_id);
         if known.digest != agree.shown && !self.store.was_made(tap).await? {
             return Err(outdated("The files of this kind have changed since."));
@@ -376,7 +398,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
             })
             .collect(),
         events: events.collect(),
-        actions: kind.actions.iter().map(action).collect(),
+        actions: (kind.actions.iter()).map(|one| action(kind, one)).collect(),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
@@ -394,16 +416,25 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
         agreed_at: agreed.map(|yes| moment(yes.at)),
         yes_at: holds.map(|yes| moment(yes.at)),
         why: why.filter(|_| known.may_run()),
+        uses: vec![],
+        copied_from: known.copied_from.clone(),
+        newer: (known.newer.as_ref()).map(|newer| Box::new(show(newer, &[], None))),
     }
 }
 
-pub(super) fn action(action: &packs::KindAction) -> KindAction {
+pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindAction {
+    // An entry says the title of its sort, so its input does too.
+    let sorts = |names: &[String]| {
+        let sorts = kind.entries.iter().filter(|(name, _)| names.contains(name));
+        sorts.map(|(_, title)| title.clone()).collect()
+    };
     let input = action.inputs.iter().map(|input| KindInput {
         name: input.name.clone(),
         title: input.title.clone(),
         of: field_type(input.of),
         values: input.values.clone(),
         value_titles: input.value_titles.clone(),
+        entries: sorts(&input.entries),
         starts_with: input.starts_with.clone(),
         optional: input.optional,
         at_least: input.at_least.map(|n| scalar(&Value::Number(n))),

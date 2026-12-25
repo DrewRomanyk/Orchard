@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use orchard_packs::{AtMoment, Moment};
 use orchard_store::{KindProposes, MomentView};
 
-use super::{Orchard, Reply, SPACE, acting::words, kinds::Known, runs::now, show::moment};
+use super::{
+    Orchard, Reply, SPACE, acting::words, kinds::Known, named_entries::names_entries, runs::now,
+    show::moment,
+};
 
 /// A program that gave no answer is asked again by nobody else.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -108,9 +111,15 @@ impl Orchard {
             }
         };
         let there = self.store.artifact(SPACE, &one.artifact).await?;
-        let acts_as = there.and_then(|there| there.artifact.acts_as);
+        let (acts_as, entries) = there
+            .map(|there| (there.artifact.acts_as, there.entries))
+            .unwrap_or_default();
         let proposed = proposed.into_iter().filter_map(|new| {
             let action = known.kind.action(&new.action)?;
+            if let Err(why) = names_entries(action, &new.input, &entries) {
+                eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+                return None;
+            }
             Some(KindProposes {
                 words: words(action, &new.input, acts_as.clone()),
                 action: new.action,

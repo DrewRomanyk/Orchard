@@ -94,7 +94,7 @@
       "title": "Answer a comment on a line",
       "says": "Adds an answer below a comment on a line of a file, and leaves the conversation open.",
       "input": [
-        { "name": "comment", "title": "ID of the comment, such as line-501", "type": "text" },
+        { "name": "comment", "title": "Comment", "type": "text", "entries": ["line_comment"] },
         { "name": "text", "title": "Text", "type": "long_text" }
       ],
       "changes": "This answer stands below the comment {comment}: {text}",

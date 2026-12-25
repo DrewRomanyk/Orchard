@@ -574,6 +574,14 @@ impl OwnerDesk for Orchard {
         self.show_kinds().await
     }
 
+    async fn bring_kind(&self, _: &str, new: BringKind) -> Reply<Kinds> {
+        self.copy_kind(new).await
+    }
+
+    async fn take_out_kind(&self, owner: &str, kind: &str, out: TakeOutKind) -> Reply<Kinds> {
+        self.take_out(owner, kind, out).await
+    }
+
     async fn agree_to_kind(&self, owner: &str, kind: &str, agree: AgreeToKind) -> Reply<Kinds> {
         self.agree_to_files(owner, kind, agree).await
     }
