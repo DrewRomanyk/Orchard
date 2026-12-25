@@ -6,6 +6,17 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+/** Who accepts the result of one phase. */
+export type AcceptBy = {
+  phase: string,
+  who: AcceptWho,
+  /**
+   * What has to hold for exactly the commit of the result before the Lead can accept it. Always
+   * empty for the owner.
+   */
+  needs: Array<AcceptNeed>,
+};
+
 export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen, or nothing. */
@@ -26,6 +37,24 @@ export type AcceptRisk = {
   /** `Risk.number` on screen, so an old screen changes nothing. */
   number: number,
 };
+
+export type AcceptSetting = {
+  number: number,
+  /** Its ID. */
+  workflow: string,
+  phases: Array<AcceptBy>,
+  at: string,
+  since: SinceSet,
+  /** What differs if `since` is `changed`. */
+  changes: Array<WorkflowChange>,
+  /** The account that the Lead has to work on. Absent if it accepts nothing. */
+  leadAccountId?: string,
+  /** The owner took it back. It counts for nothing. */
+  endedAt?: string,
+};
+
+/** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
+export type AcceptWho = "owner" | "lead_when_sure";
 
 export type Account = {
   id: string,
@@ -428,9 +457,12 @@ export type Corrected = {
 
 export type Decided = {
   kind: ResultVerdict,
+  /** The account of the Lead if there is `leadSaid`. */
   by: string,
   at: string,
   note?: string,
+  /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
+  leadSaid?: string,
   /**
    * Every required check as it was at that moment, by name. One can run again later. Absent
    * for a decision from before Orchard kept this.
@@ -854,6 +886,15 @@ export type LeadMessage = {
   state?: TalkState,
 };
 
+/** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
+export type LeadOffer = {
+  with: With,
+  /** Why the owner has it. Absent if they took the setting back. */
+  because?: string,
+  /** What the Lead wrote when it left it to the owner. */
+  note?: string,
+};
+
 export type LeadShown = {
   accountId: string,
   startsItself: boolean,
@@ -1056,6 +1097,17 @@ export type OlderChecks = {
   checks: Array<CheckCommand>,
 };
 
+/**
+ * Why no question and no result ever reaches a Lead by itself, until the owner changes that.
+ * - `plan`: the terms of its Claude plan. Only another account helps.
+ * - `plugin`: a plugin starts its agent. Only another account helps.
+ * - `spent`: the account's budget is used up.
+ * - `no_budget`: the owner set none for the account.
+ * - `account_asks`: work on the account never starts by itself, as the owner chose.
+ * - `lead_asks`: this Lead never starts by itself, as the owner chose.
+ */
+export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_asks" | "lead_asks";
+
 export type OpenInitiative = {
   requestId: string,
   version: number,
@@ -1182,6 +1234,11 @@ export type Phase = {
   chosenBefore?: Array<ChosenBefore>,
   blockedBy?: string,
   /**
+   * Present if the project's Lead may accept its result, as the owner set it and as the Lead
+   * can start now. These have to hold first. Every other result is only the owner's.
+   */
+  leadAcceptsIf?: Array<AcceptNeed>,
+  /**
    * Set if the next worker would start without a merge that this phase waited for, or if
    * nobody can tell. Say it beside Start and Continue.
    */
@@ -1226,6 +1283,8 @@ export type PhaseResult = {
   gaps: Array<string>,
   at: string,
   decision?: Decided,
+  /** Present if the owner lets the Lead accept such results and Orchard looked at this one. */
+  offer?: LeadOffer,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -2005,6 +2064,23 @@ export type Session = {
   demo?: boolean,
 };
 
+/**
+ * Starts nothing. It is only for results that come after it, of tasks that keep exactly this
+ * text of the workflow. Without a Lead nobody can choose it.
+ */
+export type SetAccepts = {
+  requestId: string,
+  workflow: string,
+  /** `Workflow.fingerprint` as it was on screen. */
+  fingerprint: string,
+  /** Every phase of the workflow, in order. */
+  phases: Array<AcceptBy>,
+  /** The account of the project's Lead on screen, if the Lead accepts anything. */
+  leadAccountId?: string,
+  /** The number of the workflow's newest setting on screen, also if it was taken back. */
+  was?: number,
+};
+
 export type SetAside = {
   ref: string,
   files: number,
@@ -2079,6 +2155,13 @@ export type SettingsShown = {
 export type SignIn = {
   code: string,
 };
+
+/**
+ * Whether the workflow is still what the owner saw when they set who accepts.
+ * - `changed`: new tasks ask the owner for everything. Tasks from before keep the setting.
+ * - `gone`: no pack has it any more. Tasks from before keep the setting.
+ */
+export type SinceSet = "same" | "changed" | "gone";
 
 export type Skill = {
   name: string,
@@ -2262,8 +2345,21 @@ export type Take = {
   version: number,
 };
 
+/** The owner accepts everything again. What the Lead accepted before stays. */
+export type TakeBackAccepts = {
+  requestId: string,
+  /** `AcceptSetting.number` of each. */
+  numbers: Array<number>,
+};
+
 export type TakeBackReader = {
   requestId: string,
+};
+
+/** The owner decides a result themselves that is with the Lead. */
+export type TakeResult = {
+  requestId: string,
+  resultId: string,
 };
 
 export type TakeUpTask = {
@@ -2511,6 +2607,20 @@ export type WarnedTask = {
 };
 
 /**
+ * Who accepts the results of each workflow in a project, as the owner set it. Without a setting
+ * the owner does.
+ */
+export type WhoAccepts = {
+  /** The newest one of each workflow, also one that was taken back. */
+  settings: Array<AcceptSetting>,
+  /**
+   * Absent also if the project has no Lead. As long as it is there, every result comes to the
+   * owner, whatever they set.
+   */
+  onlyByTap?: OnlyByTap,
+};
+
+/**
  * Whose repository the branch of a pull request is in. In the project's `place` only people
  * with the right to do so can push. An `own_copy` belongs to the same owner, and anybody can
  * have an `others_copy`.
@@ -2561,6 +2671,16 @@ export type Workflow = {
   /** Markdown a new design starts from. */
   designTemplate: string,
   phases: Array<WorkflowPhase>,
+};
+
+/** One text, or one list of names, of a workflow or of a skill that it names. */
+export type WorkflowChange = {
+  /** Where it is, such as `workflow`, `phases`, `Implement`, `purpose`. */
+  place: Array<string>,
+  /** Absent if it is new. */
+  was?: string,
+  /** Absent if it is gone. */
+  now?: string,
 };
 
 export type WorkflowPhase = {

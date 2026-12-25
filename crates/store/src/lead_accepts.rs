@@ -16,6 +16,7 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
+    board::{tell, tick},
     checks::{CheckState, ProjectCheck, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -359,6 +360,18 @@ impl Store {
             reason,
         };
         found.decide(&mut tx, space, result, &decided).await?;
+        let (phase, title): (String, String) = sqlx::query_as(
+            "SELECT p.name, t.title FROM phases p JOIN tasks t ON t.space=p.space AND t.id=p.task
+            WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        // Nobody asks the owner about it, so they hear that it happened.
+        let says = format!("The Lead accepted {phase} of “{title}”.");
+        let now = tick(&mut tx).await?;
+        tell(&mut tx, space, &says, now, &[found.task().into()]).await?;
         tx.commit().await?;
         Ok(LeadAnswer::Done)
     }

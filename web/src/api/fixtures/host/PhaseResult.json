@@ -6,6 +6,9 @@
       "Windows"
     ],
     "id": "r-1",
+    "offer": {
+      "with": "lead"
+    },
     "publication": 3,
     "revision": 1,
     "summary": "Done.",
@@ -29,6 +32,7 @@
         }
       ],
       "kind": "accepted",
+      "leadSaid": "It does what Scope says. I read all six files.",
       "note": "Again, please."
     },
     "gaps": [
@@ -63,6 +67,11 @@
       "Windows"
     ],
     "id": "r-1",
+    "offer": {
+      "because": "The Lead leaves it to you.",
+      "note": "The words on the button are a matter of taste.",
+      "with": "owner"
+    },
     "publication": 3,
     "review": {
       "generation": 1,
