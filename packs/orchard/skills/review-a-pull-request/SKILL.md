@@ -26,8 +26,10 @@ Do not start the project's programs, scripts, tests or installation. Any of them
 
 ## What to hand in
 
-Make each finding a gap of its own in finish_phase: the file and line, what is wrong, who it hurts, and how you know. Start it with how much it weighs. **Blocks** means that it must not be taken like this. **Matters** means that it should be repaired. Whatever is **small** can stay, and stands in the summary. Keep taste out.
+Put each finding into the list findings of finish_phase, the heaviest first: how much it weighs, its place, what is wrong and who it hurts, and how you know. **blocks** means that it must not be taken like this. **matters** means that it should be repaired. Whatever is **small** can stay. Keep taste out.
 
-Whatever you should have read and did not, or could not tell, is a gap too. That you did not start their code is none.
+The place is the file and the line in the reviewed commit, counted in the whole file and not in the difference. For the files that a coding tool follows, your folder has older ones, so count with git show. Orchard refuses a place that is not there. For something that the pull request removed, leave the place out and name it in the text. The list holds 50. If you have more, say in a gap what you left out.
 
-End with one word: findings if there is any gap, and clear if there is none. Clear says that you found nothing to repair, and not that it can be merged. The owner decides that.
+Whatever you should have read and did not, or could not tell, is a gap. That you did not start their code is none.
+
+End with one word: clear if there is no gap and every finding is small, and findings otherwise. Clear says that you found nothing that has to be repaired, and not that it can be merged. The owner decides that.

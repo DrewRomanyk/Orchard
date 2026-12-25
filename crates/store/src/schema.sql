@@ -461,7 +461,8 @@ CREATE TABLE IF NOT EXISTS result_checks (
 
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
--- with which a review ends, see `orchard_core::review`.
+-- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
+-- found, as `Finding` in results.rs.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -480,6 +481,7 @@ CREATE TABLE IF NOT EXISTS results (
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
     review TEXT CHECK (review IN ('clear', 'findings')),
+    findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),

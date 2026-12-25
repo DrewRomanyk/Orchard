@@ -260,6 +260,36 @@ impl Project {
         Ok(named.collect())
     }
 
+    /// The first of these places that is not in a commit, by its position. A line is one of the whole
+    /// file. A link counts as the short text that git has of it.
+    pub fn misplaced(
+        &self,
+        commit: &Commit,
+        places: &[(String, Option<u64>)],
+    ) -> Result<Option<(usize, Misplaced)>> {
+        let entries = self.entries(commit)?;
+        let mut long = HashMap::new();
+        for (at, (path, line)) in places.iter().enumerate() {
+            let entry = entries.get(path.as_bytes());
+            // A submodule is no file.
+            let Some(entry) =
+                entry.filter(|entry| entry.mode.starts_with('1') && entry.mode != "160000")
+            else {
+                return Ok(Some((at, Misplaced::NoFile)));
+            };
+            let Some(line) = line else { continue };
+            if !long.contains_key(&entry.id) {
+                let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
+                long.insert(&entry.id, lines(&bytes));
+            }
+            let lines = long[&entry.id];
+            if *line > lines {
+                return Ok(Some((at, Misplaced::Ends(lines))));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {
         let listed = self
             .git()
@@ -291,6 +321,20 @@ impl LeftOut {
     fn add(&mut self, path: &[u8], reason: Reason) {
         self.other.push((shown(path), reason));
     }
+}
+
+/// The last one needs no end of its own.
+fn lines(bytes: &[u8]) -> u64 {
+    let ends = bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+    ends + u64::from(bytes.last().is_some_and(|last| *last != b'\n'))
+}
+
+/// Why a place is not in a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Misplaced {
+    NoFile,
+    /// It has only so many lines.
+    Ends(u64),
 }
 
 /// A file of a commit.

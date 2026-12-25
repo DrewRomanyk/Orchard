@@ -132,8 +132,12 @@ words! {
     enum PreviewState { Starting, Open, Stopping, Ended, }
     enum ResultVerdict { Accepted, SentBack, }
     /// - `clear`: nothing has to be repaired before going on.
-    /// - `findings`: something has to be, or could not be checked. `gaps` names each one.
+    /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// - `blocks`: it must not be taken like this.
+    /// - `matters`: it should be repaired.
+    /// - `small`: it can stay, also beside the word `clear`.
+    enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
@@ -959,6 +963,28 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What the review of a pull request found, the heaviest first. Absent if it has no such list.
+        findings: Vec<Finding>,
+    }
+
+    /// Words of a reviewer who read what somebody else wrote. The place was in the reviewed commit.
+    #[derive(Deserialize)]
+    struct Finding {
+        weight: Weight,
+        /// What is wrong and who it hurts.
+        text: String,
+        /// How the reviewer knows.
+        evidence: String,
+        ;
+        place: FoundAt,
+    }
+
+    #[derive(Deserialize)]
+    struct FoundAt {
+        file: String,
+        ;
+        /// Of the whole file, from 1.
+        line: u64,
     }
 
     /// Who has a result that the owner lets the Lead accept. The owner may decide it in any case.

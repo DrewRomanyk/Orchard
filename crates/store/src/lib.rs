@@ -59,7 +59,8 @@ pub use read::*;
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use results::{
-    Attached, CheckShown, Decide, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
+    Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
+    Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{Ending, LogKind, NO_RESET, Process, SetAside};
@@ -129,7 +130,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = REVIEWS;
+const VERSION: i64 = FOUND;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -139,6 +140,10 @@ const OFFERED: i64 = 27;
 
 /// The version that brought reviews of pull requests.
 const REVIEWS: i64 = 28;
+
+/// The version that brought the list of what a review found. An older Orchard would show such a
+/// review as if it had found nothing.
+const FOUND: i64 = 33;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -402,6 +407,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "results",
             "review",
             "TEXT CHECK (review IN ('clear', 'findings'))",
+        ),
+        (
+            "results",
+            "findings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings))",
         ),
         (
             "accounts",

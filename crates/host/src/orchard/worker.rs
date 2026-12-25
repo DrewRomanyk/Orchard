@@ -8,7 +8,7 @@ use orchard_core::{
     question::Refused,
     review::{Misfit, Word},
 };
-use orchard_runner::Commit;
+use orchard_runner::{Commit, Misplaced};
 use orchard_store::{
     self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
     Choice, Finished, LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported,
@@ -25,11 +25,17 @@ use crate::{
     Tool,
     by_use::Token,
     desk::*,
-    types::{HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary, With},
+    types::{
+        Finding, HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary,
+        Weight, With,
+    },
 };
 
 const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
     take_messages and use the `resultId` of one of the `results`.";
+
+const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
+    name each finding in `gaps`.";
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
@@ -185,16 +191,35 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
         }
         Misfit::NoReview => "This phase is not the independent review. Leave `review` out.",
         Misfit::ClearWithGaps => {
-            "`clear` goes only with empty `gaps`. If something has to be repaired before going on, \
-             or could not be checked, keep the gaps and say `findings`. Something small that can \
-             stay belongs in `summary`."
+            "`clear` goes only with empty `gaps`, and in the review of a pull request also without a \
+             finding that is more than `small`. If something has to be repaired before going on, \
+             or could not be checked, keep it and say `findings`. Something small that can stay \
+             belongs in `summary`."
         }
         Misfit::FindingsWithoutText => {
-            "`findings` needs text, and `gaps` is empty. Name each finding there."
+            "`findings` needs text, and `gaps` is empty. Name each finding there, or in the review \
+             of a pull request in the list `findings`. A `small` one alone goes with `clear`."
         }
     };
+    not_proposed(why)
+}
+
+fn not_proposed(why: &str) -> Refusal {
     let rest = "Then call finish_phase again. Nothing was proposed, and your run goes on.";
     refuse(Problem::Invalid, &format!("{why} {rest}"))
+}
+
+fn found(one: Finding) -> orchard_store::Finding {
+    orchard_store::Finding {
+        weight: match one.weight {
+            Weight::Blocks => orchard_store::Weight::Blocks,
+            Weight::Matters => orchard_store::Weight::Matters,
+            Weight::Small => orchard_store::Weight::Small,
+        },
+        place: one.place.map(|place| (place.file, place.line)),
+        text: one.text,
+        evidence: one.evidence,
+    }
 }
 
 /// Something about a call that is there although the store just said it was made.
@@ -381,6 +406,44 @@ impl Orchard {
         if let RunFor::Task { project, .. } = &written.standing.is_for {
             self.check(project);
         }
+    }
+
+    /// Refuses findings at a place that the reviewed commit does not have, so that each one on the
+    /// page leads somewhere.
+    async fn has_places(
+        &self,
+        project: &str,
+        commit: &str,
+        findings: &[orchard_store::Finding],
+    ) -> Reply<()> {
+        let listed = findings.iter().enumerate();
+        let (which, places): (Vec<_>, Vec<_>) = listed
+            .filter_map(|(at, one)| Some((at + 1, one.place.clone()?)))
+            .unzip();
+        if places.is_empty() {
+            return Ok(());
+        }
+        let (copy, commit) = (self.copy_of(project).await?, Commit::parse(commit)?);
+        let asked = places.clone();
+        let wrong = runner(move || copy.misplaced(&commit, &asked)).await?;
+        let Some((at, why)) = wrong else {
+            return Ok(());
+        };
+        let (number, file) = (which[at], &places[at].0);
+        let why = match why {
+            Misplaced::NoFile => format!(
+                "names the file {file}, which the reviewed commit does not have. Write its path as \
+                 git lists it, from the top of the repository."
+            ),
+            Misplaced::Ends(lines) => format!(
+                "names a line that is not there: at the reviewed commit {file} ends at line {lines}. \
+                 Count in the whole file, not in the difference."
+            ),
+        };
+        Err(not_proposed(&format!(
+            "Finding {number} {why} If the pull request removed it, leave out `place` and name it \
+             in `text`."
+        )))
     }
 
     /// Whatever the agent still does no longer counts, so it may only finish its last words.
@@ -894,6 +957,9 @@ impl WorkerDesk for Orchard {
             &written.commit,
         )
         .await?;
+        let findings: Vec<_> = finish.findings.into_iter().map(found).collect();
+        self.has_places(project_of(&written.standing)?, &written.commit, &findings)
+            .await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
         if let Some(made) = begun.await? {
@@ -904,12 +970,14 @@ impl WorkerDesk for Orchard {
             ReviewWord::Clear => Word::Clear,
             ReviewWord::Findings => Word::Findings,
         });
+        let (summary, gaps) = (&finish.summary, &finish.gaps);
         let finished = (self.store)
-            .finish(&worker, saving, &finish.summary, &finish.gaps, word)
+            .finish_review(&worker, saving, summary, gaps, word, &findings)
             .await?;
         match finished {
             Finished::NotSaved(progress) => return Err(not_saved(&progress)),
             Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
+            Finished::NoList => return Err(not_proposed(NO_LIST)),
             Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");

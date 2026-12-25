@@ -12,9 +12,9 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Name, OneCommit, Onto, Opened,
-    Project, Reason, Repository, Request, Sent, SignIn, Stood, Toolbox, Upstream, author, park,
-    remove,
+    Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, OneCommit, Onto,
+    Opened, Project, Reason, Repository, Request, Sent, SignIn, Stood, Toolbox, Upstream, author,
+    park, remove,
 };
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
@@ -475,6 +475,40 @@ fn a_submodule_keeps_its_commit() {
         written.left_out.other,
         [("vendor/lib".into(), Reason::Submodule)]
     );
+}
+
+#[test]
+fn a_place_is_a_line_of_a_file_in_that_commit() {
+    let desk = Desk::with(|owner| {
+        let entry = format!("160000,{},vendor", "1".repeat(40));
+        git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
+        fs::create_dir(owner.join("vendor")).unwrap();
+    });
+    desk.write("sub/new file.txt", "one\ntwo");
+    desk.write("empty", "");
+    symlink("/etc/hosts", desk.folder.join("link")).unwrap();
+    let commit = desk.save();
+    let found = |file: &str, line| {
+        let good = ("sub/new file.txt".to_owned(), Some(2));
+        let asked = [good.clone(), (file.to_owned(), line), good];
+        let wrong = desk.project.misplaced(&commit, &asked).unwrap();
+        wrong.map(|(at, why)| {
+            assert_eq!(at, 1);
+            why
+        })
+    };
+    for (file, line) in [("a.txt", None), ("empty", None), ("link", Some(1))] {
+        assert_eq!(found(file, line), None, "{file}");
+    }
+    assert_eq!(found("sub/new file.txt", Some(3)), Some(Misplaced::Ends(2)));
+    assert_eq!(found("empty", Some(1)), Some(Misplaced::Ends(0)));
+    assert_eq!(found("link", Some(2)), Some(Misplaced::Ends(1)));
+    for file in ["sub", "vendor", "gone.txt", "/a.txt", "./a.txt", "*.txt"] {
+        assert_eq!(found(file, None), Some(Misplaced::NoFile), "{file}");
+    }
+    let before = [("sub/new file.txt".to_owned(), None)];
+    let wrong = desk.project.misplaced(&desk.base, &before).unwrap();
+    assert_eq!(wrong, Some((0, Misplaced::NoFile)));
 }
 
 #[test]

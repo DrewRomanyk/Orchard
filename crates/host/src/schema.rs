@@ -339,6 +339,9 @@ mod tests {
             "options" => each
                 .map(|n| json!({"label": n.to_string(), "consequence": "c"}))
                 .collect(),
+            "findings" => each
+                .map(|n| json!({"weight": "small", "text": n.to_string(), "evidence": "e"}))
+                .collect(),
             "number" => size.into(),
             other => panic!("{other}"),
         }

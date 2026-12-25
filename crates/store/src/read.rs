@@ -24,7 +24,7 @@ use crate::{
     pauses::{self, For, PauseView},
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
-    results::CheckShown,
+    results::{CheckShown, Finding},
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
@@ -202,6 +202,8 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// The heaviest first.
+    pub findings: Vec<Finding>,
     pub at: String,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
@@ -1327,6 +1329,8 @@ impl ResultView {
             }),
             None => None,
         };
+        let mut findings: Vec<Finding> = from_json(row.try_get("findings")?)?;
+        findings.sort_by_key(|one| one.weight);
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -1338,6 +1342,7 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            findings,
             at: row.try_get("at")?,
             offer: match row.try_get("was_offered")? {
                 true => Some(Offer {

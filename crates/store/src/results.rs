@@ -5,7 +5,7 @@ use orchard_core::{
     phase::Status,
     review::{Misfit, Word, may_end},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
     events::HostEvent,
     initiatives::open_for,
     left_out::{ends, is_left_out},
+    reviews::is_of_pull_request,
     runs::{Ending, close_run},
     tasks::tell_design,
     values::{PhaseFacts, json, new_id},
@@ -33,6 +34,28 @@ pub enum Finished {
     NotSaved(Progress),
     /// The same, because a review has to end with a word that fits, and nothing else may have one.
     Misfit(Misfit),
+    /// The same, because only the review of a pull request can have a list of findings.
+    NoList,
+}
+
+/// One thing that the review of a pull request found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub weight: Weight,
+    /// The file and the line, in the reviewed commit.
+    pub place: Option<(String, Option<u64>)>,
+    pub text: String,
+    pub evidence: String,
+}
+
+/// The heaviest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+    Blocks,
+    Matters,
+    /// It can stay, also beside the word `clear`.
+    Small,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,17 +150,31 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
     ) -> Result<Finished> {
+        (self.finish_review(worker, saving, summary, gaps, review, &[])).await
+    }
+
+    /// The same, with what the review of a pull request found.
+    pub async fn finish_review(
+        &self,
+        worker: &Worker,
+        saving: Saving<'_>,
+        summary: &str,
+        gaps: &[String],
+        review: Option<Word>,
+        findings: &[Finding],
+    ) -> Result<Finished> {
         let Worker {
             space,
             phase,
             generation,
         } = worker;
-        let open = gaps.len();
-        let gaps = json(gaps);
+        let heavy = findings.iter().filter(|one| one.weight != Weight::Small);
+        let open = gaps.len() + heavy.count();
+        let (gaps, listed) = (json(gaps), json(findings));
         let mut tx = self.write().await?;
         let before: Option<String> = sqlx::query_scalar(
             "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
-            AND summary=? AND gaps=? AND review IS ?",
+            AND summary=? AND gaps=? AND review IS ? AND findings=?",
         )
         .bind(space)
         .bind(phase)
@@ -145,6 +182,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&listed)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(id) = before
@@ -153,9 +191,13 @@ impl Store {
             return Ok(Finished::Already(id));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;
-        let Some(facts) = facts.filter(|facts| facts.is_for.task().is_some()) else {
+        let task = facts.as_ref().and_then(|facts| facts.is_for.task());
+        let Some((facts, task)) = facts.as_ref().zip(task) else {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
+        if !findings.is_empty() && !is_of_pull_request(&mut tx, space, task).await? {
+            return Ok(Finished::NoList);
+        }
         let is_review: bool =
             sqlx::query_scalar("SELECT review FROM phases WHERE space=? AND id=?")
                 .bind(space)
@@ -175,7 +217,7 @@ impl Store {
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
-            review) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            review,findings) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -187,6 +229,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&listed)
         .execute(&mut *tx)
         .await?;
         close_run(&mut tx, worker, Ending::Finished, "", None).await?;
