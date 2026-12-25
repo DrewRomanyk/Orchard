@@ -312,6 +312,7 @@ impl Orchard {
         let mut found = Found {
             found: vec![],
             problems: vec![],
+            hints: vec![],
         };
         for known in all.known.iter().filter(|known| known.kind.may_know(text)) {
             if let Some(why) = known.why_not() {
@@ -336,11 +337,17 @@ impl Orchard {
                         artifact_id,
                     });
                 }
-                Ok(Ok(Find::NotMine)) => {}
+                Ok(Ok(Find::NotMine(why))) => {
+                    let title = &known.kind.title;
+                    found.hints.push(format!("{title}: {why}"));
+                }
                 Ok(Ok(Find::Failed(why))) => found.problems.push(failed(&why)),
                 Ok(Err(problem)) => found.problems.push(failed(&problem.why.to_string())),
                 Err(why) => found.problems.push(failed(&why)),
             }
+        }
+        if !found.found.is_empty() {
+            found.hints.clear();
         }
         Ok(found)
     }
@@ -499,7 +506,8 @@ impl Orchard {
                 .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
             let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
             if nobody {
-                held.append(&mut waiting);
+                // What Orchard did itself asks nobody to look at it.
+                held.extend(waiting.extract_if(.., |news| news.action_id.is_none()));
                 held.sort_by_key(|news| news.id);
             }
             task.artifacts.push(TaskArtifact {
@@ -527,16 +535,35 @@ impl Orchard {
             let starts = ready.iter().any(|one| one.phase == wait.phase);
             let stuck = lock(&self.stuck).get(&wait.phase).cloned();
             let stuck = stuck.map(|(_, why)| why);
-            phase.waits_for = Some(shown_wait(&wait, titles, starts, stuck));
+            let came = came(&wait, &task.artifacts);
+            phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }
         Ok(task)
     }
+}
+
+/// The news that a phase waited for, as far as nobody dealt with it.
+fn came(wait: &NewsWaitView, linked: &[TaskArtifact]) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for one in linked {
+        let on = wait.on.iter().find(|on| on.artifact == one.artifact.id);
+        for news in one.held.iter().chain(&one.waiting) {
+            if on.is_some_and(|on| on.events.contains(&news.event)) {
+                let said = format!("“{}” at “{}”", news.says, one.artifact.title);
+                if !all.contains(&said) {
+                    all.push(said);
+                }
+            }
+        }
+    }
+    all
 }
 
 /// `starts` if an agent goes on by itself in a moment, or `stuck` says why it could not.
 fn shown_wait(
     wait: &NewsWaitView,
     title: impl Fn(&str) -> String,
+    came: Vec<String>,
     starts: bool,
     stuck: Option<String>,
 ) -> PhaseWait {
@@ -547,7 +574,10 @@ fn shown_wait(
     });
     let ended = wait.ended.map(|_| {
         let why = wait.why.clone();
-        why.unwrap_or_else(|| "What it waited for has happened.".into())
+        why.unwrap_or_else(|| match came.is_empty() {
+            true => "What it waited for has happened.".into(),
+            false => format!("What it waited for has happened: {}.", came.join(", ")),
+        })
     });
     let needs_tap = ended
         .as_ref()
@@ -736,6 +766,7 @@ pub(super) fn news(
         was: view.was.as_ref().map(said),
         is: view.is.as_ref().map(said),
         entry: view.entry.as_ref().map(|one| entry(known, version, one)),
+        action_id: view.action.as_ref().map(|action| action.id.clone()),
     }
 }
 

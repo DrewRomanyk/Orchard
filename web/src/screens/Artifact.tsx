@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { allowedBy, howWord, starts, valueSaid } from "../ui/kinds.ts";
+import { allowedBy, howWord, impossible, possible, starts, valueSaid } from "../ui/kinds.ts";
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
@@ -75,18 +75,22 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const [choosing, choose] = useState<KindAction>();
   const look = useChange("artifact");
   const { title, fields, actions } = artifact;
+  const can = kind?.actions.map((one) => possible(one, fields)) ?? [];
   const here = artifact.links.find(({ taskId }) => taskId === task.id);
   const mine = task.artifacts.find((one) => one.artifact.id === artifact.id);
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
   const busy = question !== undefined || link !== undefined || choosing !== undefined;
+  const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
     look: lookAgain,
     open: (url) => { if (busy) return false; open(url); return true; },
     named: (name) => kind?.actions.find((one) => one.name === name)?.title,
     suggest: (name, input, proposal, answered) => {
-      const action = kind?.actions.find((one) => one.name === name);
-      if (!action || !kind) return "This kind has no such action.";
+      const action = of(name);
+      if (!action) return "This kind has no such action.";
+      const no = impossible(action, artifact);
+      if (no !== undefined) return `This cannot work: ${no}`;
       if (busy) return "Orchard is asking something already.";
       const draft = proposal === undefined ? undefined : actions.find((one) => one.id === proposal && one.state === "asks" && one.action === name);
       if (proposal !== undefined && !draft) return "This draft was answered already.";
@@ -98,7 +102,6 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   };
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(({ state }) => state === "unsure");
-  const of = (name: string) => kind?.actions.find((one) => one.name === name);
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
     const key = `new-task ${task.projectId}`;
@@ -106,6 +109,29 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
     if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n` });
     go(href(["projects", task.projectId, "new"]));
   };
+  const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
+  // What a rule still waits for stays in sight, also while it cannot work.
+  const listed = can.filter((one) => impossible(one, artifact) === undefined || (ruled(one)?.who ?? "owner") !== "owner");
+  const doing = (some: KindAction[]) => kind && (
+    <ul className="grid w-full list-none divide-y divide-border border-y border-border">
+      {some.map((action) => {
+        const no = impossible(action, artifact);
+        return (
+          <li key={action.name} className="grid gap-1.5 py-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="font-semibold"><Inert text={action.title} /></h4>
+                {action.says !== action.title && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
+                {no !== undefined && <p className="text-sm">Not possible: <Inert text={no} /></p>}
+              </div>
+              {no === undefined && <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: starts(action, artifact.fields), from: "you" })}>Do it…</Button>}
+            </div>
+            <WhoMayLine artifact={artifact} kind={kind} action={action} projectId={task.projectId} taskId={task.id} here={ruled(action)} choose={() => choose(action)} />
+          </li>
+        );
+      })}
+    </ul>
+  );
   const Heading = page ? Title : null;
   const name = <Inert text={title} />;
   return (
@@ -144,22 +170,10 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         )}</More>
       )}
       {here?.confirmed && kind && <Wants link={here} kind={kind} artifact={artifact} task={task} />}
-      {kind && kind.actions.length > 0 && (
+      {can.length > 0 && (
         <Part name="What you can do">
-          <ul className="grid list-none divide-y divide-border border-y border-border">
-            {kind.actions.map((action) => (
-              <li key={action.name} className="grid gap-1.5 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h4 className="font-semibold"><Inert text={action.title} /></h4>
-                    {action.says !== action.title && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
-                  </div>
-                  <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: starts(action, artifact.fields), from: "you" })}>Do it…</Button>
-                </div>
-                <WhoMayLine artifact={artifact} kind={kind} action={action} projectId={task.projectId} taskId={task.id} here={artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId)} choose={() => choose(action)} />
-              </li>
-            ))}
-          </ul>
+          {listed.length > 0 ? doing(listed) : <p className="text-muted-foreground">Nothing now.</p>}
+          {listed.length < can.length && <More title={<>Not possible now <span className="font-normal text-muted-foreground">({can.length - listed.length})</span></>}>{() => doing(can.filter((one) => !listed.includes(one)))}</More>}
         </Part>
       )}
       <div className="grid justify-items-start gap-1">
@@ -168,7 +182,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       </div>
       {here && <More title="Take it off this task">{() => <Leave link={here} artifact={artifact} task={task} />}</More>}
 
-      {kind && <AskToAct artifact={artifact} kind={kind} question={question} close={() => ask(undefined)} />}
+      {kind && <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action: of(question.action.name) ?? question.action }} close={() => ask(undefined)} />}
       {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
       <OpenLink url={link} close={() => open(undefined)} />
     </div>
@@ -240,7 +254,8 @@ function useSeen({ id, unseen, news }: Artifact): number {
   const host = useHost();
   const { online } = useStatus();
   const newest = news[0]?.id;
-  const [before] = useState(() => (unseen === 0 ? newest ?? 0 : news[unseen]?.id ?? 0));
+  // What came of an action through Orchard is never unseen.
+  const [before] = useState(() => (unseen === 0 ? newest ?? 0 : news.filter(({ actionId }) => actionId === undefined)[unseen]?.id ?? 0));
   const said = useRef(0);
   useEffect(() => {
     if (!unseen || !online || newest === undefined || newest <= said.current) return undefined;
@@ -269,22 +284,34 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
   );
 }
 
-const changed = ({ was, is, version }: ArtifactNews) => {
+const ofVersion = ({ is, version }: ArtifactNews) => is !== undefined && is === version;
+
+const changed = (news: ArtifactNews) => {
+  const { was, is } = news;
   if (was === undefined || is === undefined) return undefined;
-  const said = (one: string | number | boolean) => (is === version ? versionSaid(String(one)) : valueSaid(undefined, one));
+  const said = (one: string | number | boolean) => (ofVersion(news) ? versionSaid(String(one)) : valueSaid(undefined, one));
   return `${said(was)} → ${said(is)}`;
 };
 
-type Line = { key: string; at: string; news?: ArtifactNews; action?: ArtifactAction };
+type Line = { key: string; at: string; news: ArtifactNews[]; action?: ArtifactAction };
 const AT_FIRST = 4;
+
+/** One change is one line: an action with what came of it, or else what one reading found. What somebody wrote stands alone. */
+function linesOf({ news, actions }: Artifact): Line[] {
+  const lines = new Map<string, Line>(actions.filter(({ state }) => state !== "asks").map((action) => [action.id, { key: action.id, at: action.endedAt ?? action.decidedAt ?? action.at, action, news: [] }]));
+  for (const one of news) {
+    const key = one.actionId ?? (one.entry ? `n${one.id}` : `r${one.reading}`);
+    const line = lines.get(key);
+    if (line) line.news.push(one);
+    else lines.set(key, { key, at: one.at, news: [one] });
+  }
+  return [...lines.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
 
 /** What happened outside and what Orchard did there, with whose yes it was. */
 function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest: number; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined }) {
   const [most, setMost] = useState(AT_FIRST);
-  const lines: Line[] = [
-    ...artifact.news.map((news) => ({ key: `n${news.id}`, at: news.at, news })),
-    ...artifact.actions.filter(({ state }) => state !== "asks").map((action) => ({ key: action.id, at: action.endedAt ?? action.decidedAt ?? action.at, action })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+  const lines = linesOf(artifact);
   const last = lines.find(({ action }) => action)?.action;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2">
@@ -292,18 +319,30 @@ function Happened({ artifact, newest, of, again }: { artifact: Artifact; newest:
       {artifact.beganAgainAt && <p className="text-sm text-muted-foreground">Its kind changed <When at={artifact.beganAgainAt} />, so Orchard compares anew since then. What happened right before is missing.</p>}
       {lines.length === 0 ? <p className="text-muted-foreground">Nothing since it was linked.</p> : (
         <ol className="grid list-none gap-3">
-          {lines.slice(0, most).map(({ key, at, news, action }) => (
-            <li key={key} className="grid grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
-              <span aria-hidden="true" className={cn("size-2 rounded-full", action ? action.state === "did" ? "bg-primary" : "bg-destructive" : news!.id > newest ? "bg-working" : "bg-border")} />
-              <div className="grid min-w-0 gap-1">
-                {action ? <Did action={action} of={of(action.action)} artifact={artifact} again={action === last ? again : undefined} /> : (
-                  <p><b className="font-semibold"><Inert text={news!.says} /></b>{news!.id > newest && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}{changed(news!) && <span className="text-muted-foreground"> · <Inert text={changed(news!)!} /></span>}</p>
-                )}
-                {news?.entry && <p className="line-clamp-2 text-muted-foreground">{news.entry.by && <><Inert text={news.entry.by} />: </>}<Quote text={news.entry.text} /></p>}
-              </div>
-              <span className="text-sm text-muted-foreground"><When at={at} /></span>
-            </li>
-          ))}
+          {lines.slice(0, most).map(({ key, at, news, action }) => {
+            const fresh = news.some(({ id, actionId }) => actionId === undefined && id > newest);
+            const versions = news.filter(ofVersion);
+            const others = news.filter((one) => !ofVersion(one));
+            const said = others.length || action ? others : versions;
+            return (
+              <li key={key} className="grid grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1">
+                <span aria-hidden="true" className={cn("size-2 rounded-full", action ? action.state === "did" ? "bg-primary" : "bg-destructive" : fresh ? "bg-working" : "bg-border")} />
+                <div className="grid min-w-0 gap-1">
+                  {action && <Did action={action} of={of(action.action)} artifact={artifact} again={action === last ? again : undefined} />}
+                  {said.map((one, i) => (
+                    <p key={one.id} className={action ? "text-sm text-muted-foreground" : undefined}>
+                      <span className={action ? undefined : "font-semibold"}><Inert text={one.says} /></span>
+                      {fresh && i === 0 && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}
+                      {!ofVersion(one) && changed(one) && <span className="text-muted-foreground"> · <Inert text={changed(one)!} /></span>}
+                    </p>
+                  ))}
+                  {news.map(({ id, entry }) => entry && <p key={id} className="line-clamp-2 text-muted-foreground">{entry.by && <><Inert text={entry.by} />: </>}<Quote text={entry.text} /></p>)}
+                  {versions.some(changed) && <More title={<span className="text-sm font-normal">Its version</span>}>{() => versions.map((one) => <p key={one.id} className="text-sm"><Inert text={one.says} />: <code><Inert text={changed(one)!} /></code></p>)}</More>}
+                </div>
+                <span className="text-sm text-muted-foreground"><When at={at} /></span>
+              </li>
+            );
+          })}
         </ol>
       )}
       {lines.length > most && <Button variant="outline" className="justify-self-start" onClick={() => setMost(most + 20)}>Show {Math.min(20, lines.length - most)} earlier</Button>}
@@ -327,7 +366,7 @@ function Did({ action, of, artifact, again }: { action: ArtifactAction; of: Kind
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
       {/* Often only the version was another one. What the owner wrote for it is not lost. */}
-      {of && again && !action.rule && (state === "refused" || state === "outdated" || state === "did_not") && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
+      {of && again && !action.rule && impossible(of, artifact) === undefined && (state === "refused" || state === "outdated" || state === "did_not") && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }
@@ -416,7 +455,7 @@ export function PhaseWaits({ phase }: { phase: Phase }) {
   const { on, until, endsAt, ended, needsTap } = waitsFor;
   return (
     <div className="note" role="status">
-      <p>{ended ? <Inert text={ended} /> : <><b><Inert text={phase.name} /> waits for {list(on.map(({ title }) => `“${title}”`))}.</b> {endsAt ? <>News came, and it goes on <When at={endsAt} />.</> : <>It ends <When at={until} /> in any case.</>}</>}</p>
+      <p>{ended ? <Inert text={ended} /> : <><b><Inert text={phase.name} /> waits for {list(on.map(({ title }) => `“${title}”`))}.</b> {endsAt ? <>News came, and the wait ends <When at={endsAt} />.</> : <>It ends <When at={until} /> in any case.</>}</>}</p>
       {needsTap && <p><Inert text={needsTap} /></p>}
     </div>
   );

@@ -12,7 +12,15 @@
     },
     {
       "ask": {"question": "find", "text": "/file"},
-      "answers": [{"not_mine": "Use /absolute/path#key."}]
+      "answers": [{"not_mine": "A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."}]
+    },
+    {
+      "ask": {"question": "find", "text": "{folder}/flags.json"},
+      "answers": [{"failed": "Which flag? Put # and its name after the path. This file has: menu, other."}]
+    },
+    {
+      "ask": {"question": "find", "text": "~/no-such-file.json"},
+      "answers": [{"not_mine": "A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."}]
     },
     {
       "ask": {"question": "find", "text": "{folder}/flags.json#menux"},

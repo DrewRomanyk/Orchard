@@ -18,7 +18,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests" | "always"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[] })[];
+  actions: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf"> & { input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
 }
 const manifest = (name: string) => JSON.parse(file(`../../kinds/${name}/kind.json`)) as Manifest;
 
@@ -30,7 +30,7 @@ function own(name: string): T.Kind {
     agreedAt: at(6000), yesAt: at(6000), moments, finds: finds.map(({ says, example }) => ({ says, example })), entries, ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
-    actions: actions.map(({ input, suggests = [], always = [], ...rest }) => ({ ...rest, suggests, always, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
+    actions: actions.map(({ input, suggests = [], always = [], possibleIf = [], sets: _, ...rest }) => ({ ...rest, suggests, always, possibleIf, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
   };
 }
 
@@ -40,7 +40,7 @@ function kinds(): T.Kind[] {
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
     shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, uses: [], moments: [], finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
-    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
+    actions: [{ name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
   }];
 }
 
@@ -112,7 +112,8 @@ const shares = (percent: number) => ({
   variants: { new: true, classic: false }, shares: [["new", percent], ["classic", 100 - percent]],
   targeting: { fractional: [{ var: "targetingKey" }, ["new", percent], ["classic", 100 - percent]] },
 });
-const flagFields = (state: string, percent: number) => reading(FLAG, { state, default_variant: "classic", targeting: "fractional", variant: "new", percent });
+const variants = "new: true, classic: false";
+const flagFields = (state: string, percent: number) => reading(FLAG, { state, default_variant: "classic", targeting: "fractional", variant: "new", percent, variants });
 
 function flag(): Kept {
   const { title, protects, changes } = manifest("flag-file").actions.find(({ name }) => name === "advance")!;
@@ -198,7 +199,7 @@ export class Artifacts {
 
   #summary(one: Kept): T.ArtifactSummary {
     const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, seen, ...rest } = one;
-    return { ...rest, asks: actions.filter(({ state }) => state === "asks" || state === "unsure").length, unseen: news.filter(({ id }) => id > seen).length };
+    return { ...rest, asks: actions.filter(({ state }) => state === "asks" || state === "unsure").length, unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
   }
 
   list = (): T.ArtifactSummary[] => [...this.all.values()].map((one) => this.#summary(one));
@@ -206,7 +207,7 @@ export class Artifacts {
   /** News that holds words of others waits for the owner. The rest goes to the next agent. */
   of(taskId: string): T.TaskArtifact[] {
     return [...this.all.values()].flatMap((one) => one.links.filter((link) => link.taskId === taskId).map((link) => {
-      const fresh = one.news.filter(({ id }) => !this.settled.has(`${link.id} ${id}`) && id > one.seen).reverse();
+      const fresh = one.news.filter(({ id, actionId }) => actionId === undefined && !this.settled.has(`${link.id} ${id}`) && id > one.seen).reverse();
       const kind = this.kind(one.kindId);
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
       return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter((news) => !passes(news)), waiting: fresh.filter(passes), asksAgain: false };
@@ -250,12 +251,12 @@ export class Artifacts {
   find(text: string): T.Found {
     const pull = /^https:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text.trim());
     const named = /^\/[^#]+\.json#(.+)$/.exec(text.trim());
-    if (/^https:\/\/tracker\.example\.com\//.test(text.trim())) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."] };
+    if (/^https:\/\/tracker\.example\.com\//.test(text.trim())) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."], hints: [] };
     const [kindId, theirs, title] = pull ? [PULL, `${pull[1]}#${pull[2]}`, `${pull[1]} #${pull[2]}`] : named ? [FLAG, text.trim(), named[1]!] : [];
-    if (kindId === undefined) return { found: [], problems: [] };
-    if (!this.kind(kindId).agreedAt) return { found: [], problems: [`“${this.kind(kindId).title}” may know this. It waits for your yes in Settings, under Kinds.`] };
+    if (kindId === undefined) return { found: [], problems: [], hints: /^~?\//.test(text) ? ["Local flagd flag: A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."] : [] };
+    if (!this.kind(kindId).agreedAt) return { found: [], problems: [`“${this.kind(kindId).title}” may know this. It waits for your yes in Settings, under Kinds.`], hints: [] };
     const there = [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link === text.trim()));
-    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(there && { artifactId: there.id }) }], problems: [] };
+    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
   }
 
   link(body: T.LinkArtifact): string {
@@ -318,9 +319,9 @@ export class Artifacts {
       if (one.kindId === FLAG) {
         const was = Number(now("percent"));
         const percent = name === "set_share" || name === "advance" ? get("variant") === "new" ? Number(get("percent")) : 100 - Number(get("percent")) : was;
-        if (percent !== was) one.news.unshift({ id: Math.max(one.seen, ...one.news.map((each) => each.id)) + 1, event: "split_changed", says: "The share for the first variant changed", at: at(0), reading: one.reading + 1, was, is: percent });
-        one.fields = flagFields(String(get("state") ?? now("state")), percent);
-        one.data = JSON.stringify(shares(percent));
+        if (percent !== was) one.news.unshift({ id: Math.max(one.seen, ...one.news.map((each) => each.id)) + 1, event: "split_changed", says: "The share for the first variant changed", at: at(0), reading: one.reading + 1, was, is: percent, actionId: done.id });
+        one.fields = name === "finish_rollout" ? reading(FLAG, { state: now("state"), default_variant: get("variant"), targeting: "static", variants }) : flagFields(String(get("state") ?? now("state")), percent);
+        one.data = JSON.stringify(name === "finish_rollout" ? { ...shares(percent), targeting: null, shares: [] } : shares(percent));
         one.version = `v${Number(one.version!.slice(1)) + 1}`;
         done.says = "The file has the requested setting.";
       } else if (name === "merge") {

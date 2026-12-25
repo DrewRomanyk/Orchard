@@ -52,7 +52,8 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, Seen, ToLook, WholeArtifact,
+    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, OwnAction, Seen, ToLook,
+    WholeArtifact,
 };
 pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -487,6 +488,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "log_lines",
             "from_room",
             "INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1))",
+        ),
+        ("artifact_news", "action", "TEXT"),
+        (
+            "artifact_actions",
+            "read",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")

@@ -53,7 +53,10 @@ test("the owner changes what an agent prepared, and sends exactly that", async (
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ path: "/api/artifacts/art-pull/act", body: { action: "answer", proposal: "act-draft", input: expect.arrayContaining([{ name: "text", value: "It wraps now." }, { name: "comment", value: "line-501" }]) } });
   const happened = page.locator("section", { has: page.locator("#happened") });
   await expect(happened).toContainText("Answer a comment on a line");
-  // Nobody reads forty letters of a commit.
+  // Nobody reads a commit before they want to, and then not forty letters of it.
+  await expect(happened).toContainText("It has other commits");
+  await expect(happened).not.toContainText("9f31c2e");
+  await happened.getByText("Its version").click();
   await expect(happened).toContainText("41c0aa2 → 9f31c2e");
 });
 
@@ -158,6 +161,8 @@ test("a rule says in one sentence what happens by itself, and the page shows who
   const action = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Reach more people in steps" }) });
   await action.getByRole("button", { name: /Let somebody else/ }).click();
   const choose = question(page);
+  // The narrowest place comes first. Wider is a choice.
+  await expect(choose.getByRole("radio", { name: "Only for this one" })).toBeChecked();
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await expect(choose.getByText("Now: on")).toBeVisible();
   await choose.getByLabel("Hours between two").fill("24");
@@ -181,6 +186,15 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await field.fill("https://tracker.example.com/T-7");
   await field.press("Enter");
   await expect(page.getByText("“Ticket” may know this. It waits for your yes")).toBeVisible();
+  // A path without its flag is known to nobody, and the kind that comes nearest says what is missing.
+  await field.fill("~/flags.json");
+  await field.press("Enter");
+  await expect(page.getByText("No kind knows this.")).toBeVisible();
+  await expect(page.getByText("A flag needs the path of its file, then # and its name")).toBeVisible();
+  await audit(page);
+  await field.fill("https://github.example/orchard/orchard/pull/7");
+  await field.press("Enter");
+  await expect(page.getByText("Pull request, github.example/orchard/orchard/pull/7")).toBeVisible();
   await field.fill("/home/kim/flags.json#menu");
   await expect(page.getByText("“Ticket” may know this")).toBeHidden();
   await page.getByRole("button", { name: "Look what it is" }).click();
@@ -388,12 +402,90 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   const ask = question(page);
   await expect(ask.getByLabel("Target branch")).toHaveValue("main");
   await expect(ask).toContainText("Its changes are in main (as one commit)");
-  await ask.getByRole("radio", { name: "With all its commits, one after another" }).check();
-  await expect(ask).toContainText("Its changes are in main (with all its commits, one after another)");
+  // The repository does not allow the third way.
+  await expect(ask.getByRole("radio")).toHaveCount(2);
+  await ask.getByRole("radio", { name: "With all its commits, and one that joins them" }).check();
+  await expect(ask).toContainText("Its changes are in main (with all its commits, and one that joins them)");
   await audit(page);
   await ask.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(ask).toBeHidden();
-  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "rebase" }, { name: "base", value: "main" }] } });
+  expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
+});
+
+test("what cannot work any more is not offered, and says why to whoever looks for it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  await orchard.open(PULL);
+  const merge = page.getByRole("button", { name: "Merge…", exact: true });
+  await expect(merge).toBeVisible();
+  // It is no draft, so it cannot become ready either.
+  await expect(page.getByRole("button", { name: "Make ready for review…" })).toBeHidden();
+  await merge.click();
+  await expect(question(page).getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
+  artifacts.happens("art-pull", "merged", { state: "merged" });
+  // Also in a question that is open already.
+  await expect(question(page)).toContainText("“State” is “merged” now.");
+  await page.keyboard.press("Escape");
+  await expect(merge).toBeHidden();
+  await expect(page.getByRole("button", { name: "Close without a merge…" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Write a comment…" })).toBeVisible();
+  await page.getByText("Not possible now").click();
+  const closed = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Close without a merge" }) });
+  await expect(closed).toContainText("Not possible: “State” is “merged” now.");
+  await expect(closed.getByRole("button", { name: "Close without a merge…" })).toBeHidden();
+  await audit(page);
+});
+
+test("a panel that suggests what cannot work gets the reason, and the owner no question", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.files.set("orchard/pull-request", panel(`${READY} document.querySelector("button").onclick = () => say("orchard/suggest", { action: "merge", input: {} }, "s");`));
+  artifacts.happens("art-pull", "merged", { state: "merged" });
+  await orchard.open(PULL);
+  const frame = page.locator('iframe[title="Panel by orchard/pull-request"]');
+  await frame.scrollIntoViewIfNeeded();
+  await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Tap" }).click();
+  await page.getByRole("button", { name: "Look at it…" }).click();
+  await expect(panelOf(page, "orchard/pull-request").locator("body")).toHaveAttribute("data-answer", /“State” is “merged” now/);
+  await expect(question(page)).toBeHidden();
+});
+
+test("one change is one line, and what the owner did is not new to them", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  await orchard.open(FLAG);
+  const happened = page.locator("section", { has: page.locator("#happened") });
+  const lines = happened.locator("ol > li");
+  await page.getByRole("button", { name: "Switch the flag…" }).click();
+  await question(page).getByRole("button", { name: "Switch the flag" }).click();
+  await expect(question(page)).toBeHidden();
+  await page.getByRole("button", { name: "Change who gets a variant…" }).click();
+  await question(page).getByLabel("Percent", { exact: true }).fill("40");
+  await question(page).getByRole("button", { name: "Change who gets a variant" }).click();
+  await expect(question(page)).toBeHidden();
+  await expect(lines.first()).toContainText("Change who gets a variant");
+  await expect(lines.first()).toContainText("The share for the first variant changed · 15 → 40");
+  await expect(lines.nth(1)).toContainText("Switch the flag");
+  await expect(happened.getByText("New", { exact: true })).toBeHidden();
+  // One look can find several things that somebody else did, and that is one change too.
+  artifacts.happens("art-flag", "edited", {}, { version: "v99" });
+  const flag = artifacts.get("art-flag");
+  flag.news[0] = { ...flag.news[0]!, version: "v99", was: "v8", is: "v99" };
+  flag.news.unshift({ id: flag.news[0].id + 1, event: "switched", says: "The flag was switched on or off", at: flag.news[0].at, reading: flag.news[0].reading, was: "on", is: "off" });
+  artifacts.changed(flag);
+  await expect(lines.first()).toContainText("The flag was switched on or offNew · on → off");
+  await expect(lines.first()).not.toContainText("v99");
+  await expect(lines.nth(1)).toContainText("Change who gets a variant");
+  await lines.first().getByText("Its version").click();
+  await expect(lines.first()).toContainText("v8 → v99");
+  await audit(page);
+});
+
+test("a flag that everybody gets has a history without a variant that is not there", async ({ page, orchard }) => {
+  await orchard.open(FLAG);
+  await page.getByRole("button", { name: "Give everyone the same variant…" }).click();
+  await question(page).getByRole("button", { name: "Give everyone the same variant" }).click();
+  await expect(question(page)).toBeHidden();
+  const flag = panelOf(page, "orchard/flag-file");
+  await expect(flag.getByRole("heading", { name: "How the share changed" })).toBeVisible();
+  await expect(flag.locator("body")).not.toContainText("undefined");
 });
 
 test("what a kind always wants checked stands in a rule, and nobody can take it out", async ({ page, orchard }) => {

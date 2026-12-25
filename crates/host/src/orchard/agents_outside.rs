@@ -3,8 +3,8 @@
 
 use orchard_core::artifact::{Asker, Input, Type};
 use orchard_store::{
-    self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, Waiting, WaitsFor,
-    WantedAction,
+    self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, OwnAction, Waiting,
+    WaitsFor, WantedAction,
 };
 
 use super::{
@@ -218,8 +218,8 @@ impl Orchard {
             (_, None) => {
                 let why = match found.problems.is_empty() {
                     true => {
-                        "No kind of artifact in Orchard knows this. Only the owner can add one."
-                            .into()
+                        let one = "No kind of artifact in Orchard knows this. Only the owner can add one.";
+                        [&[one.to_owned()], &*found.hints].concat().join(" ")
                     }
                     false => found.problems.join(" "),
                 };
@@ -439,6 +439,14 @@ impl Orchard {
             let news = news(known, &artifact.version, shown);
             let ((was, is), theirs) = match field.is_some_and(|one| one.field.of.is_closed()) {
                 true => ((news.was, news.is), (None, None)),
+                // Nobody held it for the owner, so no word goes along that the action was not given.
+                false if shown.action.is_some() => {
+                    let gave = |own: &OwnAction| {
+                        own.input.values().any(|one| Some(one) == shown.is.as_ref())
+                    };
+                    let own = shown.action.as_ref().is_some_and(gave);
+                    ((None, None), (None, news.is.filter(|_| own)))
+                }
                 false => ((None, None), (news.was, news.is)),
             };
             Some(ChangeOutside {
@@ -456,6 +464,10 @@ impl Orchard {
                     is: theirs.1,
                     entry: news.entry.map(to_read),
                 },
+                done_here: shown.action.as_ref().map(|one| DoneHere {
+                    action: one.title.clone(),
+                    by: super::acting::by(one.by),
+                }),
                 seen_before: one.seen_before,
             })
         });

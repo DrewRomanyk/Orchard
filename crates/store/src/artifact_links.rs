@@ -163,8 +163,8 @@ pub struct ForOwner {
     pub artifact: String,
     pub title: String,
     pub many: i64,
-    /// When the last of it came.
-    pub newest: i64,
+    /// When the first of it came.
+    pub since: i64,
 }
 
 /// News that an agent got with its other messages.
@@ -465,7 +465,7 @@ impl Store {
             .await?;
             sqlx::query(
                 "INSERT INTO link_news(space,link,seq,state,wakes)
-                SELECT n.space, ?2, n.seq, iif(n.closed=1,'waiting','held'), 1
+                SELECT n.space, ?2, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), 1
                 FROM artifact_news n WHERE n.space=?1 AND n.artifact=?3 AND n.reading>?4
                 AND n.older=0 AND n.event IN (SELECT value FROM json_each(?5))
                 ON CONFLICT(space,link,seq) DO UPDATE SET wakes=1
@@ -549,12 +549,13 @@ impl Store {
     /// task that has no phase left to get it.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
         let rows = sqlx::query(
-            "SELECT p.task, p.artifact, a.title, count(*) AS many, max(s.at) AS newest
+            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since
             FROM link_news n JOIN link_phases p USING(space,link)
             JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
             JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
-            WHERE n.space=? AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
-            GROUP BY p.link ORDER BY newest DESC",
+            WHERE n.space=? AND s.action IS NULL
+            AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
+            GROUP BY p.link ORDER BY since DESC",
         )
         .bind(space)
         .fetch_all(&self.0)
@@ -565,7 +566,7 @@ impl Store {
                 artifact: row.try_get("artifact")?,
                 title: row.try_get("title")?,
                 many: row.try_get("many")?,
-                newest: row.try_get("newest")?,
+                since: row.try_get("since")?,
             })
         };
         rows.iter().map(read).collect()
@@ -735,20 +736,21 @@ pub(crate) async fn open_links(
     Ok(all)
 }
 
-/// Words of others are held until the owner sends them, or chose who wrote them.
+/// Words of others are held until the owner sends them, or chose who wrote them. `free` says that
+/// there are none in it.
 pub(crate) async fn hand_on(
     tx: &mut SqliteConnection,
     space: &str,
     link: &Link,
     seq: i64,
-    closed: bool,
+    free: bool,
     wakes: bool,
 ) -> Result<()> {
     sqlx::query("INSERT INTO link_news(space,link,seq,state,wakes) VALUES (?,?,?,?,?)")
         .bind(space)
         .bind(&link.id)
         .bind(seq)
-        .bind(if closed { "waiting" } else { "held" })
+        .bind(if free { "waiting" } else { "held" })
         .bind(wakes)
         .execute(tx)
         .await?;

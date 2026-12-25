@@ -113,12 +113,13 @@ function Known({ asked, task, kinds, pasted, keep, open }: { asked: string; task
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3" role="status">
       <Wait of={found} what="what the kinds say about it">
-        {({ found: all, problems }) => {
+        {({ found: all, problems, hints }) => {
           const one = all.find((each) => nameOf(each) === pasted.chosen) ?? (all.length === 1 ? all[0] : undefined);
           return (
             <>
               {all.length === 0 && problems.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
               {all.length === 0 && problems.length === 0 && <p>No kind knows this. <a className="text-primary" href={href(["kinds"])}>See what each kind takes</a></p>}
+              {all.length === 0 && hints.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
               {all.length > 1 && (
                 <fieldset className="grid gap-1.5">
                   <legend className="mb-1 font-semibold">More than one kind knows it. Which one is it?</legend>
@@ -150,7 +151,7 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-3 py-3">
       <div className="flex items-center gap-3">
         <KindIcon icon={kind?.icon} />
-        <div className="min-w-0"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.theirs} /></p></div>
+        <div className="min-w-0"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
       </div>
       {there ? <Button variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>

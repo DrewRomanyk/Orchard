@@ -86,6 +86,11 @@ impl ActionBy {
             Self::Rule => "rule",
         }
     }
+
+    pub(crate) fn named(name: &str) -> Result<Self> {
+        let known = Self::ALL.into_iter().find(|one| one.name() == name);
+        known.ok_or_else(|| sqlx::Error::Decode(format!("no action has {name}").into()))
+    }
 }
 
 /// What the owner read before the yes, in the words of the kind at that time.
@@ -644,7 +649,6 @@ async fn keep_made(
 
 fn view(row: &SqliteRow) -> Result<ActionView> {
     let state: &str = row.try_get("state")?;
-    let by: &str = row.try_get("by")?;
     let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
     Ok(ActionView {
         id: row.try_get("id")?,
@@ -661,9 +665,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         state: (ActionState::ALL.into_iter())
             .find(|one| one.name() == state)
             .ok_or_else(|| other(state))?,
-        by: (ActionBy::ALL.into_iter())
-            .find(|one| one.name() == by)
-            .ok_or_else(|| other(by))?,
+        by: ActionBy::named(row.try_get("by")?)?,
         task: row.try_get("task")?,
         for_task: row.try_get("for_task")?,
         why: row.try_get("why")?,

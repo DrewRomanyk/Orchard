@@ -104,7 +104,7 @@ function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefO
   const press = () => { pressed.current = shown.round; };
   const release = () => { setTimeout(() => (pressed.current = undefined), 300); };
   return (
-    <div ref={box} className="changed" role="group" aria-labelledby={`${id} ${about}`}>
+    <div ref={box} tabIndex={-1} className="changed" role="group" aria-labelledby={`${id} ${about}`}>
       <span id={id} hidden>What changed, for:</span>
       <p role="status"><b>Changed while you were here:</b> <Inert text={list(shown.changed)} />. Nothing was sent.</p>
       {/* After a lost connection the news comes in parts. Only all of it can be read. */}

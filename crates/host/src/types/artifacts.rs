@@ -206,6 +206,8 @@ sent! {
         suggests: Vec<Condition>,
         /// Orchard adds these to each rule. Show them as fixed. The owner's own tap does not need them.
         always: Vec<Condition>,
+        /// If one of these is known not to hold, the action cannot work now, so do not offer it.
+        possible_if: Vec<Condition>,
         /// Other people see what it does.
         seen_by_others: bool,
         can_be_undone: bool,
@@ -228,6 +230,8 @@ sent! {
         ;
         /// The field whose present value the form begins with. Only what is sent counts.
         starts_with: String,
+        /// The field that names those of `values` that can work now, with commas.
+        values_from: String,
         at_least: Scalar,
         at_most: Scalar,
     }
@@ -240,6 +244,8 @@ sent! {
         /// What a kind said that is about this text and could not find it, one sentence each. Also if a
         /// kind waits for the owner's yes.
         problems: Vec<String>,
+        /// If nothing was found, why the kinds that were asked do not know this text.
+        hints: Vec<String>,
     }
 
     struct FoundArtifact {
@@ -358,6 +364,8 @@ sent! {
         is: Scalar,
         /// As it was in that reading.
         entry: ArtifactEntry,
+        /// The action through Orchard that it came of. Then nobody else did it, and it asks nothing.
+        action_id: Id,
     }
 
     /// An artifact at one task.

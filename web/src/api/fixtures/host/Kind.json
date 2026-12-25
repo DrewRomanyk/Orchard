@@ -25,6 +25,12 @@
           }
         ],
         "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
         "protects": "The switch still says what it said when you looked.",
         "risk": "If another program writes the file, one change is lost.",
         "says": "Writes the new number into the file.",
@@ -122,6 +128,12 @@
             }
           ],
           "name": "set_percent",
+          "possibleIf": [
+            {
+              "field": "test",
+              "is": "passed"
+            }
+          ],
           "protects": "The switch still says what it said when you looked.",
           "risk": "If another program writes the file, one change is lost.",
           "says": "Writes the new number into the file.",
@@ -267,6 +279,12 @@
           }
         ],
         "name": "set_percent",
+        "possibleIf": [
+          {
+            "field": "test",
+            "is": "passed"
+          }
+        ],
         "protects": "The switch still says what it said when you looked.",
         "risk": "If another program writes the file, one change is lost.",
         "says": "Writes the new number into the file.",

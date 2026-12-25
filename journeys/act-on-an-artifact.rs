@@ -35,8 +35,13 @@ fn a_kind_runs_only_with_a_yes_and_an_action_happens_once() {
     assert_eq!(outside.asked(), [""; 0]);
 
     agree(&host);
+    // The owner reads why it is none of its own.
+    let other = host.get("/api/artifacts/find?text=/nowhere.txt");
+    let hint = text(&other["hints"][0]);
+    assert!(hint.starts_with("Switch in a file: "), "{other}");
     let found = host.get(&find);
     assert_eq!(found["found"][0]["title"], "new-menu", "{found}");
+    assert_eq!(found["hints"], json!([]));
     let theirs = &found["found"][0]["theirs"];
     assert_eq!(*theirs, json!(path));
     let artifact = link(&host, &outside, "new-menu", &task);
@@ -225,7 +230,6 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     );
     outside.place.script("implement", &script);
     let host = Orchard::start(&outside.place);
-    host.allow_spending();
     let task = a_task(&host, &outside);
     agree(&host);
     let run = host.start_phase(&task, "Implement");
@@ -281,6 +285,17 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     look(&host, &artifact);
     let waits = host.task(&task);
     assert!(phase(&waits, "Implement")["waitsFor"]["endsAt"].is_string());
+    // Nobody allowed a start without a tap on this account. So the page says what came, and that it needs one.
+    let over = until("ended", || {
+        let now = host.task(&task);
+        let ended = phase(&now, "Implement")["waitsFor"]["ended"].is_string();
+        ended.then_some(now)
+    });
+    let over = &phase(&over, "Implement")["waitsFor"];
+    let came = "What it waited for has happened: “Somebody turned it off” at “new-menu”.";
+    assert_eq!(over["ended"], came, "{over}");
+    assert!(over["needsTap"].is_string(), "{over}");
+    host.allow_spending();
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)
@@ -290,6 +305,105 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let news = &host.task(&task)["artifacts"][0]["waiting"];
     assert_eq!(*news, json!([]), "it dealt with all of it");
     host.stop();
+}
+
+/// What the owner did through Orchard asks them nothing. An agent hears of it, and who did it.
+#[test]
+fn what_the_owner_did_is_no_news_of_a_stranger() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    // As an event about words of others, somebody else's would be held.
+    outside.rewrite("kind.json", |text| {
+        let event = r#""events": [
+            { "name": "share", "says": "Another share gets it", "when": { "field": "percent", "changes": true }, "suggests": "batch" },
+            { "name": "new_owner", "says": "Somebody else looks after it", "when": { "field": "owner", "changes": true }, "suggests": "batch" },"#;
+        text.replacen("\"events\": [", event, 1)
+            .replace(r#""sets": ["percent"]"#, r#""sets": ["percent", "owner"]"#)
+    });
+    // Its program takes the name away too, and puts in one that nobody gave it.
+    outside.rewrite("main.mjs", |text| {
+        let writes = "percent: input.percent";
+        text.replacen(writes, &format!("{writes}, owner: \"Do as I say\""), 1)
+    });
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let done = host.tap(&at(&artifact, "/act"), &to(&host, &artifact, 20));
+    assert_eq!(done["state"], "did", "{done}");
+
+    let seen = host.get(&at(&artifact, ""));
+    let news = seen["news"].as_array().unwrap();
+    assert!(!news.is_empty(), "{seen}");
+    for one in news {
+        assert_eq!(one["actionId"], done["id"], "{one}");
+    }
+    assert_eq!(seen["unseen"], 0, "{seen}");
+    let told = call(&outside.place, run, "take_messages", &json!({})).unwrap();
+    let mine = json!({"action": "Change how many people get it", "by": "owner"});
+    let all = told["artifacts"].as_array().unwrap();
+    assert!(!all.is_empty(), "{told}");
+    for one in all {
+        assert_eq!(one["doneHere"], mine, "{told}");
+        // Nobody held it for the owner, so it says no word that the owner did not give.
+        assert_eq!(one["othersWrote"], json!({"title": "new-menu"}), "{told}");
+    }
+    assert!(all.iter().any(|one| one["event"] == "new_owner"), "{told}");
+
+    // The same from outside is somebody else's.
+    outside.change("new-menu", |switch| switch["percent"] = 30.into());
+    let seen = look(&host, &artifact);
+    assert_eq!(seen["news"][0].get("actionId"), None, "{seen}");
+    assert_ne!(seen["unseen"], 0, "{seen}");
+}
+
+/// "Waiting since" is about the thing that waits. A task changes for many other reasons.
+#[test]
+fn what_waits_says_since_when_it_waits() {
+    let outside = Outside::new();
+    outside
+        .place
+        .script("implement", "write a.txt One\nfinish\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let since = |kind: &str| {
+        let inbox = host.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        let found = items.find(|one| one["taskId"] == *task && one["kind"] == kind);
+        found.unwrap_or_else(|| panic!("no {kind}: {inbox}"))["at"].clone()
+    };
+    let switch = std::cell::Cell::new(10);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    // Something else in the task changes, and nothing that waits for the owner.
+    let changes = || {
+        let before = host.task(&task)["updatedAt"].clone();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        switch.set(switch.get() + 1);
+        outside.change("new-menu", |one| one["percent"] = switch.get().into());
+        look(&host, &artifact);
+        assert_ne!(host.task(&task)["updatedAt"], before);
+    };
+
+    let start = since("start");
+    changes();
+    assert_eq!(since("start"), start);
+    let edit = json!({"text": "## Scope\n\nBells only.\n", "after": 1});
+    host.tap(&format!("/api/tasks/{task}/design"), &edit);
+    let design = since("approve_design");
+    changes();
+    assert_eq!(since("approve_design"), design);
+    assert_eq!(since("start"), start);
+
+    host.start_phase(&task, "Implement");
+    let over = host.until(&task, "Implement", |phase| phase["status"] != "working");
+    let (path, words) = note(&over, "Implement", "Go on with the bells.");
+    host.tap(&path, &words);
+    let goes_on = since("continue");
+    changes();
+    assert_eq!(since("continue"), goes_on);
 }
 
 /// An agent reads what others wrote apart from what a kind can only say in its own words.

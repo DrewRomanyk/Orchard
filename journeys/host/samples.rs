@@ -1908,6 +1908,7 @@ pub fn percent() -> KindInput {
         entries: vec![],
         optional: false,
         starts_with: Some(s("percent")),
+        values_from: None,
         at_least: Some(Scalar::Number(0.into())),
         at_most: Some(Scalar::Number(100.into())),
     }
@@ -1997,6 +1998,7 @@ pub fn kind_action() -> KindAction {
         protects: s("The switch still says what it said when you looked."),
         suggests: vec![passed()],
         always: vec![passed()],
+        possible_if: vec![passed()],
         seen_by_others: true,
         can_be_undone: true,
         risk: Some(s("If another program writes the file, one change is lost.")),
@@ -2021,6 +2023,7 @@ pub fn found() -> Found {
         problems: vec![s(
             "Switch in a file could not find it. There is no such file.",
         )],
+        hints: vec![s("Switch in a file: The path has to name a file.")],
     }
 }
 
@@ -2111,6 +2114,7 @@ pub fn artifact_news() -> ArtifactNews {
         was: Some(Scalar::Text(s("went well"))),
         is: Some(Scalar::Text(s("failed"))),
         entry: Some(artifact_entry()),
+        action_id: Some(s("x-1")),
     }
 }
 

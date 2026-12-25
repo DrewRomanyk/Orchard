@@ -440,6 +440,7 @@ fn percent() -> Input {
         at_most: Some(100.0),
         optional: false,
         starts_with: Some("percent".into()),
+        values_from: None,
         entries: vec![],
     }
 }

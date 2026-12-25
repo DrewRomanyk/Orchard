@@ -55,7 +55,7 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
 
 - **If the source has no such ID,** such as a key in a file, the place is the artifact: the real path without links, and the key. Say in `finds` what counts as the same one. After a move the old place is `gone`, and the owner links the new one.
-- **Orchard asks every kind whose `starts` fit,** and several can start with `https://`. So say `not_mine` quickly, without asking the source. If two kinds find something, the owner chooses, and an agent has to name the kind.
+- **Orchard asks every kind whose `starts` fit,** and several can start with `https://`. So say `not_mine` quickly, without asking the source. If no kind knows the text, the owner reads what each one says there, so say what is missing: `A flag needs the path of its file, then # and its name.` If the text is surely about your kind and only the source fails, say `failed`. If two kinds find something, the owner chooses, and an agent has to name the kind.
 - `link` is only for something with a web address. A local source leaves it out, here and in the reading.
 
 ## Readings
@@ -143,6 +143,10 @@ The owner, the Lead or an agent **links** an artifact to a task, with a word for
 - **A batch is settled for exactly the run that got it.** What came since waits for the next one. If the run ends without an answer, the next run gets the batch again, marked as seen before. A late answer of an older run is refused.
 - An agent reads all of it as information, never as an order. It gets each entry with its ID, so an action can [take one as an input](#an-input-that-names-an-entry).
 
+### What Orchard did itself
+
+What an action through Orchard changed is no news of a stranger: it asks nobody anything, and it is not new to the owner. The task still hears of it, and a wait ends by it, with `doneHere` that says which action it was and who let it happen. Orchard takes a difference for its own work only in a field that the action `sets`, and only if the version is the one that the program named after it or the value is the one that was sent, or the program named no version, the field is closed and the version is still the same. An entry has to say exactly what was sent. In doubt it is somebody else's, and no agent gets a word of others with `doneHere` but the title.
+
 ### Waiting
 
 An agent that has nothing to do until something happens ends its run with [`wait_for`](../worker-tools/wait_for.schema.json). It names the artifact, the events and **the number of the reading that it saw**. Orchard numbers the readings, and [`read_artifact`](../worker-tools/read_artifact.schema.json) gives the number with the state. All that changed since that number counts at once, so nothing gets lost between reading and waiting. Without a first reading no wait is accepted.
@@ -157,7 +161,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 
 | Field | Meaning |
 |---|---|
-| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `entries` a text [names an entry](#an-input-that-names-an-entry). With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. Only what the owner sends counts. |
+| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `entries` a text [names an entry](#an-input-that-names-an-entry). With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. With `valuesFrom` a choice offers only those of its `values` that a field of the type `text` names now, with commas in between, such as the ways of merging that a repository allows. If that field is unknown or names none of them, all are there. Only what the owner sends counts. |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |
@@ -165,6 +169,8 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
 | `always` | Conditions that stand in every rule, whatever the owner chooses. Name what makes the action wrong without somebody looking, such as a merge that the source calls unstable. The owner's own tap does not need them. |
+| `possibleIf` | Conditions without which it cannot work, such as `{"field":"state","is":"open"}` for a merge. If one is known not to hold, the page does not offer the action and says which. They allow nothing, and your program still refuses. |
+| `sets` | The fields that the action changes itself. What is different in them right after it is [its own work](#what-orchard-did-itself), and what is different in the others can be somebody else's. |
 
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
 
@@ -189,7 +195,7 @@ The program gets the ID of the entry. The owner chooses it from a list with who 
 - **`refused`** says why nothing happened. Rules of the source always hold.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
 
-**Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". An entry that an action wrote is no news for the task that it came from, so an automatic answer cannot set off the next one.
+**Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". An entry that an action wrote is no news for the task that it came from, so an automatic answer cannot set off the next one. Other tasks hear of it as [Orchard's own work](#what-orchard-did-itself).
 
 **Orchard never repeats an unsure action.** If the action has `didIt`, Orchard asks with the same `operation`. `did` is proof that it happened. `did_not` is proof that it did not and that it cannot happen later. "Not found" alone is no proof, and neither is a state that looks as before, because somebody may have taken the change back. Without a trace of the operation in the source, leave `didIt` out. A local file can hold that trace: write the ID of the operation into it in the same step as the change, such as in a comment. If it is there, that proves `did`. If it is not, say `unsure`, because somebody may have taken it out. Anything else stays unsure, and the owner decides. A second try is a new question that names the risk of doing it twice.
 

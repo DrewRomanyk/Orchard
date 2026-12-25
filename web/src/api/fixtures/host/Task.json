@@ -151,6 +151,7 @@
         "asksAgain": true,
         "held": [
           {
+            "actionId": "x-1",
             "at": "2026-12-21T22:20:00Z",
             "entry": {
               "at": "2026-12-21T22:20:00Z",
@@ -178,6 +179,7 @@
         "linkId": "link-1",
         "waiting": [
           {
+            "actionId": "x-1",
             "at": "2026-12-21T22:20:00Z",
             "entry": {
               "at": "2026-12-21T22:20:00Z",

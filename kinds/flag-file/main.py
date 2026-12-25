@@ -63,6 +63,14 @@ def distribution(rule, variants):
     return [[name, 100 * weight / total] for name, weight in weights.items()]
 
 
+def told(variants):
+    """Each with its value, for an agent that cannot see the panel. Orchard keeps 500 characters."""
+    room = max(10, 480 // len(variants) - max(map(len, variants)) - 4)
+    values = {name: json.dumps(value, ensure_ascii=False) for name, value in variants.items()}
+    return ", ".join(f"{name}: {value if len(value) <= room else value[:room] + '…'}"
+                     for name, value in values.items())
+
+
 class Gone(Exception):
     pass
 
@@ -96,7 +104,8 @@ def read(text, key):
     shares = distribution(rule, variants)
     mode = "fractional" if shares else "static" if "targeting" not in flag or rule == {} else "more_complex"
     fields = dict(state=state, default_variant=default, targeting=mode,
-                  variant=shares[0][0] if shares else None, percent=shares[0][1] if shares else None)
+                  variant=shares[0][0] if shares else None, percent=shares[0][1] if shares else None,
+                  variants=told(variants))
     data = dict(variants=variants, shares=shares, targeting=rule)
     if len(json.dumps(data, allow_nan=False)) > 240000:
         raise Refusal("This flag exceeds the panel data limit.")
@@ -205,11 +214,29 @@ def look(identity):
 errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError)
 
 
+def without_name(path):
+    """Any path may belong to another kind, unless flags are in the file."""
+    example = "such as /home/kim/flags.json#menu"
+    try:
+        path = str(Path(path).resolve(strict=True))
+        with directory(path) as fd:
+            flags = parse(snapshot(fd, os.path.basename(path))[0])["flags"]
+        names = [flag["key"] for flag in flags] if isinstance(flags, list) else list(flags)
+        some = ", ".join(quote(name, safe="") for name in names[:8] if clean(name))
+        if some:
+            more = f" and {len(names) - 8} more" if len(names) > 8 else ""
+            return {"failed": f"Which flag? Put # and its name after the path. This file has: {some}{more}."}
+    except (Refusal, RuntimeError, *errors):
+        pass
+    return {"not_mine": f"A flag needs the path of its file, then # and its name, {example}."}
+
+
 def answer(q):
     if q["question"] == "find":
-        path, _, key = q["text"].rpartition("#")
-        if not path.startswith("/") or not key:
-            return [{"not_mine": "Use /absolute/path#key."}]
+        text = os.path.expanduser(q["text"]) if q["text"].startswith("~/") else q["text"]
+        path, _, key = text.rpartition("#")
+        if not path or not key:
+            return [without_name(text.removesuffix("#"))]
         try:
             identity = identify(str(Path(path).resolve(strict=True)), unquote(key, errors="strict"))
             result = look(identity)

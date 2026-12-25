@@ -75,7 +75,7 @@ export function ChooseWhoMay({ about, close }: { about: About | undefined; close
 const HOURS = 24;
 const hours = (input: InputLimit[], now: number | undefined) => (input.some(({ from }) => from !== undefined) ? now ?? HOURS : undefined);
 
-const SCOPES: Scope[] = ["project", "task", "one"];
+const SCOPES: Scope[] = ["one", "task", "project"];
 
 function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: About & { rules: Rules["rules"]; close: () => void }) {
   const group = useId();
@@ -84,7 +84,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const key = `who ${artifact.id} ${action.name}`;
   const [kept, keep] = useDraft<Choosing>(key);
   const others = (all: Condition[]) => all.filter((one) => !action.always.some((fixed) => same(one, fixed)));
-  const usual: Choosing = now ? { who: now.rule.who, conditions: others(now.rule.conditions), input: now.rule.input, everyHours: now.rule.everyHours, scope: now.scope } : { who: "owner", conditions: [], input: [], scope: "project" };
+  const usual: Choosing = now ? { who: now.rule.who, conditions: others(now.rule.conditions), input: now.rule.input, everyHours: now.rule.everyHours, scope: now.scope } : { who: "owner", conditions: [], input: [], scope: "one" };
   const chosen = kept ?? usual;
   const set = (next: Partial<Choosing>) => keep({ ...chosen, ...next });
   const pick = (who: WhoMay) => {

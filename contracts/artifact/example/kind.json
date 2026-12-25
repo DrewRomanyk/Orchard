@@ -36,7 +36,8 @@
       "seenByOthers": true,
       "canBeUndone": true,
       "suggests": [{ "field": "test", "is": "passed" }],
-      "always": [{ "field": "state", "is": "on" }]
+      "always": [{ "field": "state", "is": "on" }],
+      "sets": ["percent"]
     }
   ],
   "moments": ["result_accepted"],

@@ -335,13 +335,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
             store::ActionState::Unsure => ActionState::Unsure,
             store::ActionState::DidNot => ActionState::DidNot,
         },
-        by: match view.by {
-            store::ActionBy::Owner => ActionBy::Owner,
-            store::ActionBy::Agent => ActionBy::Agent,
-            store::ActionBy::Lead => ActionBy::Lead,
-            store::ActionBy::Kind => ActionBy::Kind,
-            store::ActionBy::Rule => ActionBy::Rule,
-        },
+        by: by(view.by),
         at: moment(view.at),
         seen_by_others: words.seen_by_others,
         can_be_undone: words.can_be_undone,
@@ -356,5 +350,15 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         says: view.says,
         made: view.made,
         again_of: view.again_of,
+    }
+}
+
+pub(super) fn by(by: store::ActionBy) -> ActionBy {
+    match by {
+        store::ActionBy::Owner => ActionBy::Owner,
+        store::ActionBy::Agent => ActionBy::Agent,
+        store::ActionBy::Lead => ActionBy::Lead,
+        store::ActionBy::Kind => ActionBy::Kind,
+        store::ActionBy::Rule => ActionBy::Rule,
     }
 }

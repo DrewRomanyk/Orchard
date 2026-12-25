@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ActionRule, ArtifactEntry, ArtifactField, KindField, KindInput } from "../../src/api/types.ts";
-import { changesSaid, clean, counting, entriesFor, holds, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
+import type { ActionRule, ArtifactEntry, ArtifactField, KindAction, KindField, KindInput } from "../../src/api/types.ts";
+import { changesSaid, clean, counting, entriesFor, holds, impossible, possible, ruleSaid, starts, valueSaid, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -15,6 +15,25 @@ test("a condition holds, does not hold, or nobody knows", () => {
   assert.equal(holds(fields, { field: "approved", is: "yes" }), undefined);
   assert.equal(holds(fields, { field: "other", is: "yes" }), undefined);
   assert.equal(holds(fields, { field: "checks", atLeast: 1 }), undefined);
+});
+
+test("an action is kept from the owner only if it is known that it cannot work", () => {
+  const says = (possibleIf: KindAction["possibleIf"], state: "known" | "unknown" = "known") => impossible({ possibleIf }, { fields, state });
+  assert.equal(says([]), undefined);
+  assert.equal(says([{ field: "checks", is: "passed" }, { field: "checks", is: "failed" }]), "“checks” is “passed” now.");
+  assert.equal(says([{ field: "percent", atMost: 10 }]), "“percent” is 15 now.");
+  // Nobody knows it, or what is known is old.
+  assert.equal(says([{ field: "approved", is: "yes" }]), undefined);
+  assert.equal(says([{ field: "checks", is: "failed" }], "unknown"), undefined);
+});
+
+test("only the choices that the source takes now are there, and all of them if it does not say", () => {
+  const values = (now: string | undefined, valuesFrom: string | undefined = "ways") => possible({ input: [{ name: "how", type: "choice", values: ["squash", "merge", "rebase"], ...(valuesFrom && { valuesFrom }) }] } as unknown as KindAction, [field("ways", now)]).input[0]!.values;
+  assert.deepEqual(values("merge, squash"), ["squash", "merge"]);
+  assert.deepEqual(values("rebase"), ["rebase"]);
+  assert.deepEqual(values(undefined), ["squash", "merge", "rebase"]);
+  assert.deepEqual(values("something new"), ["squash", "merge", "rebase"]);
+  assert.deepEqual(values("rebase", ""), ["squash", "merge", "rebase"]);
 });
 
 const kind = { fields: [{ name: "checks", title: "Checks", type: "choice" }, { name: "percent", title: "New", type: "number" }] as KindField[] };

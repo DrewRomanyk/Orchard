@@ -633,6 +633,8 @@ pub struct Input {
     pub optional: bool,
     /// The field whose value its form begins with. What the owner sends counts.
     pub starts_with: Option<String>,
+    /// The field that names those of the values that its source takes now, with commas.
+    pub values_from: Option<String>,
     /// If there are any, it is the ID of an entry of one of these sorts.
     pub entries: Vec<String>,
 }

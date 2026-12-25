@@ -100,6 +100,9 @@ impl Known {
                 .map(|one| one.field.clone())
                 .collect(),
             events: events.collect(),
+            sets: (self.kind.actions.iter())
+                .map(|one| (one.name.clone(), one.sets.clone()))
+                .collect(),
         }
     }
 
@@ -436,6 +439,7 @@ pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindActi
         value_titles: input.value_titles.clone(),
         entries: sorts(&input.entries),
         starts_with: input.starts_with.clone(),
+        values_from: input.values_from.clone(),
         optional: input.optional,
         at_least: input.at_least.map(|n| scalar(&Value::Number(n))),
         at_most: input.at_most.map(|n| scalar(&Value::Number(n))),
@@ -449,6 +453,7 @@ pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindActi
         protects: action.protects.clone(),
         suggests: action.suggests.iter().map(condition).collect(),
         always: action.always.iter().map(condition).collect(),
+        possible_if: action.possible_if.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
         risk: action.risk.clone(),

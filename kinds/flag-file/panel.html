@@ -192,7 +192,7 @@ function history({ news, fields }) {
   const steps = news.filter(({ event, is }) => event === "split_changed" && typeof is === "number").slice(0, 8).reverse();
   if (steps.length < 2) return undefined;
   const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  return h("section", {}, h("h2", {}, `How many got “${fields.variant}”`), h("ol", { class: "steps" }, steps.map(({ is, at }) => {
+  return h("section", {}, h("h2", {}, fields.variant ? `How many got “${fields.variant}”` : "How the share changed"), h("ol", { class: "steps" }, steps.map(({ is, at }) => {
     const one = h("li", {}, h("i"), h("b", {}, percent(is)), h("span", { class: "quiet" }, day.format(new Date(at))));
     one.firstChild.style.height = `${Math.max(2, is * 0.6)}px`;
     return one;

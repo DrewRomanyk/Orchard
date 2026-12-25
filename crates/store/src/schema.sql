@@ -363,6 +363,7 @@ CREATE TABLE IF NOT EXISTS artifact_entries (
 -- What was different between two readings. Each is an event too, with its kind as the connection, so
 -- it goes to an agent like every other message. `closed` means that no words of others are in it. What
 -- an entry said and who wrote it stays as it was in that reading, because it can be edited later.
+-- `action` is what Orchard did itself and what this came of, so it is no news from a stranger.
 CREATE TABLE IF NOT EXISTS artifact_news (
     space TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -388,6 +389,7 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
     -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
+    action TEXT,
     PRIMARY KEY (space, seq),
     CHECK ((entry IS NULL) = (sort IS NULL) AND (entry IS NULL) = (text IS NULL)),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -429,7 +431,8 @@ CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
 -- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
 -- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
 -- is the version that came of it, `entry` what it wrote there and `made` another artifact. `reading` is
--- the one that a draft was decided on, and `done` the one that the action itself made.
+-- the one that a draft was decided on, and `done` the one that the action itself made. `read` says that
+-- a reading came since it ended.
 CREATE TABLE IF NOT EXISTS artifact_actions (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -461,6 +464,7 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     again_of TEXT,
     reading INTEGER,
     done INTEGER,
+    read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),

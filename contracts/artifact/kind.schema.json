@@ -443,6 +443,10 @@
                   "description": "The field whose present value the form begins with. It has the same type.",
                   "$ref": "#/$defs/name"
                 },
+                "valuesFrom": {
+                  "description": "A field of the type `text` that names those of the `values` that its source takes now, with commas in between. Orchard offers only these. If it is unknown or names none of them, it offers all.",
+                  "$ref": "#/$defs/name"
+                },
                 "entries": {
                   "description": "The value is the ID of an entry of one of these sorts, by their `name` in `entries` of the kind. Orchard lets the owner choose one, and refuses an ID that the last reading does not have.",
                   "type": "array",
@@ -479,7 +483,8 @@
               "else": {
                 "properties": {
                   "values": false,
-                  "valueTitles": false
+                  "valueTitles": false,
+                  "valuesFrom": false
                 }
               }
             }
@@ -517,6 +522,23 @@
             "maxItems": 12,
             "items": {
               "$ref": "#/$defs/condition"
+            }
+          },
+          "possibleIf": {
+            "description": "Conditions without which it cannot work, such as a merge of what is closed. If one is known not to hold, Orchard does not offer it and says which. They allow nothing.",
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "sets": {
+            "description": "The fields that it changes itself. What is different in them right after it is not taken for somebody else's work.",
+            "type": "array",
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/name"
             }
           },
           "seenByOthers": {

@@ -428,6 +428,8 @@ export type ArtifactNews = {
   is?: string | number | boolean,
   /** As it was in that reading. */
   entry?: ArtifactEntry,
+  /** The action through Orchard that it came of. Then nobody else did it, and it asks nothing. */
+  actionId?: string,
 };
 
 /**
@@ -1008,6 +1010,8 @@ export type Found = {
    * kind waits for the owner's yes.
    */
   problems: Array<string>,
+  /** If nothing was found, why the kinds that were asked do not know this text. */
+  hints: Array<string>,
 };
 
 export type FoundArtifact = {
@@ -1399,6 +1403,8 @@ export type KindAction = {
   suggests: Array<Condition>,
   /** Orchard adds these to each rule. Show them as fixed. The owner's own tap does not need them. */
   always: Array<Condition>,
+  /** If one of these is known not to hold, the action cannot work now, so do not offer it. */
+  possibleIf: Array<Condition>,
   /** Other people see what it does. */
   seenByOthers: boolean,
   canBeUndone: boolean,
@@ -1449,6 +1455,8 @@ export type KindInput = {
   optional: boolean,
   /** The field whose present value the form begins with. Only what is sent counts. */
   startsWith?: string,
+  /** The field that names those of `values` that can work now, with commas. */
+  valuesFrom?: string,
   atLeast?: string | number | boolean,
   atMost?: string | number | boolean,
 };
@@ -3936,7 +3944,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", newer: "Kind" },
-  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition" },
+  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition" },
   KindEvent: { suggests: "How" },
   KindField: { type: "FieldType" },
   KindInput: { type: "FieldType" },

@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     artifact::{Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
     delivery::NEWS,
+    own_work::{Own, gave, whose},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
     action_rules::settle_grounds,
+    artifact_actions::{ActionBy, ActionWords},
     artifact_links::{self, Link, LinkView},
     values::{from_json, json},
 };
@@ -30,6 +32,8 @@ pub struct OfKind {
     pub digest: String,
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
+    /// The fields that each action says it changes itself.
+    pub sets: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -133,6 +137,18 @@ pub struct ArtifactNewsView {
     pub is: Option<Value>,
     /// As it was in that reading.
     pub entry: Option<EntryView>,
+    /// It came of this action through Orchard, so nobody else did it.
+    pub action: Option<OwnAction>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnAction {
+    pub id: String,
+    pub title: String,
+    pub by: ActionBy,
+    pub task: Option<String>,
+    /// Only these words are surely not a stranger's, whatever the news says besides.
+    pub input: Values,
 }
 
 /// All that is known about one.
@@ -271,7 +287,7 @@ impl Store {
             digest: before.try_get("digest")?,
             row: before,
         };
-        let (reading, all) = match seen {
+        let (reading, all, own) = match seen {
             Seen::Reading(now_read) => {
                 keep_reading(&mut tx, space, id, &before, kind, now_read, now).await?
             }
@@ -289,7 +305,7 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-                (before.number, vec![])
+                (before.number, vec![], vec![])
             }
             Seen::Gone(why) => {
                 let news = match before.gone {
@@ -309,7 +325,7 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-                (reading, news)
+                (reading, news, vec![])
             }
         };
         sqlx::query("UPDATE artifacts SET kept=? WHERE space=? AND id=?")
@@ -320,8 +336,12 @@ impl Store {
             .await?;
         let links = artifact_links::open_links(&mut tx, space, id).await?;
         let place = (space, id, &*before.kind, reading);
+        let versions = match seen {
+            Seen::Reading(look) => (&*before.version, &*look.reading.version),
+            _ => (&*before.version, &*before.version),
+        };
         for (n, one) in all.iter().enumerate() {
-            tell(&mut tx, place, n, one, kind, &links, now).await?;
+            tell(&mut tx, place, n, one, kind, (versions, &own), &links, now).await?;
         }
         tx.commit().await?;
         let news = all.len();
@@ -344,6 +364,9 @@ impl Store {
     }
 }
 
+/// The versions of the last reading and of this one, and what Orchard did in between.
+type Since<'a> = ((&'a str, &'a str), &'a [Own]);
+
 /// What was known before a look.
 struct Before {
     row: SqliteRow,
@@ -363,7 +386,7 @@ async fn keep_reading(
     kind: &OfKind,
     look: &Look,
     now: i64,
-) -> Result<(i64, Vec<News>)> {
+) -> Result<(i64, Vec<News>, Vec<Own>)> {
     let Before { row, number, .. } = before;
     // One that was gone at each look so far has a number, but nobody ever read it.
     let first = before.digest.is_empty();
@@ -415,7 +438,44 @@ async fn keep_reading(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    Ok((number, news))
+    let own = new_actions(tx, space, id, kind).await?;
+    Ok((number, news, own))
+}
+
+/// What Orchard did since the last reading, in that order. Each counts for one reading only.
+async fn new_actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    kind: &OfKind,
+) -> Result<Vec<Own>> {
+    let rows = sqlx::query(
+        "SELECT id, action, version, after, input FROM artifact_actions
+        WHERE space=? AND artifact=? AND read=0 AND state='did' ORDER BY done",
+    )
+    .bind(space)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE artifact_actions SET read=1
+        WHERE space=? AND artifact=? AND read=0 AND state NOT IN ('asks','running')",
+    )
+    .bind(space)
+    .bind(id)
+    .execute(tx)
+    .await?;
+    let own = |row: &SqliteRow| {
+        let action: &str = row.try_get("action")?;
+        Ok(Own {
+            id: row.try_get("id")?,
+            version: row.try_get("version")?,
+            after: row.try_get("after")?,
+            input: values(row.try_get("input")?)?,
+            sets: kind.sets.get(action).cloned().unwrap_or_default(),
+        })
+    };
+    rows.iter().map(own).collect()
 }
 
 /// The text of every entry that was ever read, by its ID.
@@ -494,6 +554,7 @@ async fn tell(
     n: usize,
     one: &News,
     kind: &OfKind,
+    since: Since<'_>,
     links: &[Link],
     now: i64,
 ) -> Result<()> {
@@ -506,6 +567,9 @@ async fn tell(
         ),
         (None, _) => ("Its source says that it is gone", How::Wake),
     };
+    let made_by = action_of(tx, (space, id), one, of_kind, since).await?;
+    // Somebody can have edited an entry before the first look at it.
+    let action = made_by.as_ref().filter(|by| by.its_words);
     let entry = one.entry.as_ref();
     let entry_id = entry.map(|entry| &entry.id);
     // The connection keeps it apart from what Orchard itself says.
@@ -529,8 +593,8 @@ async fn tell(
     let older = entry.is_some_and(|entry| entry.older);
     sqlx::query(
         "INSERT INTO artifact_news(space,seq,artifact,event,says,reading,version,at,closed,was,
-            is_now,edited,older,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)
-        SELECT a.space, ?, a.id, ?, ?, ?, a.version, ?, ?, ?, ?, ?, ?, e.id, e.sort, e.text, e.about,
+            is_now,edited,older,action,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)
+        SELECT a.space, ?, a.id, ?, ?, ?, a.version, ?, ?, ?, ?, ?, ?, ?, e.id, e.sort, e.text, e.about,
             e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to
         FROM artifacts a
         LEFT JOIN artifact_entries e ON e.space=a.space AND e.artifact=a.id AND e.id=?
@@ -546,24 +610,17 @@ async fn tell(
     .bind(one.is.as_ref().map(value_json))
     .bind(entry.is_some_and(|entry| entry.edited))
     .bind(older)
+    .bind(action.map(|by| &by.id))
     .bind(entry_id)
     .bind(space)
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    // What Orchard wrote there for a task is no news for that task.
-    let wrote: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT task FROM artifact_actions WHERE space=? AND artifact=? AND entry=? AND ?=0",
-    )
-    .bind(space)
-    .bind(id)
-    .bind(entry_id)
-    .bind(entry.is_some_and(|entry| entry.edited))
-    .fetch_optional(&mut *tx)
-    .await?;
     for link in links {
-        if let Some(task) = &wrote
-            && task.as_ref().is_none_or(|task| *task == link.task)
+        // An answer that Orchard wrote cannot set off the next one in the task that it came from.
+        if let Some(by) = &made_by
+            && entry.is_some()
+            && by.task.as_ref() == Some(&link.task)
         {
             continue;
         }
@@ -574,10 +631,56 @@ async fn tell(
         };
         if how != How::Observe {
             let wakes = how == How::Wake && !older;
-            artifact_links::hand_on(tx, space, link, seq, one.closed, wakes).await?;
+            let free = one.closed || action.is_some();
+            artifact_links::hand_on(tx, space, link, seq, free, wakes).await?;
         }
     }
     Ok(())
+}
+
+struct MadeBy {
+    id: String,
+    task: Option<String>,
+    /// An entry says exactly what the action was given.
+    its_words: bool,
+}
+
+/// The action through Orchard that made this news.
+async fn action_of(
+    tx: &mut SqliteConnection,
+    (space, id): (&str, &str),
+    one: &News,
+    of_kind: Option<&OfEvent>,
+    (versions, own): Since<'_>,
+) -> Result<Option<MadeBy>> {
+    let (column, is) = match (&one.entry, of_kind) {
+        (Some(entry), _) if entry.edited => return Ok(None),
+        (Some(entry), _) => ("entry", &*entry.id),
+        (None, of) => match of.and_then(|of| whose(one, &of.event.when, versions, own)) {
+            Some(action) => ("id", action),
+            None => return Ok(None),
+        },
+    };
+    let row = sqlx::query(&format!(
+        "SELECT x.id, x.task, x.input, e.text FROM artifact_actions x
+        LEFT JOIN artifact_entries e ON e.space=x.space AND e.artifact=x.artifact AND e.id=x.entry
+        WHERE x.space=? AND x.artifact=? AND x.{column}=?"
+    ))
+    .bind(space)
+    .bind(id)
+    .bind(is)
+    .fetch_optional(tx)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let its_words = match &one.entry {
+        None => true,
+        Some(_) => gave(&values(row.try_get("input")?)?, row.try_get("text")?),
+    };
+    Ok(Some(MadeBy {
+        id: row.try_get("id")?,
+        task: row.try_get("task")?,
+        its_words,
+    }))
 }
 
 async fn views(
@@ -587,7 +690,7 @@ async fn views(
 ) -> Result<Vec<ArtifactView>> {
     let rows = sqlx::query(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
-            AND n.artifact=a.id AND n.seq>a.seen) AS unseen,
+            AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM open_actions x WHERE x.space=a.space AND x.artifact=a.id
             AND x.state<>'running') AS asks
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
@@ -635,8 +738,10 @@ pub(crate) const NEWS_ROWS: &str =
     n.at AS came, n.closed, n.was, n.is_now, n.entry AS id, n.sort, n.text, n.about, n.by_id,
     n.by_name, n.written_at AS at, n.link, n.place, n.reply_to, n.edited,
     EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space AND x.artifact=n.artifact
-        AND x.entry=n.entry) AS ours
-    FROM artifact_news n WHERE n.space=?1 AND";
+        AND x.entry=n.entry) AS ours,
+    n.action, o.words AS action_words, o.by AS action_by, o.task AS action_task,
+    o.input AS action_input
+    FROM artifact_news n LEFT JOIN artifact_actions o ON o.space=n.space AND o.id=n.action WHERE n.space=?1 AND";
 
 pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
     let value = |name: &str| {
@@ -658,6 +763,20 @@ pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
             .try_get::<Option<&str>, _>("id")?
             .map(|_| entry(row))
             .transpose()?,
+        action: (row.try_get::<Option<String>, _>("action")?)
+            .map(|id| own_action(id, row))
+            .transpose()?,
+    })
+}
+
+fn own_action(id: String, row: &SqliteRow) -> Result<OwnAction> {
+    let words: ActionWords = from_json(row.try_get("action_words")?)?;
+    Ok(OwnAction {
+        id,
+        title: words.title,
+        by: ActionBy::named(row.try_get("action_by")?)?,
+        task: row.try_get("action_task")?,
+        input: values(row.try_get("action_input")?)?,
     })
 }
 

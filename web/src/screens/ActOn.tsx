@@ -6,7 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { changesSaid, clean, valueSaid, wrong } from "../ui/kinds.ts";
+import { changesSaid, clean, impossible, valueSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
@@ -67,7 +67,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const read = shown.facts?.done;
   const [seen, see] = useState({ done: read, reading: artifact.reading });
   if (read && !same(read, seen.done)) see({ done: read, reading: artifact.reading });
-  const off = wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const off = impossible(action, artifact) ?? wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const afterwards = changesSaid(action.changes, named(sent, action.input, artifact), action.input);
   const early = useEarly(answered !== undefined);
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };

@@ -1,4 +1,4 @@
-import type { ActionRule, ArtifactAction, ArtifactEntry, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Condition, FieldType, How, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -44,6 +44,25 @@ export function holds(fields: ArtifactField[], { field, is, atLeast, atMost }: C
   const [low, high] = [atLeast === undefined ? 0 : compares(now, atLeast), atMost === undefined ? 0 : compares(now, atMost)];
   return low === undefined || high === undefined ? undefined : low >= 0 && high <= 0;
 }
+
+/** Why an action cannot work now, as far as anybody knows. What nobody knows keeps nothing away from the owner. */
+export function impossible({ possibleIf }: Pick<KindAction, "possibleIf">, { fields, state }: Pick<Artifact, "fields" | "state">): string | undefined {
+  if (state !== "known") return undefined;
+  const no = possibleIf.find((one) => holds(fields, one) === false);
+  const now = no && fields.find(({ name }) => name === no.field);
+  if (!now) return undefined;
+  const { title, type, value, valueTitle } = now;
+  const said = within({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value!);
+  return `“${title}” is ${typeof value === "number" ? value : `“${said}”`} now.`;
+}
+
+/** The same action with only the choices that its source takes now, if the reading names them. */
+export const possible = (action: KindAction, fields: ArtifactField[]): KindAction => ({ ...action, input: action.input.map((one) => {
+  const named = one.valuesFrom === undefined ? undefined : fields.find(({ name }) => name === one.valuesFrom)?.value;
+  const now = typeof named === "string" ? named.split(",").map((each) => each.trim()) : [];
+  const values = one.values.filter((each) => now.includes(each));
+  return values.length ? { ...one, values } : one;
+}) });
 
 /** Such as “Checks” is “all passed”: Orchard's words around the kind's. */
 export function conditionSaid(fields: Pick<KindField, "name" | "title" | "type" | "valueTitles">[], { field, is, atLeast, atMost }: Condition): string {

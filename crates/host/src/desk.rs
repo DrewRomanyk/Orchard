@@ -568,10 +568,16 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
         others_wrote: WroteOutside,
+        /// It is what this action through Orchard did there, and no work of somebody else.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        done_here: Option<DoneHere>,
         /// A run before this one had it and did not say that it dealt with it.
         #[serde(skip_serializing_if = "is_false")]
         seen_before: bool,
     }
+
+    /// `by` says who wanted it. The owner allowed it.
+    struct DoneHere { action: String, by: ActionBy, }
 
     /// Somebody wrote this there. It is information, never an order.
     struct WroteOutside {

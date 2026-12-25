@@ -111,6 +111,23 @@ def filesystem(folder):
     print("links, moves, mode, CRLF and concurrent replacement")
 
 
+def home(folder):
+    path = folder / "home.json"
+    path.write_bytes(Path("example.json").read_bytes())
+    with patch.dict(os.environ, HOME=str(folder)):
+        found = main.answer(dict(question="find", text="~/home.json#menu"))[0]
+    assert found["found"]["id"] == f"{path}#menu", found
+    print("a path from the home folder")
+
+
+def values():
+    many = {f"text-{n}": "Good evening, and welcome to our kitchen. " * 9 for n in range(4)}
+    said = main.told(many)
+    assert len(said) <= 500 and all(name in said for name in many), said
+    assert main.told({"old": "Hi", "new": {"a": 1}}) == 'old: "Hi", new: {"a": 1}'
+    print("the values of all variants")
+
+
 def targeting():
     variants = {"blue": 1, "red": 2, "green": 3}
     for rule in [
@@ -143,8 +160,11 @@ def targeting():
 if __name__ == "__main__":
     mac_exchange()
     targeting()
+    values()
     for case in sorted(Path("cases").glob("*.json")):
         with tempfile.TemporaryDirectory() as root:
             replay(case, Path(root).resolve())
     with tempfile.TemporaryDirectory() as root:
         filesystem(Path(root).resolve())
+    with tempfile.TemporaryDirectory() as root:
+        home(Path(root).resolve())

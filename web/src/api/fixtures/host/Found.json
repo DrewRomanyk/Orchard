@@ -9,6 +9,9 @@
         "title": "New menu"
       }
     ],
+    "hints": [
+      "Switch in a file: The path has to name a file."
+    ],
     "problems": [
       "Switch in a file could not find it. There is no such file."
     ]

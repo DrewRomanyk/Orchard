@@ -29,6 +29,8 @@ pub struct Letter {
     /// Nobody may have counted them yet.
     pub mistakes: Option<i64>,
     pub pages: i64,
+    /// In somebody's words, so it is held.
+    pub to: Option<&'static str>,
     pub remarks: Vec<Remark>,
     pub more: bool,
 }
@@ -60,6 +62,7 @@ impl Letter {
             ("signed", Value::YesNo(self.signed)),
             ("pages", Value::Number(self.pages as f64)),
         ];
+        fields.extend((self.to).map(|to| ("to", Value::Text(to.into()))));
         fields.extend((self.mistakes).map(|n| ("mistakes", Value::Number(n as f64))));
         Look {
             title: "A letter".into(),
@@ -99,6 +102,7 @@ pub fn letters(digest: &str) -> OfKind {
         fields: vec![
             field("signed", Type::YesNo, false),
             field("pages", Type::Number, false),
+            field("to", Type::Text, false),
             field("mistakes", Type::Number, true),
         ],
         events: vec![
@@ -110,8 +114,12 @@ pub fn letters(digest: &str) -> OfKind {
             event("wrong", When::RisesTo("mistakes".into(), 1.0), How::Wake),
             event("drafted", When::Changes("version".into()), How::Batch),
             event("longer", When::Changes("pages".into()), How::Observe),
+            event("readdressed", When::Changes("to".into()), How::Batch),
             event("remarked", When::Entry("remark".into()), How::Wake),
         ],
+        sets: [("address", vec!["to"]), ("sign", vec!["signed"])]
+            .map(|(action, sets)| (action.into(), sets.into_iter().map(Into::into).collect()))
+            .into(),
     }
 }
 

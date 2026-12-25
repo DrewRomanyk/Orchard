@@ -461,6 +461,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         was: None,
         is: None,
         entry: None,
+        action_id: None,
         ..artifact_news()
     };
     let link = ArtifactLink {

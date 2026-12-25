@@ -146,6 +146,10 @@ pub struct KindAction {
     pub suggests: Vec<Condition>,
     /// They stand in every rule, whatever the owner chooses.
     pub always: Vec<Condition>,
+    /// If one of them is known not to hold, the action cannot work. They allow nothing.
+    pub possible_if: Vec<Condition>,
+    /// The fields that it changes itself.
+    pub sets: Vec<String>,
 }
 
 pub fn load_kinds(folders: &[PathBuf]) -> Loaded<Kind> {
@@ -190,7 +194,8 @@ pub struct Named {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Find {
     Found(Named),
-    NotMine,
+    /// Why, for an owner whose text no kind knows.
+    NotMine(String),
     Failed(String),
 }
 
@@ -361,6 +366,10 @@ struct ActionFile {
     suggests: Vec<ConditionFile>,
     #[serde(default)]
     always: Vec<ConditionFile>,
+    #[serde(default)]
+    possible_if: Vec<ConditionFile>,
+    #[serde(default)]
+    sets: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -379,6 +388,7 @@ struct InputFile {
     #[serde(default)]
     optional: bool,
     starts_with: Option<String>,
+    values_from: Option<String>,
     #[serde(default)]
     entries: Vec<String>,
 }
@@ -926,7 +936,7 @@ pub(crate) fn found(lines: Vec<Line>) -> Result<Find, String> {
     let (answer, body) = one_answer(lines)?;
     match &*answer {
         "found" => Ok(Find::Found(named(&body)?)),
-        "not_mine" => says(&body).map(|_| Find::NotMine),
+        "not_mine" => Ok(Find::NotMine(says(&body)?)),
         "failed" => Ok(Find::Failed(says(&body)?)),
         _ => Err(other(&answer)),
     }
@@ -1271,6 +1281,13 @@ fn action(
                 || "startsWith needs a field of the same type".into(),
             )?;
         }
+        if let Some(from) = &one.values_from {
+            let from = fields.iter().find(|field| field.field.name == *from);
+            let is_text = from.is_some_and(|from| from.field.of == Type::Text);
+            ensure(is_text && matches!(one.of, TypeFile::Choice), || {
+                "valuesFrom needs an input of the type choice and a field of the type text".into()
+            })?;
+        }
         if !one.entries.is_empty() {
             let is_there = |sort: &String| entries.iter().any(|(name, _)| name == sort);
             let is_text = matches!(one.of, TypeFile::Text) && one.starts_with.is_none();
@@ -1290,11 +1307,18 @@ fn action(
             at_most: one.at_most,
             optional: one.optional,
             starts_with: one.starts_with,
+            values_from: one.values_from,
             entries: one.entries,
         });
     }
     let suggests = conditions("suggests", file.suggests, fields)?;
     let always = conditions("always", file.always, fields)?;
+    let possible_if = conditions("possibleIf", file.possible_if, fields)?;
+    check_names("sets", file.sets.iter())?;
+    let is_field = |name: &String| fields.iter().any(|field| field.field.name == *name);
+    ensure(file.sets.iter().all(is_field), || {
+        "sets names a field that is not in fields".into()
+    })?;
     Ok(KindAction {
         name: file.name,
         title: file.title,
@@ -1308,6 +1332,8 @@ fn action(
         can_be_undone: file.can_be_undone,
         suggests,
         always,
+        possible_if,
+        sets: file.sets,
     })
 }
 

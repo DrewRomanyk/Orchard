@@ -7,14 +7,15 @@
   "description": "Read and edit one feature flag in a flagd file on this computer.",
   "command": ["python3", "-B", "./main.py"],
   "finds": [
-    { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/"] }
+    { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/", "~/"] }
   ],
   "fields": [
     { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "tones": { "on": "good" } },
     { "name": "default_variant", "title": "Default variant", "type": "text" },
     { "name": "targeting", "title": "Who gets what", "type": "choice", "values": ["static", "fractional", "more_complex"], "valueTitles": { "static": "the same for everyone", "fractional": "by share", "more_complex": "by other rules" } },
     { "name": "variant", "title": "First variant in the rule", "type": "text" },
-    { "name": "percent", "title": "Share that gets this variant (%)", "type": "number" }
+    { "name": "percent", "title": "Share that gets this variant (%)", "type": "number" },
+    { "name": "variants", "title": "All variants and their values", "type": "text" }
   ],
   "events": [
     { "name": "edited", "says": "The flag file changed", "when": { "field": "version", "changes": true }, "suggests": "observe" },
@@ -33,6 +34,7 @@
       "changes": "The flag is {state}.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "sets": ["state"],
       "seenByOthers": true,
       "canBeUndone": true
     },
@@ -47,6 +49,8 @@
       "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "possibleIf": [{ "field": "targeting", "is": "fractional" }],
+      "sets": ["variant", "percent", "targeting"],
       "seenByOthers": true,
       "canBeUndone": false
     },
@@ -61,6 +65,8 @@
       "changes": "When the flag is on, the rule assigns {variant} to about {percent}% of people.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "possibleIf": [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "fractional" }],
+      "sets": ["variant", "percent", "targeting"],
       "seenByOthers": true,
       "canBeUndone": false,
       "suggests": [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "fractional" }]
@@ -73,6 +79,7 @@
       "changes": "The default variant is {variant}.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "sets": ["default_variant"],
       "seenByOthers": true,
       "canBeUndone": false
     },
@@ -84,6 +91,8 @@
       "changes": "Orchard removes the rule and gives everyone {variant} by default.",
       "protects": "Orchard checks that nobody changed the file since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "possibleIf": [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "fractional" }],
+      "sets": ["default_variant", "targeting", "variant", "percent"],
       "seenByOthers": true,
       "canBeUndone": false
     }

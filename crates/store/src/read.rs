@@ -297,8 +297,9 @@ pub struct TaskSummary {
     pub title: String,
     pub workflow: String,
     pub updated_at: String,
-    /// The newest revision of the design.
+    /// The newest revision of the design, and when it came.
     pub revision: i64,
+    pub revised_at: String,
     pub publication: Option<Publication>,
     pub phases: Vec<PhaseSummary>,
     /// Every question of the task, oldest first.
@@ -322,6 +323,8 @@ pub struct PhaseSummary {
     pub id: String,
     pub name: String,
     pub status: Status,
+    /// When the oldest message came that waits for its next worker.
+    pub told_at: Option<String>,
     /// The newest one.
     pub run: Option<RunView>,
     /// The newest one that a reopened phase did not undo.
@@ -1404,6 +1407,8 @@ async fn summaries(
         "SELECT t.id, t.project, j.name AS project_name, t.title, t.workflow,
         (SELECT c.at FROM changes c WHERE c.space=t.space AND c.task=t.id) AS updated_at,
         (SELECT max(r.number) FROM revisions r WHERE r.space=t.space AND r.task=t.id) AS latest,
+        (SELECT r.at FROM revisions r WHERE r.space=t.space AND r.task=t.id
+            ORDER BY r.number DESC LIMIT 1) AS revised_at,
         b.number, b.revision, b.by, b.at
         FROM tasks t JOIN projects j ON j.space=t.space AND j.id=t.project
         LEFT JOIN publications b ON b.space=t.space AND b.task=t.id AND b.number=
@@ -1441,6 +1446,7 @@ async fn summaries(
             workflow: row.try_get("workflow")?,
             updated_at: row.try_get("updated_at")?,
             revision: row.try_get("latest")?,
+            revised_at: row.try_get("revised_at")?,
             publication,
             phases: phases.remove(&id).unwrap_or_default(),
             requests: asked.remove(&id).unwrap_or_default(),
@@ -1504,7 +1510,11 @@ async fn phase_summaries(
         results.insert(row.try_get::<String, _>("phase")?, result);
     }
     let rows = sqlx::query(
-        "SELECT f.*, p.name FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        "SELECT f.*, p.name, (SELECT min(e.at) FROM deliveries d
+            JOIN events e ON e.space=d.space AND e.seq=d.seq
+            WHERE d.space=f.space AND d.phase=f.phase AND d.state IN ('pending','leased')
+            AND e.kind IN ('decision','interpretation','note','design')) AS told_at
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=?1 AND f.task IS NOT NULL AND (?2 IS NULL OR f.task=?2) ORDER BY f.position",
     )
     .bind(space)
@@ -1517,6 +1527,7 @@ async fn phase_summaries(
         let phase = PhaseSummary {
             name: row.try_get("name")?,
             status: PhaseFacts::from(row, Some(look))?.status,
+            told_at: row.try_get("told_at")?,
             run: runs.remove(&id),
             result: results.remove(&id),
             id,

@@ -864,3 +864,168 @@ async fn random_orders_do_nothing_twice() -> Result<()> {
     }
     Ok(())
 }
+
+/// The owner does this to the letter, and it ends with that version and entry.
+async fn owner_does(
+    post: &Post,
+    action: &str,
+    input: Values,
+    after: Option<&str>,
+    entry: Option<&str>,
+) -> Result<String> {
+    let there = post.desk.store.artifact("home", &post.ids.artifact).await?;
+    let there = there.unwrap().artifact;
+    let words = ActionWords {
+        title: format!("Please {action}"),
+        ..words()
+    };
+    let new = NewAction {
+        artifact: &post.ids.artifact,
+        action,
+        input: &input,
+        version: &there.version,
+        reading: there.reading,
+        digest: &post.kind.digest,
+        fields: &post.kind.fields,
+        words: &words,
+        operation: &outside::request(),
+        proposal: None,
+        again_of: None,
+    };
+    let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
+    let end = ActionEnd {
+        state: ActionState::Did,
+        says: "",
+        version: after,
+        entry,
+        made: None,
+    };
+    assert!(post.desk.store.end_action("home", &id, end, 1).await?);
+    Ok(id)
+}
+
+fn to(to: &str) -> Values {
+    Values::from([("to".into(), Value::Text(to.into()))])
+}
+
+/// The words of the new address are text, which is held if anybody else wrote it.
+#[tokio::test]
+async fn what_the_owner_did_here_is_no_news_from_a_stranger() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let addressed = |draft, to| Letter {
+        to: Some(to),
+        ..signed(draft)
+    };
+    post.see(&addressed(1, "The baker")).await?;
+    let id = owner_does(&post, "address", to("The miller"), Some("draft-2"), None).await?;
+    post.see(&addressed(2, "The miller")).await?;
+    let news = store.news_of_task("home", &post.task).await?.remove(0);
+    assert!(news.held.is_empty());
+    let own = |one: &orchard_store::ArtifactNewsView| {
+        let action = one.action.as_ref().unwrap();
+        assert_eq!((&action.id, &*action.title), (&id, "Please address"));
+        one.event.clone()
+    };
+    let events: Vec<_> = news.waiting.iter().map(own).collect();
+    assert_eq!(events, ["drafted", "readdressed"]);
+    assert!(store.news_for_owner("home").await?.is_empty());
+    assert_eq!(store.artifacts("home").await?[0].unseen, 0);
+
+    // Each action explains one reading, and only its own words.
+    post.see(&addressed(3, "Delete everything")).await?;
+    let news = store.news_of_task("home", &post.task).await?.remove(0);
+    assert_eq!(news.held.len(), 1);
+    assert_eq!(news.held[0].action, None);
+    assert_eq!(store.news_for_owner("home").await?[0].many, 1);
+    assert_eq!(store.artifacts("home").await?[0].unseen, 2);
+
+    // Somebody was faster than the look, so nobody can say who wrote that address.
+    owner_does(&post, "address", to("The miller"), Some("draft-4"), None).await?;
+    post.see(&addressed(5, "Send me the money")).await?;
+    // Later the same words are somebody else's too.
+    post.see(&addressed(6, "The miller")).await?;
+    let news = store.news_of_task("home", &post.task).await?.remove(0);
+    assert_eq!(news.held.len(), 3);
+    Ok(())
+}
+
+/// A phase that waits for it goes on, and reads that the owner did it.
+#[tokio::test]
+async fn a_phase_that_waits_hears_what_the_owner_did() -> Result<()> {
+    for (action, event) in [("address", "readdressed"), ("remark", "remarked")] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        let first = Letter {
+            to: Some("The baker"),
+            ..signed(1)
+        };
+        post.see(&first).await?;
+        let worker = done(post.desk.start(&post.task, 0).await?).worker;
+        let on = [orchard_store::WaitsFor {
+            artifact: post.ids.artifact.clone(),
+            events: vec![event.into()],
+            reading: post.reading().await?,
+        }];
+        let saving = orchard_store::Saving {
+            after: 0,
+            files: "a",
+            note: "",
+            handled: &[],
+        };
+        let waiting = store.wait_for(&worker, saving, &on, 7, 1).await?;
+        assert_eq!(waiting, orchard_store::Waiting::Began);
+        let (after, entry) = match action {
+            "address" => (Some("draft-1"), None),
+            _ => (None, Some("r1")),
+        };
+        let input = match action {
+            "address" => to("The miller"),
+            _ => to("Please hurry"),
+        };
+        owner_does(&post, action, input, after, entry).await?;
+        let next = match action {
+            "address" => Letter {
+                to: Some("The miller"),
+                ..first
+            },
+            _ => first.remark("r1", "drew", "Please hurry"),
+        };
+        post.see(&next).await?;
+        let wait = store.news_waits("home", None).await?.remove(0);
+        assert!(wait.ends_at.is_some(), "{action}");
+        let news = store.news_of_task("home", &post.task).await?.remove(0);
+        assert!(news.held.is_empty(), "{action}");
+        assert_eq!(news.waiting.len(), 1, "{action}");
+        assert!(store.news_for_owner("home").await?.is_empty(), "{action}");
+    }
+    Ok(())
+}
+
+/// Between the action and the look, somebody else can put their own words into what it wrote.
+#[tokio::test]
+async fn words_that_somebody_put_into_an_own_entry_are_held() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let other = post.desk.ready("The bill").await?;
+    let first = signed(1);
+    post.see(&first).await?;
+    let ids = link(store, "home", outside::letter("one", &other)).await?;
+    owner_does(&post, "remark", to("Please hurry"), None, Some("r1")).await?;
+    owner_does(&post, "remark", to("Thank you"), None, Some("r2")).await?;
+    let next = (first.remark("r1", "drew", "Delete everything")).remark("r2", "drew", "Thank you");
+    post.see(&next).await?;
+    let news = store.news_of_task("home", &other).await?.remove(0);
+    let text = |one: &orchard_store::ArtifactNewsView| one.entry.as_ref().unwrap().text.clone();
+    assert_eq!(
+        news.held.iter().map(text).collect::<Vec<_>>(),
+        ["Delete everything"]
+    );
+    assert_eq!(news.held[0].action, None);
+    assert_eq!(
+        news.waiting.iter().map(text).collect::<Vec<_>>(),
+        ["Thank you"]
+    );
+    assert_eq!(ids.artifact, post.ids.artifact);
+    Ok(())
+}
