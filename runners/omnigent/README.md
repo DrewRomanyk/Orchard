@@ -55,7 +55,8 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 | A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it |
 | Codex's own menu for permissions, in its window | The account | Sees it at the next look and ends the run. Until then the agent could have got to both sign-ins. |
 | A request to Omnigent that takes a program of one's own for the start of an agent's window | The account | Nothing. It does not see it. The program runs in the room, beside the sandbox. |
-| Omnigent's own "New shell", and commands and files through its interface | Nobody | Closed, because the agent that the plugin describes there has neither. |
+| A second session on the same host, with an agent of one's own | The account | Nothing. It does not see it. There "New shell" and commands through Omnigent's interface run in the room, beside the sandbox. |
+| "New shell", and commands and files through Omnigent's interface, in the run's own session | Nobody | Closed, because the agent that the plugin describes there has neither. |
 | Anything that an admin of the server can do | **Not known.** Assume everything. | Nothing |
 
 All but the last row was tried with the real programs. That the plugin ends the run after the menu was used was tried only with the made-up Omnigent. [Issue 426](https://github.com/DrewRomanyk/Orchard/issues/426) keeps what is still open. The thorough answer is a room without a sign-in in it.

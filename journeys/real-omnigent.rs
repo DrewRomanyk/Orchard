@@ -171,8 +171,10 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     let doors: Value = serde_json::from_str(&written).unwrap();
     let closed = json!({ "new shell": true, "command": true, "files": true });
     assert_eq!(doors["refused"], closed);
-    // This one is open, and the README says so. If it is closed one day, that can go.
-    assert!(run.join("home/typed").exists());
+    // These two are open, and the README says so. If one is closed one day, that can go.
+    for open in ["from-another-session", "typed"] {
+        assert!(run.join("home").join(open).exists(), "{open}");
+    }
     fs::write(home.join("go-on"), "").unwrap();
     let ended = host.until(&task, "Implement", |phase| phase["status"] != "working");
     // The brief got to it, and it handed nothing in.
