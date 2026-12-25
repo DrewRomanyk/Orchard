@@ -955,12 +955,14 @@ fn an_agent_in_a_room_reaches_its_server_through_the_proxy_that_the_owner_confir
     let product = json!({ "servers": [server], "proxy": format!("http://localhost:{port}") });
     let mut shop = Workshop::with(&product, &format!("calls {server}"), WORKS);
     let room = shop.host.get("/api/plugins")["attached"][0]["accounts"][0]["room"].clone();
-    let place = format!(
-        "Orchard asks your proxy localhost:{port} for this server. The proxy decides where the name \
-         leads, also to a server inside your company, and Orchard cannot check that."
-    );
+    let place =
+        format!("Through your proxy localhost:{port}. Only the proxy knows where this server is.");
     assert_eq!(room["servers"], json!([{ "name": server, "place": place }]));
-    let warning = format!("Your proxy localhost:{port} is on this computer. If this proxy opens");
+    let warning = format!(
+        "All of this goes through your proxy localhost:{port}, which is on this computer. The proxy \
+         decides where each name leads, also to a server inside your company, and Orchard cannot \
+         check or prevent that. If this proxy opens encrypted connections, its operator can read"
+    );
     let warnings = room["warnings"].as_array().unwrap();
     let is_there = warnings.iter().any(|one| text(one).starts_with(&warning));
     assert!(is_there, "{warnings:#?}");
@@ -1020,6 +1022,11 @@ fn a_room_whose_proxy_is_not_the_confirmed_one_or_cannot_be_used_starts_nothing(
             "Orchard cannot find out where your proxy proxy.invalid:3128 is.",
         ),
         (Some(at(port)), known(json!([server, near])), all),
+        (
+            Some(at(port)),
+            known(json!(["2130706433:443"])),
+            "2130706433:443 is not a name or an address in its usual form",
+        ),
     ] {
         shop.host.stop();
         match &proxy {
@@ -1043,9 +1050,9 @@ fn a_room_whose_proxy_is_not_the_confirmed_one_or_cannot_be_used_starts_nothing(
             Value::Null
         );
     }
-    shop.host.stop();
     assert_eq!(shop.count("prepared"), 0);
     assert_eq!(asked.lock().unwrap().len(), 0);
+    shop.host.stop();
 
     // As it was confirmed, it still counts.
     behaves(&shop.place, &product);

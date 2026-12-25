@@ -347,14 +347,19 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(account).not.toContainText(FULL);
   await audit(page);
 
-  // The name leads elsewhere by now, while the owner still reads.
+  // Orchard was started with a proxy for these rooms, while the owner still reads.
   const now = roomy();
-  now.room!.servers[0]!.place = "This server is on the internet.";
+  now.room!.servers.forEach((server) => (server.place = "Through your proxy proxy.example:3128. Only the proxy knows where this server is."));
+  const decides = "The proxy decides where each name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
+  now.room!.warnings.splice(1, 0, `All of this goes through your proxy proxy.example:3128, which is in your own network. ${decides}`);
   plugin.accounts = [{ ...now, shown: "r2" }];
   orchard.mock.changed();
   const use = account.getByRole("button", { name: "Use Codex through t3-code" });
   await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("its closed room");
   await expect(use).toHaveAttribute("aria-disabled", "true");
+  await expect(beside("agents.example.com:443")).toContainText("Through your proxy proxy.example:3128.");
+  await expect(room).toContainText(decides);
+  await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await use.click();
   await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ theirs: "codex-abc", shown: "r2" });

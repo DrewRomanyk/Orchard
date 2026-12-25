@@ -246,6 +246,9 @@ print(json.dumps([says("{server}"), ask("localhost:{port}"), ask("127.0.0.1:{por
     for (server, why) in [
         (format!("localhost:{}", near.port), "is not on the internet"),
         (format!("localhost:{port}"), "is your proxy itself"),
+        ("10.1.2.3:443".into(), "is not on the internet"),
+        (format!("0x7f000001:{}", near.port), "in its usual form"),
+        (format!("2130706433:{}", near.port), "in its usual form"),
     ] {
         let mut stage = Stage::new();
         stage.servers = [(server, Reach::ThisComputer)].into();

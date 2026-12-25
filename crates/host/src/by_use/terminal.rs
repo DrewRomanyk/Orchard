@@ -425,7 +425,7 @@ fn held_to(account: &ByUse, is_enforced: bool) -> String {
         return format!(
             "During a run, Orchard keeps {name} from every address but {server}, and gets there only \
              through your proxy {proxy} at the place above. The proxy decides where {server} leads, \
-             also to a server inside your company, and Orchard cannot check that. If the proxy moves \
+             also to a server inside your company, and Orchard cannot check or prevent that. If the proxy moves \
              to another kind of place, add the account again. {name} {CAN_STILL}"
         );
     }

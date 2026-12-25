@@ -319,9 +319,8 @@ impl Facts {
                     place: match (reach, &self.proxy) {
                         (Some(reach), _) => format!("This server is {}.", place(*reach)),
                         (None, Some(Proxy { server, .. })) => format!(
-                            "Orchard asks your proxy {server} for this server. The proxy decides \
-                             where the name leads, also to a server inside your company, and \
-                             Orchard cannot check that."
+                            "Through your proxy {server}. Only the proxy knows where this server \
+                             is."
                         ),
                         (None, None) => "Orchard does not know where this server is.".into(),
                     },
@@ -363,7 +362,12 @@ impl Facts {
         });
         let proxy = self.proxy.as_ref().map(|proxy| {
             let place = place(proxy.place);
-            format!("Your proxy {} is {place}. {CAN_READ}", proxy.server)
+            format!(
+                "All of this goes through your proxy {}, which is {place}. The proxy decides where \
+                 each name leads, also to a server inside your company, and Orchard cannot check or \
+                 prevent that. {CAN_READ}",
+                proxy.server
+            )
         });
         [places, proxy, steers, trust]
             .into_iter()

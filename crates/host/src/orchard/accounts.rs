@@ -255,7 +255,7 @@ fn held(account: &ByUse) -> String {
         None => format!("{kept} It {CAN_STILL}"),
         Some(Proxy { server, .. }) => format!(
             "{kept} It gets there only through your proxy {server}, which decides where the address \
-             leads. Orchard cannot check that. {CAN_READ} The tool {CAN_STILL}"
+             leads. Orchard cannot check or prevent that. {CAN_READ} The tool {CAN_STILL}"
         ),
     }
 }
