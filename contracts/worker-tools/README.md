@@ -35,7 +35,9 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 
 **Why in parts:** agent tools cut a long answer or put it into a file, and Orchard does not hear of it. Codex does so at about 10,000 tokens, Claude Code at more than 50,000 characters. So no answer with a part has more than 20,000 bytes, and **a yes is refused until this run was given every part.** Orchard keeps that in memory. After a restart the Lead calls `take_messages` and reads again.
 
-The pieces come in this order: `phase`, `design`, `commit`, one `change` for each file, `changedTests`, `checks`, `reviews`, `workerSays` and `workerEvidence`. What the worker says of its own work stands last and under names that say so. Evidence of an earlier save or an earlier try is left out. A text that does not fit goes on in the next part, with its name again and `continued`.
+The pieces come in this order: `phase`, `design`, `commit`, one `change` for each file, `changedTests`, `checks`, `reviews`, `steered`, `workerSays` and `workerEvidence`. What the worker says of its own work stands last and under names that say so. Evidence of an earlier save or an earlier try is left out. A text that does not fit goes on in the next part, with its name again and `continued`.
+
+`steered` says that somebody also wrote to the agent in the product of its plugin, or that Orchard cannot tell, or not yet. It is not there if nobody did or if Orchard ran the agent itself. It sends nothing to the owner. If it turns out only after this run began to read, **the first yes is refused with that sentence**, and the next one counts. An "unknown" at the end of a run refuses nothing.
 
 A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner, so a Lead never judges what it cannot see.
 

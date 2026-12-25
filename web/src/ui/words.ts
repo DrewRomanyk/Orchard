@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -211,6 +211,12 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+/** Whether somebody else wrote to the agents of a result. No more than that: it says nothing about another session that changed the same files. */
+export function steeredSays({ word, products }: Steered): string {
+  const says = { yes: "Somebody also wrote", unknown: "Orchard cannot tell whether somebody also wrote", not_yet: "Orchard cannot tell yet whether somebody also wrote" }[word];
+  return `${says} to this agent in ${word === "yes" ? list(products) : products.join(" or ")}.`;
 }
 
 /** What nobody has written yet in a design. Only a remark: whoever approves it may want it like that. */

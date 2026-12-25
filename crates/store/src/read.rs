@@ -15,13 +15,14 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Named, PluginRun, Store,
+    Named, PluginRun, Steered, Store,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     pauses::{self, For, PauseView},
+    plugins::steered,
     projects::{budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, Finding},
@@ -207,6 +208,8 @@ pub struct ResultView {
     /// The heaviest first.
     pub findings: Vec<Finding>,
     pub at: String,
+    /// `None` if nobody wrote to its agents beside Orchard, and if no plugin ran any of them.
+    pub steered: Option<Steered>,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
     pub decision: Option<Decision>,
@@ -1371,6 +1374,7 @@ impl ResultView {
                 .and_then(Word::named),
             findings,
             at: row.try_get("at")?,
+            steered: None,
             offer: match row.try_get("was_offered")? {
                 true => Some(Offer {
                     with_lead: row.try_get("with_lead")?,
@@ -1487,9 +1491,12 @@ async fn phase_summaries(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
+    let mut steered = steered(&mut *tx, space, task, None).await?;
     let mut results = BTreeMap::new();
     for row in &rows {
-        results.insert(row.try_get::<String, _>("phase")?, ResultView::from(row)?);
+        let mut result = ResultView::from(row)?;
+        result.steered = steered.remove(&result.id);
+        results.insert(row.try_get::<String, _>("phase")?, result);
     }
     let rows = sqlx::query(
         "SELECT f.*, p.name FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase

@@ -259,6 +259,8 @@ pub(super) struct Tail {
     /// Bytes of text that the plugin gave since this was made, also if the log had no room.
     read: usize,
     model: Option<Named>,
+    /// What it said last about people who wrote to the agent, and whether that was at the end.
+    steered: Option<(Option<bool>, bool)>,
 }
 
 impl Tail {
@@ -509,6 +511,15 @@ impl Orchard {
                 self.changed();
             }
             tail.model = Some(named);
+        }
+        let steered = seen.facts.steered.flatten();
+        let is_over = matches!(seen.state, State::Over { .. });
+        // Most answers bring nothing new, so they write nothing.
+        if tail.steered != Some((steered, is_over)) {
+            if (self.store.record_steered(worker, steered, is_over)).await? {
+                self.changed();
+            }
+            tail.steered = Some((steered, is_over));
         }
         // It counts only once the store has the lines.
         let mut room = tail.room.clone();

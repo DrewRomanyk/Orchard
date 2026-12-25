@@ -59,6 +59,8 @@ State and facts are whole in each `seen`. Only lines can go missing, and then `m
 
 A line about something that left this computer is marked `sent`. The runner keeps it until it is confirmed. If it cannot, it ends the agent, and `missing` says `sent` for the rest of the run. A runner that cannot see such actions says so in `seesSent`.
 
+`steered` says whether a person wrote to this agent in the runner's own product, because such words change its work beside the approved design. That is a message, an answer to a question of the agent, or a command that ran there. What Orchard sent never counts, and neither does a command that was refused. `true` stays true for the run, whatever comes later. `false` is a claim: the runner read everything that was written in this run so far. After a gap it says `null` until it has read that part. `null` and a missing key are both unknown. **What counts in the end is the answer that says `over`,** because somebody can write just before. A product without a place to write is always `false`. It says nothing about another session that changes the same files.
+
 All text is untrusted, also a reason or a model's name.
 
 ## The models of an account

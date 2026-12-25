@@ -228,7 +228,12 @@ class Runner:
             state.update({"is": "over", "end": agent["end"]})
         return self.seen(
             state, lines, str(count), "sent" if agent["lost"] else missing, bool(agent["end"]),
+            self.is_steered(agent),
         )
+
+    def is_steered(self, agent):
+        """The product knows each message of a person, so no is no guess here."""
+        return agent["people"] > 0
 
     def wishes(self, agent):
         """The product says which kind each one is. If it did not, all would be permissions."""
@@ -238,8 +243,9 @@ class Runner:
             for wish in agent["wishes"]
         ]
 
-    def seen(self, state, lines=(), next_="0", missing="nothing", last=False):
+    def seen(self, state, lines=(), next_="0", missing="nothing", last=False, steered=None):
         facts = dict.fromkeys(("model", "effort", "tokens", "context", "agents", "commands"))
+        facts["steered"] = steered
         lines = [
             {"kind": line.get("kind", "said"), "text": line["text"], "sent": line["sent"]}
             for line in lines

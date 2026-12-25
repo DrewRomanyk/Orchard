@@ -228,6 +228,16 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             },
             generation: 1,
         }),
+        steered: match decision {
+            None => Some(SteeredWord::NotYet),
+            Some(ResultVerdict::Accepted) => None,
+            Some(ResultVerdict::SentBack) => Some(SteeredWord::Yes),
+        }
+        .map(|word| Steered {
+            word,
+            products: vec![s("T3 Code"), s("Omnigent")],
+            plugins: vec![s("t3-code"), s("omnigent")],
+        }),
         findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
             let found = |weight, place| Finding {
                 weight,

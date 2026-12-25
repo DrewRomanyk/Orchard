@@ -6,9 +6,9 @@ use std::{collections::BTreeSet, mem::take};
 
 use orchard_core::{delivery::RESULT, touched::Touched};
 use orchard_runner::{Changes, Commit, steers};
-use orchard_store::{Batch, Ran, Worker};
+use orchard_store::{Batch, Ran, Steered, Worker, Wrote};
 
-use super::{Orchard, Reply, SPACE, nothing_here, runner};
+use super::{Orchard, Reply, SPACE, nothing_here, runner, show};
 use crate::desk::{About, ResultPiece, ResultToRead};
 
 /// How many bytes of what changed a Lead reads for one result. The owner has a longer one.
@@ -30,14 +30,31 @@ const ENOUGH: usize = 1_000;
 pub struct Reading<P = Vec<ResultPiece>> {
     parts: Vec<P>,
     given: BTreeSet<usize>,
+    /// The plugins of which it says that somebody wrote to their agents.
+    steered: BTreeSet<String>,
 }
 
 impl Reading {
-    pub fn of(pieces: Vec<ResultPiece>) -> Self {
+    pub fn of(pieces: Vec<ResultPiece>, steered: BTreeSet<String>) -> Self {
         Self {
             parts: cut(pieces),
             given: BTreeSet::new(),
+            steered,
         }
+    }
+
+    /// One more part, if somebody wrote to an agent of a plugin that it does not name yet. The words
+    /// alone say nothing, because a product can get another name. Whoever adds it also says it, so it
+    /// counts as given.
+    pub fn add(&mut self, steered: &[String], says: ResultPiece) -> bool {
+        let known = self.steered.len();
+        self.steered.extend(steered.iter().cloned());
+        let is_news = self.steered.len() > known;
+        if is_news {
+            self.parts.push(vec![says]);
+            self.given.insert(self.parts.len());
+        }
+        is_news
     }
 }
 
@@ -54,6 +71,7 @@ impl Reading<String> {
         Self {
             parts,
             given: BTreeSet::new(),
+            steered: BTreeSet::new(),
         }
     }
 
@@ -173,6 +191,27 @@ fn piece(about: About, text: impl Into<String>) -> ResultPiece {
     }
 }
 
+/// The plugins of which it is certain.
+fn who_was_written_to(steered: &Steered) -> &[String] {
+    match steered.wrote {
+        Wrote::Yes => &steered.plugins,
+        Wrote::Unknown | Wrote::NotYet => &[],
+    }
+}
+
+/// Whether somebody else wrote to the agents of a result. `products` are the names of theirs.
+fn who_wrote(wrote: Wrote, products: &[String]) -> String {
+    let (says, and) = match wrote {
+        Wrote::Yes => ("Somebody also wrote", " and "),
+        Wrote::Unknown => ("Orchard cannot tell whether somebody also wrote", " or "),
+        Wrote::NotYet => (
+            "Orchard cannot tell yet whether somebody also wrote",
+            " or ",
+        ),
+    };
+    format!("{says} to this agent in {}.", products.join(and))
+}
+
 fn named(about: About, name: String, text: String) -> ResultPiece {
     ResultPiece {
         name: Some(name),
@@ -254,26 +293,46 @@ impl Orchard {
         worker: &Worker,
         result: &str,
     ) -> Reply<Option<String>> {
-        let missing = self.live.unread(worker, result);
-        if missing.as_ref().is_some_and(Vec::is_empty) {
-            return Ok(None);
-        }
         let offer = self.store.result_offer(SPACE, result).await?;
         if !offer.is_some_and(|offer| offer.with_lead) {
             // The store says what became of it.
             return Ok(None);
         }
-        let first = match missing {
-            None => "Call take_messages, and then read each part with read_result.".into(),
-            Some(parts) => {
+        // Only a yes. An "unknown" at the end of a run would hold up nearly every answer.
+        let steered = self.store.steered(SPACE, result).await?;
+        let news = steered.and_then(|one| {
+            let says = self.who_wrote(&one);
+            let is_news = (self.live).tells(worker, result, who_was_written_to(&one), says.clone());
+            is_news.then_some(says)
+        });
+        let missing = self.live.unread(worker, result);
+        let first = match (missing, news) {
+            (None, _) => "Call take_messages, and then read each part with read_result.".into(),
+            (Some(parts), None) if parts.is_empty() => return Ok(None),
+            (Some(parts), Some(news)) if parts.is_empty() => {
+                return Ok(Some(format!(
+                    "This came up since you began to read this result, so nothing was accepted: \
+                     {} Judge it again with that, and then answer.",
+                    news.text
+                )));
+            }
+            (Some(parts), news) => {
                 let parts: Vec<_> = parts.iter().map(|part| part.to_string()).collect();
-                format!("These parts are missing: {}.", parts.join(", "))
+                let news = news
+                    .map(|news| format!("{} ", news.text))
+                    .unwrap_or_default();
+                format!("{news}These parts are missing: {}.", parts.join(", "))
             }
         };
         Ok(Some(format!(
             "You have not read all of this result, so nothing was accepted. {first} Answer after \
              the last one."
         )))
+    }
+
+    fn who_wrote(&self, steered: &Steered) -> ResultPiece {
+        let products = show::named(&steered.plugins, &self.products());
+        piece(About::Steered, who_wrote(steered.wrote, &products))
     }
 
     async fn result_to_read(
@@ -352,13 +411,17 @@ impl Orchard {
             ),
             piece(About::Checks, lines(checks, "The project has none.")),
             piece(About::Reviews, lines(reviews, "None of this commit.")),
+        ]);
+        pieces.extend(found.steered.as_ref().map(|one| self.who_wrote(one)));
+        pieces.extend([
             piece(About::WorkerSays, &*found.summary),
             piece(
                 About::WorkerEvidence,
                 lines(evidence, "None for this commit."),
             ),
         ]);
-        let reading = Reading::of(pieces);
+        let steered = found.steered.as_ref().map_or(&[][..], who_was_written_to);
+        let reading = Reading::of(pieces, steered.iter().cloned().collect());
         let parts = reading.parts();
         self.live.reads(worker, result, reading);
         Ok(to_read(parts))
@@ -390,7 +453,7 @@ mod tests {
         let name = |n: usize| format!("{}{n}.rs", "a folder/".repeat(n * 60));
         let pieces = texts.iter().enumerate();
         let pieces = pieces.map(|(n, text)| named(About::Change, name(n), text.clone()));
-        let mut reading = Reading::of(pieces.collect());
+        let mut reading = Reading::of(pieces.collect(), BTreeSet::new());
         let of = reading.parts();
         assert_eq!(reading.missing().len(), of);
         let mut read: Vec<(String, String)> = vec![];
@@ -449,13 +512,31 @@ mod tests {
 
     #[test]
     fn a_part_counts_once_it_was_given() {
-        let mut reading = Reading::of(vec![piece(About::Design, "x".repeat(30_000))]);
+        let design = vec![piece(About::Design, "x".repeat(30_000))];
+        let mut reading = Reading::of(design, BTreeSet::new());
         assert_eq!(reading.missing(), [1, 2]);
         assert!(reading.give(0).is_none() && reading.give(3).is_none());
         for _ in 0..2 {
             reading.give(2).unwrap();
             assert_eq!(reading.missing(), [1]);
         }
+    }
+
+    /// A plugin that does not answer has no name for its product, only its ID.
+    #[test]
+    fn another_name_of_the_product_is_no_news_for_a_lead() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let says = |product: &str| {
+            let products = [product.to_owned()];
+            piece(About::Steered, who_wrote(Wrote::Yes, &products))
+        };
+        let first = vec![says("workshop")];
+        let mut reading = Reading::of(first, BTreeSet::from(["workshop".into()]));
+        assert!(!reading.add(&ids(&["workshop"]), says("Workshop")));
+        assert_eq!(reading.missing(), [1]);
+        assert!(reading.add(&ids(&["workshop", "other"]), says("Other")));
+        assert!(!reading.add(&ids(&["other", "workshop"]), says("Another")));
+        assert_eq!((reading.missing(), reading.parts()), (vec![1], 2));
     }
 
     #[test]
@@ -501,6 +582,6 @@ mod tests {
         let pieces = files
             .into_iter()
             .map(|(path, text)| named(About::Change, path, text));
-        assert!(Reading::of(pieces.collect()).parts() < 20);
+        assert!(Reading::of(pieces.collect(), BTreeSet::new()).parts() < 20);
     }
 }

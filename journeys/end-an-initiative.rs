@@ -1029,6 +1029,7 @@ const STILL: &[(&str, &str)] = &[
     ("log", "how the last worker ended"),
     ("log_from_plugin", "how the last worker ended"),
     ("name_model", "how the last worker ended"),
+    ("record_steered", "how the last worker ended"),
     ("reach", "how the last worker ended"),
     ("start_check", "a check that began before"),
     ("end_check", "a check that began before"),

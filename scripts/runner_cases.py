@@ -31,6 +31,8 @@ class Bench:
     patience = 5
     # Its agents run only in a room that Orchard builds, so they end with it.
     lives_in_a_room = False
+    # Its runner can always say whether a person wrote to the agent. Otherwise it may say unknown.
+    tells_who_wrote = False
     # A first message for each agent that a case needs.
     agents = {}
 
@@ -51,6 +53,7 @@ class Bench:
 
     def __getattr__(self, name):
         """starts() counts agents ever started, running() all their programs that live now.
+        write() is a person who writes to the agent in the product itself.
         sent() has the exact lines that must arrive, confirmed() those it may forget by now.
         secret() is what the runner signs in with. For a runner that needs a room, home() is the
         owner's folder, other_plugins() are those of others, and open_room() starts it.
@@ -662,9 +665,35 @@ class RunnerCases(unittest.TestCase):
 
     def test_what_nobody_reported_is_unknown_and_not_zero(self):
         now = self.world("finishes").begin().until("over")
-        # `asked` names what the product was asked for, and never who answered.
-        facts = {name: fact for name, fact in now["facts"].items() if name != "asked"}
+        # `asked` names what the product was asked for, and never who answered. `steered` has cases
+        # of its own.
+        others = ("asked", "steered")
+        facts = {name: fact for name, fact in now["facts"].items() if name not in others}
         self.assertEqual({name: fact for name, fact in facts.items() if fact is not None}, {})
+
+    def test_words_of_a_person_are_never_denied(self):
+        world = self.world().begin()
+        world.until("working")
+        world.bench.write("Leave the tests alone.")
+        end = time.monotonic() + world.bench.patience
+        while (told := self.steered(world.look(wait=200))) is False:
+            self.assertLess(time.monotonic(), end, "It says that nobody wrote")
+            time.sleep(0.02)
+        if world.bench.tells_who_wrote:
+            self.assertIs(told, True)
+
+    def test_what_orchard_sends_is_never_a_person(self):
+        world = self.world("wonders").begin()
+        now = world.until("waiting")
+        self.assertIsNot(self.steered(now), True)
+        self.needs(world, "answer")
+        question, answer = self.shown(now["state"]), now["state"]["on"][0]["options"][0]
+        self.assertEqual(world.ask("answer", **question, answer=answer)["is"], "taken")
+        told = self.steered(world.until("over"))
+        self.assertIs(told, False if world.bench.tells_who_wrote else None)
+
+    def steered(self, now):
+        return now["facts"].get("steered")
 
     # The optional calls.
 
