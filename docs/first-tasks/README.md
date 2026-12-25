@@ -31,6 +31,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `second_mount` | The same |
 | `agent_room` | The same |
 | `only_gateway` | The same. On macOS it is empty. |
+| `way_in` | The same, and `ps`. On macOS it is empty. |
 | `programs` | The same |
 | `checks` | The same, and `ps` |
 | `port` | The same, and `nettop`. On Linux it is empty. |
@@ -50,7 +51,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `plugin-runs` | The same |
 | `run-through-a-plugin` | The same |
 | `project-settings` | The same |
-| `try-a-result` | The same, and `nettop`. On Linux it is empty. |
+| `try-a-result` | The same, and `ps`. On macOS also `nettop`. |
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |

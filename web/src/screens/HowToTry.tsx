@@ -38,8 +38,7 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
         the program that serves the page. Saving it here starts nothing, and it is no check.
       </p>
       <p>
-        Trying a result runs code that an agent wrote. It is closed off from your files and from the internet. So far this works only
-        if Orchard runs on a Mac.
+        Trying a result runs code that an agent wrote. It is closed off from your files and from the internet.
       </p>
       <ul className="grid list-disc gap-1 pl-5.5 text-muted-foreground">
         <li>The program has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>

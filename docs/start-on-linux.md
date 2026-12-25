@@ -68,15 +68,32 @@ It should say "Checks run in a sandbox made by /usr/bin/bwrap". If not, it says 
 
 ## 4. Open it on your laptop
 
-Orchard answers only on the machine itself. In a second terminal **on the laptop**, make its port reachable there, and leave that open too. It opens on the laptop only, for nobody else in the network:
+Orchard answers only on the machine itself. Make its port reachable **on the laptop**, there only and for nobody else in the network. Write this into `~/.ssh/config` on the laptop, once, with your user and machine:
+
+```
+Host orchard-page
+    HostName <machine>
+    User <user>
+    ExitOnForwardFailure yes
+    LocalForward 127.0.0.1:4777 127.0.0.1:4777
+    LocalForward [::1]:4777 127.0.0.1:4777
+    LocalForward 127.0.0.1:21800 127.0.0.1:21800
+    LocalForward [::1]:21800 127.0.0.1:21800
+```
+
+Then start this in a second terminal on the laptop, and leave that open too:
 
 ```sh
-ssh -N -L 4777:127.0.0.1:4777 <user>@<machine>
+ssh -N orchard-page
 ```
 
 Then open the link that Orchard printed in Chrome on the laptop. It works once, for 10 minutes. Enter in Orchard's terminal prints a new one. You also need a new one after you quit the browser.
 
-- **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and forward `4801:127.0.0.1:4801`.
+- **Both numbers have to be the same.** Orchard answers only at the address it prints. If the laptop already uses 4777, start Orchard with `--port 4801`, for example, and write 4801 in place of 4777 everywhere in the block.
+- **The second port is for "Try it",** which opens the page of your project as a result changes it. Orchard always takes the first free number from 21800, and the page names it beside the link. If it is another one, write that one in place of 21800.
+- **`bind … Address already in use`** means that a program on the laptop has this number, and `ssh` has ended. Stop that program, or for 4777 take another port, and start `ssh` again.
+- **`bind [::1]… Cannot assign requested address`** means that the laptop has no IPv6. Leave out the two lines with `[::1]`.
+- **Keep all four lines otherwise.** A browser may ask at either address. With `ssh -L 4777:127.0.0.1:4777`, `ssh` says nothing if a program on the laptop has one of them, and the browser can then show that program and not the page from the machine.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
 
 ## 5. Your first task

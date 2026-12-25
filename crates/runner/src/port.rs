@@ -33,7 +33,7 @@ impl Attempt {
     /// that detached itself and whose parent ended before anyone looked counts as one too.
     ///
     /// Only for a room with [`crate::Network::Port`] on a Mac. On Linux nothing outside of a room
-    /// reaches its ports.
+    /// reaches its ports, and `WayIn` is the way to one.
     pub fn who_listens(&self, port: u16) -> Result<Listening> {
         if cfg!(target_os = "linux") {
             return failed("On Linux nobody outside of the room reaches its ports");
