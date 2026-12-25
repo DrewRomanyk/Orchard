@@ -603,14 +603,31 @@ pub fn waits_there() -> WaitsThere {
     }
 }
 
-pub fn pausing() -> Pausing {
-    let run = |task: Option<&str>| RunsNow {
+pub fn runs_now(task: Option<&str>) -> RunsNow {
+    RunsNow {
         phase_id: s("p-1"),
         generation: 3,
         name: s(task.map_or("Lead", |_| "Build")),
+        project_id: Some(s("pr-1")),
         task_id: task.map(s),
+        thread_id: None,
         title: task.map(|_| s("Quiet hours")),
-    };
+    }
+}
+
+pub fn thread_runs_now() -> RunsNow {
+    RunsNow {
+        phase_id: s("p-2"),
+        generation: 1,
+        name: s("Thread"),
+        project_id: None,
+        task_id: None,
+        thread_id: Some(s("h-1")),
+        title: Some(s("Why is the export slow?")),
+    }
+}
+
+pub fn pausing() -> Pausing {
     let start = |detail: Option<&str>| StartsThen {
         task_id: s("t-1"),
         title: s("Quiet hours"),
@@ -623,7 +640,7 @@ pub fn pausing() -> Pausing {
     };
     Pausing {
         newest: 2,
-        running: vec![run(Some("t-1")), run(None)],
+        running: vec![runs_now(Some("t-1")), runs_now(None)],
         starts: vec![
             start(None),
             start(Some("Codex has reached its limit for now.")),
@@ -911,6 +928,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         plugin: available.then(|| s("t3-code")),
+        confirmed_at: available.then(|| s(AT)),
         risk: available.then(|| Risk {
             says: s(
                 "T3 Code closes the agent's thread, but can't prove that every program it \
@@ -1111,6 +1129,7 @@ pub fn plugin() -> Plugin {
             room: Some(closed_room()),
         }],
         agreed_at: Some(s("2026-12-23T09:00:00Z")),
+        yes_at: Some(s("2026-12-23T09:00:00Z")),
         sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
         why: Some(s("It took too long.")),
         blocked: Some(s("runner.json is missing.")),
@@ -1184,6 +1203,10 @@ fn new_wait() -> Value {
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
+        (
+            "TakeBackYes",
+            json!({"requestId": "1", "at": AT, "stops": [{"phaseId": "p", "generation": 3}]}),
+        ),
         (
             "StartThread",
             json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),

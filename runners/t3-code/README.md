@@ -68,7 +68,7 @@ Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's
 
 **What you allow:** the sign-in reaches every project and thread in T3 Code, and can change its settings. It lasts 30 days. After that, or whenever you like, do the same steps again. A new sign-in harms no run that is under way.
 
-**How to take it back:** list the sessions, find the one with `client: Orchard`, and end it by the long name above it. Orchard then says "T3 Code no longer accepts Orchard's sign-in" and can start and stop nothing there. So stop its runs first.
+**How to take it back:** list the sessions, find the one with `client: Orchard`, and end it by the long name above it. Orchard then says "T3 Code no longer accepts Orchard's sign-in" and can start and stop nothing there. So stop its runs first. **To only take back your yes in Orchard,** use the button on the Accounts page. It ends the runs there, and the sign-in stays.
 
 ```sh
 ~/.t3/bin/t3 auth session list

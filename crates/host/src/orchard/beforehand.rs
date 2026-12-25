@@ -140,9 +140,11 @@ impl Orchard {
         if self.mark_of(account) == *shown {
             return Ok(());
         }
-        if self.of_plugin(account).is_some() {
-            let why = "You confirmed this account again since this page showed it.";
-            return Err(outdated(why));
+        if let Some(known) = self.of_plugin(account) {
+            return Err(outdated(match known.holds {
+                true => "You confirmed this account again since this page showed it.",
+                false => "You took back your yes to this account since this page showed it.",
+            }));
         }
         if shown.is_some() {
             return Err(outdated("Another person is signed in to this account now."));

@@ -6,7 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { accountName, phaseWord } from "../ui/words.ts";
+import { accountName, isStopping, phaseWord } from "../ui/words.ts";
 import { nextOf } from "./Next.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
@@ -48,6 +48,7 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
 }
 
 function wordOf(phase: Phase, task: Task): string {
+  if (phase.status === "stopped" && phase.run && isStopping(phase.run)) return "Being stopped";
   if (phase.status === "result" && phase.result?.offer?.with === "lead") return "With the Lead";
   if (phase.status !== "asks") return phaseWord[phase.status];
   const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");

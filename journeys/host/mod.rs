@@ -221,6 +221,8 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
+        read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
@@ -230,6 +232,8 @@ impl OwnerDesk for Desk {
         tap opened_draft(OpenedDraft) -> Vec<Draft> = vec![samples::draft()];
         tap throw_away_draft(ThrowAwayDraft) -> Vec<Draft> = vec![samples::draft()];
         tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
+        tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
+        tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);

@@ -216,7 +216,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Pausing", vec![json(&pausing())]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
-    add("RunsNow", pausing().running.iter().map(json).collect());
+    let mut running = pausing().running;
+    running.push(thread_runs_now());
+    add("RunsNow", running.iter().map(json).collect());
     add("StartsThen", pausing().starts.iter().map(json).collect());
     add(
         "Proposal",
@@ -287,6 +289,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         sign_in: None,
         why: None,
         blocked: None,
+        yes_at: None,
         ..plugin()
     };
     let unused = Reader {
@@ -576,6 +579,7 @@ fn the_host_reads_what_the_client_sends() {
             "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
             "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
+            "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
