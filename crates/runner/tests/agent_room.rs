@@ -836,7 +836,9 @@ fn a_restart_settles_what_no_note_can_tell() {
         None,
         Some(&b""[..]),
         Some(b"{"),
-        Some(br#"{"above":[1],"agent":null}"#),
+        // Nobody is above this guard who takes in others. In a container that would be the first process,
+        // and it also has what the other tests here leave without a parent.
+        Some(br#"{"above":[],"agent":null}"#),
     ];
     for (note, guard) in notes
         .iter()
