@@ -7,6 +7,7 @@
   { "why": "values of something that is no choice", "file": "kind.json", "change": { "fields": [{ "name": "percent", "title": "Percent", "type": "number", "values": ["a", "b"] }] } },
   { "why": "a field called version, which each kind has", "file": "kind.json", "change": { "fields": [{ "name": "version", "title": "Version", "type": "text" }] } },
   { "why": "an event with two rules", "file": "kind.json", "change": { "events": [{ "name": "off", "says": "It is off", "when": { "field": "state", "becomes": "off", "changes": true }, "suggests": "wake" }] } },
+  { "why": "an event with a name of Orchard's", "file": "kind.json", "change": { "events": [{ "name": "gone", "says": "It is gone", "when": { "field": "version", "changes": true }, "suggests": "wake" }] } },
   { "why": "an event that says it is urgent", "file": "kind.json", "change": { "events": [{ "name": "off", "says": "It is off", "when": { "field": "state", "becomes": "off" }, "suggests": "start" }] } },
   { "why": "looking every second", "file": "kind.json", "change": { "every": 1 } },
   { "why": "nothing about what it reaches", "file": "kind.json", "change": { "reaches": [] } },

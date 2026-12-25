@@ -9,7 +9,7 @@
           "percent": 10,
           "owner": "Kim",
           "test": {
-            "about": "129e41bbf7d0",
+            "about": "5d0f9289f63d",
             "says": "failed"
           }
         }
@@ -27,7 +27,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "129e41bbf7d0",
+            "version": "5d0f9289f63d",
             "fields": {
               "state": "on",
               "percent": 10,
@@ -51,7 +51,7 @@
           "percent": 20,
           "owner": "Kim",
           "test": {
-            "about": "cd17a51de5cc",
+            "about": "97ed862b9d81",
             "says": "failed"
           }
         }
@@ -69,7 +69,7 @@
           "id": "{folder}/menu.switch.json",
           "reading": {
             "title": "New menu",
-            "version": "cd17a51de5cc",
+            "version": "97ed862b9d81",
             "fields": {
               "state": "on",
               "percent": 20,

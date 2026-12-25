@@ -14,7 +14,7 @@
         "question": "act",
         "artifact": {
           "id": "{folder}/menu.switch.json",
-          "version": "129e41bbf7d0"
+          "version": "5d0f9289f63d"
         },
         "action": "set_percent",
         "input": {
@@ -26,7 +26,7 @@
         {
           "did": {
             "says": "25 % of the people get it now.",
-            "version": "8cc913c92e7a"
+            "version": "8c650eb7658a"
           }
         }
       ],
@@ -45,7 +45,7 @@
         "question": "act",
         "artifact": {
           "id": "{folder}/menu.switch.json",
-          "version": "129e41bbf7d0"
+          "version": "5d0f9289f63d"
         },
         "action": "set_percent",
         "input": {
@@ -57,7 +57,7 @@
         {
           "did": {
             "says": "It was changed before.",
-            "version": "8cc913c92e7a"
+            "version": "8c650eb7658a"
           }
         }
       ]
@@ -67,7 +67,7 @@
         "question": "did_it",
         "artifact": {
           "id": "{folder}/menu.switch.json",
-          "version": "129e41bbf7d0"
+          "version": "5d0f9289f63d"
         },
         "action": "set_percent",
         "input": {
@@ -79,7 +79,7 @@
         {
           "did": {
             "says": "The file has this change.",
-            "version": "8cc913c92e7a"
+            "version": "8c650eb7658a"
           }
         }
       ]
@@ -89,7 +89,7 @@
         "question": "act",
         "artifact": {
           "id": "{folder}/menu.switch.json",
-          "version": "129e41bbf7d0"
+          "version": "5d0f9289f63d"
         },
         "action": "set_percent",
         "input": {
@@ -116,7 +116,7 @@
         "question": "did_it",
         "artifact": {
           "id": "{folder}/menu.switch.json",
-          "version": "129e41bbf7d0"
+          "version": "5d0f9289f63d"
         },
         "action": "set_percent",
         "input": {

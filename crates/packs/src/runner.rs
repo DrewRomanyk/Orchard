@@ -11,7 +11,7 @@ use crate::{
     extension::{check_command, command},
     files::{FINDER, Folder, GIT},
     load_all, object_of_this_format,
-    run::search_path,
+    program::search_path,
 };
 
 const FILE: &str = "runner.json";
