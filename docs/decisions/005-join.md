@@ -64,6 +64,8 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
+| `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
+| `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
 | `POST /api/threads` | `signedIn` | `text` `accountId` `asks` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks` `reviewed`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |

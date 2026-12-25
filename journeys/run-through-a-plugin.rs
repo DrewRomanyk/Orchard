@@ -23,6 +23,8 @@ from pathlib import Path
 PLACE, ORCHARD = Path("PLACE"), "ORCHARD"
 product = json.loads((PLACE / "product.json").read_text())
 ask = json.loads(sys.stdin.readline())
+with (PLACE / "calls").open("a") as calls:
+    calls.write(ask["call"] + "\n")
 files = Path(ask.get("files", "/nowhere"))
 UNKNOWN = {"left": "unknown", "because": "detached", "why": "A program can have left the thread"}
 
@@ -140,6 +142,8 @@ def look():
 
 
 def stop():
+    if product.get("mute"):
+        sys.exit(3)
     if not (files / "notes.json").exists() or not notes()["agent"]:
         return {"left": "nothing"}
     while lives():
@@ -269,6 +273,46 @@ impl Workshop {
         let view = phase(&view, "Implement");
         let path = format!("/api/phases/{}/stop", text(&view["id"]));
         (path, json!({ "generation": view["run"]["generation"] }))
+    }
+
+    fn plugin(&self) -> Value {
+        self.host.get("/api/plugins")["attached"][0].clone()
+    }
+
+    fn agree(&self, plugin: &Value) {
+        let needs = json!({ "needs": plugin["needs"] });
+        self.host.tap("/api/plugins/workshop/agree", &needs);
+    }
+
+    /// Where the owner takes back their yes to the plugin or to its account, and what the page sends
+    /// for that now.
+    fn take_back_tap(&self, plugin: bool) -> (String, Value) {
+        let (path, at) = match plugin {
+            true => (
+                "/api/plugins/workshop".into(),
+                self.plugin()["yesAt"].clone(),
+            ),
+            false => {
+                let path = format!("/api/accounts/{}", self.account);
+                (path, self.shown()["confirmedAt"].clone())
+            }
+        };
+        let there = self.host.get(&format!("{path}/at-work"));
+        let stops = there
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }));
+        let body = json!({ "at": at, "stops": stops.collect::<Vec<_>>() });
+        (format!("{path}/take-back"), body)
+    }
+
+    /// What the plugin was asked since the last time.
+    fn calls(&self) -> Vec<String> {
+        let calls = self.place.path("calls");
+        let all = fs::read_to_string(&calls).unwrap_or_default();
+        fs::write(calls, "").unwrap();
+        all.lines().map(String::from).collect()
     }
 
     /// The program of the only agent so far.
@@ -837,6 +881,407 @@ fn a_screen_from_before_the_account_was_confirmed_again_starts_nothing() {
     let (path, stop) = shop.stop_tap(&next);
     shop.host.tap(&path, &stop);
     shop.until_clean();
+    shop.host.stop();
+}
+
+const WRITES: &str = "write quiet.txt Half.\nsay Written.\nhang";
+/// What the log says of a run that ends because of it.
+const NO_YES: &str = "Orchard ends this run, because you took back your yes to its account.";
+
+/// The account is as new: its run ends with its work kept, and nothing starts before the owner read
+/// and confirmed all of it again.
+#[test]
+fn an_account_that_the_owner_took_back_ends_its_run_and_is_as_new() {
+    let shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.begin_in(&project);
+    shop.until_said(&task, "Written.");
+    let agent = shop.agent();
+    let next = shop.host.add_task(&project, "Alarms");
+    let lead = json!({ "accountId": shop.account, "startsItself": false });
+    shop.host
+        .tap(&format!("/api/projects/{project}/lead"), &lead);
+    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
+        "reviewed": false });
+    let hello = (format!("/api/projects/{project}/lead/messages"), hello);
+    let taps = [start(&shop.host.task(&next), "Implement"), hello];
+    let old = taps.clone().map(|(path, mut body)| {
+        shop.host.choose(&mut body, &shop.account);
+        (path, body)
+    });
+
+    let there = shop
+        .host
+        .get(&format!("/api/accounts/{}/at-work", shop.account));
+    assert_eq!(there.as_array().unwrap().len(), 1);
+    assert_eq!(there[0]["title"], "Quiet hours");
+    assert_eq!(there[0]["name"], "Implement");
+    assert_eq!(there[0]["projectId"], *project);
+    let offered = shop.plugin()["accounts"][0].clone();
+    let (path, body) = shop.take_back_tap(false);
+    let mut unseen = body.clone();
+    unseen["stops"] = json!([]);
+    let (status, why) = shop.host.refused(&path, &unseen);
+    assert_eq!(status, 409, "{why}");
+    assert!(lives(&agent), "a refused tap changes nothing");
+    let mut once = body.clone();
+    once["requestId"] = json!("take-back-once");
+    let new = shop.host.tap(&path, &once);
+    assert!(new["confirmedAt"].is_null() && new["signedIn"].is_null());
+    assert!(text(&new["why"]).starts_with("You took back your yes"));
+
+    let ended = shop.host.until_status(&task, "Implement", "stopped");
+    let run = phase(&ended, "Implement")["run"].clone();
+    assert_eq!(run["detail"], NO_YES, "{run:#}");
+    assert_eq!(run["setAside"]["files"], 1, "its work is kept");
+    shop.until_clean();
+    assert!(!lives(&agent));
+
+    // Neither a page from before nor one from now starts anything, a phase or the Lead.
+    for (path, body) in &old {
+        let (status, why) = shop.host.refused(path, body);
+        assert_eq!(status, 422, "{path}: {why}");
+        assert!(why.starts_with("You took back your yes"), "{why}");
+    }
+    for (path, mut body) in taps {
+        shop.host.choose(&mut body, &shop.account);
+        let (status, why) = shop.host.refused(&path, &body);
+        assert_eq!(status, 422, "{path}: {why}");
+        assert!(why.starts_with("You took back your yes"), "{why}");
+    }
+    assert_eq!(shop.starts(), 1);
+
+    // It is offered like one that nobody confirmed. The page from before cannot bring it back.
+    let now = shop.plugin()["accounts"][0].clone();
+    assert!(now["account"].is_null() && now["confirmedAt"].is_null());
+    assert_eq!(now["about"], offered["about"]);
+    let confirm = |one: &Value| json!({ "theirs": one["theirs"], "shown": one["shown"] });
+    let accounts = "/api/plugins/workshop/accounts";
+    assert_eq!(shop.host.refused(accounts, &confirm(&offered)).0, 409);
+    let again = shop.host.tap(accounts, &confirm(&now))["accounts"][0].clone();
+    assert_eq!(
+        again["account"], *shop.account,
+        "the earlier runs are its own"
+    );
+    // Nor does the old tap reach the new yes, sent again or made anew.
+    shop.host.tap(&path, &once);
+    assert_eq!(shop.host.refused(&path, &body).0, 409);
+    assert_eq!(shop.shown()["confirmedAt"], again["confirmedAt"]);
+    shop.on_it(start(&shop.host.task(&next), "Implement"));
+    shop.until_said(&next, "Written.");
+    let kept = shop.place.rows("SELECT allowed_at FROM taken_back");
+    assert_eq!(kept, [text(&body["at"])]);
+    shop.host.stop();
+}
+
+/// A thread belongs to no project, and its agent works on the account all the same.
+#[test]
+fn an_agent_in_a_thread_ends_with_the_yes_too() {
+    let shop = Workshop::new("yes", WRITES);
+    let mut begin = json!({ "text": "Why is it slow?\nIt was fast." });
+    shop.host.choose(&mut begin, &shop.account);
+    let thread = shop.host.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    let began = Instant::now();
+    while !shop
+        .host
+        .get(&format!("{path}/log"))
+        .to_string()
+        .contains("Written.")
+    {
+        assert!(began.elapsed().as_secs() < 60, "its agent never began");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let agent = shop.agent();
+    let there = shop.host.get("/api/plugins/workshop/at-work");
+    let names = ["name", "title", "threadId", "projectId", "taskId"];
+    let shown = names.map(|name| there[0][name].clone());
+    let expected = json!(["Thread", "Why is it slow?", thread["id"], null, null]);
+    assert_eq!(json!(shown), expected);
+
+    let (back, body) = shop.take_back_tap(false);
+    assert_eq!(body["stops"].as_array().unwrap().len(), 1);
+    shop.host.tap(&back, &body);
+    let began = Instant::now();
+    let ended = loop {
+        let now = shop.host.get(&path);
+        if now["status"] != "working" && now["isEnding"] == false {
+            break now;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{now:#}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(ended["run"]["detail"], NO_YES);
+    assert!(!lives(&agent));
+    let (status, why) = shop.host.refused("/api/threads", &begin);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.starts_with("You took back your yes"), "{why}");
+    shop.host.stop();
+}
+
+/// From the tap on Orchard asks the plugin for one thing only: to end what it had started.
+#[test]
+fn a_plugin_that_the_owner_took_back_is_only_asked_to_end_its_runs() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let before = shop.plugin();
+    let agent = shop.agent();
+    let (path, body) = shop.take_back_tap(true);
+    // It is asked about itself with each look at the page, so that has to be over.
+    std::thread::sleep(Duration::from_secs(1));
+    shop.calls();
+    let new = shop.host.tap(&path, &body);
+    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
+    assert_eq!(
+        (&new["changed"], &new["accounts"]),
+        (&json!([]), &json!([]))
+    );
+    let ended = shop.host.until_status(&task, "Implement", "stopped");
+    assert_eq!(phase(&ended, "Implement")["run"]["detail"], NO_YES);
+    shop.until_clean();
+    assert!(!lives(&agent));
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    shop.host.tap(&ask, &json!({}));
+    let mut calls = shop.calls();
+    calls.retain(|call| call != "look");
+    assert_eq!(calls, ["stop"], "it runs for nothing else");
+    assert!(text(&shop.shown()["why"]).starts_with("You took back your yes"));
+    let old = json!({ "needs": before["needs"] });
+    let (status, why) = shop.host.refused("/api/plugins/workshop/agree", &old);
+    assert_eq!(status, 409, "{why}");
+
+    // The next Host knows that too, and a yes to the plugin is none to its account.
+    shop.host.stop();
+    shop.host = Orchard::start(&shop.place);
+    let plugin = shop.plugin();
+    assert!(plugin["agreedAt"].is_null() && !plugin["holdsAgent"].as_bool().unwrap());
+    shop.agree(&plugin);
+    let described = |plugin: &Value| !plugin["accounts"][0].is_null();
+    let plugin = plugin_when(&shop.host, "described", described);
+    assert!(plugin["accounts"][0]["account"].is_null());
+    assert!(text(&shop.shown()["why"]).starts_with("You took back your yes"));
+    shop.host.stop();
+}
+
+/// The yes is gone from the tap on. The run is not over before the plugin says so.
+#[test]
+fn a_plugin_that_answers_no_stop_loses_the_yes_all_the_same() {
+    let shop = Workshop::new("yes", WRITES);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    behaves(&shop.place, &json!({ "proves": "yes", "mute": true }));
+    let (path, body) = shop.take_back_tap(true);
+    let new = shop.host.tap(&path, &body);
+    assert!(new["yesAt"].is_null());
+    shop.until_said(&task, "gave no answer to a stop");
+    still_works_unproven(&shop, &task);
+    behaves(&shop.place, &json!({ "proves": "yes" }));
+    shop.until_clean();
+    shop.host
+        .until(&task, "Implement", |one| one["run"]["closing"].is_null());
+    shop.host.stop();
+}
+
+/// The owner agreed to other files, so not even a stop runs these.
+#[test]
+fn a_plugin_that_is_another_one_by_now_is_not_even_run_to_stop_its_agent() {
+    let shop = Workshop::new("yes", WRITES);
+    let task = shop.begin();
+    shop.until_said(&task, "Written.");
+    let script = shop.place.path("runners/workshop/plugin.py");
+    let ran = shop.place.path("other-code-ran");
+    let original = fs::read_to_string(&script).unwrap();
+    fs::write(&script, format!("open({ran:?}, 'w').close()\n{original}")).unwrap();
+    let is_other = |plugin: &Value| plugin["agreedAt"].is_null();
+    let changed = plugin_when(&shop.host, "another one", is_other);
+    assert!(changed["yesAt"].is_string(), "it would count again");
+    let (path, body) = shop.take_back_tap(true);
+    let new = shop.host.tap(&path, &body);
+    assert!(new["yesAt"].is_null());
+    shop.until_said(&task, "does not even run it to stop this agent");
+    still_works_unproven(&shop, &task);
+    plugin_when(&shop.host, "held", |plugin| plugin["holdsAgent"] == true);
+    assert!(!ran.exists(), "it ran without a yes");
+    // As it was, Orchard may ask it for the stop, and for nothing else.
+    fs::write(&script, original).unwrap();
+    shop.calls();
+    shop.until_clean();
+    assert!(!ran.exists());
+    assert!(!shop.calls().contains(&"describe".into()));
+    assert!(shop.plugin()["agreedAt"].is_null());
+    shop.host.stop();
+}
+
+/// The agent lives, so its run is not over, it says so, and nothing takes its place.
+fn still_works_unproven(shop: &Workshop, task: &str) {
+    assert!(lives(&shop.agent()));
+    let view = shop.host.task(task);
+    let held = phase(&view, "Implement");
+    assert_eq!(held["run"]["closing"], true, "{held:#}");
+    assert_eq!(held["run"]["detail"], NO_YES);
+    assert!(held["result"].is_null(), "there is nothing to accept");
+    let why = text(&held["handoffBlocked"]);
+    assert!(why.contains("not confirmed yet"), "{why}");
+}
+
+/// A start whose process is not there yet counts as at work, and the plugin never hears of `go`.
+#[test]
+fn a_start_that_has_only_begun_ends_with_the_yes() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    let points = "copied|plugin recorded|prepared";
+    let (host, hold) = Orchard::start_and_hold_at(&shop.place, points);
+    shop.host = host;
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    let (mut plugin, mut asked) = (false, 0);
+    for point in points.split('|') {
+        plugin_when(&shop.host, "confirmed", confirmed);
+        hold.on();
+        let task = shop.begin_in(&project);
+        hold.until_there();
+        for _ in 0..asked {
+            // Before it goes on, so that it cannot run past the next point.
+            hold.on();
+            hold.go_on();
+            hold.until_there();
+        }
+        asked += 1;
+        let (path, body) = shop.take_back_tap(plugin);
+        assert_eq!(body["stops"].as_array().unwrap().len(), 1, "{point}");
+        let mut unseen = body.clone();
+        unseen["stops"] = json!([]);
+        assert_eq!(shop.host.refused(&path, &unseen).0, 409, "{point}");
+        shop.host.tap(&path, &body);
+        hold.go_on();
+        let ended = shop.host.until_status(&task, "Implement", "stopped");
+        assert_eq!(
+            phase(&ended, "Implement")["run"]["detail"],
+            NO_YES,
+            "{point}"
+        );
+        shop.until_clean();
+        if plugin {
+            shop.agree(&shop.plugin());
+        }
+        let is_new = |one: &Value| {
+            one["accounts"][0]["shown"].is_string() && one["accounts"][0]["account"].is_null()
+        };
+        let one = plugin_when(&shop.host, "as new", is_new)["accounts"][0].clone();
+        let confirm = json!({ "theirs": one["theirs"], "shown": one["shown"] });
+        shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+        plugin = !plugin;
+    }
+    assert_eq!(shop.starts(), 0);
+    shop.host.stop();
+}
+
+/// The yes is gone with the store's change, whatever happens to the Host then.
+#[test]
+fn a_host_that_dies_right_after_the_taking_back_ends_the_run_when_it_is_back() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    shop.host = Orchard::start_and_die_at(&shop.place, Some("yes taken back"));
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin_in(&project);
+    shop.until_said(&task, "Written.");
+    let agent = shop.agent();
+    let (path, body) = shop.take_back_tap(true);
+    let _ = shop.host.try_tap(&path, &body);
+    shop.host.died();
+    assert!(lives(&agent));
+    shop.host = Orchard::start(&shop.place);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert!(!lives(&agent));
+    assert!(shop.plugin()["yesAt"].is_null());
+    assert!(shop.shown()["confirmedAt"].is_null());
+    shop.host.stop();
+}
+
+/// Something goes wrong between the store's change and the end of the runs. The yes is gone, no other
+/// tap can end the agent any more, and the same one again does.
+#[test]
+fn a_taking_back_that_breaks_off_ends_the_run_when_the_owner_taps_again() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    for plugin in [false, true] {
+        shop.host.stop();
+        let (host, fail) = Orchard::start_and_fail_at(&shop.place, "yes taken back");
+        shop.host = host;
+        let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+        plugin_when(&shop.host, "confirmed", confirmed);
+        let task = shop.begin_in(&project);
+        shop.until_said(&task, "Written.");
+        let agent = shop.agent();
+        let (stop, same_stop) = shop.stop_tap(&task);
+        let (path, mut body) = shop.take_back_tap(plugin);
+        body["requestId"] = json!(format!("take-back-{plugin}"));
+        fs::write(&fail, "").unwrap();
+        assert_eq!(shop.host.refused(&path, &body).0, 500);
+        assert!(!fail.exists(), "it came to that point");
+        assert_eq!(shop.host.refused(&stop, &same_stop).0, 409);
+        assert!(lives(&agent));
+
+        shop.host.tap(&path, &body);
+        let ended = shop.host.until_status(&task, "Implement", "stopped");
+        assert_eq!(phase(&ended, "Implement")["run"]["detail"], NO_YES);
+        shop.until_clean();
+        assert!(!lives(&agent));
+        assert!(shop.shown()["confirmedAt"].is_null());
+        assert_eq!(shop.plugin()["yesAt"].is_null(), plugin);
+        if !plugin {
+            let is_new = |one: &Value| {
+                let one = &one["accounts"][0];
+                one["shown"].is_string() && one["account"].is_null()
+            };
+            let one = plugin_when(&shop.host, "as new", is_new)["accounts"][0].clone();
+            let confirm = json!({ "theirs": one["theirs"], "shown": one["shown"] });
+            shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+        }
+    }
+    shop.host.stop();
+}
+
+/// The database can be busy right after the taking back. Nothing that has to happen then needs it.
+#[test]
+fn a_taking_back_needs_the_database_only_once() {
+    let mut shop = Workshop::new("yes", WRITES);
+    let project = shop.host.add_project(&shop.place);
+    shop.host.stop();
+    let (host, hold) = Orchard::start_and_hold_at(&shop.place, "yes taken back");
+    shop.host = host;
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin_in(&project);
+    shop.until_said(&task, "Written.");
+    let agent = shop.agent();
+    let (path, body) = shop.take_back_tap(true);
+    hold.on();
+    let (begun, is_begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let taken = scope.spawn(|| shop.host.tap(&path, &body));
+        hold.until_there();
+        let busy = scope.spawn(|| shop.place.write_for(Duration::from_secs(8), &begun));
+        is_begun.recv().unwrap();
+        hold.go_on();
+        let new = taken.join().unwrap();
+        assert!(!busy.is_finished(), "it waited for the database");
+        assert!(new["yesAt"].is_null(), "{new:#}");
+    });
+    let ended = shop.host.until_status(&task, "Implement", "stopped");
+    assert_eq!(phase(&ended, "Implement")["run"]["detail"], NO_YES);
+    shop.until_clean();
+    assert!(!lives(&agent));
+    // The account names what comes first.
+    let why = shop.shown()["why"].clone();
+    assert!(text(&why).starts_with("You took back your yes to the plugin workshop. Agree to it"));
+    shop.agree(&shop.plugin());
+    let why = shop.shown()["why"].clone();
+    assert!(text(&why).starts_with("You took back your yes to this account."));
     shop.host.stop();
 }
 

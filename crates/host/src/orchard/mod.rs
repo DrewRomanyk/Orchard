@@ -353,7 +353,7 @@ impl Orchard {
         }));
         for one in &orchard.attached {
             let started = one.clone();
-            orchard.attach(&one.id, move || started.start());
+            orchard.attach_for(&one.id, move |purpose| started.start(purpose));
         }
         orchard.read_confirmed().await?;
         Ok(orchard)

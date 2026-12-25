@@ -8,6 +8,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
+import { TakeBack } from "./TakeBack.tsx";
 
 // Programs that start agents in another product, such as T3 Code. The owner agrees to the program first
 // and then to each account that it offers.
@@ -71,7 +72,7 @@ function LeftOut({ refused }: { refused: Refused }) {
 const Mono = ({ text }: { text: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={text} /></span>;
 
 function One({ plugin }: { plugin: Plugin }) {
-  const { id, agreedAt, changed, blocked } = plugin;
+  const { id, agreedAt, yesAt, changed, blocked } = plugin;
   const why = blocked ?? (agreedAt === undefined ? undefined : plugin.why);
   const waits = agreedAt === undefined || plugin.holdsAgent || plugin.accounts.some((one) => isOpen(one));
   return (
@@ -92,12 +93,14 @@ function One({ plugin }: { plugin: Plugin }) {
           )}
           <Runs plugin={plugin} />
           <p className="font-semibold"><Inert text={plugin.reach} /></p>
-          <p>Your yes holds until something in its folder, its command or what it gets changes. It rests while Orchard runs without <Mono text={`--runner ${plugin.folder}`} />.</p>
-          <Agree plugin={plugin} />
+          <p>Your yes holds until something in its folder, its command or what it gets changes. It rests while Orchard runs without this plugin. You can take it back here.</p>
+          {/* Once the owner took a yes back, it asks for another one. That is no change of what they read. */}
+          <Agree key={yesAt} plugin={plugin} />
+          {yesAt !== undefined && <p>You agreed at <When at={yesAt} /> to what it was before. That yes counts again if the plugin comes back unchanged.</p>}
         </>
       ) : (
         <>
-          <p className="text-muted-foreground">You agreed to it at <When at={agreedAt} />. If something in its folder changes, you are asked again.</p>
+          <p className="text-muted-foreground">You agreed to it at <When at={agreedAt} />. If something in its folder changes, you are asked again. Your yes rests while Orchard runs without this plugin.</p>
           {plugin.signIn !== undefined && (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
               <p>To sign it in, or to do so again, run this in a terminal:</p>
@@ -111,6 +114,7 @@ function One({ plugin }: { plugin: Plugin }) {
           </details>
         </>
       )}
+      {yesAt !== undefined && <TakeBack yes={{ of: "plugin", id, name: plugin.name, at: yesAt }} />}
     </article>
   );
 }
@@ -165,10 +169,10 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
             ["It says", <Quote text={offered.about} />],
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
-          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes. It rests while Orchard runs without this plugin.</p>
+          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes. It rests while Orchard runs without this plugin. You can take it back above, at the account.</p>
           {offered.room !== undefined && <Room room={offered.room} />}
           <FullAccess reach={offered.reach} />
-          <Confirm plugin={plugin} offered={offered} />
+          <Confirm key={confirmedAt} plugin={plugin} offered={offered} />
         </>
       )}
     </section>
@@ -201,7 +205,8 @@ function Room({ room: { command, readable, servers, warnings } }: { room: Closed
 
 /** In full size, wherever the owner lets an agent of a plugin work. */
 export function FullAccess({ reach }: { reach: string }) {
-  return <p className="max-w-none rounded-md border border-needs-mark px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
+  // Nothing works on an account whose yes the owner took back.
+  return reach !== "" && <p className="max-w-none rounded-md border border-needs-mark px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
 }
 
 function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }) {

@@ -51,7 +51,7 @@ export type AcceptSetting = {
   leadAccountId?: string,
   /**
    * Since then it counts for nothing: the owner took it back, gave the project another Lead
-   * or none, or the Lead's account is gone or has other settings.
+   * or none, or the Lead's account is gone or has other settings, or they took back their yes to it.
    */
   endedAt?: string,
   /**
@@ -99,6 +99,11 @@ export type Account = {
    * as a small note. Nothing starts by itself.
    */
   plugin?: string,
+  /**
+   * Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
+   * they took that back, and then `why` says so. `TakeBackYes` sends it back.
+   */
+  confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
   risk?: Risk,
   /**
@@ -1427,7 +1432,13 @@ export type Plugin = {
    */
   holdsAgent: boolean,
   accounts: Array<PluginAccount>,
+  /** When the owner agreed to it as it is now. */
   agreedAt?: string,
+  /**
+   * When the owner agreed to it last, also if it has changed since and does not run. It would
+   * run again as it was then. `TakeBackYes` sends this back.
+   */
+  yesAt?: string,
   /** The whole command that the owner runs in a terminal to sign it in. */
   signIn?: string,
   /** Why nobody knows its accounts now. */
@@ -1859,6 +1870,14 @@ export type Review = {
   follows?: string,
 };
 
+/** The same words twice. Orchard's own link to the line stands only in `text`. */
+export type ReviewPart = {
+  /** For the owner to read before they choose it. */
+  read: string,
+  /** What goes into the text. */
+  text: string,
+};
+
 /**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
@@ -1870,7 +1889,7 @@ export type ReviewText = {
    * The summary, each finding with the heaviest first, and what could not be checked. If
    * `Review.whose` is `others_copy`, the owner chooses each one.
    */
-  parts: Array<string>,
+  parts: Array<ReviewPart>,
   /** That a model wrote it. */
   end: string,
 };
@@ -1986,10 +2005,15 @@ export type RunningWorker = {
 export type RunsNow = {
   phaseId: string,
   generation: number,
-  /** Of the phase, or `Lead`. */
+  /** Of the phase, or `Lead` or `Thread`. */
   name: string,
-  /** Absent for the Lead. */
+  /** Absent in a thread, which belongs to none. */
+  projectId?: string,
+  /** Absent for the Lead, and in a thread. */
   taskId?: string,
+  /** Only in a thread. */
+  threadId?: string,
+  /** Of the task, or the first line of the thread. */
   title?: string,
 };
 
@@ -2500,6 +2524,18 @@ export type TakeBackAccepts = {
 
 export type TakeBackReader = {
   requestId: string,
+};
+
+/**
+ * The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
+ * as new then: they read and confirm everything again before anything starts there.
+ */
+export type TakeBackYes = {
+  requestId: string,
+  /** `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes. */
+  at: string,
+  /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
+  stops: Array<SeenWorker>,
 };
 
 /** The owner decides a result themselves that is with the Lead. */

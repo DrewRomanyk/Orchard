@@ -439,6 +439,32 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
     .await
 }
 
+/// How often a step was cut short, and after how many pauses the next one is.
+///
+/// On a busy computer the database can answer before anybody asks again, and then a step has too few
+/// pauses. So the cuts begin again from the first pause until there are enough.
+#[derive(Default)]
+struct Cuts {
+    made: usize,
+    pauses: usize,
+}
+
+impl Cuts {
+    /// How often a test tries before it fails.
+    const TRIES: usize = 200;
+
+    /// True once there are enough and the step also came to its end.
+    fn enough(&mut self, finished: bool) -> bool {
+        if finished {
+            self.pauses = 0;
+            return self.made >= 5;
+        }
+        self.made += 1;
+        self.pauses += 1;
+        false
+    }
+}
+
 #[tokio::test]
 async fn a_worker_cannot_handle_another_phases_message() -> Result<()> {
     let hosts = Hosts::open().await?;
@@ -469,9 +495,9 @@ async fn a_worker_cannot_handle_another_phases_message() -> Result<()> {
 #[tokio::test]
 async fn a_crash_while_saving_leaves_all_or_nothing() -> Result<()> {
     let hosts = Hosts::open().await?;
-    let mut cuts = 0;
-    for pauses in 0..200 {
-        let phase = format!("p{pauses}");
+    let mut cuts = Cuts::default();
+    for one in 0..Cuts::TRIES {
+        let (phase, pauses) = (format!("p{one}"), cuts.pauses);
         let (worker, ids) = busy(&hosts.one, &phase).await?;
         let finished = cut_short(pauses, hosts.one.save(&worker, 0, "x", &ids)).await;
         // Leasing takes the write lock, so whatever was in flight has now settled.
@@ -480,13 +506,11 @@ async fn a_crash_while_saving_leaves_all_or_nothing() -> Result<()> {
         assert_eq!(saved, left.is_empty(), "cut after {pauses} pauses");
         let again = hosts.two.save(&worker, 0, "x", &ids).await?;
         assert_eq!(again, Progress::Saved(1), "cut after {pauses} pauses");
-        if finished.is_some() {
-            break;
+        if cuts.enough(finished.is_some()) {
+            return Ok(());
         }
-        cuts += 1;
     }
-    assert!(cuts >= 5, "only {cuts} cuts");
-    Ok(())
+    panic!("only {} of {} were cut short", cuts.made, Cuts::TRIES);
 }
 
 #[tokio::test]
@@ -947,9 +971,9 @@ async fn the_host_never_replaces_a_tasks_worker_by_itself() -> Result<()> {
 #[tokio::test]
 async fn a_crash_during_a_handoff_leaves_one_worker_and_every_message() -> Result<()> {
     let hosts = Hosts::open().await?;
-    let mut cuts = 0;
-    for pauses in 0..200 {
-        let phase = format!("p{pauses}");
+    let mut cuts = Cuts::default();
+    for one in 0..Cuts::TRIES {
+        let (phase, pauses) = (format!("p{one}"), cuts.pauses);
         let (old, ids) = busy(&hosts.one, &phase).await?;
         hosts.one.fence(&old).await?;
         let finished = cut_short(pauses, replace(&hosts.one, &old)).await;
@@ -964,13 +988,11 @@ async fn a_crash_during_a_handoff_leaves_one_worker_and_every_message() -> Resul
         };
         let batch = hosts.two.lease(&new, on(CLAUDE)).await?;
         assert_eq!(batch.unwrap().ids, ids, "cut after {pauses} pauses");
-        if finished.is_some() {
-            break;
+        if cuts.enough(finished.is_some()) {
+            return Ok(());
         }
-        cuts += 1;
     }
-    assert!(cuts >= 5, "only {cuts} cuts");
-    Ok(())
+    panic!("only {} of {} were cut short", cuts.made, Cuts::TRIES);
 }
 
 #[tokio::test]

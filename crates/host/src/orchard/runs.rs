@@ -83,6 +83,8 @@ pub enum Why {
     LeadChanged,
     Dropped,
     Paused,
+    /// To the plugin or to its account.
+    YesTakenBack,
     TooLate,
     ThreadTooLate,
     /// It began to work without Orchard's tools, and will not find them later.
@@ -100,6 +102,10 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
+            // The plugin may not answer, so this must not say that the agent has stopped.
+            Self::YesTakenBack => {
+                "Orchard ends this run, because you took back your yes to its account."
+            }
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
             Self::ThreadTooLate => {
                 "Stopped because its time was up. A run in a thread has 30 minutes, or 15 if it \

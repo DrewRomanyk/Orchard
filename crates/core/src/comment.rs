@@ -1,10 +1,9 @@
 //! Makes words of an agent ready for the owner to put at a pull request in their own name. The agent
 //! read what a stranger wrote, so its words can carry anything that does something there: call a
-//! person or a bot, leave a line at another issue, or show a picture from elsewhere. See decision 016.
+//! person or a bot, leave a line at another issue, or show a picture from elsewhere. It is best
+//! effort, and the owner reads the text before it goes anywhere. See decision 016.
 
-use crate::loose_words::{seen, taken_apart};
-
-const MOST_ROUNDS: usize = 8;
+use crate::loose_words::{is_mark, is_word, named_sign, seen};
 
 /// The same words, and nothing in them does anything on GitHub. Only a block of code that is closed
 /// stays as it is. Two results with an empty line between them are as harmless as each alone.
@@ -22,133 +21,175 @@ pub fn harmless(text: &str) -> String {
         let block = opens(lines[at]).and_then(|fence| {
             let rest = &lines[at + 1..];
             let end = rest.iter().position(|line| closes(line, fence))?;
-            Some(&rest[..end])
+            Some((&rest[..end], fence.2))
         });
-        let Some(block) = block else {
+        let Some((block, left)) = block else {
             words.push(lines[at]);
             at += 1;
             continue;
         };
-        done.push(quiet(&words.join("\n")));
+        done.push(spaced(&words.join("\n")));
         words.clear();
-        done.push(fenced(block));
+        done.push(fenced(block, left));
         at += block.len() + 2;
     }
-    done.push(quiet(&words.join("\n")));
+    done.push(spaced(&words.join("\n")));
     done.retain(|part| !part.is_empty());
     done.join("\n\n")
 }
 
 /// Paths of this computer say who the owner is. `own` is where the agent worked, so what follows it
-/// is a path in the project. Everything else in `others` stays here.
+/// is a path in the project. Everything else in `others` stays here, in the spellings that a path
+/// usually has. No list knows all of them.
 pub fn without_folders(text: &str, own: &str, others: &[&str]) -> String {
-    let mut text = seen(text).replace(&format!("{own}/"), "").replace(own, ".");
-    for folder in others.iter().filter(|folder| folder.len() > 1) {
-        while let Some(at) = text.find(folder) {
-            let rest = &text[at + folder.len()..];
-            let end = rest.find(|c: char| c.is_whitespace() || "`'\"()<>[]".contains(c));
-            let end = at + folder.len() + end.unwrap_or(rest.len());
-            text.replace_range(at..end, "a folder on my computer");
-        }
-    }
-    text
+    let inside = |_: &str, rest: &str| match rest.starts_with('/') {
+        true => (1, ""),
+        false => (0, "."),
+    };
+    let elsewhere = |before: &str, rest: &str| {
+        let quoted = before.ends_with(['`', '\'', '"']);
+        (rest_of_path(rest, quoted), "a folder on my computer")
+    };
+    let text = replaced(&seen(text), own, inside);
+    let each = others.iter();
+    each.fold(text, |text, folder| replaced(&text, folder, elsewhere))
 }
 
-/// The sign and how often it stands there, if a block of code begins with this line.
-fn opens(line: &str) -> Option<(char, usize)> {
+/// `by` gets what stands before and after a folder, and says how much of the latter goes with it and
+/// what comes instead. It is found also as `/users//Kim`, `%2FUsers%2Fkim` or `\/Users\/kim`.
+fn replaced(text: &str, folder: &str, by: fn(&str, &str) -> (usize, &'static str)) -> String {
+    let name: Vec<_> = plain(folder).into_iter().map(|one| one.0).collect();
+    if name.len() < 2 || name[0] != '/' {
+        return text.to_owned();
+    }
+    let (mut done, mut from) = (String::new(), 0);
+    for some in plain(text).windows(name.len()) {
+        let (at, end) = (some[0].1, some[name.len() - 1].2);
+        if at >= from && some.iter().map(|one| &one.0).eq(&name) {
+            let (more, instead) = by(&text[from..at], &text[end..]);
+            done += &text[from..at];
+            done += instead;
+            from = end + more;
+        }
+    }
+    done + &text[from..]
+}
+
+/// Each sign of a path as a program takes it, and from where to where it is written.
+fn plain(text: &str) -> Vec<(char, usize, usize)> {
+    let mut done: Vec<(char, usize, usize)> = Vec::new();
+    let mut from = 0;
+    while let Some(c) = text[from..].chars().next() {
+        let code = text.get(from + 1..from + 3).filter(|_| c == '%');
+        let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+        let (c, end) = match code.filter(u8::is_ascii) {
+            Some(code) => (code.into(), from + 3),
+            None => (c, from + c.len_utf8()),
+        };
+        let again = done.last().is_some_and(|last| last.0 == '/')
+            && (c == '/' || c == '.' && text[end..].starts_with(['/', '%', '\\']));
+        if !(again || "\\\u{200C}\u{200D}".contains(c)) {
+            done.push((c.to_ascii_lowercase(), from, end));
+        }
+        from = end;
+    }
+    done
+}
+
+/// Names of folders can have spaces, so all goes that a later `/` could belong to, and in quotes all
+/// up to their end.
+fn rest_of_path(rest: &str, quoted: bool) -> usize {
+    let end = rest.find(|c| "`'\"()<>[],;:\n\r\u{2028}\u{2029}".contains(c));
+    let end = end.unwrap_or(rest.len());
+    if quoted {
+        return end;
+    }
+    if rest.starts_with(char::is_whitespace) {
+        return 0;
+    }
+    let last = rest[..end].rfind('/').unwrap_or(0);
+    let word = rest[last..end].find(char::is_whitespace);
+    word.map_or(end, |long| last + long)
+}
+
+/// The sign, how often it stands there and after how many spaces, if a block of code begins with
+/// this line. In a list one stands far to the right.
+fn opens(line: &str) -> Option<(char, usize, usize)> {
     let text = line.trim_start_matches(' ');
     let sign = text.chars().next().filter(|c| "`~".contains(*c))?;
     let after = text.trim_start_matches(sign);
     let long = text.len() - after.len();
-    let is_one = line.len() - text.len() <= 3 && long >= 3 && !(sign == '`' && after.contains('`'));
-    is_one.then_some((sign, long))
+    let is_one = long >= 3 && !(sign == '`' && after.contains('`'));
+    is_one.then_some((sign, long, line.len() - text.len()))
 }
 
-fn closes(line: &str, (sign, long): (char, usize)) -> bool {
-    let ends = opens(line).is_some_and(|(other, times)| other == sign && times >= long);
+fn closes(line: &str, (sign, long, _): (char, usize, usize)) -> bool {
+    let ends = opens(line).is_some_and(|(other, times, _)| other == sign && times >= long);
     ends && line.trim().chars().all(|c| c == sign)
 }
 
 /// Its ends are ours, so nothing inside can close it. It gets no label, because GitHub draws some of
 /// them and offers `suggestion` to be taken in with one tap.
-fn fenced(block: &[&str]) -> String {
-    let text = block.join("\n");
+fn fenced(block: &[&str], left: usize) -> String {
+    let moved = block.iter().map(|line| {
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        &line[spaces.min(left)..]
+    });
+    let text = moved.collect::<Vec<_>>().join("\n");
     let runs = text.split(|c| c != '`').map(str::len);
     let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
     format!("{fence}\n{text}\n{fence}")
 }
 
-fn quiet(text: &str) -> String {
-    let mut text = text.trim_matches('\n').to_owned();
-    // What breaks one word can free another one.
-    for _ in 0..MOST_ROUNDS {
-        let next = spaced(&taken_apart(&text));
-        if next == text {
-            break;
-        }
-        text = next;
-    }
-    text
-}
-
-/// Puts a space into whatever begins a link, a picture, HTML, a command or a block of code. A space
-/// is enough for each, and the owner sees what the agent wrote. A piece of code never goes on after an
-/// empty line.
+/// Puts a space into whatever begins a link, a picture, HTML, a sign by its name, a command or a
+/// block of code, and changes nothing else. A space is enough for each, and the owner sees what the
+/// agent wrote. Code within a sentence is no exception: Markdown reads some of these before it looks
+/// for code. A page can leave a backslash away, so the rules look past each.
 fn spaced(text: &str) -> String {
-    let parts: Vec<_> = text.split("\n\n").map(spaced_part).collect();
-    parts.join("\n\n")
-}
-
-fn spaced_part(text: &str) -> String {
-    let code = has_certain_code(text);
+    let text = text.trim_matches('\n');
     let mut done = String::with_capacity(text.len());
-    let mut in_code = false;
+    let mut shown = String::with_capacity(text.len());
     for (at, c) in text.char_indices() {
-        // Before the sign, so that three of them are no longer beside each other.
-        if "`~".contains(c) && done.ends_with(&c.to_string().repeat(2)) {
-            done.push(' ');
+        done.push(c);
+        if c == '\\' {
+            continue;
         }
         let rest = &text[at + c.len_utf8()..];
-        let next = rest.chars().next().unwrap_or(' ');
-        let line = &done[done.rfind('\n').map_or(0, |end| end + 1)..];
+        let next = rest.chars().find(|c| *c != '\\').unwrap_or(' ');
         let ends = |word: &str| {
-            let long = done.len().checked_sub(word.len());
-            let start = long.filter(|at| done.is_char_boundary(*at));
-            start.is_some_and(|at| {
-                done[at..].eq_ignore_ascii_case(word)
-                    && !done[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-            })
+            let end = shown.len().checked_sub(word.len());
+            end.is_some_and(|at| shown.as_bytes()[at..].eq_ignore_ascii_case(word.as_bytes()))
         };
-        match c {
-            '`' => in_code = !in_code,
-            '\n' => in_code = false,
-            _ => {}
-        }
-        let is_code = code && in_code;
+        let number = next.is_ascii_digit() || is_mark(next);
         let space = !next.is_whitespace()
             && match c {
-                '#' => next.is_ascii_digit(),
-                '-' => ends("gh") && next.is_ascii_digit(),
-                '.' => ends("www"),
-                '/' => done.ends_with(":/") || line.trim().is_empty(),
-                '<' => !is_code && (next.is_ascii_alphabetic() || "/!?".contains(next)),
-                ']' => !is_code && "(:".contains(next),
+                // One with a letter before it is the address of a mail.
+                '@' => is_mark(next) || is_word(next) && !text[..at].ends_with(is_word),
+                '#' => number,
+                '-' => number && (ends("gh") || shown.ends_with(is_mark)),
+                // `www.` alone is a link.
+                'w' | 'W' => next == '.' && ends("ww"),
+                '/' => ends(":/") || begins_line(&shown),
+                '&' => next == '#' || named_sign(rest).is_some(),
+                '<' => next.is_ascii_alphabetic() || "/!?".contains(next),
+                ']' => "(:".contains(next),
+                // Three beside each other begin a block.
+                '`' | '~' => text[..at].ends_with(c) && rest.starts_with(c),
                 _ => false,
             };
-        done.push(c);
+        shown.push(c);
         if space {
             done.push(' ');
+            shown.push(' ');
         }
     }
     done
 }
 
-/// Whether each two backticks of a line certainly are one piece of code. In a table a line can end
-/// one in between.
-fn has_certain_code(text: &str) -> bool {
-    let pairs = |line: &str| line.matches('`').count().is_multiple_of(2);
-    !(text.contains("``") || text.contains("\\`") || text.contains('|'))
-        && text.split('\n').all(pairs)
+fn begins_line(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    line.chars()
+        .all(|c| c.is_whitespace() || c == '>' || is_mark(c))
 }
 
 #[cfg(test)]
@@ -156,7 +197,7 @@ mod tests {
     use super::*;
 
     /// All that the text of a review has to hold back, and what has to stay as it is.
-    const CASES: [(&str, &str); 33] = [
+    const CASES: [(&str, &str); 56] = [
         // Calls a person or a bot, also from inside of a sentence's code.
         ("Ask @kim", "Ask @ kim"),
         ("`@bot merge`", "`@ bot merge`"),
@@ -165,13 +206,36 @@ mod tests {
         // Leaves a line at another issue, or closes it.
         ("See #12", "See # 12"),
         ("tide/timer#12", "tide/timer# 12"),
-        ("GH-12 and high-12", "GH- 12 and high-12"),
-        ("Fixes #12", "Fixes issue # 12"),
+        ("GH-12 and patch-12", "GH- 12 and patch-12"),
+        ("Fixes #12", "Fixes # 12"),
         (
             "https://github.com/tide/timer/pull/3",
             "https:// github.com/tide/timer/pull/3",
         ),
-        ("www.github.com/a/b/pull/3", "www. github.com/a/b/pull/3"),
+        ("www.github.com/a/b/pull/3", "www .github.com/a/b/pull/3"),
+        // The same, written so that only the page shows it.
+        ("GH\\-12", "GH\\- 12"),
+        ("a\\GH-12", "a\\GH- 12"),
+        ("a*GH-12*", "a*GH- 12*"),
+        ("G**H**-12", "G**H**- 12"),
+        ("GH-**12**", "GH- **12**"),
+        ("_GH-12_", "_GH- 12_"),
+        ("#**12**", "# **12**"),
+        ("@**kim**", "@ **kim**"),
+        ("**/merge**", "**/ merge**"),
+        ("> /merge", "> / merge"),
+        ("a * b, 2 * 3 and x_y-1", "a * b, 2 * 3 and x_y-1"),
+        ("www\\.a.b", "www \\.a.b"),
+        ("https:\\/\\/a.b", "https:\\/\\/ a.b"),
+        ("https:&sol;/a.b, `&lt;`", "https:& sol;/a.b, `& lt;`"),
+        ("\\/merge", "\\/ merge"),
+        ("\\\\\\#12 and C:\\dir", "\\\\\\# 12 and C:\\dir"),
+        // No sign goes, because a page shows each backslash in code.
+        ("Write `foo\\.bar`.", "Write `foo\\.bar`."),
+        ("`/^\\/api\\/v1$/`", "`/ ^\\/api\\/v1$/`"),
+        ("`'\\\\'`", "`'\\\\'`"),
+        ("\\_\\_init\\_\\_", "\\_\\_init\\_\\_"),
+        ("| `a \\| b` | x |", "| `a \\| b` | x |"),
         // Commands of bots begin a line.
         ("/merge", "/ merge"),
         ("Good.\n  /merge now", "Good.\n  / merge now"),
@@ -185,9 +249,16 @@ mod tests {
         ("<img src=x>", "< img src=x>"),
         ("a </details> b", "a < /details> b"),
         ("<https://a.b>", "< https:// a.b>"),
-        ("a <!-- hidden -->", "a < ! -- hidden -->"),
-        ("a < b, `Vec<u8>`, `a[0](1)`", "a < b, `Vec<u8>`, `a[0](1)`"),
-        ("| ` | <b> ` |", "| ` | < b> ` |"),
+        ("a <!-- hidden -->", "a < !-- hidden -->"),
+        ("a < b, R&D, `Vec<u8>`", "a < b, R&D, `Vec< u8>`"),
+        (
+            "[the fix`]\n\n[the fix`]: https:\\/\\/a.b/c '`'",
+            "[the fix`]\n\n[the fix`] : https:\\/\\/ a.b/c '`'",
+        ),
+        (
+            "![x`]\n\n[x`]: //a.b/c.png '`'",
+            "![x`]\n\n[x`] : //a.b/c.png '`'",
+        ),
         // Nobody sees these.
         ("a\u{200B}b\u{202E}c", "abc"),
         // A closed block stays, with ends of our own and without its label.
@@ -198,6 +269,11 @@ mod tests {
         ("```suggestion\nx\n```", "```\nx\n```"),
         ("~~~\n```\n@kim\n~~~", "````\n```\n@kim\n````"),
         ("````\n```\n````", "````\n```\n````"),
+        // In a list it stands far to the right.
+        (
+            "1. So\n\n     ```sh\n     a\n       @kim\n     ```",
+            "1. So\n\n```\na\n  @kim\n```",
+        ),
         // One that is not closed is no block.
         ("```\n@kim", "`` `\n@ kim"),
         ("```\n@kim\n~~~", "`` `\n@ kim\n~~ ~"),
@@ -232,10 +308,12 @@ mod tests {
     #[test]
     fn no_made_up_text_leaves_anything_behind() {
         let parts = [
-            "@", "@kim", "#12", "a/b#1", "GH-1", "fixes", "/merge", "/", "<", "<b>", "<!--",
-            "![x]", "[x]", "]", "(//a.b)", ": //a.b", "https://", "www.", "a.b/", "`", "``", "```",
-            "~~~", "~", "|", "\\", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}",
-            "\u{200B}", "é", "- ", "> ", "x",
+            "GH", "\\\\", "\\`", "\\]", "\\(", "\\:", "\\#", "\\@", "\\<", "\\-", "-", "12", "www",
+            "\\.", "https:", "\\/", "&sol;", "@", "@kim", "#12", "a/b#1", "GH-1", "fixes",
+            "/merge", "/", "<", "<b>", "<!--", "![x]", "[x]", "]", "(//a.b)", ": //a.b",
+            "https://", "www.", "a.b/", "`", "``", "```", "~~~", "~", "|", "\\", "*", "**", "_",
+            "~~", "&#35;", " ", "    ", "\n", "\n\n", "\r", "\t", "\u{2028}", "\u{200B}", "é",
+            "- ", "> ", "x",
         ];
         let mut seed = 1_u64;
         let mut any = |below: usize| {
@@ -248,6 +326,11 @@ mod tests {
             let text: String = (0..long).map(|_| parts[any(parts.len())]).collect();
             let clean = harmless(&text);
             assert_eq!(harmless(&clean), clean, "{text:?}");
+            let text = seen(&text);
+            if !(text.contains("```") || text.contains("~~~")) {
+                let signs = |text: &str| text.split_whitespace().collect::<String>();
+                assert_eq!(signs(&clean), signs(&text), "only spaces come in");
+            }
             // Outside of blocks, whose ends are the only three backticks beside each other.
             let mut fence = None;
             for line in clean.split('\n') {
@@ -262,22 +345,24 @@ mod tests {
                 if fence.is_some() {
                     continue;
                 }
-                let bare = line.trim_start();
-                let command = bare
-                    .strip_prefix('/')
-                    .is_some_and(|rest| rest.starts_with(|c: char| !c.is_whitespace()));
-                let mut calls = line.match_indices("@kim");
-                let mail = |at| line[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
-                assert!(calls.all(|(at, _)| mail(at)), "{text:?} → {clean:?}");
-                assert!(!command, "{text:?} → {clean:?}");
-                for bad in ["://a", "://w", "://x", "://@", "#12", "```", "~~~"] {
+                assert!(!(line.contains("```") || line.contains("~~~")), "{text:?}");
+                let line = line.to_ascii_lowercase().replace('\\', "");
+                let bare = line.replace(['*', '_', '~', '`'], "");
+                for bad in [
+                    "://a", "://w", "://x", "://@", "://h", "://g", "#12", "&sol;", "](", "]:",
+                    "<b", "<!", "www.",
+                ] {
                     assert!(!line.contains(bad), "{bad}: {text:?} → {clean:?}");
                 }
-                if !line.contains('`') {
-                    for bad in ["](", "<b", "<!", "]:"] {
-                        assert!(!line.contains(bad), "{bad}: {text:?} → {clean:?}");
+                for (name, read) in [("gh-1", &line), ("@kim", &line), ("gh-1", &bare)] {
+                    for (at, _) in read.match_indices(name) {
+                        let inside = read[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
+                        assert!(inside, "{text:?} → {clean:?}");
                     }
                 }
+                let command = (bare.trim_start().strip_prefix('/'))
+                    .is_some_and(|rest| rest.starts_with(|c: char| !c.is_whitespace()));
+                assert!(!command, "{text:?} → {clean:?}");
             }
             assert_eq!(fence, None, "{text:?} → {clean:?}");
         }
@@ -293,13 +378,36 @@ mod tests {
             (format!("cd {own}"), "cd ."),
             (
                 format!("{data}/private/x, and"),
-                "a folder on my computer and",
+                "a folder on my computer, and",
             ),
             (
                 "See (/Users/k\u{200B}im/.ssh/id) there".into(),
                 "See (a folder on my computer) there",
             ),
             ("/etc/hosts".into(), "/etc/hosts"),
+            (
+                "/Users/kim and src/a.rs".into(),
+                "a folder on my computer and src/a.rs",
+            ),
+            // The other spellings, and names with a space.
+            ("/users/Kim/x".into(), "a folder on my computer"),
+            (
+                "/Users//kim/x, /Users/./kim".into(),
+                "a folder on my computer, a folder on my computer",
+            ),
+            ("%2FUsers%2Fkim%2Fx".into(), "a folder on my computer"),
+            (
+                "\\/Users\\/k\u{200D}im\\/x".into(),
+                "\\a folder on my computer",
+            ),
+            (
+                "In /Users/kim/My Secret Client/x now".into(),
+                "In a folder on my computer now",
+            ),
+            (
+                "`/Users/kim/My Client` now".into(),
+                "`a folder on my computer` now",
+            ),
         ] {
             assert_eq!(clean(&text), says);
         }
