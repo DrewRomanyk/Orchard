@@ -259,10 +259,10 @@ fn calls_that_name_no_session_are_all_from_the_same_one() {
     let stage = Stage::new();
     let program = r#"
 helper, agent = Bridge(file), Bridge(file)
-print(json.dumps([saves(helper), saves(agent, ""), saves(agent), saves(agent, "one")]), flush=True)
+print(json.dumps([saves(helper), [saves(agent, name) for name in (None, "", 7, "o" * 1001)], saves(agent, "one")]), flush=True)
 "#;
     let (_run, events) = stage.play(&format!("{SESSIONS}{program}"));
-    assert_eq!(told(&events), json!(["saved", "saved", "saved", REFUSED]));
+    assert_eq!(told(&events), json!(["saved", vec!["saved"; 4], REFUSED]));
     let expected = [AboutSessions::CannotTell, AboutSessions::Another];
     assert_eq!(*stage.told.lock().unwrap(), expected);
 }
