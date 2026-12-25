@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 
 import * as codex from "./codex.mjs";
 import { fill, isOpen, renew } from "./home.mjs";
-import { hideAll, hider, isRefused, MOST_LINES, take } from "./log.mjs";
+import { hideAll, hider, isOfPerson, isOrchards, isRefused, MOST_LINES, take } from "./log.mjs";
 import { alone, Busy, hash, Lasting, Notes, Unfit } from "./notes.mjs";
 import { LAUNCHER, Missing, omnigent, system } from "./programs.mjs";
 import manifest from "./runner.json" with { type: "json" };
@@ -314,7 +314,9 @@ class Runner {
       file.add(notes, { ending: OPENED, isForced: true });
     }
     this.finish(file, notes, notes.ending);
-    return this.seen(ask, notes, this.over(notes), await this.read(ask, file, notes, there));
+    const read = await this.read(ask, file, notes, there);
+    await this.people(file, notes, there);
+    return this.seen(ask, notes, this.over(notes), read);
   }
 
   /** How it is, or null once the notes have its ending. */
@@ -342,7 +344,10 @@ class Runner {
       if (!page || (!page.isWhole && !page.data.length)) return "open";
       for (const one of page.data) {
         if (one.kind !== "output") since = [...since, Date.now()];
-        else if (!isRefused(one)) return "open";
+        else if (!isRefused(one)) {
+          file.add(notes, { steered: true });
+          return "open";
+        }
         // Nothing says to which one it belongs. So the oldest one goes on waiting.
         else since = since.slice(0, -1);
       }
@@ -464,7 +469,8 @@ class Runner {
         read.isGap ||= page.isBroken;
         const end = page.data.findIndex(({ id }) => id === notes.final) + 1 || page.data.length;
         const room = MOST_LINES - (own.length - told) - read.lines.length;
-        const taken = take(page.data.slice(0, end), room, how);
+        const items = page.data.slice(0, end), taken = take(items, room, how);
+        if (!notes.steered && items.some((one) => isOfPerson(one, how.message))) file.add(notes, { steered: true });
         read.lines.push(...taken.lines);
         read.item = taken.place ?? read.item;
         isEnd = taken.isFull || page.isWhole || !page.data.length;
@@ -484,10 +490,35 @@ class Runner {
     return isUnsure ? NO_MORE : read;
   }
 
+  /** Whether a person wrote to this agent in Omnigent. The log can say yes at any time. No is a claim, so it needs
+   * all messages once more from the beginning, after the end: one that Omnigent kept back comes in at its old
+   * place. Until all of that is sure, it stays unknown. */
+  async people(file, notes, there) {
+    // Omnigent keeps no trace of who answered a question, or if anybody did.
+    if (notes.steered !== undefined || !notes.isConfirmed || notes.wishes || !this.isSettled(notes)) return;
+    const { session, demands: { message } } = notes;
+    try {
+      if (await this.commands(there, file, notes) !== "refused" || !await there.isDelivered(session)) return;
+      let own = 0;
+      for (let page; !page?.isWhole;) {
+        page = await there.since(session, page?.data.at(-1).id, undefined, "message");
+        if (!page?.data.length || page.isBroken) return;
+        if (page.data.some((one) => isOfPerson(one, message))) return file.add(notes, { steered: true });
+        own += page.data.filter((one) => isOrchards(one, message)).length;
+      }
+      if (own === 1) file.add(notes, { steered: false });
+    } catch (error) {
+      if (!isNoAnswer(error)) throw error;
+    }
+  }
+
+  isSettled({ over, ended }) {
+    return Boolean(over) && Date.now() - ended >= this.settlesWithin;
+  }
+
   /** The last item of the run. What Orchard once heard to be the end has to stay it. */
   settle(file, notes, item) {
-    const isOver = notes.over && Date.now() - notes.ended >= this.settlesWithin;
-    if (isOver && notes.final === undefined) file.add(notes, { final: item });
+    if (this.isSettled(notes) && notes.final === undefined) file.add(notes, { final: item });
   }
 
   /** Omnigent has no lines any more. */
@@ -501,9 +532,14 @@ class Runner {
     const { item, isGap } = this.place(ask, notes), nothing = { lines: [], item, isGap };
     if (!notes.session && notes.final === undefined) file.add(notes, { final: "" });
     if (!notes.session) return { ...nothing, item: "" };
-    if (this.isLast(item, notes)) return nothing;
+    const isLast = this.isLast(item, notes);
+    if (isLast && (notes.steered !== undefined || !notes.isConfirmed)) return nothing;
     try {
-      return await this.read(ask, file, notes, await this.signedIn({ notes }));
+      const there = await this.signedIn({ notes });
+      there.hurry(READS_WITHIN);
+      const read = isLast ? nothing : await this.read(ask, file, notes, there);
+      await this.people(file, notes, there);
+      return read;
     } catch (error) {
       if (!isNoAnswer(error)) throw error;
       return nothing;
@@ -532,7 +568,7 @@ class Runner {
       is: "seen", thread: notes.session ?? null, state,
       facts: {
         model: null, ...isStarted && asked && { asked }, effort: null, tokens: null,
-        context: null, agents: null, commands: null,
+        context: null, agents: null, commands: null, steered: notes.steered ?? null,
       },
       lines: isStarted ? [...own.slice(told), ...read.lines] : [],
       missing: read?.isGap ? "lines" : "nothing",

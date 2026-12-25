@@ -40,7 +40,7 @@ class Server(ThreadingHTTPServer):
         self.stops_after, self.on_stop, self.refuses = 0, None, None
         # Any answer that has this item takes so many seconds.
         self.slow, self.wish = {}, "Run: cargo fetch"
-        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
+        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", "without messages", or the seconds that it takes for each item.
         self.log = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -132,7 +132,8 @@ class Handler(BaseHTTPRequestHandler):
             "pending_elicitations": wishes if session["status"] == "waiting" else [],
             "background_task_count": session["alive"].count("its child"),
             "terminal_launch_args": session["args"], "model_override": session["model"],
-            "pending_inputs": session["said"],
+            "pending_inputs": session["said"], "dropped_pending_inputs": session["dropped"],
+            "failed_inputs": session["failed"],
             "usage_by_model": {session["model"]: {}} if session["model"] else {},
         })
 
@@ -150,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             if said["host_id"] not in all_.hosts:
                 return refuses(409, "host is offline")
             made = {"id": uuid.uuid4().hex, "host": said["host_id"], "status": "idle", "alive": [], "turn": 0,
-                    "items": [], "halted": False, "said": [], "args": None, "error": None,
+                    "items": [], "halted": False, "said": [], "dropped": 0, "failed": [], "args": None, "error": None,
                     "archived": False, "asked": said,
                     "model": said.get("model_override")}
             all_.does(made, "resource_event", response_id="its own")
@@ -171,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
             if all_.log == "refuses" and "type" not in asked:
                 return refuses(400, "not now")
+            if all_.log == "without messages" and asked.get("type") == ["message"]:
+                return self.tell(500, {})
             if asked["order"] == ["asc"] and "type" not in asked and all_.log:
                 if all_.log == "fails":
                     return self.tell(500, {})

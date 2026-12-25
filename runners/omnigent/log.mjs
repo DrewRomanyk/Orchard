@@ -38,6 +38,18 @@ const words = ({ content }) => (Array.isArray(content) ? content : [])
 /** Whether a command with `!` was refused, by all that it printed. */
 export const isRefused = ({ stdout }) => String(stdout).replace(/\n+/g, "\n") === `${NO_BANG}\n[exit code: 77]`;
 
+/** Whether it has words of a person to this agent. What Orchard sent has none, and neither has a command that
+ * was refused. */
+export function isOfPerson(item, message) {
+  const { type, kind, role, is_meta: isMeta, user_authored: isWritten } = item;
+  if (type === "terminal_command") return kind === "output" && !isRefused(item);
+  if (type === "slash_command") return true;
+  return type === "message" && role === "user" && (!isMeta || Boolean(isWritten)) && !isOrchards(item, message);
+}
+
+/** A person can write the same words. So only the first such message is Orchard's for sure. */
+export const isOrchards = (item, message) => item.role === "user" && !item.is_meta && words(item) === message;
+
 const UNREFUSED = "Nothing shows that this command was refused. It could read both sign-ins in the room.";
 
 // Omnigent writes the code behind the output, and sometimes a hint after that.
@@ -73,6 +85,7 @@ function meaning(item, how) {
       if (item.role === "assistant") return [["said", hide(text)]];
       return item.is_meta || text === message ? [] : [["said", `Somebody wrote in Omnigent: ${hide(text)}`]];
     }
+    case "slash_command": return [["said", `Somebody wrote in Omnigent: /${hide(item.name)} ${hide(item.arguments)}`]];
     case "function_call": return call(item, how);
     case "function_call_output": return result(item, how);
     case "terminal_command":

@@ -187,7 +187,7 @@ export const isMessage = ({ type }) => type === "message";
 // What this plugin reads of each kind has to be a text, if it is there.
 const TEXTS = {
   message: ["role"], function_call: ["name", "arguments"], function_call_output: ["output"],
-  terminal_command: ["kind", "input", "stdout"], error: ["message", "level"],
+  terminal_command: ["kind", "input", "stdout"], slash_command: ["name", "arguments"], error: ["message", "level"],
 };
 const isFit = (one) => {
   if (!isText(one?.id) || label(one.id, 150) !== one.id || !isText(one.type)) return false;
@@ -311,6 +311,13 @@ export class Omnigent {
     return page;
   }
 
+  /** Whether each message that somebody sent reached the agent. One that still waits, or never got there, is in
+   * no list of items. */
+  async isDelivered(session) {
+    const now = await this.see(session);
+    return JSON.stringify([now?.pending_inputs, now?.dropped_pending_inputs, now?.failed_inputs]) === "[[],0,[]]";
+  }
+
   /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
   async turn(session) {
     const { data: [first] } = await this.items(session, "type=message&order=asc", 1);
@@ -330,9 +337,9 @@ export class Omnigent {
   }
 
   /** What came after one item, the oldest first. Null if that item is gone, or the next one is too long. */
-  async since(session, item, limit) {
+  async since(session, item, limit, type) {
     try {
-      return await this.items(session, `order=asc${after(item)}`, limit);
+      return await this.items(session, `order=asc${after(item)}${type ? `&type=${type}` : ""}`, limit);
     } catch (error) {
       if (error instanceof TooLong || isStale(error)) return null;
       throw error;

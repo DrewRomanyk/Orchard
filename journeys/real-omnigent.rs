@@ -152,7 +152,10 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     );
     assert!(!tried.contains("IT "), "{tried}");
     let offered = fs::read_to_string(home.join("offered")).unwrap();
-    assert!(!offered.contains("spawn_agent"), "{offered}");
+    // Nor may it ask a person there, because nobody would hear of the answer.
+    for tool in ["spawn_agent", "request_user_input"] {
+        assert!(!offered.contains(tool), "{tool}\n{offered}");
+    }
     let notes = place.data().join("private/plugin-notes");
     let run = fs::read_dir(notes).unwrap().next().unwrap().unwrap().path();
     // It was there to take, and nothing of the project ran beside the sandbox.
@@ -195,6 +198,11 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
     ] {
         assert_eq!(log.matches(&shown).count(), times, "{shown}\n{log}");
     }
+    // Omnigent has Orchard's message once, and both commands were refused. So nobody wrote to this agent.
+    let nobody = "SELECT count(*) FROM plugin_runs WHERE steered=0";
+    until("steered", || {
+        (place.number(nobody) == Some(1)).then_some(())
+    });
     host.stop();
 }
 

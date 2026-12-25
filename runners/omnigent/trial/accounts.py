@@ -488,6 +488,7 @@ class Accounts(Case):
             (lambda one: shows.calls(one, "web_search", "found", query="q"), [("ran", "web_search")]),
             (lambda one: shows.calls(one, "turn_diff", "+ a secret line"), []),
             (lambda one: shows.says(one, "user", "Take the other one."), [("said", "Somebody wrote in Omnigent: Take the other one.")]),
+            (lambda one: shows.does(one, "slash_command", name="tidy", arguments="now"), [("said", "Somebody wrote in Omnigent: /tidy now")]),
             (lambda one: shows.says(one, "user", "for the model", is_meta=True), []),
             (lambda one: shows.does(one, "error", message="stream lost"), [("problem", "stream lost")]),
             (lambda one: shows.does(one, "error", message="a new thread", level="info"), [("orchard", "a new thread")]),
@@ -996,6 +997,133 @@ class Accounts(Case):
                     self.assertEqual(now["lines"][-1]["text"], "It was refused.")
                 else:
                     self.is_ended_by_a_command(now)
+
+    def ends(self):
+        """With the answer to Orchard's message, whatever somebody wrote meanwhile."""
+        self.server.says(self.session, "assistant", "Done", phase="final_answer", response_id="codex_1")
+        self.session["status"] = "idle"
+
+    def steered(self, now):
+        return now["facts"]["steered"]
+
+    def says_who_wrote(self, *cases):
+        """Each has what happens in the run, and what it says about that while it works and at its end."""
+        for name, act, meanwhile, at_the_end in cases:
+            with self.subTest(name):
+                self.server.sessions.clear()
+                run = self.begin()
+                self.assertIsNone(self.steered(self.look(run)))
+                act()
+                _, now = self.read_on(run)
+                self.assertEqual((now["state"]["is"], self.steered(now)), ("working", meanwhile))
+                # What waits keeps a session from its end. So here it comes just before that.
+                waits, self.session["said"] = self.session["said"], []
+                self.server.on_stop = lambda: self.session.update(said=waits)  # noqa: B023
+                self.ends()
+                _, now = self.read_to_the_end(run, now["next"])
+                self.assertIs(self.steered(now), at_the_end)
+                # What it said once needs no server.
+                self.server.sessions.clear()
+                self.assertIs(self.steered(self.look(run, now["next"])), at_the_end)
+
+    def writes(self, text="Leave it.", **more):
+        return lambda: self.server.says(self.session, "user", text, **more)
+
+    def long_talk(self):
+        for n in range(120):
+            self.server.says(self.session, "assistant", f"{n}")
+
+    def test_a_run_in_which_nobody_wrote_says_so_only_at_its_end(self):
+        self.says_who_wrote(
+            ("nobody", lambda: None, None, False),
+            ("more than one page of the agent", self.long_talk, None, False),
+            ("words that only Codex wrote", self.writes(is_meta=True), None, False),
+            ("a refused command", lambda: self.person_runs(REFUSED), None, False),
+        )
+
+    def test_words_of_a_person_are_told_at_once_and_stay(self):
+        self.says_who_wrote(
+            ("a message", self.writes(), True, True),
+            ("a message behind many", lambda: (self.long_talk(), self.writes()()), True, True),
+            ("a skill", self.writes(is_meta=True, user_authored=True), True, True),
+            ("an order", lambda: self.server.does(self.session, "slash_command", name="tidy", arguments="now"), True, True),
+        )
+
+    def test_nobody_says_no_for_what_is_not_clear(self):
+        strange = lambda: self.server.does(self.session, "message", role="user", id="x" * 300)  # noqa: E731
+        self.says_who_wrote(
+            ("Orchard's own words once more", self.writes("works"), None, None),
+            ("a message of a strange form", strange, None, None),
+            ("a message that waits", lambda: self.session.update(said=[{"id": "p-1"}]), None, None),
+            ("one that was dropped", lambda: self.session.update(dropped=1), None, None),
+            ("one that never got there", lambda: self.session.update(failed=[{"id": "p-1"}]), None, None),
+            ("no word about those that wait", lambda: self.session.update(dropped=None), None, None),
+        )
+
+    def test_a_command_of_a_person_counts_only_once_it_ran(self):
+        for outputs, told in ((("a secret line",), True), ((), None), (({"a": REFUSED},), None)):
+            with self.subTest(outputs):
+                self.server.sessions.clear()
+                run = self.begin()
+                self.ends()
+                self.server.on_stop, self.server.log = lambda: self.person_runs(*outputs), "fails"  # noqa: B023
+                now = self.look(run)
+                self.is_ended_by_a_command(now)
+                self.assertIs(self.steered(now), told)
+                self.server.on_stop = self.server.log = None
+                time.sleep(2)
+                self.assertIs(self.steered(self.look(run)), told)
+
+    def test_a_message_that_comes_in_at_an_old_place_is_found_at_the_end(self):
+        run = self.begin()
+        # Far behind the first page.
+        self.long_talk()
+        _, now = self.read_on(run)
+        late = self.server.says(self.session, "user", "Take the other one.")
+        self.session["items"].remove(late)
+        self.session["items"].insert(100, late)
+        self.ends()
+        said, now = self.read_to_the_end(run, now["next"])
+        self.assertNotIn("Take the other one", json.dumps(said))
+        self.assertIs(self.steered(now), True)
+
+    def test_a_run_that_was_ended_for_another_reason_still_looks_for_commands(self):
+        run = self.begin()
+        self.person_runs("a secret line")
+        self.session["args"] = ["--yolo"]
+        self.server.log = "fails"
+        now = self.look(run)
+        self.assertIn("Somebody changed", now["state"]["end"]["detail"])
+        self.assertIsNone(self.steered(now))
+        time.sleep(2)
+        self.assertIs(self.steered(self.look(run)), True)
+
+    def test_what_is_not_sure_at_the_end_stays_unknown_until_it_is(self):
+        with self.subTest("the messages cannot be read"):
+            run = self.begin()
+            self.ends()
+            self.server.on_stop = lambda: setattr(self.server, "log", "without messages")
+            now = self.read_to_the_end(run)[1]
+            self.assertIsNone(self.steered(now))
+            self.server.on_stop = self.server.log = None
+            self.assertIs(self.steered(self.look(run, now["next"])), False)
+        with self.subTest("the owner stopped it"):
+            self.server.sessions.clear()
+            run = self.begin()
+            self.server.leave(self.host)
+            self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+            for wait in (0, 2.1, 0):
+                time.sleep(wait)
+                now = self.look(run)
+                self.assertEqual((now["state"]["is"], self.steered(now)), ("over", None))
+
+    def test_a_question_that_waited_leaves_it_unknown(self):
+        run = self.begin()
+        self.session["status"] = "waiting"
+        self.assertEqual(self.look(run)["state"]["is"], "waiting")
+        self.session["status"] = "running"
+        self.ends()
+        self.assertIsNone(self.steered(self.read_to_the_end(run)[1]))
 
     def test_an_end_that_was_noted_still_needs_the_last_look_at_the_commands(self):
         run = self.begin()

@@ -25,7 +25,8 @@ const LONGEST_ANSWER = 500_000, LONGEST_CALL = 900;
 /** A text of JSON is also one of TOML, apart from one character that no path here has. */
 const quoted = (text) => JSON.stringify(text.replaceAll("\u007f", ""));
 
-/** Codex's own settings. In the room there are none of the owner's. */
+/** Codex's own settings. In the room there are none of the owner's. Codex may not ask a person anything there,
+ * because Omnigent keeps no trace of the answer. The agent asks through Orchard's tools. */
 function settings(place, codex) {
   const { program, args, names } = place.tools;
   const rules = [
@@ -48,6 +49,8 @@ enabled = false
 [skills]
 include_instructions = false
 bundled = { enabled = false }
+[tools]
+experimental_request_user_input = { enabled = false }
 [features]
 code_mode = { direct_only_tool_namespaces = ["mcp__orchard"] }
 ${OFF.map((name) => `${name} = false\n`).join("")}[permissions.orchard]

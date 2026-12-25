@@ -39,6 +39,10 @@ class Bench(Computer, Base):
         variables = [f"{name}={value}" for name, value in env.items()]
         return ["/usr/bin/env", "-i", *variables, node, "--import", str(HERE / "edge.mjs"), *more]
 
+    def write(self, text):
+        (session,) = self.server.sessions.values()
+        self.server.says(session, "user", text)
+
     def home(self):
         return self.owner
 
