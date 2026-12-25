@@ -136,6 +136,44 @@ test("an answer that comes while the owner writes is named before they send, and
   expect(sentTo(orchard, "/h2/messages")).toEqual([]);
 });
 
+test("the rest of an ordinary end does not disturb who already writes, but the end itself does", async ({ page, orchard }) => {
+  const one = orchard.mock.threads.start({ text: "One", accountId: "acc-codex" });
+  orchard.mock.threads.reads(one);
+  orchard.mock.threads.replies(one, "First.");
+  await orchard.open("threads/h3");
+  await field(page).fill("Two");
+  // Until now this would have started nothing. From here on it does.
+  one.run.ending = "finished";
+  one.status = "idle";
+  orchard.mock.changed([], [], ["h3"]);
+  await expect(page.getByText("that the agent is not at work any more")).toBeVisible();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  Object.assign(one.run, { endedAt: new Date().toISOString(), detail: "Said why" });
+  one.talk[1]!.text = "First of all.";
+  orchard.mock.changed([], [], ["h3"]);
+  await expect(page.getByRole("log").getByText("First of all.")).toBeVisible();
+  await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+});
+
+test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {
+  const one = orchard.mock.threads.start({ text: "One", accountId: "acc-codex" });
+  await orchard.open("threads/h3");
+  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  // The page can hear of the end before it hears that its message was read.
+  Object.assign(one.run, { ending: "finished" });
+  one.status = "idle";
+  orchard.mock.changed([], [], ["h3"]);
+  await expect(page.getByRole("button", { name: "Start an agent" })).toBeEnabled();
+  orchard.mock.threads.reads(one);
+  orchard.mock.threads.replies(one, "First.");
+  orchard.mock.changed([], [], ["h3"]);
+  await field(page).fill("Two");
+  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
+});
+
 test("the owner stops an agent, and what they wrote waits", async ({ page, orchard }) => {
   orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
   await orchard.open("threads/h3");

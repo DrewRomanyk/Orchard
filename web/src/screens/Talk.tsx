@@ -267,7 +267,12 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
     // A new need is never silent, because a confirmation counts for one run only. That it is met takes nothing from anybody.
     needsReview: (_, now) => (now ? `whether you have to look at the ${to.is}’s log` : undefined),
     // Once it is at work, a message starts nothing any more. That takes nothing from what the owner read.
-    run: (_, now) => (now.working || idle && !needsReview ? undefined : `that the ${to.is} is not at work any more`),
+    run: (was, now) => {
+      // Without words there was nothing to tap while it was at work. And the Host writes down the rest of an ordinary end a
+      // moment after it, which is no news for whoever saw it at rest.
+      const nothingNew = was.working ? !text : was.generation === now.generation && was.ending === now.ending;
+      return now.working || !needsReview && (idle || nothingNew) ? undefined : `that the ${to.is} is not at work any more`;
+    },
     // One at work gets it, whatever is paused.
     pause: named((was, now) => (starts ? pauseChanged(was, now) : undefined)),
     // Where the owner writes, they know their own words.
