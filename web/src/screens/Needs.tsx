@@ -108,7 +108,9 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
           const { items } = inbox.value!;
           return (<>
             {items.length === 0 && !n ? (
-              <p>Nothing here yet. <a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</p>
+              <p>Nothing here yet. {work.projects?.length === 0
+                ? <><a href={href(["projects", "new"])} className="text-primary">Add a project</a>, a git repository on this computer, and write its first task.</>
+                : <><a href={href(["projects"])} className="text-primary">Open a project</a> and write its first task.</>}</p>
             ) : n === 0 && <p>Everything else is under <a href={href(["work"])} className="text-primary">All work</a>.</p>}
             {many > 0 ? (
               <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace(/^[IT]/, (first) => first.toLowerCase()) : one)).join(" or ")} what="What you decide" at="Waiting since">
