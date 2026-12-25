@@ -941,7 +941,7 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let log = shop.log(&task);
     let told = shop.notes()["ask"]["message"].to_string();
     assert!(
-        told.contains("search for `get_brief`") && told.contains("Never hand your work"),
+        told.contains("search for `get_brief`") && told.contains("start no other agent"),
         "{told}"
     );
     let words = "settle it in Workshop, in the conversation \"Quiet hours: Implement\" (thread-7). \
