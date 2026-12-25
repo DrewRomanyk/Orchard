@@ -16,6 +16,12 @@ const HEAD = "review-text";
 /** GitHub takes no longer one. */
 const LONGEST = 65_536;
 
+/**
+ * The same words, with the place as it stands in the result. Its link is the only one that a part can have, because the
+ * Host breaks those of the reviewer apart.
+ */
+const toRead = (part: string) => part.replace(/^(\*\*[^*\n]+\*\*) \[(`[^`\n]+`(?:, line \d+)?)\]\([^()\s]+\)/, "$1 $2");
+
 /** What the owner can take from an accepted review to its pull request. Only they put it there. */
 export function ReviewTextPart({ task, open, look }: { task: Task; open: boolean; look: (open: boolean) => void }) {
   const result = task.phaseDetails.at(-1)?.result;
@@ -63,7 +69,7 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
           <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3" aria-label="Parts of the review">
             {of.parts.map((part, i) => (
               <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-                <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={part} top={5} /></Said>
+                <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={toRead(part)} top={5} /></Said>
                 <Button variant="outline" size="sm" className="justify-self-start" aria-disabled={has(part)} onClick={() => { if (!has(part)) add(part); }}>
                   {has(part) ? `Part ${i + 1} is in the text` : `Add part ${i + 1}`}
                 </Button>

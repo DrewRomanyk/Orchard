@@ -86,11 +86,11 @@ The whole text stands in one field, as it goes out. It names the reviewed commit
 
 - **In a block of code `@`, `#` and `/` stay as they are,** or each example would be damaged. That holds only for a block that is closed: Orchard writes both ends itself, with more backticks than stand anywhere inside, and without a label, because GitHub offers a block with the label `suggestion` to be taken in with one tap. A bot that reads the bare text can still obey a line in a block.
 - **What the owner writes stays as it is.** The page takes them at their word: whoever types `@kim` means it, and nothing is sent. It only names what one cannot see. With such a sign in the text the button to copy is off, and a hidden comment gets a warning.
-- **Left to the owner's eyes:** sign-ins. The reviewer's commands have none, and a guess by the look of a word promises more than it holds. No list knows every bot either. Some tools also read the owner's personal rules, and a stranger's text can ask for them. So the real border is that the owner reads it.
+- **Orchard promises nothing about sign-ins.** The reviewer's commands have none, and a guess by the look of a word promises more than it holds. What counts there is that the owner reads the text. No list knows every bot either. Some tools also read the owner's personal rules, and a stranger's text can ask for them. So the real border is that the owner reads it.
 
 If Orchard sends the text itself one day, the owner's own words need another look.
 
-**From a stranger's copy nothing is chosen beforehand,** neither a finding nor the summary, because a whole instruction can stand in each. The owner adds them one by one, and there is no "add all". Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
+**From a stranger's copy nothing is chosen beforehand,** neither a finding nor the summary, because a whole instruction can stand in each. The owner reads each part and adds it, and there is no "add all". What they read is the cleaned part with the same words that go into the text. Only the address of a place stands in the text alone. Above them stands: "A model wrote this after reading what X wrote. It can say what X wanted it to say." For a branch in the project's own place all are chosen, with the same sentence. Orchard does not mark the author's own words, because all others would then look safe.
 
 **The last line** is "A model wrote this review with Orchard. I read it before I sent it." The owner can take it out.
 

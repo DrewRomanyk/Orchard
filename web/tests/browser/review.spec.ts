@@ -329,7 +329,16 @@ test("from a stranger's copy the owner adds each part of the text, changes it an
   const last = "A model wrote this review with Orchard. I read it before I sent it.";
   await expect(field).toHaveValue(new RegExp(`^\\*\\*Review of commit ${short}\\.\\*\\* [^\\n]+\\n\\n${last}$`));
   await audit(page);
+  // What they add says the words that they read. Only the address of the place is new, and that one is Orchard's.
+  const second = tell.getByRole("group", { name: "Part 2 of 5" });
+  await expect(second).toContainText("Blocks ring.sh, line 4");
+  await expect(tell.getByRole("list", { name: "Parts of the review" })).not.toContainText("https://");
+  const read = (await second.innerText()).replace("Part 2 of 5", "");
+  const empty = await field.inputValue();
   await tell.getByRole("button", { name: "Add part 2" }).click();
+  const added = (await field.inputValue()).replace(empty.slice(0, -last.length), "").replace(last, "");
+  const words = (text: string) => text.replace(/\]\(https:[^)]+\)/, "").replace(/[*`[\]]/g, "").split(/\s+/).filter(Boolean);
+  expect(words(added)).toEqual(words(read));
   await expect(tell.getByRole("button", { name: "Part 2 is in the text" })).toHaveAttribute("aria-disabled", "true");
   await expect(field).toHaveValue(new RegExp(`ring\\.sh#L4\\)\\n\\nThe timer rings[^]+${last}$`));
 
