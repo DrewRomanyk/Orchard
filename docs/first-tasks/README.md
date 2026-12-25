@@ -58,6 +58,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `private-tools` | The same |
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `real` | A real agent tool. Only started by hand. |
+| `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
 | `as-a-service` | A systemd that runs for you, where it makes units of its own. Only started by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 

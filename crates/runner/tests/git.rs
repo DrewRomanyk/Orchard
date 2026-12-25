@@ -951,6 +951,19 @@ fn names_and_commits_are_checked() {
 }
 
 #[test]
+fn a_repository_without_a_commit_says_what_to_do() {
+    let (desk, new) = (Desk::new(), tempfile::tempdir().unwrap());
+    git(new.path(), &["init", "--quiet", "--initial-branch=main"]);
+    let why = refused(desk.project.fetch_base(new.path(), "main"));
+    assert!(why.contains("make the first commit there"), "{why}");
+    let why = refused(desk.project.fetch_base(&desk.owner, "gone"));
+    assert!(
+        why.starts_with("There is no branch gone with a commit"),
+        "{why}"
+    );
+}
+
+#[test]
 fn a_folder_nobody_can_read_can_still_be_moved_away() {
     let desk = Desk::new();
     let keep = desk.root().join("kept/1");

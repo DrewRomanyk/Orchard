@@ -301,7 +301,7 @@ export class Mock {
       this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest });
       if (thread) this.changed([], [], [thread.id]);
     }
-    lead.left = 10;
+    lead.had = 0;
     if (!working) {
       lead.needsReview = false;
       lead.status = "working";
@@ -950,7 +950,7 @@ export class Mock {
       act();
       this.#stand(task);
       const lead = this.project(task.projectId).lead;
-      if (lead) lead.left = 10;
+      if (lead) lead.had = 0;
       task.updatedAt = iso();
       this.changed([task.id], [task.projectId]);
     }
@@ -2042,7 +2042,7 @@ export class Mock {
       if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
       if (body.startsItself) this.#canAskAlone(account, body.asks);
       else this.#canAsk(account, body.asks);
-      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, left: 10, needsReview: false, waiting: [] };
+      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, had: 0, needsReview: false, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }
     this.changed([], [project.id]);

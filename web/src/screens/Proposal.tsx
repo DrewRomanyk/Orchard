@@ -16,6 +16,7 @@ import { Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
+import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Line } from "./Needs.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
@@ -128,13 +129,14 @@ const ToTheLead = ({ project, children }: { project: Id; children: ReactNode }) 
 
 function Task({ line, list, initiative, children }: { line: ProposalLine; list: Proposal; initiative: InitiativeSummary | undefined; children: ReactNode }) {
   const id = useId();
-  const { title, outcome, workflow, flag, waits, taskId, initiativeId } = line;
+  const { title, outcome, workflow, flag, waits, taskId, initiativeId, cameFrom } = line;
   return (
     <li>
       <section className={cardVariants()} aria-labelledby={id}>
         <div className="grid gap-1">
           <h2 id={id} className="text-lg font-semibold">{taskId === undefined ? <Inert text={title} /> : <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>}</h2>
           <p><Inert text={outcome} /></p>
+          {cameFrom && <p className="text-muted-foreground">From the thread <FromThread from={cameFrom} /></p>}
         </div>
         <Facts rows={[
           ["Workflow", <><Inert text={workflow.name} />. Pack: <Inert text={workflow.pack} />{workflow.packFrom !== "orchard" && ", not Orchard’s own"}</>],

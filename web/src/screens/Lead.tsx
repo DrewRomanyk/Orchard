@@ -57,9 +57,7 @@ function Current({ project, lead, accounts }: { project: Project; lead: Lead; ac
         ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
         ["Starts", lead.startsItself && asksFirst ? <>Only when you tap, until you <a href={href(["accounts"])}>allow it for the account</a> too</>
           : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Only when you write to it, or tap “Ask the Lead” on a question"],
-        ["Before it needs you", lead.left > 0
-          ? `It may take ${count(lead.left, "more question")}${may.length ? ` or ${lead.left === 1 ? "result" : "results"}` : ""}. Anything you do in this project resets the count.`
-          : `It has used ${may.length ? "its limit. The next questions and results" : "its questions. The next ones"} come to you.`],
+        ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
         ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
         ...(run ? [["Last run", <>
           {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}

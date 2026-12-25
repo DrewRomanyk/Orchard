@@ -256,14 +256,14 @@ export function story(now = Date.now()): World {
         opens: "/needs#code=orchard-demo", note: "This shows sample data. A change of the Host is not in it.",
       },
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", left: 7, needsReview: false, waiting: [],
+        accountId: "acc-codex", startsItself: true, status: "working", had: 3, needsReview: false, waiting: [],
         run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
       id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", left: 10, needsReview: false, waiting: [] },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", had: 0, needsReview: false, waiting: [] },
     },
   ];
 

@@ -107,7 +107,8 @@ impl Door {
             return Err(Refusal::new(
                 Problem::SignedOut,
                 "This code does not work, or not any more. For a new link press Enter in the \
-                 terminal that runs Orchard, or run `orchard link` in another one.",
+                 terminal that runs Orchard, or run `target/release/orchard link` in Orchard's own \
+                 folder.",
             ));
         }
         let (token, page_key) = (random::<32>(), random::<32>());

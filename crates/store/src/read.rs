@@ -6,7 +6,7 @@ use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy, RunFor,
     document::{Edit, compare},
     handoff::{Blocked, Fenced, may_replace},
-    lead::{LastRun, QUESTIONS, Skip},
+    lead::{LastRun, Skip},
     phase::{Status, status},
     point::{Point, Stage},
     question::{Kind, State},
@@ -151,8 +151,8 @@ pub struct LeadView {
     pub run: Option<RunView>,
     /// The questions it has not handled, oldest first. A next run gets those that are left.
     pub waiting: Vec<MessageView>,
-    /// Questions it may still take before the owner does something in the project.
-    pub left: i64,
+    /// Questions and results that it got since the owner last did something in the project.
+    pub had: i64,
     /// Why a question would skip it now, as far as the store knows.
     pub skip: Option<Skip>,
 }
@@ -1210,10 +1210,7 @@ async fn lead(
         budget: Budget::NoLimit,
         balanced: true,
     };
-    let skip = lead
-        .may_take(tx, open, lead.questions, For::Lead(project))
-        .await?
-        .err();
+    let skip = lead.may_take(tx, open, For::Lead(project)).await?.err();
     let run = sqlx::query(concat!(
         "SELECT r.*, 0 AS revision, w.stopped, w.automatic, ",
         models!(),
@@ -1248,7 +1245,7 @@ async fn lead(
             LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
         },
         run: run.as_ref().map(RunView::from).transpose()?,
-        left: (QUESTIONS - lead.questions).max(0),
+        had: lead.questions,
         skip,
         phase: lead.phase,
         account,
