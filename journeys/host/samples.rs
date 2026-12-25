@@ -536,6 +536,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         left_out: None,
         rest: None,
+        drafted_by: None,
         review: None,
     }
 }
@@ -650,6 +651,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
         },
         lead_account_id: counts.then(|| s("codex")),
         ended_at: (!counts).then(|| s(AT)),
+        fingerprint: (since != SinceSet::Gone).then(|| s("f1")),
     }
 }
 
@@ -999,7 +1001,29 @@ pub fn reader() -> Reader {
             s("/Users/drew/.orchard/private/readers/e1"),
         ],
         cut_off: false,
+        may_draft: true,
+        choice: 1,
+        drafts: 1,
         last_used_at: Some(s("2026-07-28T10:00:00.000Z")),
+    }
+}
+
+pub fn draft() -> Draft {
+    Draft {
+        number: 7,
+        reader_id: s("e1"),
+        tool: s("Claude Code"),
+        project_id: s("project-1"),
+        title: s("Quiet hours"),
+        outcome: s("Nothing rings at night."),
+        at: s("2026-07-28T10:00:00.000Z"),
+        goes_at: s("2026-08-27T10:00:00.000Z"),
+        mentions: Mentions {
+            under: vec![s("Money")],
+            somewhere: vec![s("Release")],
+            unclear: true,
+        },
+        design: Some(s("## Outcome\n\nNothing rings at night.")),
     }
 }
 
@@ -1113,6 +1137,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
         (
+            "LetDraft",
+            json!({"requestId": "1", "allow": true, "choice": 0}),
+        ),
+        ("OpenedDraft", json!({"requestId": "1"})),
+        ("ThrowAwayDraft", json!({"requestId": "1"})),
+        (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
         ),
@@ -1175,14 +1205,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
-            "leadAccountId": "codex", "was": 2}),
+            "leadAccountId": "codex", "was": {"number": 2, "ended": true}}),
         ),
         ("TakeBackAccepts", json!({"requestId": "1", "numbers": [2]})),
         ("TakeResult", json!({"requestId": "1", "resultId": "r-1"})),
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d"}),
+            "design": "# d", "draft": 7}),
         ),
         (
             "StartReview",
@@ -1202,6 +1232,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
+        ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
             "NewInitiative",
@@ -1614,6 +1645,7 @@ pub fn full_task() -> Task {
             phase_ids: vec![s("p-2")],
             last: Some(s("l-1")),
         }),
+        drafted_by: Some(s("Claude Code")),
         review: Some(review()),
         ..task
     }

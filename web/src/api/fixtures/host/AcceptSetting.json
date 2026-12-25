@@ -2,6 +2,7 @@
   {
     "at": "2026-12-21T22:20:00Z",
     "changes": [],
+    "fingerprint": "f1",
     "leadAccountId": "codex",
     "number": 2,
     "phases": [
@@ -52,6 +53,7 @@
       }
     ],
     "endedAt": "2026-12-21T22:20:00Z",
+    "fingerprint": "f1",
     "number": 2,
     "phases": [
       {

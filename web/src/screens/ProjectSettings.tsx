@@ -62,6 +62,7 @@ function Form({ project }: { project: Project }) {
       <div className="grid gap-1">
         <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
         <Title name={`Settings of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">Settings of <Inert text={project.name} /></Title>
+        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></p>
       </div>
       {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn("save"); }} drop={() => { set(undefined); focusOn("save"); }} />}
       <Field label="Name">

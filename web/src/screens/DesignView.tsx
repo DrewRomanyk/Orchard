@@ -94,7 +94,12 @@ export function DesignView({ task, project, projectUnread, accounts, revision, s
           <p className="text-sm text-muted-foreground">
             {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
               : <b className={`font-semibold ${isLatest ? "text-needs" : ""}`}>r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
-            {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && <>, written by <Inert text={written.author} />, <When at={written.at} /></>}
+            {approved ? <> by <Inert text={publication.by} />, <When at={publication.at} /></> : written && (
+              // The owner made the task, so the revision is theirs. That does not say who wrote it.
+              shown === 1 && task.draftedBy !== undefined
+                ? <>, saved by <Inert text={written.author} /> from a draft by <Inert text={task.draftedBy} />, <When at={written.at} /></>
+                : <>, written by <Inert text={written.author} />, <When at={written.at} /></>
+            )}
           </p>
         </div>
         <label className="flex max-w-full items-center gap-2 text-sm font-normal">
@@ -235,7 +240,8 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
   );
 }
 
-function Compared({ rows }: { rows: Row[] }) {
+/** What was taken out and what came, line by line. */
+export function Compared({ rows }: { rows: Row[] }) {
   return (
     <div className="compared overflow-clip rounded-lg border border-border py-1">
       {rows.map((row, i) => {

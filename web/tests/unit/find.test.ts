@@ -47,6 +47,12 @@ test("a long list says how long it is", () => {
   assert.equal(found!.hits.length, 20);
 });
 
+test("who accepts results is found for the project one is in, and for another one by its name", () => {
+  const found = (query: string) => find(query, { projects }, "o").find(({ label }) => label === "Who accepts results")?.hits.map((hit) => hit.to);
+  assert.deepEqual(found("accept"), ["#/projects/o/accepts"]);
+  assert.deepEqual(found("accepts kalender"), ["#/projects/k/accepts"]);
+});
+
 test("the Lead is found for the project one is in, and for another one by its name", () => {
   const led = projects.map((project) => ({ ...project, lead: {} })) as Project[];
   const leads = (query: string, target: string) => find(query, { projects: led }, target).find(({ label }) => label === "Leads")?.hits.map((hit) => hit.to);

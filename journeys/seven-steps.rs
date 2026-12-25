@@ -1165,31 +1165,42 @@ const HAS_CHECKED: &str = "call get_brief {}\nwrite quiet-test.txt From 22 to 7 
     call attach_evidence {\"claim\": \"Quiet\", \"method\": \"Read it\", \"observed\": \"Yes\"}\n\
     call finish_phase {\"summary\": \"Quiet at night\", \"gaps\": []}\nfinish\n";
 
-/// A project with a Lead that hangs, and a first task. The Lead may accept what Implement leaves in
-/// it and in every later task.
-fn lets_the_lead_accept(place: &Place) -> (Orchard, String, String) {
+/// A project with a check, and with a Lead that starts by itself and then hangs. The owner chose
+/// nothing about results.
+fn has_a_lead(place: &Place) -> (Orchard, String) {
     place.script("implement", HAS_CHECKED);
     place.script("lead", "hang\n");
     let orchard = Orchard::start(place);
     let checks = json!([{ "name": "Has a README", "command": ["test", "-s", "README.md"] }]);
     let project = orchard.add_project_with(place, &checks);
     orchard.add_lead(&project);
+    (orchard, project)
+}
+
+/// The same with a first task. The Lead may accept what Implement leaves in it and in every later
+/// task.
+fn lets_the_lead_accept(place: &Place) -> (Orchard, String, String) {
+    let (orchard, project) = has_a_lead(place);
     let task = orchard.add_task(&project, "Quiet at night");
-    let set = accepts(&orchard, BUILD_A_CHANGE, "Implement");
+    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement"]);
     let said = orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
     assert_eq!(said["onlyByTap"], Value::Null, "{said:#}");
     (orchard, project, task)
 }
 
-/// The tap that lets the Lead accept this phase once the checks passed, and leaves the others to the
-/// owner.
-fn accepts(orchard: &Orchard, workflow: &str, by_lead: &str) -> Value {
+/// The tap that lets the Lead accept these phases once the checks passed, the review only if it is
+/// clear, and leaves the others to the owner.
+fn accepts(orchard: &Orchard, workflow: &str, by_lead: &[&str]) -> Value {
     let packs = orchard.get("/api/packs");
     let packs = packs.as_array().unwrap().iter();
     let mut all = packs.flat_map(|pack| pack["workflows"].as_array().unwrap());
     let shown = all.find(|one| one["id"] == workflow).unwrap();
     let phases = shown["phases"].as_array().unwrap().iter().map(|phase| {
-        let (who, needs) = match phase["name"] == by_lead {
+        let (who, needs) = match by_lead.contains(&text(&phase["name"])) {
+            true if phase["review"] == true => (
+                "lead_when_sure",
+                json!(["checks_passed", "independent_review"]),
+            ),
             true => ("lead_when_sure", json!(["checks_passed"])),
             false => ("owner", json!([])),
         };
@@ -1201,14 +1212,20 @@ fn accepts(orchard: &Orchard, workflow: &str, by_lead: &str) -> Value {
     })
 }
 
-/// The Lead that runs, once there is one.
+/// The first run of the Lead, once it is there.
 fn lead_at_work(place: &Place) -> Value {
-    until_there(
+    lead_in_run(place, 1)
+}
+
+fn lead_in_run(place: &Place, generation: i64) -> Value {
+    let lead = until_there(
         place,
-        "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL",
+        &format!(
+            "SELECT phase FROM runs JOIN phases ON id=phase
+            WHERE task IS NULL AND generation={generation}"
+        ),
     );
-    let lead = place.rows("SELECT id FROM phases WHERE task IS NULL");
-    json!({ "id": lead[0], "run": { "generation": 1 } })
+    json!({ "id": lead[0], "run": { "generation": generation } })
 }
 
 fn until_there(place: &Place, what: &str) -> Vec<String> {
@@ -1224,8 +1241,8 @@ fn until_there(place: &Place, what: &str) -> Vec<String> {
 }
 
 /// Orchard looked at the result of this phase, and gave it to the Lead or to the owner.
-fn until_offered(place: &Place, said: &Value) -> Value {
-    let result = phase(said, "Implement")["result"]["id"].clone();
+fn until_offered(place: &Place, said: &Value, name: &str) -> Value {
+    let result = phase(said, name)["result"]["id"].clone();
     let id = text(&result);
     until_there(
         place,
@@ -1256,6 +1273,46 @@ fn read_parts(place: &Place, lead: &Value, result: &Value) -> Vec<Value> {
 fn about<'a>(pieces: &'a [Value], what: &str) -> Vec<&'a str> {
     let pieces = pieces.iter().filter(|one| one["about"] == what);
     pieces.map(|one| text(&one["text"])).collect()
+}
+
+/// Whoever chooses nothing has what they always had, also with a Lead that could take a result by
+/// itself. A choice later on is only for what comes after it.
+#[test]
+fn without_a_choice_every_result_goes_to_the_owner() {
+    let place = Place::new();
+    let (orchard, project) = has_a_lead(&place);
+    let path = format!("/api/projects/{project}/accepts");
+    assert_eq!(orchard.get(&path), json!({ "settings": [] }));
+    let task = orchard.add_task(&project, "Quiet at night");
+    orchard.start_phase(&task, "Implement");
+    let said = orchard.until_checked(&task, "Implement");
+    let first = &phase(&said, "Implement")["result"];
+    assert_eq!(first["offer"], Value::Null, "{first:#}");
+    let inbox = orchard.get("/api/inbox");
+    let items = inbox["items"].as_array().unwrap().iter();
+    let mine: Vec<_> = items
+        .filter(|one| one["taskId"] == task)
+        .map(|one| (&one["kind"], &one["section"]))
+        .collect();
+    assert_eq!(mine, [(&json!("result"), &json!("needs_you"))]);
+
+    // Orchard hands the next result to the Lead, so it has passed over this one by then.
+    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement"]);
+    orchard.tap(&path, &set);
+    let second = orchard.add_task(&project, "Quiet at noon");
+    orchard.start_phase(&second, "Implement");
+    let said = orchard.until_status(&second, "Implement", "result");
+    let next = until_offered(&place, &said, "Implement");
+    let offered = place.rows("SELECT result FROM result_offers");
+    assert_eq!(offered, [text(&next)]);
+    let (path, yes) = decide(&orchard.task(&task), "Implement", "accept");
+    let done = orchard.tap(&path, &yes);
+    let decision = &phase(&done, "Implement")["result"]["decision"];
+    assert_eq!(
+        (&decision["kind"], &decision["leadSaid"]),
+        (&json!("accepted"), &Value::Null),
+        "{decision:#}"
+    );
 }
 
 /// The owner lets the Lead accept what Implement leaves. The Lead gets it with its change, by itself,
@@ -1422,7 +1479,7 @@ fn an_edited_workflow_asks_the_owner_again() {
     orchard.tap(&lead, &asks);
     assert_eq!(reason(), Value::Null);
 
-    let mut set = accepts(&orchard, EXAMPLE, "Write");
+    let mut set = accepts(&orchard, EXAMPLE, &["Write"]);
     // The page cannot leave a phase out or change what one is.
     let mut fewer = set.clone();
     fewer["phases"].as_array_mut().unwrap().pop();
@@ -1451,19 +1508,223 @@ fn an_edited_workflow_asks_the_owner_again() {
         "place": ["workflow", "phases", "Write", "purpose"], "was": PURPOSE, "now": "Do it fast.",
     }]);
     assert_eq!(setting["changes"], expected);
-    set["was"] = setting["number"].clone();
+    set["was"] = json!({ "number": setting["number"], "ended": false });
     let (status, why) = orchard.refused(&path, &set);
     assert!(
         status == 409 && why.contains("pack of this workflow"),
         "{why}"
     );
-    set["fingerprint"] = orchard.fingerprint(EXAMPLE);
+    // It names the text that the changes lead to, so the tap is about what one read.
+    assert_eq!(setting["fingerprint"], orchard.fingerprint(EXAMPLE));
+    set["fingerprint"] = setting["fingerprint"].clone();
     let said = orchard.tap(&path, &set);
     assert_eq!(said["settings"][0]["since"], "same");
     assert_eq!(said["settings"][0]["number"], 2);
 
     fs::rename(&folder, place.path("elsewhere")).unwrap();
     assert_eq!(orchard.get(&path)["settings"][0]["since"], "gone");
+}
+
+const HOLDS: &str =
+    "call get_brief {}\ncall finish_phase {\"summary\": \"It holds\", \"gaps\": []}\nfinish\n";
+
+/// The result of this phase, which Orchard has offered to somebody.
+fn until_result(orchard: &Orchard, place: &Place, task: &str, name: &str) -> Value {
+    orchard.until_status(task, name, "result");
+    let said = orchard.until_checked(task, name);
+    until_offered(place, &said, name)
+}
+
+/// The Lead hears of the result and reads all of it. This is what it reads of the reviews.
+fn reads_it(place: &Place, lead: &Value, result: &Value) -> String {
+    call(place, lead, "take_messages", &json!({})).unwrap();
+    let pieces = read_parts(place, lead, result);
+    about(&pieces, "reviews").concat()
+}
+
+fn accepts_it(place: &Place, lead: &Value, result: &Value) {
+    reads_it(place, lead, result);
+    let done = call(place, lead, "answer_result", &yes(result)).unwrap();
+    assert_eq!(done["with"], "lead", "{done}");
+}
+
+/// The Lead accepts what passed the checks and a review, also after Orchard started again. Once the
+/// owner took that back, the same case is theirs, also after another start.
+#[test]
+fn a_reviewed_result_is_the_leads_until_the_owner_takes_that_back() {
+    let place = Place::new();
+    place.script("verify", HOLDS);
+    let (orchard, project) = has_a_lead(&place);
+    let path = format!("/api/projects/{project}/accepts");
+    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement", "Review"]);
+    orchard.tap(&path, &set);
+    let verify = |orchard: &Orchard, task: &str| {
+        orchard.start_phase(task, "Verify");
+        orchard.until_status(task, "Verify", "result");
+        orchard.accept(task, "Verify", false);
+        orchard.start_phase(task, "Review");
+        until_result(orchard, &place, task, "Review")
+    };
+
+    let task = orchard.add_task(&project, "Quiet at night");
+    orchard.start_phase(&task, "Implement");
+    let result = until_result(&orchard, &place, &task, "Implement");
+    let lead = lead_at_work(&place);
+    accepts_it(&place, &lead, &result);
+    call(&place, &lead, "finish", &json!({ "note": "Accepted one" })).unwrap();
+    until_there(
+        &place,
+        "SELECT ending FROM runs JOIN phases ON id=phase
+        WHERE task IS NULL AND ending='finished'",
+    );
+    orchard.stop();
+
+    let orchard = Orchard::start(&place);
+    let review = verify(&orchard, &task);
+    let lead = lead_in_run(&place, 2);
+    let read = reads_it(&place, &lead, &review);
+    assert_eq!(read, "Review: clear");
+    let done = call(&place, &lead, "answer_result", &yes(&review)).unwrap();
+    assert_eq!(done["with"], "lead", "{done}");
+    let done = orchard.until_status(&task, "Review", "done");
+    let decided = &phase(&done, "Review")["result"]["decision"];
+    let expected = json!([STAND_IN, "It does what Scope says."]);
+    assert_eq!(json!([decided["by"], decided["leadSaid"]]), expected);
+    let decided = &phase(&done, "Verify")["result"]["decision"];
+    assert_eq!(decided["leadSaid"], Value::Null, "the owner did");
+
+    // The same again, but the owner takes it back before the Lead answers.
+    let second = orchard.add_task(&project, "Quiet at noon");
+    orchard.start_phase(&second, "Implement");
+    let result = until_result(&orchard, &place, &second, "Implement");
+    accepts_it(&place, &lead, &result);
+    let review = verify(&orchard, &second);
+    reads_it(&place, &lead, &review);
+    orchard.tap(&format!("{path}/take-back"), &json!({ "numbers": [1] }));
+    let owners = "The owner did something about it themselves.";
+    let refused = |result: &Value, because: &str| json!({ "resultId": result, "accepted": false, "with": "owner", "because": because });
+    let answer = call(&place, &lead, "answer_result", &yes(&review)).unwrap();
+    assert_eq!(answer, refused(&review, owners));
+    orchard.stop();
+
+    let orchard = Orchard::start(&place);
+    let after = orchard.task(&second);
+    let after = phase(&after, "Review");
+    assert_eq!(after["status"], "result", "{after:#}");
+    assert_eq!(after["result"]["offer"], json!({ "with": "owner" }));
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let its = items.find(|one| one["taskId"] == second).unwrap();
+    assert_eq!(
+        (&its["kind"], &its["section"]),
+        (&json!("result"), &json!("needs_you"))
+    );
+    let done = orchard.accept(&second, "Review", false);
+    let decided = &phase(&done, "Review")["result"]["decision"];
+    assert_eq!(decided["leadSaid"], Value::Null, "{decided:#}");
+    let runs =
+        "SELECT generation FROM runs JOIN phases ON id=phase WHERE task IS NULL AND generation>2";
+    assert!(place.rows(runs).is_empty(), "no Lead started for it");
+}
+
+/// A check that ends after a newer one was asked for says nothing, and neither does a review that
+/// another one replaced, although both are about the same commit.
+#[test]
+fn only_the_newest_check_and_review_of_a_commit_count() {
+    let place = Place::new();
+    place.script("implement", HAS_CHECKED);
+    place.script("verify", HOLDS);
+    place.script("lead", "hang\n");
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "check ended");
+    let checks = json!([{ "name": "Has a README", "command": ["test", "-s", "README.md"] }]);
+    let project = orchard.add_project_with(&place, &checks);
+    orchard.add_lead(&project);
+    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement", "Review"]);
+    orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
+    let task = orchard.add_task(&project, "Quiet at night");
+    let again = || {
+        let said = orchard.task(&task);
+        let phase = phase(&said, "Implement");
+        let shown = json!({ "commit": phase["result"]["commit"], "checks": seen_checks(phase) });
+        orchard.tap(
+            &format!("/api/phases/{}/checks", text(&phase["id"])),
+            &shown,
+        );
+    };
+
+    // The first one passed, and before Orchard writes that down, the owner asks for another.
+    hold.on();
+    orchard.start_phase(&task, "Implement");
+    hold.until_there();
+    orchard.until_status(&task, "Implement", "result");
+    again();
+    let offers = "SELECT checks FROM result_offers";
+    assert!(place.rows(offers).is_empty());
+    hold.go_on();
+    let result = until_result(&orchard, &place, &task, "Implement");
+    let second = r#"[[["Has a README",["test","-s","README.md"]],2]]"#;
+    assert_eq!(place.rows(offers), [second]);
+    let lead = lead_at_work(&place);
+    reads_it(&place, &lead, &result);
+
+    // The Lead read of the second one, and the third is another.
+    again();
+    orchard.until_checked(&task, "Implement");
+    let answer = call(&place, &lead, "answer_result", &yes(&result)).unwrap();
+    let why = "A check changed or ran again after Orchard looked at the result.";
+    assert_eq!(
+        json!([answer["accepted"], answer["because"]]),
+        json!([false, why])
+    );
+    let after = orchard.task(&task);
+    let after = phase(&after, "Implement");
+    assert_eq!(after["checks"][0]["attempt"], 3);
+    assert_eq!(
+        after["result"]["offer"],
+        json!({ "with": "owner", "because": why })
+    );
+    orchard.accept(&task, "Implement", false);
+
+    orchard.start_phase(&task, "Verify");
+    orchard.until_status(&task, "Verify", "result");
+    orchard.accept(&task, "Verify", false);
+    orchard.start_phase(&task, "Review");
+    let first = until_result(&orchard, &place, &task, "Review");
+    reads_it(&place, &lead, &first);
+    let (path, mut back) = decide(&orchard.task(&task), "Review", "send_back");
+    back["note"] = json!("Look at the morning too.");
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, "Review", "continue");
+    orchard.resume(&task, "Review");
+    let second = until_result(&orchard, &place, &task, "Review");
+    assert_ne!(first, second);
+    let answer = call(&place, &lead, "answer_result", &yes(&first)).unwrap();
+    assert_eq!(answer["accepted"], false, "{answer}");
+    let after = orchard.task(&task);
+    let after = phase(&after, "Review");
+    assert_eq!(after["status"], "result", "{after:#}");
+    let implement = orchard.task(&task);
+    let implement = &phase(&implement, "Implement")["result"]["commit"];
+    assert_eq!(&after["result"]["commit"], implement, "the same commit");
+    accepts_it(&place, &lead, &second);
+    orchard.until_status(&task, "Review", "done");
+}
+
+/// It had read the result when Orchard stopped. Nobody says yes in its place, and no other Lead is
+/// asked again.
+#[test]
+fn a_lead_that_orchard_cut_off_leaves_the_result_to_the_owner() {
+    let place = Place::new();
+    let (orchard, _, task) = lets_the_lead_accept(&place);
+    orchard.start_phase(&task, "Implement");
+    let result = until_result(&orchard, &place, &task, "Implement");
+    reads_it(&place, &lead_at_work(&place), &result);
+    orchard.stop();
+
+    let orchard = Orchard::start(&place);
+    let expected = json!({ "with": "owner", "because": "The Lead ended without handling it." });
+    let after = orchard.until(&task, "Implement", |one| one["result"]["offer"] == expected);
+    assert_eq!(phase(&after, "Implement")["status"], "result");
 }
 
 /// An agent tool cuts a long answer and tells nobody. So the Lead reads in parts, and its yes counts
@@ -1507,7 +1768,7 @@ fn a_lead_has_read_all_that_it_accepts() {
     let again = orchard.add_task(&project, "Quiet at noon");
     orchard.start_phase(&again, "Implement");
     let said = orchard.until_checked(&again, "Implement");
-    until_offered(&place, &said);
+    until_offered(&place, &said, "Implement");
     let commit = |said: &Value| phase(said, "Implement")["result"]["commit"].clone();
     let first = commit(&said);
     let (path, mut back) = decide(&said, "Implement", "send_back");
@@ -1518,11 +1779,12 @@ fn a_lead_has_read_all_that_it_accepts() {
                   call attach_evidence {\"claim\": \"Quiet\", \"method\": \"Tried it\", \"observed\": \"Still\"}\n\
                   call finish_phase {\"summary\": \"The same\", \"gaps\": []}\nfinish\n";
     place.script("implement", second);
+    orchard.until_status(&again, "Implement", "continue");
     orchard.resume(&again, "Implement");
     orchard.until_status(&again, "Implement", "result");
     let said = orchard.until_checked(&again, "Implement");
     assert_eq!(commit(&said), first);
-    let result = until_offered(&place, &said);
+    let result = until_offered(&place, &said, "Implement");
     call(&place, &lead, "take_messages", &json!({})).unwrap();
     let pieces = read_parts(&place, &lead, &result);
     let evidence = about(&pieces, "workerEvidence");
@@ -1548,7 +1810,7 @@ fn a_result_that_nobody_can_read_holds_up_no_other() {
     orchard.start_phase(&broken, "Implement");
     let why = |task: &str| {
         let said = orchard.until_checked(task, "Implement");
-        let id = until_offered(&place, &said);
+        let id = until_offered(&place, &said, "Implement");
         let id = text(&id);
         place.rows(&format!(
             "SELECT coalesce(owner_because,'') FROM result_offers WHERE result='{id}'"

@@ -160,7 +160,7 @@ function Lost({ path, sent: { start, name }, change, send }: { path: string; sen
   const shown = useNothingShown();
   return (
     <>
-      <Unsure path={path} what="review" where="the project" />
+      <Unsure at={path} what="review" where="the project" />
       <Act look="go" change={change} shown={shown} onAct={send}><span>Start the review of #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
       <OneCommit version={start.version} />
     </>
