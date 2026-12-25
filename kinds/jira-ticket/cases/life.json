@@ -107,7 +107,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "5299dd219637c642736b9cb6480d40e97df796c1",
+            "version": "bd5142733b789918990ceb85022e7f58fc6ec551",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "to_do",
@@ -324,7 +324,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "1c207db794c9ccc324e6fb63007f31ec41c17ee9",
+            "version": "81fba431c47485a95073270da52afe1802e3c767",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "in_progress",
@@ -613,7 +613,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "5a634e83b6a148d0e4be36f69176fdd12549bd63",
+            "version": "77d87b668a91bf3ba983ef76bf1452c6dcd40108",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "in_progress",
@@ -941,7 +941,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "d36f9be245efbbae42a9ee5eccada9c0826d9482",
+            "version": "41d526ab812cb22c6d1baf3072cac982d6e36faf",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "in_progress",
@@ -1311,7 +1311,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "166f6d9f67ba01410e7712488b6e681822f858ef",
+            "version": "6e24dd76b6d0e9f5c6a19c08c5c99558dd63a440",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "in_progress",
@@ -1685,7 +1685,7 @@
             "title": "SHOP-12: New menu",
             "link": "https://acme.atlassian.net/browse/SHOP-12",
             "place": "acme.atlassian.net/SHOP",
-            "version": "718b563bbba201a864a5df13a046220bf551986d",
+            "version": "5e862d3475c6520c0e37c2fc10d06ea03e76891e",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "done",
@@ -2102,7 +2102,7 @@
             "title": "CAFE-3: New menu",
             "link": "https://acme.atlassian.net/browse/CAFE-3",
             "place": "acme.atlassian.net/CAFE",
-            "version": "ede96c3d527c0c057edba05525f49640738faf88",
+            "version": "7945f36d3d4d1f12225951e9dd4e6424de1788cc",
             "actsAs": "Kim Lee",
             "fields": {
               "state": "to_do",

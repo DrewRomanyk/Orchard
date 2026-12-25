@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "move",
         "input": {"to":"In der Küche 🍳"},
         "operation": "op-7",
@@ -81,7 +81,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "move",
         "input": {"to":"In der Küche 🍳"},
         "operation": "op-7",
@@ -228,12 +228,12 @@
           }
         }
       ],
-      "answers": [{"did":{"says":"It is in “In der Küche 🍳” now.","version":"51fe0ff27b16b5f4c5760df90daca014bd63a9f7"}}]
+      "answers": [{"did":{"says":"It is in “In der Küche 🍳” now.","version":"df34dc7c30519e96d9e0fc95f620b3881479771f"}}]
     },
     {
       "ask": {
         "question": "did_it",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "move",
         "input": {"to":"In der Küche 🍳"},
         "operation": "op-7",
@@ -337,7 +337,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"bd5142733b789918990ceb85022e7f58fc6ec551"},
         "action": "move",
         "input": {"to":"In der Küche 🍳"},
         "operation": "op-7",
@@ -413,7 +413,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"51fe0ff27b16b5f4c5760df90daca014bd63a9f7"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"df34dc7c30519e96d9e0fc95f620b3881479771f"},
         "action": "move",
         "input": {"to":"Served"},
         "operation": "op-7",
@@ -542,7 +542,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": {"id":"acme.atlassian.net/10042","version":"51fe0ff27b16b5f4c5760df90daca014bd63a9f7"},
+        "artifact": {"id":"acme.atlassian.net/10042","version":"df34dc7c30519e96d9e0fc95f620b3881479771f"},
         "action": "move",
         "input": {"to":"Thrown away"},
         "operation": "op-7",

@@ -3,7 +3,7 @@ import { isCloud, me, personOf, Refused, send } from "./jira.mjs";
 import { commentsOf, historyOf, linkTo, movesOf, read, versionOf } from "./look.mjs";
 import { same, short, written } from "./words.mjs";
 
-/** Jira keeps this beside a comment and shows it to nobody. It proves later which operation wrote the comment. */
+/** Jira keeps this beside a comment but not on its page. It proves later which operation wrote the comment. */
 const MARK = "orchard.operation";
 /** The same for a step, in the history of the ticket. */
 const markOf = (operation) => ({ type: MARK, extraData: { operation } });
@@ -45,8 +45,9 @@ const actions = {
   async move({ base, id, settings, ticket, to, operation }) {
     if (same(ticket.status.name, to)) return { says: `It is in “${ticket.status.name}” already.`, version: versionOf(ticket) };
     const moves = await movesOf(base, id, ticket);
-    const fits = (test) => moves.filter(test);
-    const [exact, other] = [fits(({ name }) => same(name, to)), fits(({ step, to: state }) => same(step, to) || same(state.name, to))];
+    // Never by the name of a step alone, because the yes is about a state.
+    const exact = moves.filter(({ name }) => same(name, to));
+    const other = moves.filter(({ to: state }) => same(state.name, to));
     const [move, ...more] = exact.length ? exact : other;
     const names = (all) => all.map(({ name }) => `“${name}”`).join(", ");
     if (!move) no(`From “${ticket.status.name}” Jira offers no way to “${short(to)}” now${moves.length ? `, only to: ${names(moves)}` : ", and none to anywhere else for this account"}.`);
@@ -54,31 +55,62 @@ const actions = {
     if (move.needs.length) no(`Jira wants something more for this step: ${move.needs.join(", ")}. This kind cannot fill that in, so do the step in Jira: ${linkTo(base, ticket.key)}`);
     await write(base, "POST", `/issue/${id}/transitions`, { transition: { id: move.id }, historyMetadata: markOf(operation) });
     const { now, version } = await after(base, id, settings, { ...ticket, status: move.to });
-    // A workflow can go on by itself.
-    return { says: now && now.status.id !== move.to.id ? `Jira took the step, and it is in “${now.status.name}” now.` : `It is in “${move.to.name}” now.`, ...named(version) };
+    // A workflow can go on by itself, so without a look nobody knows where it is.
+    if (!now) return { says: "Jira took the step. The ticket could not be read after it." };
+    return { says: now.status.id !== move.to.id ? `Jira took the step, and it is in “${now.status.name}” now.` : `It is in “${move.to.name}” now.`, ...named(version) };
   },
 
   async assign({ base, id, settings, ticket, who }) {
     const nobody = same(who, "nobody");
     const person = nobody ? null : same(who, "me") ? await me(base) : await personCalled(base, ticket.key, who);
-    if (ticket.assignee?.id === person?.id) return { says: nobody ? "Nobody has it already." : `${person.name} has it already.`, version: versionOf(ticket) };
+    // Somebody whose account was deleted has no ID, and is still not nobody.
+    if (nobody ? !ticket.assignee : ticket.assignee?.id === person.id) return { says: nobody ? "Nobody has it already." : `${person.name} has it already.`, version: versionOf(ticket) };
     await write(base, "PUT", `/issue/${id}/assignee`, person ? person.own : isCloud(base) ? { accountId: null } : { name: null });
     const { version } = await after(base, id, settings, { ...ticket, assignee: person });
     return { says: nobody ? "Nobody has it now." : `${person.name} has it now.`, ...named(version) };
   },
 };
 
-/** Exactly one person who may have this ticket. Jira's search also finds those whose name only begins like that. */
+/** Exactly one person who may have this ticket. Both searches also find those whose name only begins like that. */
 async function personCalled(base, key, who) {
-  const search = new URLSearchParams({ [isCloud(base) ? "query" : "username"]: who.trim(), issueKey: key, maxResults: "50" });
-  const found = await send(base, "GET", `/user/assignable/search?${search}`);
-  if (!Array.isArray(found)) throw new Error("Jira gave no list of people.");
-  const fits = found.filter(({ displayName, emailAddress, name }) => [displayName, emailAddress, name].some((one) => one && same(one, who)));
-  if (fits.length > 1) no(`${fits.length} people are called “${short(who)}”. Name the e-mail address of the right one.`);
+  const byHand = `Do it in Jira: ${linkTo(base, key)}`;
+  const isIt = ({ displayName, emailAddress, name }) => [displayName, emailAddress, name].some((one) => one && same(one, who));
+  const { found, whole } = await (isCloud(base) ? searchCloud : searchServer)(base, key, who.trim());
+  const fits = [];
+  for (const user of found.filter(isIt)) {
+    if (fits.length < 2 && await mayHaveIt(base, key, user)) fits.push(user);
+  }
+  if (fits.length > 1) no(`More than one person is called “${short(who)}”. Name the e-mail address of the right one. If Jira hides it, only Jira can tell them apart. ${byHand}`);
+  if (!whole) no(`Jira knows too many people whose name begins like “${short(who)}”, and does not give all of them. So nobody can tell whether it is only one. ${byHand}`);
   const person = personOf(base, fits[0]);
   if (person?.id) return person;
   const others = found.slice(0, 5).map(({ displayName }) => displayName).filter(Boolean).join(", ");
-  return no(`Jira knows nobody who is called exactly “${short(who)}” and may have this ticket.${others ? ` Similar: ${others}.` : ""}`);
+  const hidden = who.includes("@") ? " The e-mail address can be hidden there, so try the full name." : "";
+  return no(`Jira shows nobody who is called exactly “${short(who)}” and may have this ticket.${hidden} ${byHand}${others ? ` Similar: ${others}` : ""}`);
+}
+
+const people = (found) => (Array.isArray(found) ? found : no("Jira gave no list of people."));
+
+/** The search for those who may have the ticket looks at the first users and leaves some out, so its end shows nowhere. This one leaves out first and then counts, up to the thousandth. */
+async function searchCloud(base, _, query) {
+  const found = [];
+  while (found.length < 1000) {
+    const page = people(await send(base, "GET", `/user/search?${new URLSearchParams({ query, startAt: found.length, maxResults: 100 })}`));
+    if (!page.length) return { found, whole: true };
+    found.push(...page);
+  }
+  return { found, whole: false };
+}
+
+/** A server has no further pages, and gives 100 at most. */
+async function searchServer(base, issueKey, username) {
+  const found = people(await send(base, "GET", `/user/assignable/search?${new URLSearchParams({ username, issueKey, maxResults: 100 })}`));
+  return { found, whole: found.length < 100 };
+}
+
+async function mayHaveIt(base, issueKey, { accountId }) {
+  if (!isCloud(base)) return true;
+  return people(await send(base, "GET", `/user/assignable/search?${new URLSearchParams({ accountId, issueKey })}`)).some((one) => one.accountId === accountId);
 }
 
 export async function act(base, id, { artifact: { version }, action, input, operation, settings }) {
@@ -111,7 +143,7 @@ const traces = {
   async move(base, id, operation, mine, settings) {
     const { issue } = await read(base, id, settings, { history: true });
     const { changes } = await historyOf(base, id, issue);
-    const step = changes.find(({ historyMetadata }) => historyMetadata?.type === MARK && historyMetadata.extraData?.operation === operation);
+    const step = changes.find(({ author, historyMetadata }) => personOf(base, author)?.id === mine.id && historyMetadata?.type === MARK && historyMetadata.extraData?.operation === operation);
     const moved = step?.items?.find(({ field, fieldId }) => (fieldId ?? field) === "status");
     return step && { says: moved ? `It went to “${moved.toString}”.` : "It took the step." };
   },

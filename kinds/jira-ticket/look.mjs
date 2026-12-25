@@ -15,7 +15,7 @@ const stateOf = (status) => STATES[status?.statusCategory?.key] ?? null;
 function sprintNames(all) {
   const part = (text, name) => text.match(new RegExp(`[[,]${name}=(.*?)(?:,\\w+=|\\]$)`, "s"))?.[1];
   return all.map((one) => (typeof one === "string" ? { name: part(one, "name"), state: part(one, "state") } : one))
-    .filter(({ state }) => state?.toLowerCase() !== "closed").map(({ name }) => name).filter(Boolean);
+    .filter(({ state }) => state?.toLowerCase() !== "closed").map(({ name }) => name).filter(Boolean).sort();
 }
 
 function blockersOf(base, links, words) {
@@ -23,7 +23,8 @@ function blockersOf(base, links, words) {
     const [says, other] = inwardIssue ? [type?.inward, inwardIssue] : [type?.outward, outwardIssue];
     if (!other || !words.some((one) => same(one, says ?? ""))) return [];
     return [{ key: other.key, title: other.fields?.summary ?? "", status: other.fields?.status?.name ?? "", state: stateOf(other.fields?.status), link: linkTo(base, other.key) }];
-  });
+    // Jira promises no order, and another one is no change.
+  }).sort((one, other) => (one.key < other.key ? -1 : 1));
 }
 
 export const linkTo = (base, key) => new URL(`https://${base}/browse/${encodeURIComponent(key)}`).href;
@@ -41,27 +42,31 @@ export async function read(base, id, settings, { history } = {}) {
     assignee: personOf(base, fields.assignee), creator: personOf(base, fields.creator),
     type: fields.issuetype?.name, priority: fields.priority?.name ?? "none",
     sprint: sprint && (sprintNames(fields[sprint] ?? []).join(", ") || "none"),
-    release: fields.fixVersions && (fields.fixVersions.map(({ name }) => name).join(", ") || "none"),
+    release: fields.fixVersions && (fields.fixVersions.map(({ name }) => name).sort().join(", ") || "none"),
     blockers: blockersOf(base, fields.issuelinks ?? [], settings.blocked_by.split(",")),
   };
 }
 
+/** The order of keys means nothing in JSON, and something between here and Jira can change it. */
+const sorted = (_, value) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1))) : value);
+
 /** What a yes is about. Jira has no such number, and its time of the last change moves with each comment and vote. */
-export function versionOf({ key, title, description, status, assignee, type, priority, sprint, release, blockers }) {
-  const all = [key, title, description, status.id, assignee?.id ?? null, type, priority, sprint, release, blockers.map(({ key, state }) => [key, state])];
-  return createHash("sha256").update(JSON.stringify(all)).digest("hex").slice(0, 40);
+export function versionOf({ issue, key, title, status, assignee, type, priority, sprint, release, blockers }) {
+  // The description as Jira keeps it, because its plain text leaves something out. A deleted account has no ID, and still has the ticket.
+  const all = [key, title, issue.fields.description ?? null, status.id, Boolean(assignee), assignee?.id ?? null, type, priority, sprint, release, blockers.map(({ key, state }) => [key, state])];
+  return createHash("sha256").update(JSON.stringify(all, sorted)).digest("hex").slice(0, 40);
 }
 
 const isEmpty = (value) => value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
 
-/** The ways that Jira offers for this ticket, this account and this moment, each by a name that only it has. */
+/** The ways that Jira offers for this ticket, this account and this moment, each by the state that it leads to. If two lead to the same one, the name says the step too. */
 export async function movesOf(base, id, { issue }) {
   const { transitions } = await send(base, "GET", `/issue/${id}/transitions?expand=transitions.fields`) ?? {};
   if (!Array.isArray(transitions)) throw new Error(ODD);
   const all = transitions.filter(({ isAvailable, to }) => isAvailable !== false && to?.id);
   return all.map((one) => ({
     id: one.id, step: one.name, to: one.to,
-    name: all.filter(({ to }) => same(to.name, one.to.name)).length > 1 ? one.name : one.to.name,
+    name: all.filter(({ to }) => same(to.name, one.to.name)).length > 1 ? `${one.to.name} (${one.name})` : one.to.name,
     // A field that has a value already keeps it.
     needs: Object.entries(one.fields ?? {}).filter(([name, field]) => field.required && !field.hasDefaultValue && isEmpty(issue.fields[name])).map(([name, field]) => field.name ?? name),
   }));
