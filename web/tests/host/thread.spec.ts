@@ -38,7 +38,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await row.click();
   await page.getByRole("textbox", { name: "Write back" }).fill("And then?");
   await page.getByRole("button", { name: "Send and start" }).click();
-  await expect(talk.getByText("Answered.")).toHaveCount(3);
+  await expect(talk.getByText("Then it is fast again.")).toBeVisible();
   await page.goto(`${real.url}#/threads`);
   await expect(row).toBeVisible();
   await expect(page.getByText(/^Put away/)).toHaveCount(0);
