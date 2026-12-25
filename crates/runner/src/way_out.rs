@@ -272,7 +272,8 @@ pub(crate) fn allows(server: &str, route: &Route, tools: u16) -> Result<()> {
                 "{server} is Orchard itself. A room reaches only its tools"
             ));
         }
-        if port < 1024 {
+        // Orchard itself connects to a proxy, so no program in the room needs that number.
+        if port < 1024 && !is_proxy {
             return refused(format!(
                 "{server} has a number below 1024, which no program in a room can have"
             ));

@@ -411,7 +411,7 @@ impl Tools {
                 one.why
             ));
             let tool = match &one.is {
-                Is::Read(account) => Tool::by_use(account, how),
+                Is::Read(account) => Tool::unfit(account, how),
                 Is::Known { id, program } => Tool::unread(id, &one.name, *program, how),
                 Is::Unknown => continue,
             };
@@ -869,6 +869,17 @@ impl Tool {
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
+        }
+    }
+
+    /// One whose settings are known but do not fit. A password can stand in any of them, so it shows
+    /// none. Its mark stays, because what the owner allowed counts again with the same settings.
+    fn unfit(account: &ByUse, how: How) -> Self {
+        Self {
+            reach: String::new(),
+            pays: String::new(),
+            named: vec![],
+            ..Self::by_use(account, how)
         }
     }
 
@@ -1450,8 +1461,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn nothing_starts_behind_a_proxy_that_is_not_as_confirmed_or_where_nobody_holds_the_tool() {
+    /// Why nothing starts there behind this proxy, whose place the owner confirmed as `reach`.
+    /// Orchard itself is at 4777.
+    fn why_not_behind(proxy: &str, server: &str, reach: Where, is_held: bool) -> String {
         let holder = Holder {
             private: std::env::temp_dir(),
             helper: GuardCommand {
@@ -1460,41 +1472,48 @@ mod tests {
             },
             port: OnceLock::from(4777),
         };
-        let why_not = |server: &str, proxy: &str, reach, holder| {
-            let bill = Bill {
-                token: vec![],
-                mark: String::new(),
-                server: server.into(),
-                route: Some(Route::Proxy {
-                    server: proxy.into(),
-                    reach,
-                }),
-            };
-            bill.why_not(holder).unwrap().text
+        let bill = Bill {
+            token: vec![],
+            mark: String::new(),
+            server: server.into(),
+            route: Some(Route::Proxy {
+                server: proxy.into(),
+                reach,
+            }),
         };
-        // Nobody looks for this name, so it is no reason.
-        let (name, here) = ("gateway.invalid:443", Where::ThisComputer);
-        for (server, proxy, reach, says) in [
-            (name, "127.0.0.1:3128", here, "to keep its tool to"),
-            (name, "127.0.0.1:4777", here, "Orchard itself"),
-            (name, "127.0.0.1:80", here, "with another one"),
-            (
-                name,
-                "127.0.0.1:3128",
-                Where::OwnNetwork,
-                "Now it leads to a server on this computer",
-            ),
-            (
-                "127.0.0.1:4000",
-                "127.0.0.1:3128",
-                here,
-                "not on the internet",
-            ),
+        bill.why_not(is_held.then_some(&holder)).unwrap().text
+    }
+
+    /// Nobody looks for this name, so it is no reason.
+    const BEHIND: &str = "gateway.invalid:443";
+
+    #[test]
+    fn nothing_starts_behind_a_proxy_that_cannot_lead_to_the_gateway() {
+        let near = "127.0.0.1:4000";
+        for (server, proxy, says) in [
+            // Only the program that hands over the ports is missing.
+            (BEHIND, "127.0.0.1:3128", "to keep its tool to"),
+            (BEHIND, "127.0.0.1:80", "to keep its tool to"),
+            (BEHIND, "127.0.0.1:4777", "is Orchard itself"),
+            (BEHIND, "127.0.0.1:4777", "with another one"),
+            (near, "127.0.0.1:3128", "not on the internet"),
         ] {
-            let why = why_not(server, proxy, reach, Some(&holder));
+            let why = why_not_behind(proxy, server, Where::ThisComputer, true);
             assert!(why.contains(says), "{server} by {proxy}: {why}");
         }
-        assert!(why_not(name, "127.0.0.1:3128", here, None).ends_with(NOT_HELD));
+    }
+
+    #[test]
+    fn nothing_starts_behind_a_proxy_that_is_somewhere_else_now() {
+        let why = why_not_behind("127.0.0.1:3128", BEHIND, Where::OwnNetwork, true);
+        let says = "Now it leads to a server on this computer";
+        assert!(why.contains(says), "{why}");
+    }
+
+    #[test]
+    fn nothing_starts_behind_a_proxy_where_nobody_holds_the_tool() {
+        let why = why_not_behind("127.0.0.1:3128", BEHIND, Where::ThisComputer, false);
+        assert!(why.ends_with(NOT_HELD), "{why}");
     }
 
     #[test]
