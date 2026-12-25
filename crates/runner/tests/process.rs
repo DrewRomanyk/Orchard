@@ -817,6 +817,13 @@ impl Host {
     }
 }
 
+impl Drop for Host {
+    /// A test that fails leaves nothing.
+    fn drop(&mut self) {
+        let _ = (self.child.kill(), self.child.wait());
+    }
+}
+
 /// A program in the terminal of the owner could type a command there. It ends all the same if the
 /// terminal goes.
 #[test]
