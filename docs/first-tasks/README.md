@@ -19,7 +19,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 34 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 35 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test packs --test recover-approval --test survive-handoff --test keep-pr-moving --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -46,6 +46,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `run-in-a-room` | The same. On macOS it is empty. |
 | `seven-steps` | A local port, and to start a sandbox for a project's checks |
 | `what-is-told` | The same |
+| `go-back` | The same |
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
 | `plugin-runs` | The same |

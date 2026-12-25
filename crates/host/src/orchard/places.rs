@@ -48,6 +48,11 @@ impl Places {
         self.private().join("orchard.db")
     }
 
+    /// What an upgrade cannot bring back, as it was before, in a folder for each number of the data.
+    pub fn before_upgrades(&self) -> PathBuf {
+        self.private().join("before")
+    }
+
     /// Orchard's own copy of a project.
     pub fn project(&self, project: &str) -> PathBuf {
         self.private()
