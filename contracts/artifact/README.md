@@ -269,19 +269,21 @@ An action needs something that is there. `creates` is for what is not:
 {"format":1,"question":"create","place":"github.com/acme/site","commit":{"id":"9c1d…","branch":"orchard/new-menu","base":"main"},"input":{"title":"New menu","text":"…","draft":true},"operation":"…"}
 ```
 
-It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refused` or `unsure`. It says `refused` if it knows no such place. With `did` it promises nothing: **Orchard looks at the place itself** whether an open pull request has this branch and exactly this commit, and only that counts. So after a lost answer there is no second question to the kind.
+It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refused` or `unsure`. It says `refused` if it knows no such place. With `did` it promises nothing: **Orchard looks at the place itself** whether a pull request has this branch and this commit, and only that counts. After a lost answer the kind gets no second question before ten minutes are over, also if the owner taps "Finish".
 
 | After a stop | What Orchard does |
 |---|---|
 | Before the push, or in it | The owner taps "Finish". Orchard pushes the same commit with the same ID, or finds it there. |
-| Before the answer to `create` | Looks. Found: it goes on. Not found: that proves nothing for ten minutes, and then the owner decides. |
-| Opened, but not linked | Asks `find` with the address, and links. Only this is repeated, each time later, once an hour in the end. |
+| Before the answer to `create` | Looks. Found: it goes on. Not found: that proves nothing for ten minutes, and "Finish" is refused until then. After that the owner decides. |
+| Opened, but not linked | Asks `find` with the address, and links what has **exactly this address as its `link`**. Anything else is not linked. Only this is repeated, each time later, once an hour in the end. |
 
 **First Orchard stores the pull request that it looked at itself, and then it links it** with the role "The pull request of this work". From then on its news comes to the task, and the choices for this kind count for it. The task shows one card for both. Until then the card says that Orchard does not follow it yet. A link that the owner ended never comes back by itself.
 
-**The link is confirmed if the yes that opened it named the kind,** also if `gh` opened it. If it named none, because no kind was allowed at that moment or the pull request is older than this, the link waits for the owner's word, so no older rule acts there.
+**The link is confirmed if the yes that opened it named the kind and it is what the owner sent,** also if `gh` opened it. When Orchard first saw it, it was open, had exactly the commit that was sent, and was a draft or none as the owner said. With another commit on top, or without the draft, the page says what is there, and the link waits for the owner's word, so no rule acts there. The same goes if the yes named no kind, because none was allowed at that moment or the pull request is older than this. If it named one that may not run right now, Orchard waits for that one and asks no other.
 
-**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself.
+**A later commit keeps that yes,** also if nobody has linked the first one yet. The page names before each of these taps what a rule lets happen by itself then.
+
+**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too.
 
 ## Moments
 

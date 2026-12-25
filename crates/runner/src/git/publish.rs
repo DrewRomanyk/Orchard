@@ -100,10 +100,12 @@ pub enum Stood {
     Merged,
 }
 
+/// What Orchard itself read at the place. Only this says whether it is what the owner agreed to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub number: u64,
     pub stood: Stood,
+    pub draft: bool,
     /// `false` if somebody went on with the branch, so that it has something else too.
     pub as_sent: bool,
     /// The commit that has our work since the merge, as GitHub says. After a squash or a rebase
@@ -190,6 +192,8 @@ enum At {
 pub(super) struct Listed {
     number: u64,
     state: String,
+    #[serde(default)]
+    draft: bool,
     merged_at: Option<String>,
     /// Before a merge it is only a trial of GitHub's own.
     merge_commit_sha: Option<String>,
@@ -227,6 +231,7 @@ impl Listed {
         Opened {
             number: self.number,
             stood: self.stood(),
+            draft: self.draft,
             as_sent,
             merged_as: became.and_then(|id| Commit::parse(id).ok()),
         }

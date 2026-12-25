@@ -1759,8 +1759,11 @@ CREATE TABLE IF NOT EXISTS members (
 -- `onto` is the number of the open pull request that gets this as another commit on top of `parent`,
 -- instead of one of its own. `later` is the one that the owner sent after this one was opened. It
 -- counts for the task then, and this one stays as it was.
--- `opens` is the kind that opens it, and without one `gh` does. `operation` is for that kind alone.
+-- `chose` is what the project's settings said about who opens it, and `opens` the kind that this led to.
+-- Without one `gh` does. `operation` is for that kind alone.
 -- `confirms` is the kind that the owner saw it become an artifact of, so their yes counts for that link.
+-- That holds only if it is `verified`: when Orchard first saw it, it was open, had exactly `commit_id`,
+-- and was a draft or none as the owner had sent it. `is_draft` is what it was then.
 -- `artifact` is what it became for the task. It is written in the step that links it, and stays if the
 -- owner takes that off the task, so nothing links it a second time.
 CREATE TABLE IF NOT EXISTS sendings (
@@ -1800,10 +1803,13 @@ CREATE TABLE IF NOT EXISTS sendings (
     later TEXT,
     joined TEXT,
     draft INTEGER NOT NULL DEFAULT 0 CHECK (draft IN (0, 1)),
+    chose TEXT,
     opens TEXT,
     confirms TEXT,
     operation TEXT NOT NULL DEFAULT '',
     artifact TEXT,
+    is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
+    verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

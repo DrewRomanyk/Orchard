@@ -1796,6 +1796,7 @@ pub fn pull_request() -> PullRequest {
                 kind_id: s("orchard/pull-request"),
                 title: s("Pull request"),
                 opens: true,
+                by_itself: vec![s("Merge")],
             }),
         },
         base_commit: s("c0"),
@@ -1854,6 +1855,12 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         artifact_id: open.then(|| s("a1")),
         number: open.then_some(7),
         address: open.then(|| s("https://github.com/tide/timer/pull/7")),
+        becomes: (state == SendingState::Half).then(|| Becomes {
+            kind_id: s("orchard/pull-request"),
+            title: s("Pull request"),
+            opens: true,
+            by_itself: vec![s("Merge")],
+        }),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
     }
 }

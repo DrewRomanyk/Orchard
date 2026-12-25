@@ -49,6 +49,9 @@
       "author": "Kim <kim@example.com>",
       "base": "next",
       "becomes": {
+        "byItself": [
+          "Merge"
+        ],
         "kindId": "orchard/pull-request",
         "opens": true,
         "title": "Pull request"
@@ -120,6 +123,9 @@
       "author": "Kim <kim@example.com>",
       "base": "next",
       "becomes": {
+        "byItself": [
+          "Merge"
+        ],
         "kindId": "orchard/pull-request",
         "opens": true,
         "title": "Pull request"

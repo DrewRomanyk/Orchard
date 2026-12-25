@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 
 const KIND: &str = "cafe/pull";
 
-/// The files `refuses`, `claims`, `other`, `dies` and `finds-nothing` in the folder of [`GH`] with
-/// `kind-` before them change how it answers. It writes down every question.
+/// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
+/// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`. It
+/// writes down every question.
 const PROGRAM: &str = r#"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const here = (name) => new URL(name, HERE);
@@ -33,7 +34,8 @@ const look = (id) => {
 switch (asked.question) {
   case "find": {
     const one = all().find((each) => link(each) === asked.text);
-    say(one && !is("finds-nothing") ? { found: { id: `node-${one.number}`, title: one.title, link: link(one) } } : { failed: "GitHub does not answer." });
+    const found = is("finds-another") ? { number: 8, title: "Of somebody else" } : one;
+    say(one && !is("finds-nothing") ? { found: { id: `node-${found.number}`, title: found.title, link: link(found) } } : { failed: "GitHub does not answer." });
     break;
   }
   case "look":
@@ -47,8 +49,9 @@ switch (asked.question) {
     const { commit: { id, base }, input: { title, text, draft }, place } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, draft, state: "open", merged_at: null, head: { sha: is("other") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
-    if (!is("claims")) { writeFileSync(here("all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
+    const one = { number: 7, title, body: text, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
+    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
     say({ did: { says: "It is open.", made: { id: "node-7", title, link: link(one), place } } });
   }
@@ -236,7 +239,9 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     merges_by_itself(&orchard, &project);
     let path = pull_request(&task);
     let would = orchard.get(&path);
-    let becomes = json!({ "kindId": KIND, "title": "Pull request", "opens": true });
+    let mut becomes = json!({
+        "kindId": KIND, "title": "Pull request", "opens": true, "byItself": ["Merge"],
+    });
     assert_eq!(would["sends"]["becomes"], becomes);
     // Whoever agreed to something else about that agreed to nothing.
     let mut other = draft(&would);
@@ -258,13 +263,11 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     let operation = asked["operation"].take();
     assert!(!text(&operation).is_empty());
     let question = json!({
-        "question": "create", "place": "github.com/tide/timer", "operation": null,
+        "format": 1, "question": "create", "place": "github.com/tide/timer", "operation": null,
         "commit": {"id": sent["commit"], "branch": sent["branch"], "base": "main"},
         "input": {"title": "Ring at eight", "text": "Mine", "draft": true},
     });
-    for (name, value) in question.as_object().unwrap() {
-        assert_eq!(asked[name], *value, "{name}");
-    }
+    assert_eq!(asked, question, "and it hears nothing else");
     assert_eq!(desk.by_gh(), 0);
     // The owner's yes named this kind, so what they chose for it counts at once.
     let linked = link(&orchard, &sent);
@@ -274,11 +277,13 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     );
     until("the rule acts", || desk.merges() == 1);
 
-    // A later commit goes onto it. That opens nothing, and it is no draft of its own.
+    // A later commit goes onto it. That opens nothing, and it is no draft of its own. The rule counts
+    // for it all the same.
     better(&orchard, &task, "Quieter.");
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["onto"], 7);
-    assert!(would["sends"]["becomes"].is_null(), "{would}");
+    becomes["opens"] = false.into();
+    assert_eq!(would["sends"]["becomes"], becomes);
     let mut again = send_all(&would);
     again["draft"] = true.into();
     assert_eq!(orchard.refused(&path, &again).0, 400);
@@ -306,6 +311,8 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
 
 /// Everything that came with this data, taken away again.
 const FROM_BEFORE: &str = "ALTER TABLE sendings DROP COLUMN draft;
+    ALTER TABLE sendings DROP COLUMN chose; ALTER TABLE sendings DROP COLUMN is_draft;
+    ALTER TABLE sendings DROP COLUMN verified;
     ALTER TABLE sendings DROP COLUMN opens; ALTER TABLE sendings DROP COLUMN confirms;
     ALTER TABLE sendings DROP COLUMN operation; ALTER TABLE sendings DROP COLUMN artifact;
     ALTER TABLE upstreams DROP COLUMN opens;";
@@ -570,4 +577,292 @@ fn a_kind_that_refuses_leaves_the_choice_of_another_way() {
     assert_eq!((desk.by_gh(), desk.asked("create").len()), (1, 1));
     // The owner read that it becomes one of this kind.
     assert_eq!(link(&orchard, &sent)["confirmed"], true);
+}
+
+/// The kind may open for this task. Gives the project, the task and its path.
+fn ready(desk: &Desk, orchard: &Orchard) -> (String, String, String) {
+    agree(orchard);
+    let (project, task) = finished_task(orchard, &desk.place);
+    let path = pull_request(&task);
+    (project, task, path)
+}
+
+#[test]
+fn only_the_one_that_orchard_looked_at_is_linked() {
+    let desk = Desk::new();
+    desk.set("kind-finds-another", true);
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    assert_eq!(ended(&orchard, &task, 1)["number"], 7);
+    until("it was looked for", || !desk.asked("find").is_empty());
+    // This waits for what goes on in it.
+    orchard.stop();
+    let orchard = Orchard::start(&desk.place);
+    until("it was looked for again", || desk.asked("find").len() == 2);
+    orchard.stop();
+    desk.set("kind-finds-another", false);
+    let orchard = Orchard::start(&desk.place);
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(link(&orchard, &sent)["confirmed"], true);
+    let one = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
+    assert_eq!(one["link"], sent["address"]);
+}
+
+/// It is opened, but as something else than the owner agreed to. `late` if Orchard sees that only when
+/// it looks for a lost answer.
+fn opens_something_else(mode: &str, late: bool, says: &str) {
+    let desk = Desk::new();
+    desk.set(mode, true);
+    if late {
+        desk.set("kind-late", true);
+        desk.set("kind-dies", true);
+    }
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    if late {
+        assert_eq!(ended(&orchard, &task, 1)["state"], "half", "{mode}");
+        fs::rename(desk.github.join("late"), desk.github.join("all")).unwrap();
+        // The page asks what would be sent anew, and that looks first.
+        let _ = orchard.try_get(&path);
+    }
+    until("it is linked", || {
+        !orchard.task(&task)["pullRequest"]["artifactId"].is_null()
+    });
+    let sent = orchard.task(&task)["pullRequest"].clone();
+    assert_eq!(sent["state"], "opened", "{mode}");
+    let why = text(&sent["problem"]);
+    assert!(why.contains(says), "{mode}: {why}");
+    assert_eq!(link(&orchard, &sent)["confirmed"], false, "{mode}");
+    let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
+    orchard.tap(&look, &json!({}));
+    assert_eq!(desk.merges(), 0, "{mode}: nobody said yes to that");
+}
+
+#[test]
+fn what_is_not_exactly_what_the_owner_sent_waits_for_their_yes() {
+    opens_something_else("kind-more", false, "Somebody changed");
+    opens_something_else(
+        "kind-no-draft",
+        false,
+        "It was no draft when Orchard first saw it",
+    );
+}
+
+#[test]
+fn the_same_counts_for_one_that_is_found_after_a_lost_answer() {
+    opens_something_else("kind-more", true, "Somebody changed");
+    opens_something_else(
+        "kind-no-draft",
+        true,
+        "It was no draft when Orchard first saw it",
+    );
+}
+
+#[test]
+fn after_a_lost_answer_the_kind_is_not_asked_again_for_ten_minutes() {
+    let desk = Desk::new();
+    desk.set("kind-late", true);
+    desk.set("kind-dies", true);
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    let half = ended(&orchard, &task, 1);
+    assert_eq!(half["state"], "half", "{half}");
+    assert_eq!(half["becomes"]["byItself"], json!(["Merge"]), "{half}");
+    let finish = format!("{path}/finish");
+    let shown = json!({ "shown": half["shown"] });
+    let (code, why) = orchard.refused(&finish, &shown);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("finish it in 10 minutes"), "{why}");
+    assert_eq!(desk.asked("create").len(), 1);
+
+    fs::rename(desk.github.join("late"), desk.github.join("all")).unwrap();
+    let (_, why) = orchard.refused(&finish, &shown);
+    assert!(why.contains("It is there: pull request #7"), "{why}");
+    let sent = desk.is_there_once(&orchard, &task);
+    assert!(sent["becomes"].is_null(), "{sent}");
+    assert_eq!(link(&orchard, &sent)["confirmed"], true);
+    assert_eq!(desk.asked("create").len(), 1);
+}
+
+#[test]
+fn another_kind_does_not_take_the_place_of_the_one_that_the_owner_named() {
+    const FIRST: &str = "acme/pull";
+    let desk = Desk::new();
+    desk.set("kind-finds-nothing", true);
+    let kinds = desk.place.data().join("kinds");
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    ended(&orchard, &task, 1);
+    until("it was looked for", || !desk.asked("find").is_empty());
+    fs::create_dir(kinds.join("acme")).unwrap();
+    for file in ["kind.json", "main.mjs"] {
+        let says = fs::read_to_string(kinds.join("pull").join(file)).unwrap();
+        fs::write(kinds.join("acme").join(file), says.replace(KIND, FIRST)).unwrap();
+    }
+    agree_to(&orchard, FIRST);
+    orchard.stop();
+    desk.set("kind-finds-nothing", false);
+    // Its files are other ones than those that the owner agreed to.
+    let program = kinds.join("pull/main.mjs");
+    let was = fs::read_to_string(&program).unwrap();
+    fs::write(&program, format!("{was}\n// Newer")).unwrap();
+    let found = desk.asked("find").len();
+    let orchard = Orchard::start(&desk.place);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(desk.asked("find").len(), found);
+    assert_eq!(orchard.task(&task)["pullRequest"]["notLinked"], true);
+    orchard.stop();
+    fs::write(&program, was).unwrap();
+    let orchard = Orchard::start(&desk.place);
+    let sent = desk.is_there_once(&orchard, &task);
+    let one = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
+    assert_eq!(one["kindId"], KIND);
+    assert_eq!(link(&orchard, &sent)["confirmed"], true);
+}
+
+/// Another window changes who opens it, after Orchard looked and before the tap is written down.
+#[test]
+fn whoever_opens_it_is_still_the_one_that_the_owner_chose_in_the_step_of_the_tap() {
+    let desk = Desk::new();
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "send ready");
+    let (project, task, path) = ready(&desk, &orchard);
+    let meanwhile = |path: &str, tap: &Value, change: &dyn Fn()| {
+        hold.on();
+        std::thread::scope(|scope| {
+            let tapped = scope.spawn(|| orchard.refused(path, tap));
+            hold.until_there();
+            change();
+            hold.go_on();
+            tapped.join().unwrap()
+        })
+    };
+    let tap = with_id(&draft(&orchard.get(&path)));
+    let (code, why) = meanwhile(&path, &tap, &|| {
+        opens(&orchard, &project, &at_github(), "gh");
+    });
+    assert_eq!(code, 409, "{why}");
+    assert!(orchard.task(&task)["pullRequest"].is_null());
+    assert_eq!((desk.by_gh(), desk.asked("create").len()), (0, 0));
+
+    // The same for Finish.
+    let mut gh = at_github();
+    gh["opens"] = "gh".into();
+    let kind = opens(&orchard, &project, &gh, KIND);
+    desk.set("kind-refuses", true);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    let half = ended(&orchard, &task, 1);
+    let shown = with_id(&json!({ "shown": half["shown"] }));
+    let finish = format!("{path}/finish");
+    let (code, why) = meanwhile(&finish, &shown, &|| {
+        opens(&orchard, &project, &kind, "gh");
+    });
+    assert_eq!(code, 409, "{why}");
+    let (_, why) = orchard.refused(&finish, &json!({ "shown": half["shown"] }));
+    assert!(why.contains("You chose somebody else"), "{why}");
+    assert_eq!((desk.by_gh(), desk.asked("create").len()), (0, 1));
+}
+
+/// `as_agreed` if the first one was exactly what the owner sent.
+fn a_later_one_before_the_link(as_agreed: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    desk.set("kind-finds-nothing", true);
+    if !as_agreed {
+        desk.set("kind-no-draft", true);
+    }
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    ended(&orchard, &task, 1);
+    better(&orchard, &task, "Quieter.");
+    let would = orchard.get(&path);
+    let by_itself = &would["sends"]["becomes"]["byItself"];
+    match as_agreed {
+        true => assert_eq!(*by_itself, json!(["Merge"])),
+        false => assert!(by_itself.is_null(), "{would}"),
+    }
+    orchard.tap(&path, &send_all(&would));
+    until("the later one is there", || {
+        let sent = &orchard.task(&task)["pullRequest"];
+        sent["onto"] == true && sent["state"] == "opened"
+    });
+    orchard.stop();
+    desk.set("kind-finds-nothing", false);
+    let orchard = Orchard::start(&desk.place);
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(link(&orchard, &sent)["confirmed"], as_agreed);
+}
+
+#[test]
+fn a_later_commit_keeps_the_yes_that_opened_it() {
+    a_later_one_before_the_link(true);
+    a_later_one_before_the_link(false);
+}
+
+#[test]
+fn an_exception_for_the_task_and_a_link_that_ended_say_that_nothing_happens_by_itself() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    let rule = json!({"kindId": KIND, "action": "merge", "who": "owner", "input": [],
+        "conditions": [], "shown": shown(&orchard, KIND), "number": 0, "taskId": task});
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let would = orchard.get(&path);
+    assert_eq!(would["sends"]["becomes"]["byItself"], json!([]));
+    orchard.tap(&path, &draft(&would));
+    let sent = desk.is_there_once(&orchard, &task);
+    take_off(&orchard, &link(&orchard, &sent));
+    better(&orchard, &task, "Quieter.");
+    let would = orchard.get(&path);
+    assert!(would["sends"]["becomes"].is_null(), "{would}");
+}
+
+#[test]
+fn two_taps_at_once_open_one() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let tap = draft(&orchard.get(&path));
+    let twice = |path: &str, tap: &Value| {
+        std::thread::scope(|scope| {
+            let both = [(); 2].map(|()| scope.spawn(|| orchard.try_tap(path, tap).unwrap().0));
+            let mut both = both.map(|one| one.join().unwrap());
+            both.sort_unstable();
+            both
+        })
+    };
+    desk.set("kind-refuses", true);
+    assert_eq!(twice(&path, &tap), [200, 409]);
+    let half = ended(&orchard, &task, 1);
+    assert_eq!(desk.asked("create").len(), 1);
+    desk.set("kind-refuses", false);
+    let shown = json!({ "shown": half["shown"] });
+    assert_eq!(twice(&format!("{path}/finish"), &shown), [200, 409]);
+    desk.is_there_once(&orchard, &task);
+    assert_eq!(desk.asked("create").len(), 2);
+    assert_eq!(desk.read("opened"), "7\n");
+}
+
+#[test]
+fn a_title_with_signs_that_nobody_sees_is_refused() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let mut tap = draft(&orchard.get(&path));
+    for sign in ['\u{200b}', '\u{202e}'] {
+        tap["title"] = format!("Ring{sign} at eight").into();
+        let (code, why) = orchard.refused(&path, &tap);
+        assert_eq!(code, 400, "{why}");
+        assert!(why.contains("signs that nobody can see"), "{why}");
+    }
+    assert!(orchard.task(&task)["pullRequest"].is_null());
 }

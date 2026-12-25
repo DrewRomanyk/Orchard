@@ -271,9 +271,11 @@ export class Artifacts {
   }
 
   /** The kind of a pull request that Orchard opens, if it may run. */
-  becomes({ opens }: T.Upstream): T.Becomes | undefined {
+  becomes({ opens }: T.Upstream, projectId: string, taskId: string): T.Becomes | undefined {
     const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
-    return one && { kindId: one.id, title: one.title, opens: one.creates && (opens ?? PULL) === PULL };
+    if (!one) return undefined;
+    const rules = one.actions.map(({ name, title }) => ({ title, who: counting(this.rules(projectId).rules, { action: name, kindId: PULL, artifactId: "", taskId })?.rule.who }));
+    return { kindId: one.id, title: one.title, opens: one.creates && (opens ?? PULL) === PULL, byItself: rules.filter(({ who }) => who === "by_itself").map(({ title }) => title).sort() };
   }
 
   /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */

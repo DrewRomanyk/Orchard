@@ -35,7 +35,8 @@ pub fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers.
+/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers, and `commits` has those of
+/// its pull request.
 pub const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
@@ -53,11 +54,12 @@ case "$*" in
     head=$(sed 's/.*"head":"\([^"]*\)".*/\1/' posted)
     sha=$(git --git-dir='THERE' rev-parse "refs/heads/$head")
     number=$(cat number 2>/dev/null || echo 7)
+    draft=false; ! grep -q '"draft":true' posted || draft=true
     says=$(sed 's/.*\("title":"[^"]*"\).*/\1/' posted)
-    one="{\"number\":$number,$says,\"body\":null,\"state\":\"open\",\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
+    one="{\"number\":$number,$says,\"body\":null,\"state\":\"open\",\"draft\":$draft,\"merged_at\":null,\"head\":{\"sha\":\"$sha\",\"repo\":{\"full_name\":\"tide/timer\"}},\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"tide/timer\"}}}"
     echo "[$one]" > all
     echo "$one";;
-*commits*) echo '[]';;
+*commits*) cat commits 2>/dev/null || echo '[]';;
 *pulls/*)
     asked="$*"; one="${asked##*pulls/}"
     [ ! -e "silent-$one" ] || { echo 'error connecting to api.github.com' >&2; exit 1; }

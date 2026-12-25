@@ -772,6 +772,14 @@
     "projectId": "pr-1",
     "pullRequest": {
       "base": "next",
+      "becomes": {
+        "byItself": [
+          "Merge"
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": true,
+        "title": "Pull request"
+      },
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",

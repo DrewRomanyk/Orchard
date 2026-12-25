@@ -135,6 +135,8 @@ const FAULTS = [
   ["create.json", "create.mjs", "error instanceof Refused ? ", "true ? "],
   ["create.json", "create.mjs", "if (!name || rest.length)", "if (false)"],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
+  ["two-servers.json", "github.mjs", "const token = tokens.get(host);", 'const token = tokens.get("github.com");'],
+  ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
   ["token.json", "github.mjs", 'redirect: "manual",', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
 ];

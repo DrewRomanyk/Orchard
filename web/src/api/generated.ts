@@ -534,8 +534,10 @@ export type Became = {
 export type Becomes = {
   kindId: string,
   title: string,
-  /** The program of the kind opens it. Otherwise GitHub's program `gh` does. */
+  /** The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already. */
   opens: boolean,
+  /** Actions that a rule of the owner lets happen there without another tap, by their titles. */
+  byItself: Array<string>,
 };
 
 export type BringBack = {
@@ -2919,6 +2921,8 @@ export type SentPullRequest = {
   notLinked: boolean,
   /** What it became, also if the owner took that off the task since. */
   artifactId?: string,
+  /** Whose choices of the owner count once it got to the end. Only present if it did not yet. */
+  becomes?: Becomes,
   /** Present if it was opened, or if it goes onto one that is open. */
   number?: number,
   /** Where to read it. */
@@ -4052,7 +4056,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
-  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", stands: "Stands" },
+  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },

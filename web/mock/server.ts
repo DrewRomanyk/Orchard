@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
+import { seen } from "../src/text/inert.ts";
 import { isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
@@ -1127,12 +1128,12 @@ export class Mock {
     // A later commit has no text of its own.
     const before = earlier?.resultId === last.result.id && earlier.onto === Boolean(onto) ? this.#texts.get(task.id) : undefined;
     const over = earlier?.stands && !onto ? `It comes after #${earlier.number}, which was ${earlier.stands}.\n\n` : "";
-    const becomes = this.artifacts.becomes(upstream);
+    const becomes = this.#counts(task, upstream, onto !== undefined);
     const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
         resultId: last.result.id, host, repository, public: false, internal: false, base: branch, branch: onto ? found(earlier).branch : earlier ? `${own}-2` : own, parent: found(parent),
-        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto ? { onto } : becomes && { becomes }), ...sends,
+        author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [], ...(onto && { onto }), ...(becomes && { becomes }), ...sends,
       },
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
@@ -1145,6 +1146,7 @@ export class Mock {
     // Less than the Host knows, but enough that no page can leave it out.
     const does = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d+|@\w+|\[(?:skip|no) ci\]/i.exec(title)?.[0];
     if (!title || title !== title.trim() || /\s{2}|[\n\t]/.test(title)) throw new Refused("invalid", "The title has to be one line of plain text.");
+    if (seen(title) !== title) throw new Refused("invalid", "The title has signs that nobody can see, and they can make it read as something else. Take them out.");
     if (does) throw new Refused("invalid", `The title says "${does}", and GitHub would do something with it. Write it in another way.`);
     const now = this.#proposed(task);
     if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
@@ -1152,7 +1154,7 @@ export class Mock {
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
     const { host, repository, base, branch } = sends;
     const { artifactId } = task.pullRequest ?? {};
-    if (sends.becomes) this.#becomes.add(task.id);
+    if (sends.becomes && !sends.onto) this.#becomes.add(task.id);
     else if (!sends.onto) this.#becomes.delete(task.id);
     task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, notLinked: false };
     if (sends.onto) Object.assign(task.pullRequest, { onto: true, ...(artifactId !== undefined && { artifactId }), number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
@@ -1166,6 +1168,7 @@ export class Mock {
     const one = task.pullRequest;
     if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
     delete one.problem;
+    delete one.becomes;
     Object.assign(one, { state: "sending", letBe: false, shown: { ...shown, tries: shown.tries + 1 } });
     this.#later(3, () => this.sent(task));
   }
@@ -1179,6 +1182,15 @@ export class Mock {
 
   /** Tasks whose pull request becomes an artifact, as the owner read it. */
   readonly #becomes = new Set<string>();
+  /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that kind. */
+  #counts(task: T.Task, upstream: T.Upstream, isThere: boolean): T.Becomes | undefined {
+    const becomes = this.artifacts.becomes(upstream, task.projectId, task.id);
+    if (!isThere || !becomes) return becomes;
+    const { artifactId } = task.pullRequest ?? {};
+    const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);
+    return counts ? { ...becomes, opens: false } : undefined;
+  }
+
   /** Whether the kind can read what was opened. */
   kindFinds = true;
 
@@ -1198,6 +1210,9 @@ export class Mock {
     if (this.github === "takes") Object.assign(one, { state: "opened", stands: "open", number, address: `https://${one.host}/${one.repository}/pull/${number}`, notLinked: !one.onto && this.#becomes.has(task.id) });
     else if (this.github === "refuses") Object.assign(one, { state: "half", problem: `gh: Validation Failed (HTTP 422). The branch was sent to ${one.repository}, and no pull request for ${one.base} has this commit.` });
     else Object.assign(one, { state: "half", problem: `gh did not finish within 30 seconds. The branch was sent to ${one.repository}. Nobody knows whether the pull request was opened.` });
+    const upstream = this.project(task.projectId).upstream;
+    const becomes = one.state === "half" && upstream && this.#counts(task, upstream, one.onto);
+    if (becomes) one.becomes = becomes;
     if (one.notLinked && this.kindFinds) return this.linked(task);
     this.changed([task.id], [task.projectId]);
   }

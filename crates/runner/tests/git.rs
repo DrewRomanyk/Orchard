@@ -2591,7 +2591,16 @@ fn a_lost_answer_is_looked_for() {
 fn a_draft_is_asked_for_in_words_that_github_knows() {
     let mut there = There::new();
     there.one.draft = true;
+    // It says what is there, and not what was asked for.
     assert_eq!(there.send(), Ok(ours(7)));
+    let all = fs::read_to_string(there.path("all")).unwrap();
+    let as_draft = all.replace(r#""number":7"#, r#""number":7,"draft":true"#);
+    fs::write(there.path("all"), as_draft).unwrap();
+    let draft = Opened {
+        draft: true,
+        ..ours(7)
+    };
+    assert_eq!(there.send(), Ok(draft));
     let posted: serde_json::Value =
         serde_json::from_slice(&fs::read(there.path("posted")).unwrap()).unwrap();
     assert_eq!(posted["draft"], true);
@@ -2651,6 +2660,21 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     }
     assert!(!there.path("posted").exists(), "gh opened nothing");
 
+    // Somebody added a commit on top of ours first.
+    let on_top = "4".repeat(40);
+    fs::write(there.path("all"), "[]").unwrap();
+    let opened = ask(nothing, &|| {
+        listed(7, &on_top);
+        let both = serde_json::json!([{ "sha": commit }, { "sha": on_top }]);
+        fs::write(there.path("parts-7"), both.to_string()).unwrap();
+        Said::Did
+    });
+    let more = Opened {
+        as_sent: false,
+        ..ours(7)
+    };
+    assert_eq!(opened, Ok(more));
+
     // Without our branch nobody is asked at all.
     let now_main = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
     git(&there.git, &now_main);
@@ -2707,6 +2731,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
     let found = Opened {
         number: 9,
         stood: Stood::Closed,
+        draft: false,
         as_sent: false,
         merged_as: None,
     };
@@ -2767,6 +2792,7 @@ fn ours(number: u64) -> Opened {
     Opened {
         number,
         stood: Stood::Open,
+        draft: false,
         as_sent: true,
         merged_as: None,
     }
@@ -2870,6 +2896,7 @@ fn what_somebody_changed_in_between_is_said() {
     let opened = Opened {
         number: 7,
         stood: Stood::Open,
+        draft: false,
         as_sent: false,
         merged_as: None,
     };

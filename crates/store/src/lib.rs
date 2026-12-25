@@ -500,10 +500,21 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "draft",
             "INTEGER NOT NULL DEFAULT 0 CHECK (draft IN (0, 1))",
         ),
+        ("sendings", "chose", "TEXT"),
         ("sendings", "opens", "TEXT"),
         ("sendings", "confirms", "TEXT"),
         ("sendings", "operation", "TEXT NOT NULL DEFAULT ''"),
         ("sendings", "artifact", "TEXT"),
+        (
+            "sendings",
+            "is_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1))",
+        ),
+        (
+            "sendings",
+            "verified",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1))",
+        ),
         ("upstreams", "opens", "TEXT"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")

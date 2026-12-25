@@ -88,8 +88,15 @@ function sends() {
   return {
     resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
-    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true },
+    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true, byItself: [] as string[] },
   };
+}
+
+/** The owner lets this happen by itself at every pull request of the project. */
+function byItself(mock: Orchard["mock"], action: string) {
+  const { shown } = mock.artifacts.kind("orchard/pull-request");
+  const rule = { kindId: "orchard/pull-request", action, who: "by_itself", conditions: [{ field: "state", is: "open" }], input: [], number: 0, shown };
+  mock.artifacts.change(["projects", "prj-orchard", "rules"], rule as never, "prj-orchard");
 }
 
 test("files that conflict with the base branch are named before the send, and hold nothing back", async ({ page, orchard }) => {
@@ -434,7 +441,9 @@ test("signs that nobody can see are marked before they are sent, and can be take
   orchard.mock.wouldSend = { title: "One\u202Eindex", text: "Fine\nhid\u200Bden\n<!-- only here -->" };
   const part = await look(page, orchard);
   await expect(part).toContainText("It has signs that one cannot see.");
+  await expect(part).toContainText("Orchard sends no title with them.");
   await expect(part).toContainText("One[U+202E]index");
+  await expect(part.getByRole("button", { name: "Send it to tide/timer" })).toHaveAccessibleDescription("Take the signs that one cannot see out of the title first.");
   await expect(part).toContainText("hid[U+200B]den");
   await expect(part).toContainText("GitHub does not show what stands behind <!--.");
   await audit(page);
@@ -535,6 +544,7 @@ test("one is opened as a draft by its kind, and stands on the card and under no 
   const part = await look(page, orchard);
   await expect(part).toContainText("Orchard sends the branch, and its kind “Pull request” opens the pull request, as you on GitHub.");
   await expect(part).toContainText("From then on Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once.");
+  await expect(part).not.toContainText("by itself");
   const draft = part.getByRole("checkbox", { name: "As a draft" });
   await expect(draft).not.toBeChecked();
   await draft.check();
@@ -576,6 +586,41 @@ test("a later commit is no draft and opens nothing", async ({ page, orchard }) =
   await expect(card(page)).not.toContainText("From then on Orchard follows it");
 });
 
+test("what a rule does by itself then is named before each tap that leads to it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  byItself(mock, "merge");
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  const says = "What you allowed in this project for “Pull request” counts for it at once. Merge can then happen by itself, by your rule.";
+  await expect(part).toContainText(`it merges nothing with this tap.From then on Orchard follows it under this task. ${says}`);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText(`Orchard follows it under this task once it is there. ${says}`);
+  await audit(page);
+  byItself(mock, "close");
+  Object.assign(task.pullRequest!.becomes!, { byItself: ["Close without a merge", "Merge"] });
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
+  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules.");
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  mock.github = "takes";
+  await part.getByRole("button", { name: "Finish" }).click();
+  await expect(part).toContainText("is sending it");
+  mock.sent(task);
+  await expect(part).toContainText("Opened: #7 at tide/timer");
+  await expect(part).not.toContainText("by themselves");
+
+  // A later commit merges by itself just the same.
+  task.pullRequest!.resultId = "res-older";
+  mock.changed([task.id], [task.projectId]);
+  await part.getByRole("button", { name: "Send the later result…" }).click();
+  await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules.");
+  await expect(part).toContainText("Orchard adds the commit to the branch of #7, as you on GitHub.");
+  await audit(page);
+});
+
 test("who opens it can change while the owner reads, and then nothing is sent", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);
@@ -585,7 +630,7 @@ test("who opens it can change while the owner reads, and then nothing is sent", 
   // Another place or result asks GitHub again. This stands for any of them.
   mock.project("prj-orchard").upstream!.branch = "main";
   mock.changed([], ["prj-orchard"]);
-  await expect(part).toContainText("Changed while you were here: the branch it is for, how it is opened and followed.");
+  await expect(part).toContainText("Changed while you were here: the branch it is for, how it is opened and followed, and what happens by itself.");
   await expect(part.getByRole("button", { name: "Send it to tide/timer" })).toHaveAccessibleDescription("Off until you have read what changed.");
   expect(orchard.sent()).toEqual([]);
 });

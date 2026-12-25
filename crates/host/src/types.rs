@@ -644,6 +644,8 @@ sent! {
         ;
         /// What it became, also if the owner took that off the task since.
         artifact_id: Id,
+        /// Whose choices of the owner count once it got to the end. Only present if it did not yet.
+        becomes: Becomes,
         /// Present if it was opened, or if it goes onto one that is open.
         number: i64,
         /// Where to read it.
@@ -2060,8 +2062,10 @@ pub struct Sends {
 pub struct Becomes {
     pub kind_id: Id,
     pub title: String,
-    /// The program of the kind opens it. Otherwise GitHub's program `gh` does.
+    /// The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already.
     pub opens: bool,
+    /// Actions that a rule of the owner lets happen there without another tap, by their titles.
+    pub by_itself: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

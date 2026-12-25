@@ -544,7 +544,10 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
     let (state, number, problem) = match &one.state {
         store::SendingState::Sending => (SendingState::Sending, None, None),
         store::SendingState::Opened {
-            number, as_sent, ..
+            number,
+            as_sent,
+            draft,
+            ..
         } => {
             let changed = (!as_sent).then(|| {
                 format!(
@@ -553,9 +556,16 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
                     what.branch
                 )
             });
+            let other = (what.onto.is_none() && *draft != what.draft).then(|| {
+                let (was, sent) = match draft {
+                    true => ("a draft", "you did not send it as one"),
+                    false => ("no draft", "you sent it as one"),
+                };
+                format!("It was {was} when Orchard first saw it, and {sent}.")
+            });
             let unasked =
                 unasked.map(|why| format!("Orchard cannot ask how it stands now. {}", ended(why)));
-            let says: Vec<_> = changed.into_iter().chain(unasked).collect();
+            let says: Vec<_> = changed.into_iter().chain(other).chain(unasked).collect();
             let says = (!says.is_empty()).then(|| says.join(" "));
             (SendingState::Opened, Some(*number), says)
         }
@@ -624,6 +634,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         // Only who knows the kinds can tell.
         not_linked: false,
         artifact_id: one.artifact.clone(),
+        becomes: None,
         host: what.host.clone(),
         repository: what.repository.clone(),
         base: what.base.clone(),

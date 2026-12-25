@@ -405,7 +405,13 @@ impl Orchard {
         around.chosen = self.store.chosen_before(SPACE, task).await?;
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
-        self.with_artifacts(show::task(&view, &around)).await
+        let mut shown = show::task(&view, &around);
+        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
+            && sent.state == SendingState::Half
+        {
+            sent.becomes = self.counts_for(&view, one).await?;
+        }
+        self.with_artifacts(shown).await
     }
 
     fn show_project(&self, view: &ProjectView, needs_review: bool) -> Project {

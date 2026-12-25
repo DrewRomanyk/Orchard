@@ -220,8 +220,8 @@ CREATE TABLE create_wishes (
 |---|---|---|
 | C1 | The owner's tap, as a draft | Pushed, opened by the kind, stored, linked and confirmed, one card on the task |
 | C2 | No kind can open one, or the owner allowed none | As today, through `gh`. A kind that is allowed later links it, **not confirmed,** and an older merge rule does nothing there. |
-| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link. If only `find` fails, the pull request is stored as "not linked yet", and only the linking is repeated. |
-| C4 | The kind says `did`, and there is none, or one with another commit | Not opened, and the page says what is there |
+| C3 | Killed after each step, and each answer lost once | One branch, one pull request, one link. If only `find` fails, the pull request is stored as "not linked yet", and only the linking is repeated. "Finish" asks the kind nothing before ten minutes are over. |
+| C4 | The kind says `did`, and there is none, or one with another commit. Or ours is in it with more on top, or it is no draft, or `find` names another one | Not opened, and the page says what is there. With ours in it: linked and **not confirmed.** Another one is never linked. |
 | C5 | A worker wishes for it, and the result is accepted by the owner, with and without the right | Opened, or the owner's form with its words |
 | C6 | **No:** before the acceptance; after "Send back"; for a wish of an earlier run | Nothing leaves the computer |
 | C7 | **No:** the Lead accepted; a check failed or is missing; a workflow file changed; the repository became public; another base or author; a refused word in the title | A draft with the reason. **Nothing was pushed.** |

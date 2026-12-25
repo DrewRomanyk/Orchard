@@ -17,7 +17,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 **One commit, with the files that were accepted.** Its parent is the commit that the task started from, and author and committer are the one that the owner's git says. **No text of an agent goes into it that the owner did not see in a field of their own.** GitHub does not read a commit as Markdown: `Fixes #12` closes the issue, and `[skip ci]` turns the project's checks off. The agent's saves stay in Orchard.
 
-**Title and text are the owner's.** A title with words that close an issue, call people, name an author or skip checks is refused, and the page names the word. The text starts with the outcome, the summary, its gaps, the phases left out, the checks as they stood and which agents did it. GitHub can copy it into the commit of a squash, so Orchard breaks such words apart in what it proposes, and says so.
+**Title and text are the owner's.** A title with words that close an issue, call people, name an author or skip checks is refused, and the page names the word. So is one with signs that nobody can see or that turn the text around. The text starts with the outcome, the summary, its gaps, the phases left out, the checks as they stood and which agents did it. GitHub can copy it into the commit of a squash, so Orchard breaks such words apart in what it proposes, and says so.
 
 **Orchard sends the commit with the owner's own `gh`,** from its own copy, so no hook of the project runs, and keeps no token. [A kind of artifact](#each-opened-pull-request-is-an-artifact) can open the pull request, also as a draft. If `gh`, the sign-in, the right to push or the place is missing, the page says which one.
 
@@ -37,7 +37,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 The tap is written down before anything is sent, with everything that goes into the commit, so a second try makes the same commit with the same ID. A new branch is pushed only if none of this name exists.
 
-- **A lost answer is looked up, never repeated.** If the branch is at our commit, it goes on. If nobody can tell whether the pull request was opened, a look that finds nothing proves nothing for ten minutes.
+- **A lost answer is looked up, never repeated.** If the branch is at our commit, it goes on. If nobody can tell whether the pull request was opened, a look that finds nothing proves nothing for ten minutes. `gh` can be asked again before that, because GitHub refuses a second one for the same branch. A kind cannot, because nobody knows what its program does.
 - **After a stop in between** the page shows how far it came. "Finish" does the rest, with the same refusals as the first tap. "Leave it" changes nothing at GitHub.
 - **A branch or pull request of somebody else is never touched.** Orchard says what is there and offers another name. The same goes for a copy of the repository with the same branch.
 - **A later result** goes on top of the commit that was sent, never as a forced push, and needs its own tap. If the pull request is merged or closed by then, there is a new one that names the old one. A task has only one open.
@@ -73,9 +73,13 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 **The tap names who opens it.** The owner chooses that in the project's settings. Without a choice it is the only allowed kind that can. **`gh` stays a choice beside the kind,** because a program that Orchard starts cannot reach a sign-in in the keyring, as is usual for a company's GitHub. If the kind refuses, the page names that way, and Orchard never takes it by itself: the owner had read something else.
 
-**It becomes an artifact of its task whoever opened it.** It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if the owner's yes named the kind, because they then read that their choices for it count at once. So the name is stored and not only that there was one. Those that were open before this was built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.
+**It becomes an artifact of its task whoever opened it.** It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if the owner's yes named the kind, because they then read that their choices for it count at once. So the name is stored and not only that there was one.
 
-**A later commit opens nothing.** It goes the way of before, is no draft, and keeps the artifact.
+**The yes counts only for what Orchard itself saw there:** this number, open, with exactly the commit that was sent and nothing on top, and a draft or none as sent. The store decides that once, in the step that writes the pull request down, and opening, a look after a lost answer and linking all take it from there. A kind is only asked for its own ID of that address. Otherwise a rule could merge a commit of somebody else, or another pull request.
+
+Those that were open before this was built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.
+
+**A later commit opens nothing.** It goes the way of before, is no draft, and keeps the artifact and the yes for it. A rule can merge it by itself, so the page says that before this tap too.
 
 ## A right that the owner can give
 

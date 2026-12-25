@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
+import type { Becomes, FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
@@ -81,9 +81,20 @@ const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
   programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
-  becomes: "how it is opened and followed",
+  becomes: "how it is opened and followed, and what happens by itself",
 };
 const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
+
+/** What the owner chose for the kind counts as soon as this is there. So whatever a rule does then is a part of the tap. */
+function Counts({ of: { title, byItself }, follows }: { of: Becomes; follows: string }) {
+  const many = byItself.length > 1;
+  return (
+    <p>
+      {follows} What you allowed in this project for “<Inert text={title} />” counts for it at once.
+      {byItself.length > 0 && <> <b><Inert text={list(byItself)} /> can then happen by {many ? "themselves" : "itself"}, by your {many ? "rules" : "rule"}.</b></>}
+    </p>
+  );
+}
 
 const readers = (sends: Sends) => (sends.public ? "Everybody can read it." : sends.internal ? "Everybody in the company that owns it can read it." : "It is private.");
 
@@ -216,9 +227,9 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       <Conflicts of={of} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : becomes?.opens ? <>sends the branch, and its kind “<Inert text={becomes.title} />” opens the pull request</> : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing{becomes ? " with this tap" : ""}.</p>
-        {becomes && <p>From then on Orchard follows it under this task. What you allowed in this project for “<Inert text={becomes.title} />” counts for it at once.</p>}
+        {becomes && <Counts of={becomes} follows={onto ? "Orchard follows it under this task." : "From then on Orchard follows it under this task."} />}
         <div className="btns">
-          <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem && "Change the title first."} late="Still asking GitHub…" onAct={(was) =>
+          <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title && "Take the signs that one cannot see out of the title first."} late="Still asking GitHub…" onAct={(was) =>
             void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: was.sends.onto ? "" : written.text ?? was.text, ...(!was.sends.onto && written.draft && { draft: true }) }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
             })}><span>Send it to <Inert text={sends.repository} /></span></Act>
@@ -259,7 +270,7 @@ export function Unseen({ title, text, clear }: { title: string; text: string; cl
     <>
       {lines.length > 0 && (
         <div className="note bad">
-          <p><b>It has signs that one cannot see.</b> They would go out too. Here they are marked:</p>
+          <p><b>It has signs that one cannot see.</b> {seen(title) !== title ? "Orchard sends no title with them." : "They would go out too."} Here they are marked:</p>
           <ul className="pl-4.5">{lines.slice(0, MOST).map((line, i) => <li key={i}><Inert text={line} /></li>)}</ul>
           {lines.length > MOST && <p>And in {count(lines.length - MOST, "more line")}.</p>}
           <Button variant="outline" className="mt-2" onClick={clear}>Take them out</Button>
@@ -361,8 +372,8 @@ function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; resu
 
 function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; own: boolean; anew: () => void }) {
   const change = useChange();
-  const { shown: which, problem } = sent;
-  const shown = useShown({ which, problem }, { which: "the pull request", problem: "how far it came" });
+  const { shown: which, problem, becomes } = sent;
+  const shown = useShown({ which, problem, becomes }, { which: "the pull request", problem: "how far it came", becomes: NAMES.becomes });
   const leave = () => {
     if (change.busy) return;
     void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: which, problem: problem ?? "" }, {
@@ -372,6 +383,7 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
       {own && <p>Finish looks at GitHub first and sends only what is missing, with the title and text you agreed to.</p>}
+      {own && becomes && <Counts of={becomes} follows="Orchard follows it under this task once it is there." />}
       <div className="btns">
         {own && <Act look="go" change={change} shown={shown} late="Still asking GitHub…" onAct={(was) =>
           void change.send<Task, FinishPullRequest>(paths.task(task.id) + "/pull-request/finish", { shown: was.which }, {

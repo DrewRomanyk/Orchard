@@ -1229,6 +1229,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         onto: None,
         joined: None,
         draft: false,
+        chose: None,
         opens: None,
         confirms: None,
         operation: String::new(),

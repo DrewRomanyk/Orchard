@@ -2386,6 +2386,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         let opened = |number| SendingState::Opened {
             number,
             as_sent: true,
+            draft: false,
             stood: Stood::Open,
             merged_as: None,
         };

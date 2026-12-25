@@ -43,9 +43,12 @@ pub struct NewSending {
     /// as its second parent.
     pub joined: Option<String>,
     pub draft: bool,
+    /// Who opens pull requests of this project, as the owner had chosen it in the settings then.
+    pub chose: Option<String>,
     /// The kind that opens it. Without one, `gh` does.
     pub opens: Option<String>,
-    /// The kind that the owner saw it become an artifact of. Their yes confirms that link.
+    /// The kind that the owner saw it become an artifact of. Their yes confirms that link, if the
+    /// pull request is what they agreed to. A later commit has it from the one before.
     pub confirms: Option<String>,
     /// What that kind can recognize a second try by.
     pub operation: String,
@@ -87,6 +90,8 @@ pub enum SendingState {
         number: i64,
         /// `false` if it has something else too, because somebody went on with the branch.
         as_sent: bool,
+        /// How it was when Orchard first saw it.
+        draft: bool,
         /// How it was when Orchard asked last.
         stood: Stood,
         /// The commit that has the work since the merge, as the place says. `None` if it was not
@@ -128,6 +133,8 @@ impl There {
 pub struct SendingView {
     pub id: String,
     pub what: NewSending,
+    /// The kind that the owner's yes names, as long as the pull request is what they agreed to.
+    pub named: Option<String>,
     pub state: SendingState,
     pub there: There,
     /// Since when something of `there` is not known, in milliseconds. What was sent can still
@@ -210,6 +217,7 @@ fn what(row: &SqliteRow) -> Result<NewSending> {
         onto: row.try_get("onto")?,
         joined: row.try_get("joined")?,
         draft: row.try_get("draft")?,
+        chose: row.try_get("chose")?,
         opens: row.try_get("opens")?,
         confirms: row.try_get("confirms")?,
         operation: row.try_get("operation")?,
@@ -291,13 +299,17 @@ pub(crate) async fn sending(
     });
     let state: String = row.try_get("state")?;
     let number: Option<i64> = row.try_get("number")?;
+    let what = what(&row)?;
+    let verified: bool = row.try_get("verified")?;
     Ok(Some(SendingView {
         id: row.try_get("id")?,
-        what: what(&row)?,
+        named: (what.confirms.clone()).filter(|_| verified || number.is_none()),
+        what,
         state: match (number, &*state) {
             (Some(number), _) => SendingState::Opened {
                 number,
                 as_sent: row.try_get("as_sent")?,
+                draft: row.try_get("is_draft")?,
                 stood: stood(&row)?,
                 merged_as: row.try_get("merged_as")?,
             },
@@ -320,8 +332,8 @@ pub(crate) async fn sending(
     }))
 }
 
-/// Whether this is about the accepted result of the whole task, and goes where the project's work
-/// goes. Asked in the transaction of every tap that sends.
+/// Whether this is about the accepted result of the whole task, goes where the project's work goes,
+/// and is opened by whom the owner chose. Asked in the transaction of every tap that sends.
 async fn still_so(
     tx: &mut SqliteConnection,
     space: &str,
@@ -339,6 +351,8 @@ async fn still_so(
     let same_place = place.is_some_and(|place| {
         (&place.host, &place.repository, &place.branch)
             == (&what.host, &what.repository, &what.base)
+            // A later commit opens nothing.
+            && (what.onto.is_some() || place.opens == what.chose)
     });
     Ok(same_place && accepted.as_ref() == Some(&what.files))
 }
@@ -446,13 +460,15 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        // It is linked, or was taken off the task, as the pull request that this goes onto.
-        let artifact: Option<String> = match new.onto {
-            None => None,
+        // It is linked, or was taken off the task, as the pull request that this goes onto. One that
+        // no kind has found yet keeps the yes that opened it.
+        let (artifact, confirms): (Option<String>, Option<String>) = match new.onto {
+            None => (None, new.confirms.clone()),
             Some(number) => {
-                sqlx::query_scalar(
-                    "SELECT max(artifact) FROM sendings WHERE space=? AND task=? AND host=?
-                        AND repository=? AND number=?",
+                sqlx::query_as(
+                    "SELECT artifact, iif(verified, confirms, NULL) FROM sendings
+                    WHERE space=? AND task=? AND host=? AND repository=? AND number=?
+                    ORDER BY rowid DESC LIMIT 1",
                 )
                 .bind(space)
                 .bind(task)
@@ -475,8 +491,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,onto,joined,draft,opens,confirms,
-                operation,artifact,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                operation,artifact,chose,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -501,16 +517,21 @@ impl Store {
         .bind(&new.joined)
         .bind(new.draft)
         .bind(&new.opens)
-        .bind(&new.confirms)
+        .bind(&confirms)
         .bind(&new.operation)
         .bind(&artifact)
+        .bind(&new.chose)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(SendingView {
             id: id.into(),
-            what: new.clone(),
+            what: NewSending {
+                confirms: confirms.clone(),
+                ..new.clone()
+            },
+            named: confirms,
             state: SendingState::Sending,
             there: There {
                 branch: Some(false),
@@ -634,9 +655,11 @@ impl Store {
                 ..
             } => ("opened", Some(*number), *as_sent, Some(*stood), "", ""),
         };
-        let merged_as = match state {
-            SendingState::Opened { merged_as, .. } => merged_as.as_deref(),
-            _ => None,
+        let (merged_as, draft) = match state {
+            SendingState::Opened {
+                merged_as, draft, ..
+            } => (merged_as.as_deref(), *draft),
+            _ => (None, false),
         };
         let stood = Stood::ALL.iter().find(|(one, _)| Some(*one) == stood);
         let mut tx = self.write().await?;
@@ -647,7 +670,8 @@ impl Store {
                 unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
                     iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
                 branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9,
-                merged_as=?13
+                merged_as=?13, is_draft=?14,
+                verified=(?1='opened' AND ?3 AND ?4 IS 'open' AND (onto IS NOT NULL OR draft=?14))
             WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
         )
         .bind(name)
@@ -662,7 +686,8 @@ impl Store {
         .bind(space)
         .bind(id)
         .bind(tries)
-        .bind(merged_as);
+        .bind(merged_as)
+        .bind(draft);
         changed.execute(&mut *tx).await?;
         tx.commit().await
     }
@@ -711,6 +736,7 @@ impl Store {
             as_sent,
             stood,
             merged_as,
+            ..
         } = state
         else {
             return Ok(());
@@ -853,7 +879,8 @@ impl Store {
     }
 
     /// Links what a kind found for the opened one `id` to its task, once. If the owner's yes did not name
-    /// this kind, they have to confirm the link, so that no older rule acts.
+    /// this kind, or Orchard saw something else there than they agreed to, they have to confirm the
+    /// link, so that no rule acts.
     /// `None` if there is nothing to link any more.
     pub async fn link_sending(
         &self,
@@ -864,7 +891,8 @@ impl Store {
     ) -> Result<Option<LinkIds>> {
         let mut tx = self.write().await?;
         let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-            "SELECT task, result, confirms, sent_by FROM sendings WHERE space=? AND id=?
+            "SELECT task, result, iif(verified AND as_sent, confirms, NULL), sent_by
+                FROM sendings WHERE space=? AND id=?
                 AND state='opened' AND artifact IS NULL AND later IS NULL",
         )
         .bind(space)
@@ -981,6 +1009,7 @@ mod tests {
             onto: None,
             joined: None,
             draft: false,
+            chose: None,
             opens: None,
             confirms: None,
             operation: String::new(),
@@ -989,6 +1018,7 @@ mod tests {
             let old = SendingView {
                 id: "sending".into(),
                 what: new.clone(),
+                named: None,
                 state: SendingState::Half {
                     why: "No answer".into(),
                     seen: String::new(),
