@@ -152,11 +152,14 @@ pub fn load_kinds(folders: &[PathBuf]) -> Loaded<Kind> {
 }
 
 /// Everything about one question that the kind does not choose.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Ask<'a> {
     /// The whole environment. It needs a `PATH`.
     pub env: &'a [(String, String)],
     pub stop: &'a AtomicBool,
+    /// Whether the program may still run, or why not. One question can start it several times, and
+    /// this is called right before each.
+    pub may_start: &'a (dyn Fn() -> Result<(), String> + Sync),
 }
 
 /// What names one artifact.
@@ -686,6 +689,7 @@ impl Kind {
                 limit: self.time_limit,
                 patience: PATIENCE,
             };
+            (ask.may_start)().map_err(Why::NotStarted)?;
             call.run(&mut log, &mut |line| {
                 ensure(!done, || "it wrote a line after done".into())?;
                 let line: Map<String, Json> = serde_json::from_str(line)

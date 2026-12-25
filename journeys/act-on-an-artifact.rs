@@ -134,6 +134,81 @@ fn changed_files_stop_a_kind_until_the_owner_agrees_again() {
     host.stop();
 }
 
+/// The owner's yes is compared before each start, also of a call that was asked for before the change
+/// and of one that waited for its token.
+#[test]
+fn a_kind_that_changes_on_the_way_is_not_started() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    let (token, fetched, once) = (
+        place.path("token.sh"),
+        place.path("fetched"),
+        place.path("change-once"),
+    );
+    let program = outside.kind("main.mjs");
+    let script = format!(
+        "echo one >> '{}'\nif rm '{}' 2>/dev/null; then echo '// Changed.' >> '{}'; fi\necho made-up\n",
+        fetched.display(),
+        once.display(),
+        program.display()
+    );
+    fs::write(&token, script).unwrap();
+    let command = json!(["sh", token]);
+    outside.rewrite("kind.json", |text| {
+        text.replacen("\"icon\"", &format!("\"token\": {command}, \"icon\""), 1)
+    });
+    let agreed = fs::read(&program).unwrap();
+    let (host, hold) = Orchard::start_and_hold_at(place, "kind asked");
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    assert_eq!(artifact["state"], "known", "{artifact}");
+    let so_far = || {
+        let tokens = fs::read_to_string(&fetched).unwrap_or_default();
+        (outside.asked().len(), tokens.lines().count())
+    };
+    // One look is held right before its start, and this happens to it there.
+    let held = |meanwhile: &dyn Fn()| {
+        hold.on();
+        std::thread::scope(|scope| {
+            let looks = scope.spawn(|| look(&host, &artifact));
+            hold.until_there();
+            let before = so_far();
+            meanwhile();
+            hold.go_on();
+            let seen = looks.join().unwrap();
+            assert_eq!(so_far(), before, "it ran, or its token was fetched");
+            assert_eq!(seen["state"], "unknown", "{seen}");
+            text(&seen["why"]).to_owned()
+        })
+    };
+
+    let why = held(&|| outside.rewrite("main.mjs", |text| text + "\n// Another line.\n"));
+    assert!(why.contains("have changed since your yes"), "{why}");
+    fs::write(&program, &agreed).unwrap();
+    assert_eq!(look(&host, &artifact)["state"], "known");
+
+    let why = held(&|| {
+        let yes_at = shown(&host)["yesAt"].clone();
+        host.tap(&format!("{KIND}/take-back"), &json!({ "at": yes_at }));
+    });
+    assert!(why.contains("You did not agree"), "{why}");
+    agree(&host);
+    let artifact = look(&host, &artifact);
+    assert_eq!(artifact["state"], "known");
+
+    // The files change while the token is fetched for an action.
+    fs::write(&once, "").unwrap();
+    let before = so_far();
+    let done = host.tap(&at(&artifact, "/act"), &to(&host, &artifact, 20));
+    assert_eq!(so_far(), (before.0, before.1 + 1), "it ran");
+    assert_eq!(done["state"], "refused", "{done}");
+    let says = text(&done["says"]);
+    assert!(says.contains("have changed since your yes"), "{says}");
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+    host.stop();
+}
+
 /// An agent links something to its task and ends its run to wait. The news starts the next run.
 #[test]
 fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {

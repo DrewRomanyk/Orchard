@@ -24,7 +24,7 @@ The fourth row is the price. For work that waits for a state to change it is the
 
 **Orchard draws and records each approval itself.** No kind, panel, agent or text can give one. A yes is for one artifact, action, input and version, with these files of the kind, and it is stored before the program runs.
 
-**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. What the program says is text of others: only closed fields pass to an agent as facts.
+**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. Orchard compares them before it fetches a token and again right before each start, so a call that waited does not run on an old look. It is a look and no lock, and no private copy: whoever can write into the folder can already run programs as the owner. What the program says is text of others: only closed fields pass to an agent as facts.
 
 ## Who may trigger an action
 

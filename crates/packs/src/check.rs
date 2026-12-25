@@ -308,6 +308,7 @@ impl<'a> Play<'a> {
             Ask {
                 env: &env,
                 stop: &stop,
+                may_start: &|| Ok(()),
             },
             &ask,
         );

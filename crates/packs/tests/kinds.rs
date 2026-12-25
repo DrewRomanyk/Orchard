@@ -123,6 +123,7 @@ fn asked<T>(ask: impl FnOnce(Ask<'_>) -> T) -> T {
     ask(Ask {
         env: &env,
         stop: &AtomicBool::new(false),
+        may_start: &|| Ok(()),
     })
 }
 
@@ -185,8 +186,23 @@ fn only_a_program_that_never_started_did_surely_nothing() {
     let ask = Ask {
         env: &nowhere,
         stop: &AtomicBool::new(false),
+        may_start: &|| Ok(()),
     };
     assert!(matches!(kind.act(ask, &act).0, Acted::Refused(_)));
+    fs::write(
+        folder.path().join("main.mjs"),
+        "require('fs').writeFileSync('ran', '')",
+    )
+    .unwrap();
+    let (acted, _) = asked(|ask| {
+        let not_now = Ask {
+            may_start: &|| Err("its files have changed".into()),
+            ..ask
+        };
+        kind.act(not_now, &act)
+    });
+    assert!(matches!(acted, Acted::Refused(why) if why.contains("have changed")));
+    assert!(!folder.path().join("ran").exists());
     // Whether it happened is still open, although this question never ran.
     assert!(matches!(kind.did_it(ask, &act).0, Acted::Unsure(_)));
 }

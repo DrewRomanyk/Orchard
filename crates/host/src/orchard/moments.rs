@@ -1,7 +1,7 @@
 //! Tells the kinds what happened to a task of something that they know. An answer is a draft for the
 //! owner, and nothing waits for it.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use orchard_packs::{AtMoment, Moment};
 use orchard_store::{KindProposes, MomentView};
@@ -73,9 +73,9 @@ impl Orchard {
         Ok(())
     }
 
-    async fn tell_one(&self, known: &Known, named: Moment, one: &MomentView) -> Reply<()> {
+    async fn tell_one(&self, known: &Arc<Known>, named: Moment, one: &MomentView) -> Reply<()> {
         let told = one.clone();
-        let asked = self.ask_kind(&known.kind, move |kind, ask| {
+        let asked = self.ask_kind(known, move |kind, ask| {
             let phase = told.phase.as_ref().map(|(id, name)| (&**id, &**name));
             let at = AtMoment {
                 id: &format!("moment-{}", told.number),

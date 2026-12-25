@@ -1,7 +1,7 @@
 //! Who may trigger an action outside without a tap. The owner's choice is in the store, what it means in
 //! [`orchard_core::artifact`], and here Orchard looks once more right before anything happens.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::artifact::{
     Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Standing, Test, Value, Values, Who,
@@ -118,7 +118,11 @@ impl Orchard {
     }
 
     /// For the page of an artifact. The owner's own choices are the start, so they are left out.
-    pub(super) async fn rules_at(&self, known: Option<&Known>, id: &str) -> Reply<Vec<RuleHere>> {
+    pub(super) async fn rules_at(
+        &self,
+        known: Option<&Arc<Known>>,
+        id: &str,
+    ) -> Reply<Vec<RuleHere>> {
         let Some(known) = known else {
             return Ok(vec![]);
         };
@@ -220,7 +224,7 @@ impl Orchard {
     pub(super) async fn act_for_agent(
         &self,
         all: &AllKinds,
-        known: &Known,
+        known: &Arc<Known>,
         draft: &store::ActionView,
         asker: Asker,
     ) -> Reply<()> {
@@ -257,7 +261,7 @@ impl Orchard {
         self.act_as_allowed(known, wanted).await
     }
 
-    async fn act_as_allowed(&self, known: &Known, what: ToActFor<'_>) -> Reply<()> {
+    async fn act_as_allowed(&self, known: &Arc<Known>, what: ToActFor<'_>) -> Reply<()> {
         let Some(action) = known.kind.action(what.action) else {
             return Ok(());
         };
@@ -289,7 +293,7 @@ impl Orchard {
             input,
             operation,
         };
-        self.carry_out(&known.kind, asked, what.artifact, turn)
+        self.carry_out(known, asked, what.artifact, turn, false)
             .await;
         Ok(())
     }

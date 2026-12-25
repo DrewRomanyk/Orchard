@@ -5,12 +5,12 @@ mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Instant};
 
 use orchard_packs::outside::{Exchange, Outside as Recorded};
 use program::*;
 use serde_json::{Value, json};
-use switch::{at, events, field, look};
+use switch::{at, events, field, look, until};
 
 fn of_orchard(what: &str) -> String {
     format!("{}/../../kinds/{what}", env!("CARGO_MANIFEST_DIR"))
@@ -173,5 +173,20 @@ fn a_flag_in_a_file_from_its_name_to_a_new_share() {
     assert_eq!(rule[1], json!(["new", 40]), "{now}");
     let artifact = host.get(&at(&artifact, ""));
     assert_eq!(*field(&artifact, "percent"), 40);
+
+    // What a rule waits for is what the owner does now, so nobody waits for the next regular look.
+    let rule = json!({"kindId": KIND, "action": "advance", "who": "by_itself",
+        "conditions": [{"field": "state", "is": "on"}], "number": 0, "shown": kind["shown"],
+        "input": [{"name": "variant", "is": "new"}, {"name": "percent", "is": 60}]});
+    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let on = json!({"action": "switch", "version": artifact["version"], "shown": kind["shown"],
+        "reading": artifact["reading"], "input": [{"name": "state", "value": "on"}]});
+    assert_eq!(host.tap(&at(&artifact, "/act"), &on)["state"], "did");
+    let began = Instant::now();
+    until("advanced", || {
+        let now = host.get(&at(&artifact, ""));
+        (*field(&now, "percent") == 60).then_some(())
+    });
+    assert!(began.elapsed().as_secs() < 20, "only a regular look did it");
     host.stop();
 }

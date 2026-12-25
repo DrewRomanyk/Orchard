@@ -92,19 +92,19 @@ impl Known {
 }
 
 pub(super) struct AllKinds {
-    pub known: Vec<Known>,
+    pub known: Vec<Arc<Known>>,
     pub refused: Vec<Invalid>,
     /// The kinds whose yes the owner did not take back, also if their folder is not there.
     holding: BTreeSet<String>,
 }
 
 impl AllKinds {
-    pub fn named(&self, name: &str) -> Option<&Known> {
+    pub fn named(&self, name: &str) -> Option<&Arc<Known>> {
         self.known.iter().find(|one| one.kind.name == name)
     }
 
     /// The one with this name, if its program may run.
-    pub fn usable(&self, name: &str) -> Reply<&Known> {
+    pub fn usable(&self, name: &str) -> Reply<&Arc<Known>> {
         let known = self.named(name).ok_or_else(|| nothing_here("kind"))?;
         match known.why_not() {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
@@ -129,6 +129,18 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// All files of a kind as one text.
+fn digest(files: &[(PathBuf, Vec<u8>)]) -> String {
+    let mut all = Sha256::new();
+    for (place, content) in files {
+        for part in [place.as_os_str().as_encoded_bytes(), content] {
+            all.update(part.len().to_le_bytes());
+            all.update(part);
+        }
+    }
+    secret::hex(&all.finalize())
+}
+
 fn read(own: &Path, attached: &Path, yeses: Vec<KindYes>) -> AllKinds {
     let own: Vec<_> = inside(own);
     let folders = [own.clone(), inside(attached)].concat();
@@ -151,24 +163,19 @@ fn read(own: &Path, attached: &Path, yeses: Vec<KindYes>) -> AllKinds {
                 continue;
             }
         };
-        let mut all = Sha256::new();
-        let mut each = BTreeMap::new();
-        for (place, content) in &files {
-            for part in [place.as_os_str().as_encoded_bytes(), content] {
-                all.update(part.len().to_le_bytes());
-                all.update(part);
-            }
+        let each = files.iter().map(|(place, content)| {
             let place = place.to_string_lossy().into_owned();
-            each.insert(place, secret::hex(&Sha256::digest(content)));
-        }
-        known.push(Known {
-            digest: secret::hex(&all.finalize()),
+            (place, secret::hex(&Sha256::digest(content)))
+        });
+        let each = each.collect();
+        known.push(Arc::new(Known {
+            digest: digest(&files),
             files: each,
             panel: packs::Kind::panel(&files).map(<[u8]>::to_vec),
             own: own.contains(kind.folder()),
             yes: yes.remove(&kind.name),
             kind: Arc::new(kind),
-        });
+        }));
     }
     AllKinds {
         known,
@@ -187,6 +194,35 @@ impl Orchard {
         let yeses = self.store.kind_yeses(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         blocking(move || read(&own, &attached, yeses)).await
+    }
+
+    /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,
+    /// so whoever starts the program looks right before.
+    pub(super) async fn still_agreed(&self, known: &Arc<Known>) -> Result<(), String> {
+        let yeses = self.store.kind_yeses(SPACE).await;
+        let yeses = yeses.map_err(|error| Refusal::from(error).message)?;
+        let holds =
+            |yes: &KindYes| yes.kind == known.kind.name && yes.holds && yes.digest == known.digest;
+        if !yeses.iter().any(holds) {
+            return Err(format!(
+                "You did not agree to these files of {}",
+                known.kind.title
+            ));
+        }
+        let now = known.clone();
+        let same = blocking(move || {
+            now.kind
+                .files()
+                .is_ok_and(|now_there| digest(&now_there) == now.digest)
+        });
+        match same.await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!(
+                "The files of {} have changed since your yes",
+                known.kind.title
+            )),
+            Err(refusal) => Err(refusal.message),
+        }
     }
 
     /// The kinds with changed files that the owner used so far.

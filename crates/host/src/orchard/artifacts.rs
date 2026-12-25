@@ -16,10 +16,10 @@ use orchard_store::{
     self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
     NewsWaitView, ToLook,
 };
-use tokio::sync::OwnedMutexGuard;
+use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
 use super::{
-    Orchard, Reply, SPACE, blocking,
+    Orchard, Reply, SPACE, blocking, fault,
     kinds::{AllKinds, Known, field_type, how, how_of, scalar},
     lock, nothing_here,
     owner::{Did, did, fits, needs_words, tap},
@@ -75,12 +75,17 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
 
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
-    /// the same, because the kind knows best what works without it, such as another server.
+    /// the same, because the kind knows best what works without it, such as another server. Nothing of
+    /// it runs without a yes that counts now, and nobody asks for a token for it.
     pub(super) async fn ask_kind<T: Send + 'static>(
         &self,
-        kind: &Arc<OfPacks>,
+        known: &Arc<Known>,
         ask: impl FnOnce(&OfPacks, Ask<'_>) -> T + Send + 'static,
     ) -> Result<T, String> {
+        fault::point("kind asked");
+        let agreed = self.still_agreed(known).await;
+        agreed.map_err(|why| format!("It could not start: {why}."))?;
+        let kind = known.kind.clone();
         let token = match &kind.token {
             None => None,
             Some(command) => match self.tokens.fresh(command).await {
@@ -92,10 +97,16 @@ impl Orchard {
             },
         };
         let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
-        let (kind, stop) = (kind.clone(), self.artifacts.stop.clone());
+        let stop = self.artifacts.stop.clone();
+        let (orchard, known, host) = (self.clone(), known.clone(), Handle::current());
         let asked = blocking(move || {
-            let (env, stop) = (&*env, &*stop);
-            ask(&kind, Ask { env, stop })
+            let may_start = || host.block_on(orchard.still_agreed(&known));
+            let ask_it = Ask {
+                env: &env,
+                stop: &stop,
+                may_start: &may_start,
+            };
+            ask(&kind, ask_it)
         });
         asked.await.map_err(|refusal| refusal.message)
     }
@@ -103,7 +114,7 @@ impl Orchard {
     /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
     /// one question can be about. Says how many it looked at, because a source can have asked for a
     /// pause while this one stood in line.
-    async fn look_at(&self, known: &Known, mut all: Vec<ToLook>) -> Reply<usize> {
+    async fn look_at(&self, known: &Arc<Known>, mut all: Vec<ToLook>) -> Reply<usize> {
         // In one order, so that two looks never wait for each other.
         all.sort_by(|a, b| a.id.cmp(&b.id));
         let mut turns = Vec::new();
@@ -121,7 +132,7 @@ impl Orchard {
         }
         let looks = begun.len();
         let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
-        let asked = self.ask_kind(&known.kind, move |kind, ask| {
+        let asked = self.ask_kind(known, move |kind, ask| {
             let together = kind.look(ask, &theirs);
             let Err(problem) = together else {
                 return (together.unwrap_or_default(), None);
@@ -284,7 +295,7 @@ impl Orchard {
                 continue;
             }
             let asked = text.to_owned();
-            let said = self.ask_kind(&known.kind, move |kind, ask| kind.find(ask, &asked));
+            let said = self.ask_kind(known, move |kind, ask| kind.find(ask, &asked));
             let failed = |why: &str| {
                 let why = self.tokens.hide(why);
                 format!("{} could not find it. {why}", known.kind.title)
@@ -662,7 +673,7 @@ fn link(view: &LinkView) -> ArtifactLink {
 }
 
 /// `version` is the present one of the artifact.
-pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
+pub(super) fn entry(known: Option<&Arc<Known>>, version: &str, view: &EntryView) -> ArtifactEntry {
     let sorts = known.into_iter().flat_map(|known| &known.kind.entries);
     let mut sorts = sorts.filter(|(name, _)| *name == view.sort);
     ArtifactEntry {
@@ -683,7 +694,11 @@ pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> A
     }
 }
 
-pub(super) fn news(known: Option<&Known>, version: &str, view: &ArtifactNewsView) -> ArtifactNews {
+pub(super) fn news(
+    known: Option<&Arc<Known>>,
+    version: &str,
+    view: &ArtifactNewsView,
+) -> ArtifactNews {
     let titles = known.and_then(|known| known.kind.titles_of_event(&view.event));
     let said = |value: &Value| match (value, titles) {
         (Value::Text(_), Some(titles)) => Scalar::Text(shown(value, titles)),

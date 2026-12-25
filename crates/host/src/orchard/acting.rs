@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use orchard_core::artifact::{Values, check_input, filled};
-use orchard_packs::{Act, Acted, Kind as OfPacks, KindAction as OfAction};
+use orchard_packs::{Act, Acted, KindAction as OfAction};
 use orchard_store::{self as store, ActionEnd, ActionView, ActionWords, MadeArtifact, NewAction};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
     Orchard, Reply, SPACE,
-    kinds::{self, scalar},
+    kinds::{self, Known, scalar},
     nothing_here,
     owner::{Did, did, outdated, tap},
     runs::now,
@@ -102,24 +102,25 @@ impl Orchard {
             input,
             operation,
         };
-        self.carry_out(&known.kind, asked, artifact, turn).await;
+        self.carry_out(known, asked, artifact, turn, true).await;
         self.show_action(&id).await
     }
 
     /// Runs one that is saved as running, and answers once it is known how it ended. It goes on if
-    /// whoever asked goes away.
+    /// whoever asked goes away. What the owner did can be what a rule waits for.
     pub(super) async fn carry_out(
         &self,
-        kind: &Arc<OfPacks>,
+        known: &Arc<Known>,
         asked: Asked,
         artifact: &str,
         turn: OwnedMutexGuard<()>,
+        by_owner: bool,
     ) {
         self.changed();
         let (ended, end) = oneshot::channel();
-        let (kind, artifact) = (kind.clone(), artifact.to_owned());
+        let (known, artifact) = (known.clone(), artifact.to_owned());
         self.spawn(|orchard| async move {
-            let kept = orchard.run_action(&kind, asked).await;
+            let kept = orchard.run_action(&known, asked).await;
             drop(turn);
             let made = match kept {
                 Ok(made) => made,
@@ -130,10 +131,13 @@ impl Orchard {
             };
             orchard.changed();
             // What is different now is on the page before the answer, and nobody waits for more.
-            for id in [Some(artifact), made].into_iter().flatten() {
+            for id in [Some(&artifact), made.as_ref()].into_iter().flatten() {
                 if let Ok(all) = orchard.all_kinds().await {
-                    let _: Reply<()> = orchard.look_now(&all, &id).await;
+                    let _: Reply<()> = orchard.look_now(&all, id).await;
                 }
+            }
+            if by_owner {
+                orchard.rules_soon(Some(&artifact));
             }
             let _: Result<(), ()> = ended.send(());
         });
@@ -142,10 +146,13 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, kind: &Arc<OfPacks>, asked: Asked) -> Reply<Option<String>> {
+    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<String>> {
         let id = asked.id.clone();
-        let can_say = kind.action(&asked.action).is_some_and(|one| one.did_it);
-        let ran = self.ask_kind(kind, move |kind, ask| {
+        let can_say = known
+            .kind
+            .action(&asked.action)
+            .is_some_and(|one| one.did_it);
+        let ran = self.ask_kind(known, move |kind, ask| {
             let (acted, _) = kind.act(ask, &asked.of());
             match acted {
                 Acted::Unsure(why) if can_say => {
@@ -229,9 +236,7 @@ impl Orchard {
                 input: one.input,
                 operation,
             };
-            let said = self.ask_kind(&known.kind, move |kind, ask| {
-                kind.did_it(ask, &asked.of()).0
-            });
+            let said = self.ask_kind(known, move |kind, ask| kind.did_it(ask, &asked.of()).0);
             if let Ok(acted @ (Acted::Did { .. } | Acted::DidNot(_))) = said.await {
                 self.keep_end(&one.id, acted).await?;
                 self.changed();

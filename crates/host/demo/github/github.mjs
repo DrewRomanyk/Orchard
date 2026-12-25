@@ -1,8 +1,9 @@
-// The demo's GitHub: one pull request in a file beside this one, and nobody is asked over the network.
+// The demo's GitHub: one pull request in a file, and nobody is asked over the network.
 // It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
-const file = new URL("./github.json", import.meta.url);
+// Not beside this one: a new file of a kind would ask for the owner's yes again.
+const file = new URL("../../github.json", import.meta.url);
 const HOST = "github.com";
 const AT = "https://github.com/tide/timer/pull/12";
 const HEAD = "7b1e0c64d2f95a83b6c1de4f0a92873c5d6e4f10";
@@ -12,7 +13,7 @@ export const signedIn = (host) => host === HOST;
 export const signIn = () => "The demo knows only one pull request, at https://github.com/tide/timer/pull/12.";
 
 const people = { mira: 4101, jo: 4102, "tide-bot": 4103, you: 4100 };
-const actor = (login) => ({ login, databaseId: people[login] });
+const actor = (login) => ({ __typename: "User", login, databaseId: people[login] });
 const minutes = (n, from = Date.now()) => new Date(from - n * 60_000).toISOString();
 
 function begin() {
@@ -39,7 +40,7 @@ function read() {
   }
 }
 function write(all) {
-  const next = new URL("./github.json.next", import.meta.url);
+  const next = new URL("../../github.json.next", import.meta.url);
   writeFileSync(next, JSON.stringify(all));
   renameSync(next, file);
 }
@@ -53,12 +54,13 @@ function pullRequest(all) {
   const check = (name, says, done = true) => ({
     name, status: done ? "COMPLETED" : "IN_PROGRESS", conclusion: done ? "SUCCESS" : null, isRequired: true, detailsUrl: `${AT}/checks`, url: `${AT}/checks`,
     startedAt: minutes(0, all.began), completedAt: done ? minutes(-1, all.began) : null,
-    checkSuite: { workflowRun: { runNumber: 31, event: "pull_request", workflow: { databaseId: 1, name: says } } },
+    checkSuite: { app: { databaseId: 15368, name: "GitHub Actions" }, workflowRun: { runNumber: 31, event: "pull_request", workflow: { databaseId: 1, name: says } } },
   });
   const said = ({ fullDatabaseId, by, body, at, replyTo }, where) => ({
     fullDatabaseId, state: "SUBMITTED", isMinimized: false, body, url: `${AT}#${where}${fullDatabaseId}`, createdAt: at, publishedAt: at, author: actor(by), viewerDidAuthor: by === "you",
     originalCommit: { oid: HEAD }, replyTo: replyTo ? { fullDatabaseId: replyTo } : null,
   });
+  const review = ({ id, by, state, body, at }) => ({ fullDatabaseId: String(id), state, body, url: `${AT}#pullrequestreview-${id}`, createdAt: at, submittedAt: at, authorCanPushToRepository: true, commit: { oid: HEAD }, author: actor(by) });
   const newest = [...new Map(all.reviews.map((review) => [review.by, review])).values()];
   const wanted = newest.some(({ state }) => state === "CHANGES_REQUESTED");
   const approved = !wanted && newest.some(({ state }) => state === "APPROVED");
@@ -71,15 +73,16 @@ function pullRequest(all) {
     reviewDecision: wanted ? "CHANGES_REQUESTED" : approved ? "APPROVED" : "REVIEW_REQUIRED",
     author: actor("you"), headRepositoryOwner: { login: "tide" },
     repository: { nameWithOwner: "tide/timer", defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, viewerDefaultMergeMethod: "SQUASH" },
-    baseRef: { refUpdateRule: { requiredStatusCheckContexts: ["Tests", "README names every function"] }, rules: { nodes: [] }, compare: { behindBy: 0 } },
+    baseRef: { branchProtectionRule: { requiredStatusChecks: ["Tests", "README names every function"].map((context) => ({ context, app: null })) }, refUpdateRule: null, rules: whole([]), compare: { behindBy: 0 } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: { nodes: [{ name: "timer" }] },
     reviewRequests: whole(all.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
     comments: whole(all.comments.map((one) => said(one, "issuecomment-"))),
-    reviews: whole(all.reviews.map(({ id, by, state, body, at }) => ({ fullDatabaseId: String(id), state, body, url: `${AT}#pullrequestreview-${id}`, createdAt: at, submittedAt: at, authorCanPushToRepository: true, commit: { oid: HEAD }, author: actor(by) }))),
-    opinions: whole(newest.map(({ state }) => ({ state, authorCanPushToRepository: true, commit: { oid: HEAD } }))),
+    reviews: whole(all.reviews.map(review)),
+    opinions: whole(newest.map(review)),
     threads: whole(all.threads.map(({ id, path, line, isResolved, comments }) => ({ id, path, line, isResolved, isOutdated: false, originalLine: line, originalStartLine: null, diffSide: "RIGHT", comments: whole(comments.map((one) => said(one, "discussion_r"))) }))),
     files: whole([["src/duration.js", 9, 2], ["tests/tide.test.js", 9, 1], ["README.md", 1, 0]].map(([path, additions, deletions]) => ({ path, changeType: "MODIFIED", additions, deletions }))),
-    statusCheckRollup: { contexts: whole([check("README names every function", "Checks"), check("Tests", "Checks", ready)]) },
+    potentialMergeCommit: null,
+    statusCheckRollup: { commit: { checkSuites: whole([]) }, contexts: whole([check("README names every function", "Checks"), check("Tests", "Checks", ready)]) },
   };
 }
 
