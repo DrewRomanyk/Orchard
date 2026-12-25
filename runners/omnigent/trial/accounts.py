@@ -36,7 +36,7 @@ class Server(ThreadingHTTPServer):
         self.address = f"http://127.0.0.1:{self.server_port}"
         self.login_url, self.user, self.password = login_url, "ann", uuid.uuid4().hex
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
-        self.asked, self.polls = [], 0
+        self.asked, self.polls, self.late = [], 0, None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -61,6 +61,9 @@ class Handler(BaseHTTPRequestHandler):
         all_.asked.append(url.path)
         if url.path in all_.gives:
             return self.tell(*all_.gives[url.path])
+        # Something that breaks only after the lasting sign-in was given.
+        if url.path == all_.late and "/auth/login" in all_.asked:
+            return self.tell(502, {})
         if url.path == "/v1/me":
             token = (self.headers.get("authorization") or "").removeprefix("Bearer ")
             if token in all_.accesses:
@@ -248,6 +251,7 @@ class Accounts(Computer):
             ("/v1/me", (401, {}), "no", "does not know Orchard's sign-in"),
             ("/v1/me", (200, {"user_id": "bob"}), "no", "somebody else"),
             ("/v1/me", (200, {"user_id": None}), "unknown", strange),
+            ("/v1/me", (200, {"user_id": "ann\u202e"}), "unknown", strange),
             ("/v1/me", (302, {}), "unknown", strange),
             ("/v1/me", (200, b" " * 1024 * 1024 + b'{"user_id": "ann"}'), "unknown", strange),
         ):
@@ -278,16 +282,19 @@ class Accounts(Computer):
         self.allow(server="https://omnigent.example.com")
         self.assertEqual(self.room()["servers"][0], "omnigent.example.com:443")
 
-    def test_a_folder_that_only_begins_with_the_same_name_is_another_one(self):
-        pythons = self.root / "python"
-        pythons.rename(self.root / "python-old")
-        pythons.mkdir()
-        (pythons / "3.13").symlink_to(self.root / "python-old/3.13.12")
-        self.assertIn("lies behind a link", self.why()["why"])
+    def test_a_python_behind_a_link_to_elsewhere_brings_nothing_more_into_the_room(self):
+        link = self.root / "python/3.13"
+        for target in ("python-old/3.13.12", "python/deeper/3.13.12"):
+            (self.root / target / "bin").mkdir(parents=True)
+            link.unlink()
+            link.symlink_to(self.root / target)
+            self.assertIn("lies behind a link", self.why()["why"])
 
     def test_the_system_s_own_python_is_in_every_room(self):
-        (self.omnigent / "pyvenv.cfg").write_text("home = /usr/bin\n")
-        self.assertFalse(any("python" in one for one in self.room()["readable"]))
+        for home in ("/usr/bin", "/bin"):
+            (self.omnigent / "pyvenv.cfg").write_text(f"home = {home}\n")
+            readable = [PLUGIN / "inside.sh", self.omnigent, self.codex, self.home / ".codex/auth.json"]
+            self.assertEqual(self.room()["readable"], list(map(str, readable)))
 
     def test_the_room_can_be_read_while_the_sign_in_is_used_up_but_not_without_one(self):
         self.sign_in_to_codex(hours=1)
@@ -364,6 +371,37 @@ class SignIn(Computer):
             done = self.sign_in(*lines)
             self.assertEqual(done.returncode, 1, done.stdout)
             self.assertIn(words, done.stderr)
+
+    def test_a_sign_in_that_fails_late_ends_at_the_server_too(self):
+        good = (self.server.address, "ann", self.server.password)
+        for path, gives, is_ended in (
+            ("/oauth/token", {}, True), ("/v1/me", {}, True), ("/v1/me", {"/oauth/revoke": (502, {})}, False),
+        ):
+            self.server.refresh, self.server.gives, self.server.late = uuid.uuid4().hex, gives, path
+            self.server.asked.clear()
+            done = self.sign_in(*good)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertEqual(self.server.refresh == "taken back", is_ended, path)
+            self.assertEqual("up to 30 days" in done.stderr, not is_ended, done.stderr)
+
+    def test_nothing_from_the_server_steers_the_terminal(self):
+        self.server.login_url = "/auth/login"
+        code = "AB\x1b\x9b\u202eCD"
+        page = {"ticket": "t-1", "login_url": "/x", "user_code": code}
+        self.server.gives = {"/auth/cli-login": (200, page), "/auth/cli-poll": (410, {})}
+        done = self.sign_in(self.server.address)
+        self.assertIn("AB   CD", done.stdout, done.stderr)
+
+    @unittest.skipUnless(shutil.which("script"), "NOT TRIED: there is no program that makes a terminal")
+    def test_a_terminal_that_cannot_hide_a_password_is_not_asked_for_one(self):
+        self.program(self.root / "broken/stty")
+        node = str(Path(shutil.which("node")).resolve())
+        command = f"{node} --disable-warning=ExperimentalWarning {PLUGIN}/sign-in.mjs"
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "ORCHARD_PLUGIN_DATA": str(self.data)}
+        done = subprocess.run(["script", "-qec", command, "/dev/null"], env=env, capture_output=True, text=True,
+                              input=f"{self.server.address}\nann\n", timeout=30)
+        self.assertIn("would show your password", done.stdout)
+        self.assertNotIn("Your password there", done.stdout)
 
 
 if __name__ == "__main__":

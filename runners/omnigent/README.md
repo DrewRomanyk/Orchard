@@ -22,14 +22,15 @@ All of it has to be in Orchard's `PATH`. What is missing stands on the Accounts 
 | `prepare`, `go` | Refuses |
 | `look`, `stop` | Says that it sees nothing, and `unknown`. A newer version could have started that run. |
 
-- **An account is one person in one place.** Its ID comes from the server, your name there, and the person and plan in Codex. If one of them changes, it is a new account that you confirm again.
+- **An account is one person in one place.** Its ID comes from the server, your name there, and the person and ChatGPT account in Codex. If one of them changes, it is a new account that you confirm again.
 - **The room** holds Omnigent, its Python, Codex's own folder and the file with Codex's sign-in, all only to read. It reaches two servers: the shared Omnigent and `chatgpt.com`.
 - **Codex's sign-in is never renewed in a room.** Codex could not keep the new one there, and yours would be used up ([decision 008](../../docs/decisions/008-runner-contract.md)). So the server that renews it is out of reach, and an account is ready only if the sign-in lasts at least six more hours. If it does not, the page says so.
 - **Omnigent's own limits for a pause are off,** because after an hour it would end Codex while it waits for you.
 
 ## What it does not protect against
 
-- **Codex's sign-in in the room.** The agent can read the whole file, also the part that renews it.
+- **Codex's sign-in in the room.** The agent and whoever runs the shared server can read the whole file, also the part that renews it.
+- **Your access to the shared Omnigent.** Omnigent's host needs one in the room, so the agent can act there as you, with everything that you may do: read your sessions, and start programs on every computer that you connected to it. If you are an admin there, it is one too. What goes in is an access for an hour, never the sign-in that lasts. The plugin renews it during a run. It cannot be ended by itself, so it can still work for up to an hour after the run. **Best give Orchard an account of its own there,** without admin rights and without other computers.
 - **Whoever runs the shared server.** They can read the whole history of a run, with commands and what they print, and can start programs in the room. It stays there after the run.
 - **What a token says of itself.** The plugin reads from Codex's sign-in whose it is, and cannot check it. That only tells accounts apart.
 
@@ -46,6 +47,8 @@ It asks for the address, which has to begin with `https://` unless the server is
 What it keeps lets Orchard in as you for 30 days, if the server has no other limit. It lies in the plugin's folder, closed to others, and never goes into a room.
 
 **To take it back,** write `out` behind the same command. That ends it at the server, and then deletes the file. If the server does not answer, the file stays, so that you can try again. Signing in once more does not end the older one, so sign out first.
+
+If the last steps of signing in fail, the plugin ends the new sign-in at the server and says so if that did not work. If the program is killed in between, the server can keep one for up to 30 days that nobody uses. With Omnigent's own accounts, a new password there ends it.
 
 ## Tests
 

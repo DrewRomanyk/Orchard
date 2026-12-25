@@ -11,11 +11,13 @@ import { LAUNCHER, Missing, omnigent, system } from "./programs.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import { access, Away, place, SignedOut, who } from "./server.mjs";
 
-const ABOUT = "A trial. It runs in a closed room, without your files and logins except Codex's sign-in. "
-  + "The agent and the server can read that one, also the part that renews it. What the agent reads goes "
-  + "to OpenAI. The whole history of a run goes to the shared Omnigent, with commands and what they "
-  + "print, and stays there. Its admins can read it, and whoever runs that server can also start "
-  + "programs in the room. Omnigent goes on with a run by itself after a lost connection.";
+const ABOUT = "A trial. It runs in a closed room with two of your sign-ins. The agent and the server can "
+  + "read Codex's, also the part that renews it. The agent can also act as you in the shared Omnigent: "
+  + "see your sessions there, and start programs on your computers that are connected to it. That access "
+  + "lasts an hour, is renewed during a run, and can outlive it by an hour. What the agent reads goes to "
+  + "OpenAI. The whole history of a run stays in Omnigent, with commands and what they print. Its admins "
+  + "can read it, and whoever runs that server can start programs in the room. Omnigent goes on with a "
+  + "run by itself after a lost connection.";
 const NOT_YET = "This version only shows its account and its closed room. It cannot start an agent yet.";
 
 class Runner {

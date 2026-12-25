@@ -8,8 +8,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { Lasting } from "./lasting.mjs";
-import { access, address, ask, Away, who } from "./server.mjs";
-import { label } from "./text.mjs";
+import { access, address, ask, Away, plain, revoke, who } from "./server.mjs";
 
 const lasting = new Lasting();
 const isText = (value) => typeof value === "string" && value !== "";
@@ -25,8 +24,8 @@ async function question(words) {
 
 /** The terminal shows nothing meanwhile. */
 async function secretly(words) {
-  const echo = (word) => process.stdin.isTTY && spawnSync("stty", [word], { stdio: "inherit" });
-  echo("-echo");
+  const echo = (word) => !process.stdin.isTTY || spawnSync("stty", [word], { stdio: "inherit" }).status === 0;
+  if (!echo("-echo")) throw new Error("This terminal would show your password. Try another one.");
   try {
     return await question(words);
   } finally {
@@ -60,7 +59,7 @@ async function byPage(server) {
   }
   const page = new URL(said.login_url, server);
   if (page.origin !== server) throw new Error("Omnigent sent the sign-in to another server.");
-  console.log(`Open this page and sign in:\n\n${page}\n\nIt has to show this code: ${label(said.user_code, 40)}\n`);
+  console.log(`Open this page and sign in:\n\n${page}\n\nIt has to show this code: ${plain(said.user_code, 40)}\n`);
   const poll = `/auth/cli-poll?${new URLSearchParams({ ticket: said.ticket })}`;
   for (const end = Date.now() + 600_000; Date.now() < end; await sleep(2000)) {
     try {
@@ -75,15 +74,26 @@ async function byPage(server) {
 }
 
 async function signOut() {
-  const { server, refresh, why } = lasting.signIn();
-  if (why) throw new Error(why);
-  const { status, said } = await ask(server, "/oauth/revoke", {
-    method: "POST", body: new URLSearchParams({ refresh_token: refresh }),
-  });
+  const signIn = lasting.signIn();
+  if (signIn.why) throw new Error(signIn.why);
   // Only after the server let go of it, because without the file nobody could ask for that again.
-  if (status !== 200 || said.revoked !== true) throw new Error(`Omnigent answered with HTTP ${status}.`);
+  await revoke(signIn);
   lasting.forget();
-  console.log(`Orchard is signed out of ${server}.`);
+  console.log(`Orchard is signed out of ${signIn.server}.`);
+}
+
+/** The server already keeps this sign-in. So if it is of no use here, it has to end there too. */
+async function keep(signIn) {
+  try {
+    const user = await who(signIn.server, await access(signIn));
+    lasting.allow({ ...signIn, user });
+    return user;
+  } catch (error) {
+    const ended = await revoke(signIn).then(() => true, () => false);
+    if (ended) throw error;
+    throw new Error(`${error.message} Omnigent may still keep this sign-in for up to 30 days. `
+      + "With Omnigent's own accounts, a new password ends it.");
+  }
 }
 
 const isOut = process.argv[2] === "out";
@@ -99,8 +109,7 @@ try {
   }
   const { refresh_token: refresh } = await (said.login_url === "/login" ? byPassword : byPage)(server);
   if (!isText(refresh)) throw new Error("This Omnigent gives no sign-in that lasts.");
-  const user = await who(server, await access({ server, refresh }));
-  lasting.allow({ server, user, refresh });
+  const user = await keep({ server, refresh });
   console.log(`Orchard is signed in to ${server} as ${user}.`);
   process.exit();
 } catch (error) {

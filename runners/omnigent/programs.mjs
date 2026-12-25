@@ -39,15 +39,17 @@ export function omnigent() {
   if (!versions.includes(`omnigent-${OMNIGENT}.dist-info`)) {
     throw new Missing(`This trial works only with Omnigent ${OMNIGENT}.`);
   }
-  return { folder, readable: python.startsWith("/usr/") ? [folder] : [folder, whole(python)] };
+  const isTheSystems = ["/bin", "/usr"].some((one) => `${python}/`.startsWith(`${one}/`));
+  return { folder, readable: isTheSystems ? [folder] : [folder, whole(python)] };
 }
 
-/** `uv` names its Python by a link beside the real folder. Then the folder around both is needed. */
+/** `uv` names its Python by a link right beside the real folder. Then the folder around both is
+ * needed. A link to anywhere else would bring in more than that. */
 function whole(bin) {
-  const folder = dirname(bin);
-  for (const one of [folder, dirname(folder)]) {
-    if (existsSync(one) && realpathSync(one) === one && `${realpathSync(folder)}/`.startsWith(`${one}/`)) return one;
-  }
+  const folder = dirname(bin), around = dirname(folder);
+  const real = existsSync(folder) && realpathSync(folder);
+  if (real === folder) return folder;
+  if (real && dirname(real) === around && realpathSync(around) === around) return around;
   throw new Missing("The Python that Omnigent runs with lies behind a link.");
 }
 
