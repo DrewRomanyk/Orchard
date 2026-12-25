@@ -65,8 +65,8 @@ function empty(): { dir: string; repo: string } {
   return { dir, repo };
 }
 
-/** The Host as it runs, without the proxy. */
-interface Real { url: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
+/** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
+interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
 export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
   /** Signs in and opens an address such as `tasks/t-late`. */
@@ -142,7 +142,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
         orchard.stdin.write("\n"); // Each works once, and Enter shows another one.
         return next();
       };
-      return { url: shown.split("#")[0]!, repo, link, script };
+      return { url: shown.split("#")[0]!, dir, repo, link, script };
     };
     tapsLikeAPerson(page);
     try {

@@ -38,6 +38,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 
 - Somebody has approved if their review in `latestOpinionatedReviews` is `APPROVED` for the newest commit and was sent after the last time that they were asked. Otherwise somebody who approved, was asked again and then only commented would count.
 - A team has approved if such a review names it in `onBehalfOf`. Apps do not count, because they mostly comment and never approve.
+- **The panel names them** below "Reviews", because a rule can wait for somebody who is not on GitHub's list any more.
 - If a list is cut off or somebody asked is not shown, the number is unknown, and nothing happens by itself.
 - **A team needs the right `read:org`.** Without it GitHub shows `null` for the team. `gh auth refresh --scopes read:org` adds it, and a token of your own needs "Members: read" of the organization. We have not seen a real team's review yet, only recorded answers.
 
@@ -82,6 +83,7 @@ Times are as in GitHub's API, and `link` can be `null`. If all of it is too larg
 | `files` | `path`, `change` (`added`, `modified`, `deleted`, `renamed`, `copied`, `changed`), `added`, `removed`. The first 300; the field `files` has the number of all. |
 | `reviews` | One for each account: its last approval or wish for changes, or else its last review. Those who want changes come first, then the newest. `id`, `by`, `app` (it is no person), `state` (`approved`, `changes_requested`, `commented`, `dismissed`), `may_approve`, `current` (about the newest commit), `at`, `link`. |
 | `awaited` | `name` of a person or team, `code_owner` |
+| `unapproved` | The names behind the field `asked_without_approval`. It is only there if there are any. |
 | `conversations` | `file`, `line` where it is now or `null`, `resolved`, `outdated`, `comments` with the IDs of their entries, the newest 50. Open ones come first. The ID of any comment is the input of `answer`. |
 | `chain` | `number`, `title`, `link`, `head`, `base`, `draft`, `here`. Open pull requests that build on each other, the lowest first, about 20 at most. `here` is this one. Alone, it is the only item. |
 | `queue` | `position` and `state` in the merge queue, or `null` |

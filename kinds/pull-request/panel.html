@@ -211,8 +211,10 @@ function conversations({ data, entries, drafts }) {
 const REVIEW = { approved: "approved", changes_requested: "wants changes", commented: "commented", dismissed: "had a review that was dismissed" };
 function people({ data }) {
   if (!data.reviews.length && !data.awaited.length) return undefined;
+  // A comment takes somebody off GitHub's own list, and a rule can still wait for them.
+  const open = (login) => data.unapproved?.includes(login) && !data.awaited.some(({ name }) => name === login);
   return h("section", {}, h("h2", {}, "Reviews"), h("ul", {},
-    data.reviews.map(({ id, by, app, state, current, link }) => h("li", { class: "row" }, out(id, app ? `${by} (an app)` : by, link), h("span", { class: state === "changes_requested" ? "bad" : "quiet" }, `${REVIEW[state] ?? state}${current ? "" : ", an older commit"}`))),
+    data.reviews.map(({ id, by, app, state, current, link }) => h("li", { class: "row" }, out(id, app ? `${by} (an app)` : by, link), h("span", { class: state === "changes_requested" ? "bad" : "quiet" }, `${REVIEW[state] ?? state}${current ? "" : ", an older commit"}${open(by) ? ". Was asked and did not approve what it is now" : ""}`))),
     data.awaited.map(({ name }) => h("li", { class: "row" }, name, h("span", { class: "quiet" }, "is asked and did not answer yet")))),
     (data.cut.includes("reviews") || data.cut.includes("awaited")) && h("p", { class: "quiet" }, "Not all are here."));
 }
