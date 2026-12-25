@@ -18,6 +18,7 @@ use crate::{
     group::{Recorded, Seen, Stopped},
     guard::{HOLDS, stop_guarded},
     in_room::{Inside, environment},
+    limits::InRoom,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
@@ -165,6 +166,7 @@ impl AgentRoom {
             made_of,
             door: Path::new(DOOR).join(SOCKET),
             ports: local(&servers, Some(&needs.tools)),
+            processes: InRoom::now()?,
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);

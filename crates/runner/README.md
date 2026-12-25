@@ -51,6 +51,8 @@ Nothing an agent or a check starts may write a file over 8 GB, and it can start 
 
 **On Linux, work outside a run can use this up,** because the number is set at the start and stays. With 1,000 it happened: a run had begun while the computer was quiet, other work on it grew, and then nothing in the run could start a thread or a program ("Resource temporarily unavailable"). A process of Codex ended because of that, and the next tool call of the agent failed.
 
+**In a closed room for an agent only the room counts:** at most 1,000 processes and threads at the same time. Orchard sets this inside the room, and nothing in there can raise it. So work outside takes none of them, and one room takes none of another. The limit around the room is then the owner's own. Linux counts a room by itself since 5.14. Orchard tries that out at each start, and otherwise the room gets the same number as any other run. The room of a check still counts like everything else.
+
 A thread or process that has ended counts until its parent collects it. The first program of a container often never does that, so start a container that runs Orchard with `--init`. A container does not see what the same account runs outside it, although Linux counts that too. If its control group or one above it (version 2) has a limit of its own, `pids.max`, the smaller number counts.
 
 A lower limit that was there already stays. If it leaves too few processes for an agent or a check, nothing starts, and the error says so.

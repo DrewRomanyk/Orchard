@@ -28,6 +28,7 @@ use crate::{
     group::spawning,
     in_room::Inside,
     leash::lifeline,
+    limits::InRoom,
     run::GuardCommand,
     way_out::{DOOR, SOCKET, WayOut},
 };
@@ -406,6 +407,7 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
         made_of: vec![],
         door: Path::new(DOOR).join(SOCKET),
         ports: vec![],
+        processes: InRoom::now()?,
     };
     let mut command = Command::new(SHELL);
     command

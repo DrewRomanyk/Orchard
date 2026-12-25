@@ -14,7 +14,7 @@ use std::{
     os::{fd::AsRawFd, unix::net::UnixListener},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, mpsc::Receiver},
+    sync::{Arc, Barrier, mpsc::Receiver},
     thread,
     time::{Duration, Instant},
 };
@@ -284,6 +284,106 @@ print(json.dumps({{
         names.iter().all(|name| known.contains(&&**name)),
         "{names:?}"
     );
+}
+
+/// Starts threads until there are enough or no more. They stay until the end.
+const FILLS: &str = r#"
+import json, os, resource, subprocess, sys, threading, time
+limit = lambda: list(resource.getrlimit(resource.RLIMIT_NPROC))
+def fill(most):
+    held = threading.Event()
+    for n in range(most):
+        try: threading.Thread(target=held.wait, daemon=True).start()
+        except RuntimeError: return n
+    return most
+"#;
+
+/// Linux counts every thread of an account. Work outside must not take them from an agent, and no
+/// agent those of another one.
+#[test]
+fn only_what_runs_in_a_room_counts_there() {
+    let outside = Arc::new(Barrier::new(151));
+    for _ in 0..150 {
+        let outside = outside.clone();
+        thread::spawn(move || outside.wait());
+    }
+    // A lower limit in the room, as an owner can have one. More than that run outside.
+    let mut full = Stage::new();
+    let room = full.path("tool/room");
+    let copied = Command::new("/bin/cp")
+        .args([&helper().program, &room])
+        .status();
+    assert!(copied.unwrap().success());
+    let lower = "ulimit -u 120 2>/dev/null || ulimit -p 120; exec \"$0\" \"$@\"";
+    full.helper = GuardCommand {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), lower.into(), room.to_str().unwrap().into()],
+    };
+    let (_run, events) = full.play(&format!(
+        r#"{FILLS}
+def raises():
+    try: resource.setrlimit(resource.RLIMIT_NPROC, (500, 500)); return True
+    except ValueError: return False
+own = "import resource; resource.setrlimit(resource.RLIMIT_NPROC, (500, 500))"
+closed_in = subprocess.run(["unshare", "-U", "-r", sys.executable, "-I", "-c", own], stderr=subprocess.PIPE, text=True)
+said = [limit(), raises(), "not allowed to raise" in closed_in.stderr, fill(300)]
+print(json.dumps(said), flush=True)
+time.sleep(600)
+"#
+    ));
+    let said = loop {
+        if let Event::Line(line) = events.recv_timeout(20 * SECOND).unwrap() {
+            break line.text;
+        }
+    };
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said[0], json!([120, 120]));
+    assert_eq!(
+        [&said[1], &said[2]],
+        [false, true],
+        "nobody raises it: {said}"
+    );
+    let started = said[3].as_u64().unwrap();
+    assert!((100..120).contains(&started), "{started}");
+
+    // That one is full, and another one goes on.
+    let second = Stage::new();
+    let program = format!("{FILLS}\nprint(json.dumps([limit(), fill(300)]), flush=True)");
+    let (_run, events) = second.play(&program);
+    let (lines, _) = ended(&events);
+    assert_eq!(lines, ["[[1000, 1000], 300]"]);
+    outside.wait();
+}
+
+/// Otherwise the owner's other work could still use up the limit around the room.
+#[test]
+fn the_limit_around_a_room_is_the_owners() {
+    let stage = Stage::new();
+    let (run, events) = stage.play("import time; print('up', flush=True); time.sleep(600)");
+    while !matches!(events.recv_timeout(20 * SECOND).unwrap(), Event::Line(_)) {}
+    let own = fs::read_to_string("/proc/self/limits").unwrap();
+    let most = |limits: &str| -> u64 {
+        let line = limits
+            .lines()
+            .find(|line| line.starts_with("Max processes"));
+        let word = line.unwrap().split_whitespace().nth(3);
+        word.unwrap().parse().unwrap_or(u64::MAX)
+    };
+    let door = stage.path("private/runs");
+    let around = fs::read_dir("/proc").unwrap().filter_map(|one| {
+        let of = one.unwrap().path();
+        let words = fs::read_to_string(of.join("cmdline")).ok()?;
+        let is_it = words.contains("bwrap") && words.contains(door.to_str().unwrap());
+        is_it.then(|| fs::read_to_string(of.join("limits")).ok())?
+    });
+    let around: Vec<u64> = around.map(|limits| most(&limits)).collect();
+    assert!(!around.is_empty());
+    let expected = most(&own).saturating_sub(200);
+    assert!(
+        around.iter().all(|one| *one == expected),
+        "{around:?} of {expected}"
+    );
+    drop(run);
 }
 
 #[test]

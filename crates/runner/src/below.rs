@@ -100,7 +100,7 @@ pub(crate) fn run(
         agent: None,
     };
     record.write(path, true)?;
-    let started = command(launch).and_then(|mut command| {
+    let started = command(launch, holds).and_then(|mut command| {
         // Bubblewrap ends with this guard only if it had got far enough to ask for that.
         let held = holds.then(|| hold(&mut command)).transpose()?;
         Ok((spawned(&mut command, launch)?, held))

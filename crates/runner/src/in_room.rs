@@ -8,7 +8,7 @@ use std::{env, io, path::PathBuf, process::ExitCode};
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::Ids;
+use crate::{limits::InRoom, sandbox::Ids};
 
 /// The first argument of [`main`]. The program and its arguments follow.
 #[derive(Serialize, Deserialize)]
@@ -18,6 +18,7 @@ pub(crate) struct Inside {
     pub door: PathBuf,
     /// Those with a number that is known before.
     pub ports: Vec<u16>,
+    pub processes: InRoom,
 }
 
 pub fn main(args: &[String]) -> ExitCode {
@@ -90,6 +91,8 @@ mod inside {
             command.env(name, "127.0.0.1,localhost");
         }
         close_fds::set_fds_cloexec(3, &[]);
+        // The last thing, because it counts what runs in here.
+        inside.processes.set()?;
         let status = spawning(command.args(args).stdin(Stdio::null()))
             .map_err(|error| {
                 io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
