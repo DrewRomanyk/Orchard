@@ -110,7 +110,7 @@ Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbo
 
 - **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** The adapter refuses a project that has them, and a worker cannot add them.
 - **It cannot leave out the owner's own MCP servers, plugins and hooks for one run,** also not disabled ones, which agy 1.6.4 still starts. The adapter is unavailable while there are any ([issue 473](https://github.com/DrewRomanyk/Orchard/issues/473)).
-- A hook of ours names the tools it may use and refuses every other. Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. On Linux the hook needs `/usr/bin/jq`.
+- A hook of ours names the tools it may use and refuses every other. Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. It does not see what a shell command writes. The sandbox stopped that for `.agents`, the only folder of its settings that was tested, and the next run refuses a copy that holds more there than rules and skills. On Linux the hook needs `/usr/bin/jq`.
 - An action that needs permission ends the run, and the tool still reports `SUCCESS`. The reader makes a failure of it.
 - `useG1Credits` is off, so it spends no credits when the plan is used up.
 - On Linux its sandbox was not tried, because no command starts it without a model.
@@ -120,7 +120,7 @@ Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbo
 Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](https://code.claude.com/docs/en/cli-reference), [settings](https://code.claude.com/docs/en/settings-reference), [sandbox reference](https://code.claude.com/docs/en/sandbox-reference).
 
 - It reads no `CLAUDE.md` by itself, because it would do so outside its sandbox and follow links there. The system prompt asks it to read the project's instructions with its file tool.
-- **On Linux everything is closed to its commands that Orchard does not open by name.** A list of closed folders was not enough: WSL mounts the disk a second time below `/mnt/wslg/distro`. This was tried with Anthropic's [sandbox package](https://github.com/anthropics/sandbox-runtime) on 2026-12-23, and [`tests/second_mount.rs`](tests/second_mount.rs) builds the same mounts.
+- **On Linux everything is closed to its commands that Orchard does not open by name.** A list of closed folders was not enough: WSL mounts the disk a second time below `/mnt/wslg/distro`. This was tried with Anthropic's [sandbox package](https://github.com/anthropics/sandbox-runtime) on 2026-12-23, not with Claude Code itself. That it passes our lists on unchanged, and that its file tools refuse the second mount, was only read. [`tests/second_mount.rs`](tests/second_mount.rs) builds the same mounts.
 - `--bare` cannot use a plan's sign-in, and `--safe-mode` probably turns Orchard's tools off, so the adapter uses `--restricted`.
 - It opens parts of `~/.claude` to its commands again, such as skills. On Linux `/tmp/claude` can be read too. Nothing private belongs in either.
 - On Linux its commands see the time in UTC, and an empty `/tmp`.
@@ -132,7 +132,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 `OnlyGateway` holds a run on an account that is paid by use to one server. Linux only. Its program gets a network of its own with one way out, the same as in the closed room below. Files, variables and processes stay as they are.
 
 - **`try_out`** builds one, and a second network in it as a tool does. If that fails, no run starts on such an account. Ubuntu 24.04 needs [one more step by an administrator](../../docs/start-on-linux.md#one-sandbox-inside-another), and root is refused.
-- **What stays open:** other programs on this computer, through a socket that is a file, such as Docker's or systemd's. Those of `systemd-resolved` and `nscd` are covered as they are at the start.
+- **What stays open:** other programs on this computer, through a socket that is a file, such as Docker's or systemd's. Those of `systemd-resolved` and `nscd` are covered as they are at the start, but not after a restart of the service, and no other service that looks up names is.
 - **Behind a proxy** (`Route::Proxy`) Orchard asks the proxy for the gateway by name, and the proxy decides where that leads. A proxy with a sign-in does not work yet.
 
 ## A closed room for an agent
@@ -143,7 +143,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **A server is on the internet, in the owner's own network or on this computer.** The owner confirms which. A name may change its address, but not its kind. Addresses such as 169.254.169.254 are never reached.
 - **The Host's port leads only to the tools of this run,** and only for the session that calls one first.
 - **The log names each connection,** its time and its size, and never its content.
-- **A room can hold up only itself.** All rooms together use half of the files that the Host may open, and one at most a sixteenth of that and 100 connections. With a limit of 1,024 files some eight rooms are too many. `orchard serve` raises it to 8,192 where it may.
+- **A room cannot hold up the connections of another.** All rooms together use half of the files that the Host may open, and one at most a sixteenth of that and 100 connections. With a limit of 1,024 files some eight rooms are too many. `orchard serve` raises it to 8,192 where it may.
 - **A run gets one room at most,** and it ends with its guard. After a restart of the computer every room counts as ended.
 - The kernel refuses an agent what it refuses a check, except namespaces and the limit for copies of memory, which Codex needs for its own sandbox.
 
@@ -153,6 +153,7 @@ What stays open:
 - Orchard knows only the networks that this computer is in. An address behind another router counts as on the internet.
 - A folder from inside a closed one that is mounted elsewhere is not recognized. The owner confirms each path.
 - An agent reaches more of the kernel than a check, through namespaces of its own.
+- `/tmp` is memory without a limit, so a room can fill the computer's memory.
 - If the guard is killed in its first milliseconds, half of bubblewrap can stay behind. The place then stays taken until somebody ends that process.
 - Without `orchard serve --room-proxy` nothing connects on a computer that reaches the internet only through a proxy.
 
@@ -176,7 +177,7 @@ A check is code that an agent wrote, so it counts as hostile. It runs in `sandbo
 - `Network::Loopback` is for tests of a server. On a Mac they also reach other local services, and other computers reach a check that listens on all addresses. On Linux a check can always use the servers it started itself.
 - `Network::Port` opens one port of a Mac for ["Try it"](../../docs/decisions/015-try-it.md). On Linux `WayIn` does that: Orchard listens at `127.0.0.1` and `::1`, and hands each connection into the room. Nothing leads out, and nothing stays when the Host or the room ends.
 - Give a command pipes for its output, or Node ends at once. Programs that need `/dev/shm`, such as Python's multiprocessing, do not work.
-- **What is left on macOS:** a check can end the process that watches it. It then has no result, but what it detached can go on until the computer restarts, without a network and with only its own folders to write to. `stop` says that it is not confirmed.
+- **What is left on macOS:** a check can end the process that watches it. It then has no result, but what it detached can go on until the computer restarts, without the internet and with only its own folders to write to. With `Network::Loopback` it still reaches local servers. `stop` says that it is not confirmed.
 - If nobody can say that nothing is left, the leash ends with code 76 and there is no result. After a restart, call `Attempt::left`, then `stop` and `remove` on each, before any check starts.
 
 ### Linux
