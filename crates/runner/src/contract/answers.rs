@@ -1,6 +1,6 @@
 use std::mem::discriminant;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
     requests::{Pays, Reach},
@@ -219,13 +219,26 @@ pub struct Facts {
     /// The one that answered, not the one that was asked for. The same holds for `effort`.
     pub model: Option<Id>,
     /// The one that was asked for. A runner that cannot always name `model` says at least this.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked: Option<Id>,
+    /// `None` if the key is not there, and `Some(None)` if it is `null`.
+    #[serde(
+        default,
+        deserialize_with = "also_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub asked: Option<Option<Id>>,
     pub effort: Option<Id>,
     pub tokens: Option<Count>,
     pub context: Option<Context>,
     pub agents: Option<Count>,
     pub commands: Option<Count>,
+}
+
+/// For a key that a runner may leave out or set to `null`. A line is compared with what was read from
+/// it, so the two have to stay apart.
+fn also_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(from).map(Some)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
