@@ -1,0 +1,428 @@
+//! An action that only asks a bot for something, through the real Host with the kind of a stranger.
+//! It never reads as done before it happened, and it goes on without an agent and after a stop. The
+//! bot is a stand-in that writes into the file, and hours pass by moving what the data says.
+
+mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
+
+use std::fs;
+
+use program::*;
+use serde_json::{Value, json};
+use switch::*;
+
+const JOB: &str = "bot/off";
+
+/// A switch that a bot turns off when somebody leaves a wish in the file.
+fn with_a_bot() -> Outside {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        let mut kind: Value = serde_json::from_str(&text).unwrap();
+        kind["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "bot", "title": "The bot",
+            "type": "choice", "values": ["idle", "at_work", "failed"]}));
+        kind["parts"] =
+            json!({"title": "Job of the bot", "outcomes": {"timed_out": "ran out of time"}});
+        kind["actions"].as_array_mut().unwrap().push(json!({
+            "name": "turn_off", "title": "Turn it off", "says": "Asks the bot to turn it off.",
+            "input": [], "changes": "The bot is asked to turn it off.",
+            "protects": "The switch still says what it said when you looked.",
+            "didIt": true, "seenByOthers": true, "canBeUndone": true,
+            "later": {"happened": [{"field": "state", "is": "off"}],
+                "failed": [{"field": "bot", "is": "failed"}], "minutes": 60},
+            "choices": [{"name": "tested", "title": "When it is tested",
+                "says": "Once the test of this version passed.",
+                "conditions": [{"field": "test", "is": "passed"}]}],
+        }));
+        kind.to_string()
+    });
+    let follow = json!(outside.place.path("follow.txt")).to_string();
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "const { remarks = [], test, last, ...own } = all;",
+            "const { remarks = [], test, last, bot, wishes, jobs, ...own } = all;",
+        )
+        .replace(
+            "function act({ artifact, input, operation }) {\n  const file = read(artifact.id);",
+            "function act({ artifact, action, input, operation }) {
+  const file = read(artifact.id);
+  if (action === \"turn_off\") {
+    if (file.version !== artifact.version) return { refused: \"The switch was changed since.\" };
+    const wishes = [...(file.all.wishes ?? []), operation];
+    writeFileSync(artifact.id, JSON.stringify({ ...file.all, wishes, bot: \"at_work\" }));
+    return { did: { asked: true, says: \"The bot has the wish.\" } };
+  }",
+        )
+        .replace(
+            "    const { last, version } = read(asked.artifact.id);\n",
+            "    const { all, last, version } = read(asked.artifact.id);
+    if (asked.action === \"turn_off\") {
+      say(all.wishes?.includes(asked.operation) ? { did: { asked: true, says: \"The wish is there.\" } } : { did_not: \"There is no such wish.\" });
+      break;
+    }\n",
+        )
+        .replace(
+            "for (const { id } of asked.artifacts) say(look(id));",
+            &format!(
+                "for (const {{ id, follow = [] }} of asked.artifacts) {{
+      writeFileSync({follow}, follow.map(({{ name, version }}) => `${{name}} ${{version}}`).join(\", \") + \"\\n\", {{ flag: \"a\" }});
+      const said = look(id);
+      if (said.reading) {{
+        const {{ jobs = [], bot = \"idle\" }} = read(id).all;
+        const known = ({{ name, version }}) => follow.some((one) => one.name === name && one.version === version);
+        said.reading.fields.bot = bot;
+        if (follow.length) said.reading.parts = jobs.filter(known);
+      }}
+      say(said);
+    }}"
+            ),
+        )
+    });
+    outside
+}
+
+struct Desk {
+    host: Orchard,
+    outside: Outside,
+    project: String,
+    task: String,
+    artifact: Value,
+}
+
+impl Desk {
+    fn open(outside: Outside, start: impl FnOnce(&Place) -> Orchard) -> Self {
+        let host = start(&outside.place);
+        let project = host.add_project(&outside.place);
+        let task = host.add_task(&project, "New menu");
+        agree(&host);
+        let artifact = link(&host, &outside, "new-menu", &task);
+        Self {
+            host,
+            outside,
+            project,
+            task,
+            artifact,
+        }
+    }
+
+    fn rules(&self) -> String {
+        format!("/api/projects/{}/rules", self.project)
+    }
+
+    fn rule(&self, more: Value) -> Value {
+        let mut rule = json!({"kindId": "example/switch-file", "action": "turn_off",
+            "who": "by_itself", "conditions": [], "input": [], "shown": shown(&self.host)["shown"],
+            "number": 0});
+        for (name, value) in more.as_object().unwrap() {
+            rule[name] = value.clone();
+        }
+        rule
+    }
+
+    fn here(&self) -> Value {
+        self.host.get(&at(&self.artifact, ""))
+    }
+
+    fn look(&self) -> Value {
+        look(&self.host, &self.artifact)
+    }
+
+    fn passes(&self) -> Value {
+        let version = self.look()["version"].clone();
+        self.outside.change("new-menu", |switch| {
+            switch["test"] = json!({"about": version, "says": "passed"});
+        });
+        self.look()
+    }
+
+    fn bot(&self, is: &str) {
+        self.outside
+            .change("new-menu", |switch| switch["bot"] = is.into());
+    }
+
+    fn wishes(&self) -> usize {
+        let there = self.outside.says("new-menu");
+        there["wishes"].as_array().map_or(0, Vec::len)
+    }
+
+    /// The first one of these that has come this far.
+    fn until_asked(&self, times: usize, state: &str) -> Value {
+        until(&format!("{times} times, {state}"), || {
+            let now = self.here();
+            let actions = now["actions"].as_array().unwrap();
+            let is = actions.len() == times && actions[0]["request"]["state"] == state;
+            is.then_some(now)
+        })
+    }
+
+    /// The pause before the next try is over.
+    fn pause_over(&self) {
+        let place = &self.outside.place;
+        place.sql("UPDATE action_requests SET next_at=unixepoch()*1000+1000 WHERE next_at IS NOT NULL");
+    }
+
+    fn tap(&self) -> Value {
+        let now = self.here();
+        json!({"action": "turn_off", "input": [], "version": now["version"],
+            "reading": now["reading"], "shown": shown(&self.host)["shown"]})
+    }
+
+    fn stop(self) {
+        self.host.stop();
+    }
+}
+
+#[test]
+fn a_rule_asks_again_by_itself_also_after_a_stop_and_never_says_done_too_early() {
+    let desk = Desk::open(with_a_bot(), |place| {
+        Orchard::start_and_die_at(place, Some("a rule began"))
+    });
+    // Only what exists can be chosen, and only what asks is tried again.
+    let (status, _) = desk
+        .host
+        .refused(&desk.rules(), &desk.rule(json!({"when": "never"})));
+    assert_eq!(status, 404);
+    let often = json!({"when": "tested", "again": {"tries": 11, "minutes": 5}});
+    let (_, why) = desk.host.refused(&desk.rules(), &desk.rule(often));
+    assert!(why.contains("1 to 10"), "{why}");
+    let percent = json!({"action": "set_percent", "again": {"tries": 2, "minutes": 5},
+        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 1}]});
+    let (_, why) = desk.host.refused(&desk.rules(), &desk.rule(percent));
+    assert!(why.contains("asks for something"), "{why}");
+
+    let there = desk
+        .host
+        .tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    let rule = &there["rules"][0];
+    assert_eq!(rule["when"], "tested");
+    assert_eq!(rule["again"], json!({"tries": 3, "minutes": 5}));
+    assert_eq!(
+        rule["says"],
+        "Orchard does “Turn it off” by itself as soon as “Test” is “passed”. It does it for exactly \
+         the version that it checked, and once for each version. If that fails, it tries again \
+         after 5 minutes and then after longer pauses, 3 times in all."
+    );
+    let waits = &desk.here()["rules"][0]["waitsFor"];
+    assert_eq!(waits, &json!([{"title": "Test", "needs": "“passed”"}]));
+
+    // It dies between the yes and the program. The source has no trace, so that try failed.
+    desk.passes();
+    let Desk {
+        host,
+        outside,
+        project,
+        task,
+        artifact,
+    } = desk;
+    host.died();
+    let host = Orchard::start(&outside.place);
+    let desk = Desk {
+        host,
+        outside,
+        project,
+        task,
+        artifact,
+    };
+    let now = desk.until_asked(1, "failed");
+    assert_eq!(
+        (&now["actions"][0]["state"], desk.wishes()),
+        (&json!("did_not"), 0)
+    );
+    assert!(now["actions"][0]["request"]["nextAt"].is_string(), "{now}");
+    let rests = &now["rules"][0]["rests"];
+    assert_eq!(rests, "It failed. The next try comes after a pause.");
+
+    // Nobody looks by hand from here on.
+    desk.pause_over();
+    let now = desk.until_asked(2, "asked");
+    let one = &now["actions"][0];
+    assert_eq!(
+        (&one["state"], &one["by"]),
+        (&json!("asked"), &json!("rule"))
+    );
+    assert_eq!(one["request"]["tries"].as_array().unwrap().len(), 2);
+    assert_eq!(desk.wishes(), 1);
+    assert_eq!(events(&now), <[&str; 0]>::default());
+
+    desk.bot("failed");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["why"], "unknown");
+    desk.host.stop();
+    // What is due while Orchard is off is done after its start.
+    desk.outside
+        .place
+        .sql("UPDATE action_requests SET next_at=unixepoch()*1000+1000 WHERE next_at IS NOT NULL");
+    let host = Orchard::start(&desk.outside.place);
+    let desk = Desk { host, ..desk };
+    let now = desk.until_asked(3, "asked");
+    assert_eq!((desk.wishes(), now["asks"].clone()), (2, json!(0)));
+
+    desk.outside
+        .change("new-menu", |switch| switch["on"] = false.into());
+    let now = desk.look();
+    let one = &now["actions"][0];
+    assert_eq!(
+        (&one["state"], &one["request"]["state"]),
+        (&json!("asked"), &json!("happened"))
+    );
+    assert_eq!(
+        one["request"]["happenedTo"], now["version"],
+        "somebody could have changed it"
+    );
+    let news = now["news"].as_array().unwrap();
+    let happened = news.iter().find(|one| one["event"] == "request.happened");
+    let happened = happened.unwrap_or_else(|| panic!("{now}"));
+    assert_eq!(happened["request"]["title"], "Turn it off");
+    assert_eq!(happened["request"]["askedFor"], one["version"]);
+    desk.stop();
+}
+
+#[test]
+fn the_last_failure_stands_under_needs_you_and_one_tap_asks_again() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let tested = json!({"when": "tested", "again": {"tries": 1, "minutes": 1}});
+    desk.host.tap(&desk.rules(), &desk.rule(tested));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    let inbox = || {
+        let all = desk.host.get("/api/inbox");
+        let mut all = all["items"].as_array().unwrap().clone();
+        all.retain(|one| one["kind"] == "action");
+        all
+    };
+    assert_eq!(inbox(), <[Value; 0]>::default());
+    // A tap changes nothing about what is open.
+    let (status, why) = desk
+        .host
+        .refused(&at(&desk.artifact, "/act"), &desk.tap());
+    assert!(
+        status == 422 && why.contains("asked for already"),
+        "{status} {why}"
+    );
+
+    desk.bot("failed");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["stopped"], "last_try");
+    assert_eq!(now["asks"], 1);
+    let waits = inbox();
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    assert_eq!(
+        waits[0]["detail"],
+        "“Turn it off” failed, and there is no try left."
+    );
+    let done = desk.host.tap(&at(&desk.artifact, "/act"), &desk.tap());
+    assert_eq!(done["state"], "asked", "{done}");
+    assert_eq!(
+        done["request"]["tries"].as_array().unwrap().len(),
+        1,
+        "a new count"
+    );
+    assert_eq!((inbox().len(), desk.wishes()), (0, 2));
+
+    // Nobody answers. That is no failure, and the owner says how it went.
+    let place = &desk.outside.place;
+    place.sql("UPDATE action_requests SET until=2 WHERE state='asked'");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["state"], "no_answer");
+    let waits = inbox();
+    let detail = "“Turn it off” was asked for, and nobody answered in time.";
+    assert_eq!(waits[0]["detail"], detail);
+    let id = text(&now["actions"][0]["id"]).to_owned();
+    let settled = desk.host.tap(
+        &format!("/api/actions/{id}/settle"),
+        &json!({"happened": true}),
+    );
+    assert_eq!(settled["request"]["state"], "happened", "{settled}");
+    assert_eq!(
+        (settled["state"].clone(), inbox().len()),
+        (json!("asked"), 0)
+    );
+    desk.stop();
+}
+
+#[test]
+fn a_part_belongs_to_the_version_that_is_there() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let follow = || {
+        let all = fs::read_to_string(desk.outside.place.path("follow.txt")).unwrap();
+        all.lines().map(Into::into).collect::<Vec<String>>()
+    };
+    assert_eq!(follow(), [""], "nobody wants to know of any");
+    let first = desk.here()["version"].clone();
+    let missing = json!([{"field": format!("part {JOB}"), "is": "missing"},
+        {"field": "test", "is": "passed"}]);
+    desk.host
+        .tap(&desk.rules(), &desk.rule(json!({"conditions": missing})));
+    let now = desk.look();
+    let one = format!("{JOB} {}", text(&first));
+    assert_eq!(follow().last(), Some(&one));
+    let rule = &now["rules"][0];
+    assert_eq!(rule["conditions"][0]["holds"], true, "{rule}");
+    let run = json!([{"name": JOB, "version": first, "run": "7", "state": "running"}]);
+    desk.outside
+        .change("new-menu", |switch| switch["jobs"] = run);
+    let now = desk.look();
+    let waits = json!({"title": JOB, "needs": "“missing”", "is": "running"});
+    assert_eq!(now["rules"][0]["waitsFor"][0], waits);
+
+    // The same look asks again once it knows that another version is there.
+    let looks = follow().len();
+    desk.outside
+        .change("new-menu", |switch| switch["percent"] = 50.into());
+    let now = desk.look();
+    let two = format!("{JOB} {}", text(&now["version"]));
+    assert_eq!(follow()[looks..], [one, two]);
+    assert_eq!(now["rules"][0]["conditions"][0]["holds"], true, "{now}");
+    desk.stop();
+}
+
+#[test]
+fn an_agent_reads_that_it_was_only_asked_for_and_hears_why_it_failed() {
+    let outside = with_a_bot();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let ask = |tool: &str, given: Value| call(&desk.outside.place, run, tool, &given).unwrap();
+    let id = &desk.artifact["id"];
+    let worker = json!({"who": "worker"});
+    desk.host.tap(&desk.rules(), &desk.rule(worker));
+    let there = ask("read_artifact", json!({"artifact": id, "look": true}));
+    let events: Vec<_> = (there["events"].as_array().unwrap().iter())
+        .map(|one| text(&one["event"]))
+        .filter(|event| event.contains('.'))
+        .collect();
+    assert_eq!(
+        events,
+        ["request.happened", "request.failed", "request.no_answer"]
+    );
+    let proposed = ask(
+        "propose_action",
+        json!({"artifact": id, "action": "turn_off", "input": [], "reading": there["reading"],
+            "why": "Nobody needs it."}),
+    );
+    assert_eq!(proposed["state"], "asked", "{proposed}");
+    assert_eq!(proposed["request"], json!({"state": "asked"}));
+    desk.bot("failed");
+    desk.look();
+    let there = ask("read_artifact", json!({"artifact": id}));
+    let earlier = &there["earlier"][0];
+    assert_eq!(
+        (&earlier["state"], &earlier["request"]["state"]),
+        (&json!("asked"), &json!("failed"))
+    );
+
+    let news = ask("take_messages", json!({}));
+    let all = news["artifacts"].as_array().unwrap();
+    let failed = all.iter().find(|one| one["event"] == "request.failed");
+    let failed = failed.unwrap_or_else(|| panic!("{news}"));
+    assert_eq!(failed["action"], "turn_off");
+    assert_eq!(
+        failed["request"],
+        json!({"state": "failed", "why": "unknown"})
+    );
+    desk.stop();
+}
