@@ -10,10 +10,10 @@ import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useSeenEnd, useStatus } from "../ui/use.ts";
-import { accountName, count, howItEnded, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
+import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { Limit } from "./Limit.tsx";
 import { logOf } from "./Log.tsx";
 import { Through } from "./Plugins.tsx";
@@ -179,13 +179,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const aside = last?.setAside;
   const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
   const verb = last ? "Continue" : "Start";
+  const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : !task.design.publication ? "Approve the design first."
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
-    : notReady(account) ? notReady(account)
+    : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : notNamed(asking) ? notNamed(asking)
     : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
@@ -249,8 +250,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
           <Choices>
             {accounts.map((a) => (
-              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={notReady(a) !== undefined} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
-                {a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} />
+              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
+                {tooOpen(a, task.review?.whose) ?? <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
               </Choice>
             ))}
           </Choices>
@@ -270,6 +271,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
       {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
+      {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)}</p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}

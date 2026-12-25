@@ -16,7 +16,7 @@ use crate::{
     private::RunFolder,
     run::{GuardCommand, Launch},
     sandbox::{Sandbox, text},
-    way_out::{Reach, Secret, Tools, WayOut, leads, local, why_not_there},
+    way_out::{Reach, Secret, Tools, WayOut, allows, local, why_not_there},
 };
 
 /// Where the program of a run may go.
@@ -41,7 +41,9 @@ impl OnlyGateway {
     /// Why no run could ever reach this server at this place, however the computer is set up. `tools`
     /// is the port of the Host.
     pub fn never(server: &str, reach: Reach, tools: u16) -> Option<String> {
-        leads(server, reach, tools).err().map(|why| why.to_string())
+        allows(server, reach, tools)
+            .err()
+            .map(|why| why.to_string())
     }
 
     /// Why a run could not get to this server now, looked up once and within `limit`.
@@ -71,8 +73,8 @@ impl OnlyGateway {
             tools,
             run,
         } = goal;
-        let server = leads(server, reach, tools.port)?;
-        let servers = BTreeMap::from([server]);
+        allows(server, reach, tools.port)?;
+        let servers = BTreeMap::from([(server.to_owned(), reach)]);
         let door = run.folder("door")?;
         let program = helper.program.canonicalize()?;
         let (bwrap, mut args) = self.0.around_tool(&launch.folder)?;

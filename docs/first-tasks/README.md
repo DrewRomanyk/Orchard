@@ -10,7 +10,7 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 
 ## Orchard's own checks, inside Orchard
 
-Give Orchard's own project these checks.
+Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under "Paste several checks". Read the fields that it fills in, then save.
 
 | Name | Command |
 |---|---|

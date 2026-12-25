@@ -33,35 +33,29 @@ impl Reach {
         }
     }
 
-    /// Where this server is, seen from here now. `None` if nobody finds it within `limit`, or if its
-    /// addresses are of more than one kind.
-    pub fn of(server: &str, limit: Duration) -> Option<Self> {
-        Self::one(&Self::all_of(server, limit)?)
+    /// Where `server`, a name with a port, leads now. For the owner, before they agree to it. With
+    /// addresses of several kinds it is the farthest one, and then only those are ever used.
+    /// `None` if a room can reach none of them.
+    pub fn of(server: &str) -> io::Result<Option<Self>> {
+        let all: Vec<_> = server.to_socket_addrs()?.collect();
+        Ok(farthest(&Here::now()?.kinds(&all)))
     }
 
-    fn one(kinds: &[Option<Self>]) -> Option<Self> {
-        let first = (*kinds.first()?)?;
-        kinds
-            .iter()
-            .all(|kind| *kind == Some(first))
-            .then_some(first)
+    /// The same, also where there are no rooms. There only the address tells. `None` also if nobody
+    /// finds the server within `limit`.
+    pub fn within(limit: Duration, server: &str) -> Option<Self> {
+        farthest(&Self::all_within(limit, server)?)
     }
 
-    /// The kind of each address of this server, as [`Self::of`] sees it. `None` within for one that no
-    /// room ever reaches, and `None` for all if nobody finds the server within `limit`.
-    pub fn all_of(server: &str, limit: Duration) -> Option<Vec<Option<Self>>> {
-        let (send, found) = channel();
+    /// The kind of each address of this server. `None` for all if nobody finds it within `limit`.
+    pub(super) fn all_within(limit: Duration, server: &str) -> Option<Vec<Option<Self>>> {
         let server = server.to_owned();
-        // Nothing can interrupt the system, so it looks on a thread of its own, which ends with it.
-        let looks = thread::Builder::new().spawn(move || {
-            // Whoever asked may be gone.
-            let _ = send.send(server.to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+        let all = in_time(limit, move || {
+            server.to_socket_addrs().map(Iterator::collect::<Vec<_>>)
         });
-        looks.ok()?;
-        let all = found.recv_timeout(limit).ok()?.ok()?;
-        // Without the list only the address tells. Rooms need it, and they ask again.
-        let here = Here::now().unwrap_or_default();
-        Some(all.iter().map(|one| here.kind(one.ip())).collect())
+        let all = all?.ok()?;
+        // A room asks for the list itself and connects to nothing without it.
+        Some(Here::now().unwrap_or_default().kinds(&all))
     }
 }
 
@@ -83,6 +77,10 @@ impl Here {
         all.into_iter().filter(fits).collect()
     }
 
+    fn kinds(&self, all: &[SocketAddr]) -> Vec<Option<Reach>> {
+        all.iter().map(|one| self.kind(one.ip())).collect()
+    }
+
     /// `None` for what no room ever reaches: the addresses of a single cable, where clouds answer
     /// with sign-ins, those of many computers at once, and those that nobody has.
     fn kind(&self, address: IpAddr) -> Option<Reach> {
@@ -101,6 +99,26 @@ impl Here {
             known => known,
         })
     }
+}
+
+/// Nothing can interrupt the system while it looks for a name, so that has a thread of its own, which
+/// ends when the system answers.
+fn in_time<T: Send + 'static>(
+    limit: Duration,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (send, found) = channel();
+    let looks = thread::Builder::new().spawn(move || {
+        // Whoever asked may be gone.
+        let _ = send.send(look());
+    });
+    looks.ok()?;
+    found.recv_timeout(limit).ok()
+}
+
+fn farthest(kinds: &[Option<Reach>]) -> Option<Reach> {
+    let far = [Reach::Outside, Reach::OwnNetwork, Reach::ThisComputer];
+    far.into_iter().find(|one| kinds.contains(&Some(*one)))
 }
 
 /// Whether the first `bits` are the same. A network of version 6 has at least 64 for its devices, and
@@ -210,15 +228,14 @@ mod tests {
     #[test]
     fn a_server_that_is_not_found_in_time_has_no_place() {
         let limit = Duration::from_secs(5);
-        assert_eq!(Reach::of("127.0.0.1:1", limit), Some(Reach::ThisComputer));
-        assert_eq!(Reach::of("127.0.0.1", limit), None, "it has no port");
-        assert_eq!(Reach::of("127.0.0.1:1", Duration::ZERO), None);
-        let clouds = Reach::all_of("169.254.169.254:80", limit);
-        assert_eq!(clouds, Some(vec![None]));
-        let (far, near) = (Some(Reach::Outside), Some(Reach::OwnNetwork));
-        assert_eq!(Reach::one(&[far, far]), far);
-        assert_eq!(Reach::one(&[far, near]), None, "the owner has to say which");
-        assert_eq!(Reach::one(&[far, None]), None);
+        let near = Some(Reach::ThisComputer);
+        assert_eq!(Reach::within(limit, "127.0.0.1:1"), near);
+        assert_eq!(Reach::within(limit, "127.0.0.1"), None, "it has no port");
+        let hangs = || thread::sleep(Duration::from_secs(5));
+        assert_eq!(in_time(Duration::from_millis(20), hangs), None);
+        let clouds = "169.254.169.254:80";
+        assert_eq!(Reach::all_within(limit, clouds), Some(vec![None]));
+        assert_eq!(Reach::within(limit, clouds), None);
     }
 
     #[test]
@@ -240,12 +257,20 @@ mod tests {
         assert_eq!(shown(Reach::Outside), all[..1]);
         assert_eq!(shown(Reach::OwnNetwork), [all[1], all[4]]);
         assert_eq!(shown(Reach::ThisComputer), all[2..3]);
+        let farthest = |some: &[usize]| {
+            let some: Vec<_> = some.iter().map(|n| all[*n].parse().unwrap()).collect();
+            super::farthest(&here().kinds(&some))
+        };
+        assert_eq!(farthest(&[2, 4, 0]), Some(Reach::Outside));
+        assert_eq!(farthest(&[2, 3, 1]), Some(Reach::OwnNetwork));
+        assert_eq!(farthest(&[2, 3]), Some(Reach::ThisComputer));
+        assert_eq!(farthest(&[3]), None);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_name_leads_only_to_the_kind_that_was_confirmed() {
-        use std::net::{ToSocketAddrs, UdpSocket};
+        use std::net::UdpSocket;
         let here = Here::now().unwrap();
         // Many spellings of this computer pass as the name of a server.
         for name in ["localhost", "127.0.0.1", "127.1", "2130706433", "0"] {

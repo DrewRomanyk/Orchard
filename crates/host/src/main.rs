@@ -443,7 +443,7 @@ fn account(args: impl Iterator<Item = String>) -> Result<(), Stop> {
         args,
         standard.as_deref(),
         by_use::Setup::of,
-        |server| orchard_runner::Reach::of(server, Duration::from_secs(10)),
+        |server| orchard_runner::Reach::within(Duration::from_secs(10), server),
         orchard_runner::told_to_stop,
         &mut answers,
         &mut out,

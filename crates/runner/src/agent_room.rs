@@ -21,7 +21,7 @@ use crate::{
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
-    way_out::{DOOR, Reach, Secret, Tools, WayOut, leads, local},
+    way_out::{DOOR, Reach, Secret, Tools, WayOut, allows, local},
 };
 
 /// In the run's private folder. Written before anything starts, and never replaced. So a run gets
@@ -95,6 +95,28 @@ impl AgentRoom {
         Sandbox::for_agents(private, helper).map(Self)
     }
 
+    /// Looks at the plan and at what is on the disk now. A start does it too, and the owner should
+    /// hear it before they agree to such a room. Returns their real home folder.
+    pub fn allows(
+        plan: &RoomPlan,
+        closed: &[&Path],
+        confirmed: Option<&RoomPlan>,
+    ) -> Result<PathBuf> {
+        let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
+        let Some(home) = home else {
+            return refused("Orchard does not know the owner's home folder");
+        };
+        plan.check(&home, closed, confirmed)
+            .map_err(not_in_a_room)?;
+        plan.check_disk(&home, closed).map_err(not_in_a_room)?;
+        Ok(home)
+    }
+
+    /// Whether a room can reach a server that is there. `own` is the port of the Host.
+    pub fn allows_server(server: &str, reach: Reach, own: u16) -> Result<()> {
+        allows(server, reach, own)
+    }
+
     /// Looks at everything again and starts the room. `helper` is how to run
     /// [`crate::in_room::main`], such as `orchard room`. Whatever comes of it, [`end_room`] says
     /// afterwards whether something is left. That this worked does not mean that the program is
@@ -106,21 +128,11 @@ impl AgentRoom {
         helper: &GuardCommand,
     ) -> Result<(Run, Receiver<Event>)> {
         let Needs { plan, run, .. } = needs;
-        let home = env::home_dir().and_then(|home| fs::canonicalize(home).ok());
-        let Some(home) = home else {
-            return refused("Orchard does not know the owner's home folder");
-        };
-        let why = |error| match error {
-            NoAnswer::Contradiction(why) => Error::Refused(format!("Not into a room: {why}")),
-            _ => Error::Refused("Nobody can tell what is in this room".into()),
-        };
-        plan.check(&home, needs.closed, Some(needs.confirmed))
-            .map_err(why)?;
-        plan.check_disk(&home, needs.closed).map_err(why)?;
+        let home = Self::allows(plan, needs.closed, Some(needs.confirmed))?;
         // These may be written to, so they matter even more. That they are no links is seen below.
         for own in [needs.folder, needs.scratch, needs.home] {
-            stays_out(own, &home).map_err(why)?;
-            is_not_home(own, &home).map_err(why)?;
+            stays_out(own, &home).map_err(not_in_a_room)?;
+            is_not_home(own, &home).map_err(not_in_a_room)?;
         }
 
         let servers = servers(needs)?;
@@ -179,18 +191,24 @@ impl AgentRoom {
     }
 }
 
+fn not_in_a_room(error: NoAnswer) -> Error {
+    match error {
+        NoAnswer::Contradiction(why) => Error::Refused(format!("Not into a room: {why}")),
+        _ => Error::Refused("Nobody can tell what is in this room".into()),
+    }
+}
+
 /// Every server of the plan with where it may lead.
 fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Reach>> {
-    let one = |server: &str| match needs.reach.get(server) {
-        Some(&reach) => leads(server, reach, needs.tools.port),
-        None => refused(format!("The owner did not confirm where {server} is")),
+    let one = |server: &str| {
+        let Some(&reach) = needs.reach.get(server) else {
+            return refused(format!("The owner did not confirm where {server} is"));
+        };
+        allows(server, reach, needs.tools.port)?;
+        Ok((server.to_owned(), reach))
     };
-    needs
-        .plan
-        .servers
-        .iter()
-        .map(|server| one(server))
-        .collect()
+    let servers = needs.plan.servers.iter();
+    servers.map(|server| one(server)).collect()
 }
 
 /// Ends the room of this run, whoever started it, and says what is left. If there never was one,

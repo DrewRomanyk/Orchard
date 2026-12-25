@@ -1,3 +1,4 @@
+mod before;
 mod changes;
 pub(crate) mod command;
 mod files;

@@ -69,10 +69,10 @@ enum Found {
     LeftOut(Reason),
 }
 
-struct Entry {
+pub(super) struct Entry {
     size: u64,
-    mode: String,
-    id: String,
+    pub mode: String,
+    pub id: String,
 }
 
 impl Project {
@@ -260,7 +260,7 @@ impl Project {
         Ok(named.collect())
     }
 
-    fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {
+    pub(super) fn entries(&self, commit: &Commit) -> Result<HashMap<Vec<u8>, Entry>> {
         let listed = self
             .git()
             .args(["ls-tree", "-r", "-l", "-z", commit.as_str()])
@@ -327,7 +327,7 @@ impl Twins {
 }
 
 /// `a`, `a/b` and `a/b/c` for `a/b/c`.
-fn prefixes(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(super) fn prefixes(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     let ends = path.iter().enumerate().filter(|(_, b)| **b == b'/');
     let ends = ends.map(|(at, _)| at).chain([path.len()]);
     ends.map(|end| &path[..end])
@@ -341,7 +341,7 @@ pub fn shown(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
 }
 
-fn line(lines: &mut Vec<u8>, mode: &str, id: &str, path: &[u8]) {
+pub(super) fn line(lines: &mut Vec<u8>, mode: &str, id: &str, path: &[u8]) {
     lines.extend_from_slice(format!("{mode} {id}\t").as_bytes());
     lines.extend_from_slice(path);
     lines.push(0);

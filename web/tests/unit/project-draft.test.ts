@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { CheckCommand, SettingsShown } from "../../src/api/types.ts";
-import { agree, broughtTo, commandOf, isUntouched, nextId, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "../../src/screens/projectDraft.ts";
+import { added, agree, broughtTo, commandOf, isUntouched, nextId, pastedChecks, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "../../src/screens/projectDraft.ts";
 
 const check = (name: string, command: string, loopback?: true): CheckCommand => ({ name, command: command.split(" "), ...(loopback && { loopback }) });
 const settings = (...checks: CheckCommand[]): SettingsShown => ({ name: "Bells", base: "main", checks });
@@ -69,4 +70,32 @@ test("a draft that says what is saved is not kept, unless its tap is on the way"
 test("a line that was only added counts for nothing, and an emptied check still counts", () => {
   assert.deepEqual(wantedOf(add(typedOf(was), "", " ")), was);
   assert.deepEqual(wantedOf(edit(typedOf(was), "Lint", { name: "", line: "" })).checks[1], commandOf({ name: "", line: "", loopback: false }));
+});
+
+test("a pasted table gives each check as it stands there, from Markdown and from a page", () => {
+  const rows = [{ name: "Lint", line: "cargo clippy -- -D warnings" }, { name: "Both", line: "sh -c 'a | b && c'" }];
+  const markdown = "| Name | Command |\n|:--|---|\n| Lint | `cargo clippy -- -D warnings` |\n\n| Both | `sh -c 'a \\| b && c'` |\r\n";
+  assert.deepEqual(pastedChecks(markdown), { rows });
+  assert.deepEqual(pastedChecks("Name\tCommand\nLint\tcargo clippy -- -D warnings\nBoth\tsh -c 'a | b && c'"), { rows });
+  // A half list would look like a whole one.
+  for (const wrong of ["Lint: cargo clippy", "| Lint | cargo | yes |", "| Lint | |", "\tcargo clippy", "| a | sh -c 'a | b' |"]) {
+    assert.deepEqual(pastedChecks(`Tests\tcargo test\n${wrong}`), { problem: "Line 2 is not a name and a command. Nothing was added." }, wrong);
+  }
+  assert.ok("problem" in pastedChecks(" \n| Name | Command |\n|---|---|"));
+});
+
+test("Orchard's own checks can be pasted from its page", () => {
+  const page = readFileSync(new URL("../../../docs/first-tasks/README.md", import.meta.url), "utf8");
+  const table = /^\| Name \| Command \|\n(?:\|.*\n)+/m.exec(page)![0];
+  const found = pastedChecks(table);
+  assert.ok("rows" in found);
+  assert.equal(found.rows.length, table.trim().split("\n").length - 2);
+  assert.ok(found.rows.every(({ name, line }) => name && !/[`|]/.test(line)));
+});
+
+test("pasted checks take no place, no command and no right of one that is there", () => {
+  const { checks } = typedOf(was);
+  const more = added(checks, [{ name: "Tests", line: "cargo  test" }, { name: "Lint", line: "just lint" }, { name: "New", line: "just new" }, { name: "New", line: "just new" }]);
+  assert.deepEqual(more.map(({ name, line, loopback }) => [name, line, loopback]), [["Lint", "just lint", false], ["New", "just new", false]]);
+  assert.equal(new Set([...checks, ...more].map((c) => c.id)).size, 4);
 });

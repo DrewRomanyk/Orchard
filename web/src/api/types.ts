@@ -25,6 +25,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
+ * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
@@ -33,6 +34,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
  * POST   /api/tasks/:id/hold     InPause → Task  Takes that back. What runs goes on
  * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
+ * GET    /api/projects/:id/accepts         WhoAccepts  Who accepts the results of each workflow, and why the Lead gets none by itself
+ * POST   /api/projects/:id/accepts SetAccepts → WhoAccepts  For results that come after it. Starts nothing
+ * POST   /api/projects/:id/accepts/take-back TakeBackAccepts → WhoAccepts  The owner accepts everything again, also what is with the Lead now
  * GET    /api/projects/:id/trials          Trial[], newest first. The event stream names the project when one changes.
  * POST   /api/projects/:id/trials TryCheck → Trial[]  Runs that command as a check would, and answers before it ends
  * POST   /api/projects/:id/trials/stop {trialId} → Trial[]
@@ -72,6 +76,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
  * POST   /api/phases/:id/result  ResultDecision → Task
+ * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task
  * POST   /api/phases/:id/checks  RunChecks → Task    Runs the checks again on that commit
  * POST   /api/phases/:id/checks/stop StopCheck → Task   Stops one that runs. It ends a moment later.

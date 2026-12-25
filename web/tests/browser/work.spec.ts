@@ -349,7 +349,7 @@ test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
   const looks = lead.getByRole("row").filter({ hasText: "The Lead is looking at it" });
   await expect(looks).toHaveCount(4);
   await expect(answers).toHaveCount(1);
-  await lead.getByRole("button", { name: "Show 20 more of 70 questions" }).click();
+  await lead.getByRole("button", { name: "Show 20 more of 70" }).click();
   await expect(looks).toHaveCount(4);
   await expect(answers).toHaveCount(21);
   await expect(answers.nth(1).getByRole("link").first()).toBeFocused();
