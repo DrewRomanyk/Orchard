@@ -212,7 +212,7 @@ const WHO: [(Who, &str); 4] = [
     (Who::ByItself, "by_itself"),
 ];
 
-fn name(who: Who) -> &'static str {
+pub(crate) fn name(who: Who) -> &'static str {
     let mut all = WHO.into_iter();
     all.find(|(one, _)| *one == who)
         .map_or("owner", |(_, name)| name)
@@ -245,7 +245,7 @@ pub(crate) fn conditions(stored: Vec<(String, StoredTest)>) -> Result<Vec<Condit
     all.collect()
 }
 
-fn stored(choice: &Choice) -> String {
+pub(crate) fn stored(choice: &Choice) -> String {
     let input = choice.input.iter().map(|(name, limit)| {
         let limit = match limit.clone() {
             Limit::Is(value) => StoredLimit::Is(to_json(&value)),
@@ -275,7 +275,7 @@ fn stored(choice: &Choice) -> String {
 }
 
 /// A word that this Orchard does not know is an error, and never the owner's yes to something.
-fn choice(who: &str, text: &str) -> Result<Choice> {
+pub(crate) fn choice(who: &str, text: &str) -> Result<Choice> {
     let known = WHO.into_iter().find(|(_, name)| *name == who);
     let (who, _) = known.ok_or_else(|| Error::Decode(format!("nobody acts as {who}").into()))?;
     let Stored {
@@ -529,11 +529,12 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// Those that count now, the newest one first.
+    /// Those that count now for what is there already, the newest one first. The right to open something
+    /// new is [`Store::create_rule`].
     pub async fn rules(&self, space: &str, project: &str) -> Result<Vec<RuleView>> {
         let rows = sqlx::query(
             "SELECT * FROM action_rules WHERE space=? AND project=? AND ended_at IS NULL
-            ORDER BY number DESC",
+            AND binds IS NULL ORDER BY number DESC",
         )
         .bind(space)
         .bind(project)
@@ -546,7 +547,8 @@ impl Store {
     pub async fn acts_by_itself(&self, space: &str) -> Result<bool> {
         sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM action_rules
-                WHERE space=?1 AND who='by_itself' AND ended_at IS NULL) OR EXISTS ({BY_ITSELF})"
+                WHERE space=?1 AND who='by_itself' AND binds IS NULL
+                AND ended_at IS NULL) OR EXISTS ({BY_ITSELF})"
         ))
         .bind(space)
         .fetch_one(&self.0)

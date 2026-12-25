@@ -609,6 +609,8 @@ WHERE r.replaced = 0 AND (r.state = 'no_answer'
 -- narrowest that is in force counts. `digest` stands for the files that the owner said it about.
 -- `lead_account` is that of the Lead who may, so the right ends with that Lead, as in `who_accepts`. A
 -- rule never changes and its number is never used again. All times are Unix milliseconds.
+-- `binds` is only there for one that opens something new: the place, its readers, the author and
+-- everything else that the sentence named.
 CREATE TABLE IF NOT EXISTS action_rules (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
@@ -626,6 +628,7 @@ CREATE TABLE IF NOT EXISTS action_rules (
     set_at INTEGER NOT NULL,
     ended_by TEXT,
     ended_at INTEGER,
+    binds TEXT CHECK (json_valid(binds)),
     PRIMARY KEY (space, project, number),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -1864,6 +1867,9 @@ CREATE TABLE IF NOT EXISTS members (
 -- have opened it. `is_draft` is what it was then.
 -- `artifact` is what it became for the task. It is written in the step that links it, and stays if the
 -- owner takes that off the task, so nothing links it a second time.
+-- `request_title` is the title of the pull request if the commit has another one. `allowed_by` is the
+-- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
+-- goes on with such a one once by itself, and after `rule_ended` only the owner does.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1910,6 +1916,9 @@ CREATE TABLE IF NOT EXISTS sendings (
     is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
     verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
     by_us INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1)),
+    request_title TEXT,
+    allowed_by INTEGER,
+    rule_ended INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -1921,6 +1930,35 @@ CREATE TABLE IF NOT EXISTS sendings (
 
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
     WHERE state <> 'set_aside' AND later IS NULL;
+
+-- Somebody besides the owner wants to open something for the work of a task. It is about what the run
+-- `generation` of `phase` hands in, and only the owner or a rule of theirs makes anything of it. `by`
+-- is `rule` if nobody asked, and a rule for by itself could not do it: `problem` says why. That is also
+-- why one that a rule covers waits for the owner. `input` is what the agent proposed, and `how` stands
+-- for the place and for how it was opened there then. Everything else about how it stands follows from
+-- the work, so it is not written down. A task has only one open.
+CREATE TABLE IF NOT EXISTS create_wishes (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('agent', 'lead', 'rule')),
+    input TEXT NOT NULL CHECK (json_valid(input)),
+    why TEXT NOT NULL,
+    how TEXT NOT NULL,
+    problem TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'sent', 'declined', 'replaced')),
+    at INTEGER NOT NULL,
+    ended_by TEXT,
+    ended_at INTEGER,
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
+    CHECK ((state = 'open') = (ended_at IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_wish ON create_wishes (space, task) WHERE state = 'open';
 
 -- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
 -- completed with the same tap, if that dropped it.
@@ -2269,6 +2307,14 @@ CREATE TRIGGER IF NOT EXISTS sendings_insert AFTER INSERT ON sendings BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS sendings_update AFTER UPDATE ON sendings BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS create_wishes_insert AFTER INSERT ON create_wishes BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS create_wishes_update AFTER UPDATE ON create_wishes BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 

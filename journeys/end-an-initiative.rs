@@ -1230,6 +1230,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         files: "save".into(),
         author: "Kim <kim@example.com>".into(),
         title: "Alarms".into(),
+        request_title: None,
         text: String::new(),
         credit: "Made with Orchard".into(),
         at: 1,
@@ -1243,7 +1244,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         confirms: None,
         operation: String::new(),
     };
-    let said = store.send(tap(), &undecided, &new, None).await?;
+    let said = store.send(tap(), &undecided, &new, (None, None)).await?;
     check("send", said == Tapped::Refused(NO)).await?;
     let said = store.send_on(tap(), &undecided, ("s1", 1)).await?;
     check("send_on", said == Tapped::Refused(NO)).await?;

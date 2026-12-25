@@ -38,6 +38,7 @@ mod threads;
 mod values;
 mod waits;
 mod who_accepts;
+mod wishes;
 mod words;
 mod workers;
 
@@ -95,7 +96,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, LeftBranch, LinkedSending, NewSending, SendingState, SendingView, Stood,
+    AllowedBy, Arrived, Before, LeftBranch, LinkedSending, NewSending, SendingState, SendingView, Stood,
     There, Unlinked,
 };
 pub use sessions::Role;
@@ -113,6 +114,7 @@ pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
+pub use wishes::{CreateRule, Holds, NewWish, Old, ToCreate, WishBy, WishState, WishView, Wished};
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
@@ -171,7 +173,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 44;
+pub const VERSION: i64 = 45;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -541,6 +543,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1))",
         ),
         ("upstreams", "opens", "TEXT"),
+        ("action_rules", "binds", "TEXT CHECK (json_valid(binds))"),
+        ("sendings", "request_title", "TEXT"),
+        ("sendings", "allowed_by", "INTEGER"),
+        (
+            "sendings",
+            "rule_ended",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1))",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
