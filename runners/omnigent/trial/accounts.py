@@ -447,6 +447,14 @@ class Accounts(Case):
             self.server.is_away = False
             self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
 
+    def test_an_agent_at_work_goes_on_after_a_lost_connection(self):
+        run = self.begin()
+        self.server.restart()
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.restless, self.server.hosts = set(), {self.host}
+        self.assertEqual(self.look(run)["state"]["is"], "working")
+        self.assertEqual((self.session["halted"], self.server.running()), (False, 1))
+
     def test_a_session_that_somebody_deleted_does_not_say_that_its_agent_ended(self):
         run = self.begin()
         self.server.sessions.clear()
