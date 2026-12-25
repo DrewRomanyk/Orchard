@@ -93,6 +93,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - If `next` is broken, that is repaired before anything else merges.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so.
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
+- The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.

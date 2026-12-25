@@ -6,6 +6,7 @@
 //   --verbose                                 also the output of what passed
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { changedFiles, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
@@ -72,6 +73,21 @@ const python = ["uv", "run", "--python", "3.13.12"];
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
+// Before the others, because the tests take the longest.
+if (need.rust.length > 0) {
+  const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
+  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
+  step("Rust: build the tests", cargo("test", "--no-run"));
+  const after = ["Rust: build the tests"];
+  // Many tests start whole programs and then wait for them, so more run at once than there are cores.
+  const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? Math.ceil(1.5 * availableParallelism()) : 9;
+  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
+    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, "--all-features"], { after });
+  step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
+  step("Rust: in the documentation", cargo("test", "--doc"), { after });
+  step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+}
+
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
 else leftOut.push("Contracts");
 if (need.runners) {
@@ -88,26 +104,6 @@ else leftOut.push("The tests of scripts/callers.mjs");
 if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs"]);
 else leftOut.push("The tests of scripts/join.mjs");
 
-if (need.rust.length > 0) {
-  // The slowest first, so that none of them is still running when the others are done.
-  const slowest = ["killed-host", "seven-steps", "what-is-told", "answer-once", "held-checks"];
-  const rank = (name) => (slowest.indexOf(name) + 1) || slowest.length + 1;
-  const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
-  // What a test that passed has printed, or nobody would see that it was "Not tried".
-  const show = ["--", "--show-output"];
-  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
-  step("Rust: build the tests", cargo("test", "--no-run"));
-  const after = ["Rust: build the tests"];
-  const targets = packages.filter(p => need.rust.includes(p.name)).flatMap(p => p.targets);
-  const tests = targets.filter(t => t.kind.includes("test")).map(t => t.name)
-    .filter(name => name !== "killed-host" || need.killed);
-  for (const name of tests.sort((a, b) => rank(a) - rank(b))) {
-    step(`Rust: ${name}`, cargo("test", "--test", name, ...show), { after });
-  }
-  step("Rust: inside the crates", cargo("test", "--lib", "--bins", ...show), { after });
-  step("Rust: in the documentation", cargo("test", "--doc"), { after });
-  step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
-}
 if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
   step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
 }
