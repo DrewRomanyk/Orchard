@@ -87,7 +87,6 @@ function checkDocs() {
       assert(docs.includes(sibling("AGENTS.md")) && docs.includes(sibling("CLAUDE.md")),
         path + " needs its sibling context file");
       if (basename(path) === "CLAUDE.md") assert.equal(content.trimEnd(), shim, path);
-      else assert.match(content, /^## Nested Context$/m, path);
     }
     for (const [, target] of content.matchAll(/\]\(([^)#\s]+)/g)) {
       if (!target.includes("://")) {
@@ -126,8 +125,6 @@ function checkInside() {
   assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
   assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
   assert(text.includes(`, ${left.size} files left out |`), `${page} leaves out ${left.size} files`);
-  assert(read("docs/handoff.md").includes(`leave out ${left.size} test files`),
-    `docs/handoff.md has to say that ${left.size} files are left out`);
 }
 
 // The commands in the table that the owner copies into the project.

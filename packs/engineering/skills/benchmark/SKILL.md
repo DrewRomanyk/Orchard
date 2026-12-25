@@ -3,8 +3,10 @@ name: benchmark
 description: "Use when establishing or comparing reproducible measurements for fixed builds, prompts, models or workflows. Skip iterative attempts to improve the result."
 ---
 
-Define the metric, units, expected direction and required invariants before measuring. Freeze task selection, revision, inputs, environment, scoring rules and budget. Separate warm-up from measured work. Match conditions across variants and repeat enough to expose noise within the authorized budget.
+Before measuring, fix the metric, unit, expected direction, invariants, revision, inputs, environment, scoring, exclusions and budget. Use a rerunnable script.
 
-Record raw samples, failures, cost and exclusions. Report distribution and uncertainty where meaningful. Preserve failed cases and never average away a broken invariant. Keep held-out fixtures separate from tuning. Distinguish modeled results from observations and avoid declaring a winner on noisy data.
+Keep warm-up apart and conditions equal. Repeat enough to show noise within the budget. A plain count needs no repetition.
 
-Only move into `hillclimb` when optimization was requested and a budget is known. Preserve the baseline and held-out cases.
+Record raw samples, failures and cost. Report the spread where it matters. Never average away a broken invariant or call a winner on noisy data. Mark modeled results.
+
+Move into `hillclimb` only when optimization was requested with a budget. Preserve the baseline, and keep held-out cases away from tuning.

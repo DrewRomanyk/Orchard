@@ -9,7 +9,9 @@ import { parseArgs } from "node:util";
 
 import { cut, label } from "./clean.mjs";
 import { end } from "./leftovers.mjs";
-import { endOf, isOpen, MOST_READ, permission, question, take } from "./log.mjs";
+import {
+  endOf, isFromNobody, isFromSomebody, isOpen, MOST_READ, permission, question, take,
+} from "./log.mjs";
 import { alone, Busy, hash, identity, Lasting, Notes, Unfit } from "./notes.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import {
@@ -26,6 +28,9 @@ const GOES_ON_WITHIN = 15_000;
 // How long an archived thread takes at most to end its agent, and how long a stop goes on while no
 // thread closes.
 const ENDS_WITHIN = 3000;
+// How long the last reading of a thread takes at most, and how old this process may be when it begins.
+// Orchard waits 10 seconds for a look, and this may not hold up the answer how the run ended.
+const READS_WITHIN = 3000, READS_BEFORE = 5000;
 // How each agent tool names the effort in T3 Code.
 const EFFORT = { codex: "reasoningEffort", antigravity: "thought_level", claudeAgent: "effort" };
 // Those that Orchard can ask for. T3 Code has more.
@@ -283,7 +288,8 @@ class Runner {
     if (!now || now.archived || now.last) {
       throw new Unfit("Somebody used or closed its thread in T3 Code before the start.");
     }
-    file.add(notes, { went: true, refused: false });
+    // A version that did not look who wrote started the others.
+    file.add(notes, { went: true, refused: false, looks: true });
     try {
       await t3.call("t3_thread_send", {
         threadId: notes.thread, message: notes.demands.message,
@@ -336,6 +342,7 @@ class Runner {
     if (notes.nothing || !notes.thread) return this.over(notes, { is: "interrupted" });
     const t3 = this.t3(notes.installation);
     let now = await this.see(t3, notes);
+    this.doubt(file, notes, now);
     // T3 Code shows the newest runs only, and the first one is the turn for good.
     const turn = now?.runs.find((one) => one.ordinal === 1)?.runId;
     if (turn && !notes.turn) file.add(notes, { turn });
@@ -346,6 +353,7 @@ class Runner {
       if (notes.closed) {
         await this.finish(t3, file, notes, now);
         now = await this.see(t3, notes);
+        this.doubt(file, notes, now);
       } else if (now) {
         if (!now.last) throw new Away("The start can still be on its way.");
         if (this.mayGoOn(now)) throw new Away("T3 Code was cut off and may still go on with it.");
@@ -354,6 +362,7 @@ class Runner {
           if (!now.archived) this.remember(file, notes, now);
           const refused = now.archived ? null : await this.archive(t3, notes.thread);
           now = await this.ended(t3, notes);
+          this.doubt(file, notes, now);
           // It refuses while a helper works, because it wakes the agent after that. Any other
           // refusal does not mean that something works.
           state = now && !now.archived ? await this.going(t3, now) : null;
@@ -361,14 +370,14 @@ class Runner {
             throw refused ?? new Slow("T3 Code did not close the thread.");
           }
         }
-        if (state) return this.log(t3, ask, notes, now, state);
+        if (state) return this.log(t3, ask, file, notes, now, state);
       }
       file.add(notes, { over: {
         end: this.end(notes, now), until: now?.items.at(-1)?.position ?? -1,
         gone: !now, run: now?.last?.runId ?? null,
       } });
     }
-    return now ? this.log(t3, ask, notes, now) : this.over(notes, notes.over.end);
+    return now ? this.log(t3, ask, file, notes, now) : this.over(notes, notes.over.end);
   }
 
   /** Whoever goes on in the thread later starts another run, and that is not ours any more. */
@@ -505,7 +514,7 @@ class Runner {
     return { is: now.last?.status === "completed" ? "completed" : "interrupted" };
   }
 
-  async log(t3, ask, notes, now, state) {
+  async log(t3, ask, file, notes, now, working) {
     const { after } = ask, { over } = notes, newest = now.items.at(-1)?.position ?? -1;
     const place = /^(-1|\d{1,15})$/.test(after ?? "-1") ? Number(after ?? -1) : null;
     const known = place !== null && place <= (over?.until ?? newest);
@@ -515,16 +524,49 @@ class Runner {
     });
     const first = notes.turn;
     const news = items.filter((item) => item.position <= (over?.until ?? Infinity));
+    if (!notes.steered && news.some(isFromSomebody)) file.add(notes, { steered: true });
     const taken = take(news, first, Boolean(over));
     const told = {
       lines: taken.lines, missing: known ? "nothing" : "lines",
       next: String(taken.place ?? (known ? place : -1)),
     };
     const turn = first ?? null;
-    if (!over) return this.seen(notes, { ...state, turn }, told, now);
-    return this.seen(notes, { is: "over", turn, end: over.end }, {
-      ...told, last: Number(told.next) === over.until,
-    }, now);
+    if (!over) return this.seen(notes, { ...working, turn }, told, now);
+    const last = Number(told.next) === over.until;
+    const steered = notes.steered ?? (last && await this.isFromNobody(t3, notes, now) ? false : null);
+    const state = { is: "over", turn, end: over.end };
+    return this.seen({ ...notes, steered }, state, { ...told, last }, now);
+  }
+
+  /** Somebody can answer what waits, or write to a helper, and later nothing may show it. */
+  doubt(file, notes, now) {
+    const helps = now?.pendingBackgroundTasks?.some((task) => task.kind === "subagent");
+    if (!notes.unclear && (now?.pendingRequestCount || helps)) file.add(notes, { unclear: true });
+  }
+
+  /** Only a whole and understood thread shows that nobody wrote to the agent. So it is read once more
+   * from its start, also past the end that was noted. Positions count what T3 Code shows, without a
+   * hole. Whoever goes back hides a part, and then no first turn is there. More turns than one can be
+   * from T3 Code or from somebody. Another thread in the project can be a helper that somebody
+   * wrote to. */
+  async isFromNobody(t3, { looks, turn, unclear, helpers, thread, project, over }, { runs }) {
+    const isOne = runs.length === 1 && runs[0].runId === turn && runs[0].status !== "rolled_back";
+    if (!looks || !isOne || unclear || helpers?.length) return false;
+    if (performance.now() > READS_BEFORE) return false;
+    t3.begin(READS_WITHIN);
+    try {
+      if (everyThread(project)?.length !== 1) return false;
+      for (let place = -1; ;) {
+        const { items, hasMore } = await t3.call("t3_thread_read", {
+          threadId: thread, view: "activity", afterPosition: place, limit: 100, maxCharsPerItem: 1,
+        });
+        if (!items.every((item) => item.position === ++place && isFromNobody(item))) return false;
+        if (hasMore === false) return place >= Math.max(over.until, 0);
+        if (!items.length) return false;
+      }
+    } catch {
+      return false; // How the run ended is known all the same.
+    }
   }
 
   /** The end of a run without a thread to read. */
@@ -543,7 +585,10 @@ class Runner {
     };
     return {
       is: "seen", thread: notes.thread ?? null, state,
-      facts: { model: label(now?.last?.executedModel), asked: label(now?.last?.model), ...facts },
+      facts: {
+        model: label(now?.last?.executedModel), asked: label(now?.last?.model),
+        steered: notes.steered ?? null, ...facts,
+      },
       lines: [], missing: "nothing", next: "-1", last: false, ...told,
     };
   }

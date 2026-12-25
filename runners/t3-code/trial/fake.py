@@ -220,16 +220,17 @@ class Fake:
 
     def t3_thread_read(self, threadId, limit=20, runLimit=0, afterPosition=None, **_):  # noqa: N803
         one = self.thread(threadId)
-        items = one["items"][-limit:]  # The newest, or those after a place.
+        items, more = one["items"][-limit:], False  # The newest, or those after a place.
         if afterPosition is not None:
-            items = [item for item in one["items"] if item["position"] > afterPosition][:limit]
+            after = [item for item in one["items"] if item["position"] > afterPosition]
+            items, more = after[:limit], len(after) > limit
         return {
             "thread": {
                 "threadId": threadId, "projectId": one["projectId"], "archived": one["archived"],
                 "pendingRequestCount": 0, "pendingBackgroundTasks": [], **one["more"],
             },
             "recentRuns": one["runs"][::-1][:runLimit],
-            "items": items,
+            "items": items, "hasMore": more,
         }
 
     def t3_thread_organize(self, threadId, **_):  # noqa: N803

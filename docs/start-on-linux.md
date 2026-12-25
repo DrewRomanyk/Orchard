@@ -1,6 +1,6 @@
 # Start on Linux
 
-The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor, 4 processors and 4 GB of memory. The work there was done by a script and not by a real agent. On 2026-12-24 an agent followed steps 2 to 6 word by word, on a computer with an AMD or Intel processor and Ubuntu 24.04 under WSL. It had an empty home folder and a script as the worker, opened the page on the same computer, and brought an older build up to date. It left out `ssh`, `loginctl enable-linger` and a restart of the machine.
+The shortest way that worked, from a new machine without a screen to the page in the browser of your laptop. Tried on 2026-12-23 on a fresh Ubuntu 24.04 server with an ARM processor and 4 GB of memory, and steps 2 to 6 on 2026-12-24 under WSL, without `ssh`, `loginctl enable-linger` and a restart of the machine. Both times a script did the work and not a real agent.
 
 You need a normal user who may use `sudo`, about 3 GB of space, and `ssh` from the laptop to the machine. If you sit at the machine itself, you need no `ssh` and leave out [step 4](#4-open-it-on-your-laptop): open the link there.
 
@@ -24,7 +24,7 @@ curl -fsS https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-A new login finds `mise` without the second line. What the script says at its end about activating mise in your shell is not needed for Orchard. If you'd rather not run a script from the network, mise also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
+A new login finds `mise` without the second line. You need not activate mise in your shell. It also has [signed packages](https://mise.jdx.dev/installing-mise.html#apt).
 
 ### One sandbox inside another
 
@@ -52,7 +52,7 @@ git clone --branch next <address of this repository> ~/orchard
 cd ~/orchard
 ```
 
-`--branch next` is where the current Orchard is. The branch `main` is still an old state, without this guide. Once `main` has caught up, this addition goes away.
+The branch `main` is still an old state, without this guide.
 
 If the repository asks for a sign-in, a new machine has none yet: add an [SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh) to your GitHub account, or use `gh auth login` from the package `gh`.
 
@@ -93,7 +93,7 @@ Then open the link that Orchard printed in Chrome on the laptop. It works once, 
 - **The second port is for "Try it",** which opens the page of your project as a result changes it. Orchard always takes the first free number from 21800, and the page names it beside the link. If it is another one, write that one in place of 21800.
 - **`bind … Address already in use`** means that a program on the laptop has this number, and `ssh` has ended. Stop that program, or for 4777 take another port, and start `ssh` again.
 - **`bind [::1]… Cannot assign requested address`** means that the laptop has no IPv6. Leave out the two lines with `[::1]`.
-- **Keep all four lines otherwise.** A browser may ask at either address. With `ssh -L 4777:127.0.0.1:4777`, `ssh` says nothing if a program on the laptop has one of them, and the browser can then show that program and not the page from the machine.
+- **Keep all four lines otherwise,** and do not use `ssh -L 4777:127.0.0.1:4777`. A browser may ask at either address, and `ssh` then says nothing if a program on the laptop has one of them. The browser can show that program.
 - `channel … open failed: administratively prohibited` means that the machine's administrator does not allow forwards.
 
 ## 5. Your first task
@@ -147,11 +147,9 @@ ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --port 4801
 
 **After a crash** what ran is ended first, and then it starts again by itself. That usually takes some seconds, and at most about a minute. Programs of your own that you started elsewhere, such as `tmux`, go on and hold nothing up.
 
-One case is left: something also ended the small process that watches over a worker, but not the worker. A task may then say that Orchard has not confirmed yet that the last worker stopped. It waits for programs of your own that you started after that worker, because Orchard cannot tell them from what the worker left. The end of the worker's log names them by number, and `ps -p` with the number shows which program it is. End them, or restart your computer. Then you can start the next worker.
+One case is left: something also ended the small process that watches over a worker. A task may then say that Orchard has not confirmed yet that the last worker stopped, because it cannot tell programs of your own that you started after it from what the worker left. The end of the worker's log names them by number, and `ps -p` with the number shows which program it is. End them, or restart your computer.
 
 If your copy of `orchard.service` says `KillMode=mixed`, that happens after every crash. Copy the file again as above.
-
-**Memory.** If a worker or check needs too much, systemd does not stop Orchard because of it. The kernel can still pick Orchard itself. Then it starts again, as after a crash.
 
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Accounts shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
 
@@ -163,9 +161,9 @@ ExecStart=
 ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --room-proxy http://proxy.example:3128
 ```
 
-Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Accounts page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet. If yours wants that, connections fail and the run's log says so. Don't write a password into the address: Orchard refuses it and doesn't start, and others on this computer could read it. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
+Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Accounts page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet: if yours wants that, connections fail and the run's log says so. It refuses an address with a password. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
 
-**Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. We tried them: they give the service its own view of the files, and then no check can build its sandbox. Orchard says so when it starts.
+**Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. With them no check can build its sandbox, and Orchard says so when it starts.
 
 ### Go back to the older Orchard
 
@@ -175,7 +173,7 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
 3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
 
-If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. The older one does not know them and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Accounts page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
 
 **What you took back since the copy counts again,** such as the access of a connected tool, an account, or your yes to work that starts by itself. That work can start, and cost, as soon as the older Orchard runs. Look there first.
 

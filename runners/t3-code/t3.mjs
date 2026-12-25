@@ -260,8 +260,8 @@ export class T3 {
   }
 
   /** All that is asked from now on has this long together, however many pages there are. */
-  begin() {
-    this.#until = Date.now() + PATIENCE_IN_ALL;
+  begin(within = PATIENCE_IN_ALL) {
+    this.#until = Date.now() + within;
     return this;
   }
 

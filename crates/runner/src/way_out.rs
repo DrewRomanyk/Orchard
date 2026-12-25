@@ -28,11 +28,13 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    net::sockopt::{set_socket_keepalive, set_tcp_keepidle, set_tcp_keepintvl},
     process::{Resource, getrlimit},
 };
 
 use crate::{
     adapter::{LineKind, LogLine, WhyNot},
+    both_ways::{Until, both_ways, cut},
     error::{Result, refused},
 };
 
@@ -57,6 +59,8 @@ const LONGEST_HEAD: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// For that and for all addresses together.
 const NO_ANSWER: Duration = Duration::from_secs(20);
+/// For a server to take something of an upload once the program that sent it is gone.
+const TAKES_SOMETHING: Duration = Duration::from_secs(60);
 /// From one room at the same time, however many files the Host may open. See [`share`].
 const MOST: usize = 100;
 /// The connections to the Host's tools, which the Host counts itself.
@@ -165,7 +169,8 @@ struct State {
     door: Option<Arc<UnixListener>>,
     ports: Vec<Arc<TcpListener>>,
     next: u64,
-    /// Also the ones that do not stand yet, so that the end of the room ends them too.
+    /// Each with its server until that has the whole upload. Also the ones that do not stand yet, so
+    /// that the end of the room ends them too.
     open: BTreeMap<u64, Vec<Arc<TcpStream>>>,
     looks_up: usize,
     /// What the system found for each of them.
@@ -441,9 +446,11 @@ impl Shared {
         for port in state.ports.drain(..) {
             let _ = rustix::net::shutdown(&*port, rustix::net::Shutdown::Both);
         }
-        for one in state.open.values().flatten() {
+        for one in state.open.values() {
+            let mut each = one.iter();
+            let _ = each.next().map(|from| from.shutdown(Shutdown::Both));
             // One that does not stand yet is given up.
-            let _ = one.shutdown(Shutdown::Both);
+            each.for_each(|server| cut(server));
         }
         drop(state);
         self.changed.notify_all();
@@ -460,6 +467,8 @@ impl Shared {
                 thread::sleep(Duration::from_millis(100));
                 continue;
             };
+            // Without it the place is free only when the server closes or the room ends.
+            let _ = keep_asking(&from);
             if let To::Tools(tools) = to {
                 (tools.take)(from);
                 continue;
@@ -625,12 +634,18 @@ impl Placed {
             (&**from).write_all(b"HTTP/1.1 200 Connected\r\n\r\n")?;
         }
         from.set_read_timeout(None)?;
-        let (one, other) = (Arc::clone(from), Arc::clone(&to));
-        let there = thread::Builder::new().spawn(move || pass(&one, &other));
-        // Without that thread nothing could be sent.
-        let there = there.inspect_err(|_| drop(to.shutdown(Shutdown::Both)))?;
-        let got = pass(&to, from);
-        let sent = there.join().unwrap_or_default();
+        let until = Until {
+            says: PollFlags::empty(),
+            has_left: |_: &TcpStream| false,
+            takes_something: TAKES_SOMETHING,
+            last_words: None,
+        };
+        let (shared, number) = (Arc::clone(&self.shared), self.number);
+        let (sent, got) = both_ways(from, &to, until, move || {
+            if let Some(own) = shared.state().open.get_mut(&number) {
+                own.truncate(1);
+            }
+        })?;
         let route = self.shared.servers.get(&server);
         let shown = route.map_or(server.clone(), |route| route.shown(&server));
         self.shared.passed(&shown, began, sent, got);
@@ -951,39 +966,13 @@ fn named(server: &str) -> Option<String> {
     })
 }
 
-/// Passes everything on, one way, and says how much. A reader that is slow holds up only this.
-pub(crate) fn pass(from: &TcpStream, mut to: &TcpStream) -> u64 {
-    pass_by(from, to, |bytes| to.write_all(bytes))
-}
-
-/// The same, and `send` says how something gets to the other side.
-pub(crate) fn pass_by(
-    mut from: &TcpStream,
-    to: &TcpStream,
-    mut send: impl FnMut(&[u8]) -> io::Result<()>,
-) -> u64 {
-    let mut buffer = [0; 16 * 1024];
-    let mut all = 0;
-    loop {
-        let read = match from.read(&mut buffer) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            read => read,
-        };
-        let passed = match read {
-            // The other direction can go on.
-            Ok(0) => {
-                let _ = to.shutdown(Shutdown::Write);
-                return all;
-            }
-            Ok(count) => send(&buffer[..count]).map(|()| count),
-            Err(error) => Err(error),
-        };
-        let Ok(count) = passed else {
-            let _ = (from.shutdown(Shutdown::Both), to.shutdown(Shutdown::Both));
-            return all;
-        };
-        all += count as u64;
-    }
+/// Has the system ask whether the other end is still there. If a program leaves while its last bytes
+/// wait for a server that takes nothing, its system holds back the word that it left, and after about
+/// six minutes forgets the connection without a word. Then only the answer to such a question tells.
+fn keep_asking(from: &TcpStream) -> io::Result<()> {
+    set_tcp_keepidle(from, Duration::from_secs(10))?;
+    set_tcp_keepintvl(from, Duration::from_secs(5))?;
+    Ok(set_socket_keepalive(from, true)?)
 }
 
 #[cfg(test)]

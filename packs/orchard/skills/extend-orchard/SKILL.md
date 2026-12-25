@@ -3,7 +3,7 @@ name: extend-orchard
 description: "Use when writing or changing an Orchard pack, workflow, skill or extension. Skip changes to the Orchard code that loads or runs them."
 ---
 
-Choose the smallest form that does the job.
+Choose the form that fits the job.
 
 | You want | Write |
 |---|---|

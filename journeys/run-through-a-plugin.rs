@@ -494,6 +494,15 @@ fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
         before.display()
     );
     assert_eq!(plugin["changed"], json!([why]));
+    let why = shop.shown()["why"].to_string();
+    let now = shop.place.path("runners/newer").canonicalize().unwrap();
+    for part in [
+        format!("belongs to the workshop from {}.", before.display()),
+        format!("the workshop from {} now", now.display()),
+        "Agree to it on the Accounts page, sign it in".into(),
+    ] {
+        assert!(why.contains(&part), "{why}");
+    }
     shop.host.tap(
         "/api/plugins/workshop-2/agree",
         &json!({ "needs": plugin["needs"] }),
@@ -939,6 +948,11 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let task = shop.begin();
     shop.until_said(&task, "It waits for your permission.");
     let log = shop.log(&task);
+    let told = shop.notes()["ask"]["message"].to_string();
+    assert!(
+        told.contains("search for `get_brief`") && told.contains("start no other agent"),
+        "{told}"
+    );
     let words = "settle it in Workshop, in the conversation \"Quiet hours: Implement\" (thread-7). \
                  It asks: May I ring at night?";
     assert!(log.contains(words), "{log}");
@@ -2020,7 +2034,25 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let notes = shop.place.data().join("private/plugin-notes/p3-1");
     assert!(lives(&agent) && notes.exists());
 
+    // An update of the plugin waits for a yes. Until then a start ends nothing.
+    let script = shop.place.path("runners/workshop/plugin.py");
+    let program = fs::read_to_string(&script).unwrap();
+    fs::write(&script, format!("{program}\n# Newer.\n")).unwrap();
     shop.host = Orchard::start(&shop.place);
+    let plugin = plugin_when(&shop.host, "another one", |one| !one.is_null());
+    assert!(plugin["agreedAt"].is_null());
+    shop.host.stop();
+    let refused = go_back(&shop.place);
+    let why = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success(), "{why}");
+    assert!(
+        why.contains("first agree to that plugin on the Accounts page"),
+        "{why}"
+    );
+    assert!(lives(&agent));
+
+    shop.host = Orchard::start(&shop.place);
+    shop.agree(&shop.plugin());
     shop.host.until_status(&task, "Implement", "stopped");
     shop.until_clean();
     shop.host.stop();
