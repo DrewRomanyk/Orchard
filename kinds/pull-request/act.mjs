@@ -1,5 +1,6 @@
 // Changes something at GitHub. Each action looks first, and has GitHub compare what GitHub can compare.
 import { graphql, Refused, send } from "./github.mjs";
+import { look, mark, methods } from "./look.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
   repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
@@ -12,14 +13,6 @@ const WHY_NOT = {
   DRAFT: "It is still a draft.",
   UNKNOWN: "GitHub is still finding out if it can be merged. Try again in a minute.",
 };
-
-export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
-  return [squashMergeAllowed && "squash", mergeCommitAllowed && "merge", rebaseMergeAllowed && "rebase"].filter(Boolean);
-}
-
-/** Stands before each comment. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
-const mark = (operation) => `<!-- orchard:${operation} -->\n`;
-export const unmark = (text) => text.replace(/^<!-- orchard:[\w.-]+ -->\n/, "");
 
 let written = false;
 function write(...request) {
@@ -62,7 +55,7 @@ const actions = {
     return { says: `GitHub waits for a review of: ${names.join(", ")}` };
   },
 
-  async merge({ host, pr, path, version, method, base }) {
+  async merge({ host, pr, path, version, method, base, despite = "" }) {
     if (pr.baseRefName !== base) no(`Its target branch is ${pr.baseRefName} now, and not ${base}.`);
     if (pr.state === "MERGED") return { says: `It was merged into ${base} already.`, version };
     if (pr.state === "CLOSED") no("It was closed.");
@@ -70,6 +63,11 @@ const actions = {
     if (pr.isInMergeQueue) return { says: `It waits in line for ${base} already.`, version };
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
+    if (pr.mergeStateStatus === "UNSTABLE") {
+      const { fields } = await look(host, pr.id, 1_000_000);
+      const unnamed = (fields.not_passed ?? "").split("; ").filter((name) => name && !despite.split("; ").includes(name));
+      if (unnamed.length) no(`These checks did not pass, and the question did not name them: ${unnamed.join("; ")}`);
+    }
     if (pr.isMergeQueueEnabled) {
       const { enqueuePullRequest } = await mutate(
         host,

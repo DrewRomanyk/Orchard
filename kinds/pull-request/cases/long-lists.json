@@ -75,6 +75,12 @@
                   ]
                 },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
                     "nodes": [
@@ -131,7 +137,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": true, "endCursor": "f1" },
                   "nodes": [{ "path": "a.js", "changeType": "ADDED", "additions": 1, "deletions": 0 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -252,6 +259,7 @@
               "state": "open",
               "draft": false,
               "checks": "failed",
+              "not_passed": "test",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -311,6 +319,7 @@
               "checks": [
                 {
                   "name": "test",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "failed",
@@ -322,6 +331,7 @@
                 },
                 {
                   "name": "build",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": "CI",
                   "state": "passed",
@@ -444,6 +454,12 @@
                   ]
                 },
                 "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
                     "nodes": [
@@ -500,7 +516,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": true, "endCursor": "f1" },
                   "nodes": [{ "path": "a.js", "changeType": "ADDED", "additions": 1, "deletions": 0 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -520,7 +537,7 @@
           }
         }
       ],
-      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "It got other commits while this program read it." }],
+      "answers": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "unknown": "It changed while this program read it." }],
       "events": []
     }
   ]

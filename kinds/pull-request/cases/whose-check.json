@@ -55,6 +55,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -77,7 +78,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -102,6 +104,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "not_passed": "safety",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -131,17 +134,19 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "missing",
                   "required": true,
-                  "says": "Only another app reported under this name.",
+                  "says": "Only another app or an older run reported under this name.",
                   "link": null,
                   "started": null,
                   "finished": null
                 },
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",
@@ -230,6 +235,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -263,7 +269,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -288,6 +295,7 @@
               "state": "open",
               "draft": false,
               "checks": "passed",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -317,6 +325,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "Safety scanner",
                   "workflow": null,
                   "state": "passed",
@@ -328,6 +337,7 @@
                 },
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",
@@ -416,6 +426,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -435,7 +446,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -460,6 +472,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -489,6 +502,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "passed",
@@ -574,6 +588,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -596,7 +611,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -621,6 +637,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -650,6 +667,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",
@@ -741,6 +759,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -763,7 +782,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -788,6 +808,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -817,6 +838,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "Safety scanner",
                   "workflow": null,
                   "state": "passed",
@@ -905,6 +927,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -927,7 +950,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -952,6 +976,7 @@
               "state": "open",
               "draft": false,
               "checks": null,
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -981,6 +1006,7 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "Safety scanner",
                   "workflow": null,
                   "state": "passed",
@@ -1066,6 +1092,7 @@
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "statusCheckRollup": {
+                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -1088,7 +1115,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -1113,6 +1141,7 @@
               "state": "open",
               "draft": false,
               "checks": "waiting",
+              "not_passed": "safety",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -1142,17 +1171,19 @@
               "checks": [
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": null,
                   "workflow": null,
                   "state": "missing",
                   "required": true,
-                  "says": "Only another app reported under this name.",
+                  "says": "Only another app or an older run reported under this name.",
                   "link": null,
                   "started": null,
                   "finished": null
                 },
                 {
                   "name": "safety",
+                  "on": "head",
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "passed",

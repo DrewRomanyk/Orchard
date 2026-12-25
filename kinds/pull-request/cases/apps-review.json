@@ -81,7 +81,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -106,6 +107,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -278,7 +280,8 @@
                 "files": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -303,6 +306,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 1,

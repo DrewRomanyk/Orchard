@@ -157,7 +157,7 @@ function verdict({ fields, data }) {
     h("p", { class: "verdict" }, in_queue ? `In the merge queue${data.queue ? `, at place ${data.queue.position}` : ""}` : may && !left.length ? "Nothing is left. GitHub would merge it now." : left.length ? `${left.length === 1 ? "One thing is" : `${left.length} things are`} left before it can go into ${base}` : "GitHub does not let it merge yet"),
     left.length > 0 && h("ul", { class: "left" }, left.map((each) => h("li", {}, each))),
     h("div", { class: "row" },
-      may && !in_queue && button("merge", "Suggest to merge…", () => orchard.suggest("merge", { method, base })),
+      may && !in_queue && button("merge", "Suggest to merge…", () => orchard.suggest("merge", { method, base, ...(fields.not_passed && { despite: fields.not_passed }) })),
       fields.draft && button("ready", "Suggest to end the draft…", () => orchard.suggest("make_ready")),
       button("comment", "Write a comment…", () => orchard.suggest("comment")),
     ));
@@ -170,16 +170,17 @@ const took = ({ started, finished, state }) => {
 };
 const WORDS = { failed: "failed", missing: "has not reported", running: "is running", passed: "passed", skipped: "was skipped" };
 
-function checks({ data }) {
+function checks({ fields, data }) {
   const { checks: all, sums: { checks: sums } } = data;
   if (!all.length) return undefined;
   const total = Object.values(sums).reduce((sum, each) => sum + each);
   const good = all.filter(({ state }) => state === "passed");
   const line = (each, i) => h("li", { class: "check" }, mark(each.state),
-    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, `${WORDS[each.state]}${each.required && each.state !== "passed" ? ", and is required" : ""}${each.app ? ` (${each.app})` : ""}`)),
+    h("span", { class: "name" }, out(`check-${each.workflow}-${each.name}-${i}`, each.name, each.link), h("span", { class: each.state === "passed" ? "sr quiet" : each.state === "failed" ? "bad" : "quiet" }, `${WORDS[each.state]}${each.on === "test_merge" ? " on GitHub's test merge" : ""}${each.required && each.state !== "passed" ? ", and is required" : ""}${each.app ? ` (${each.app})` : ""}`)),
     h("span", { class: "quiet count" }, took(each)));
   const rest = all.filter((each) => !good.includes(each));
-  return h("section", {}, h("h2", {}, sums.passed < total ? `Checks: ${sums.passed} of ${total} passed` : `All ${total} checks passed`),
+  return h("section", {}, h("h2", {}, fields.checks === undefined ? `${sums.passed} of ${count(total, "check")} that can be seen passed` : sums.passed < total ? `Checks: ${sums.passed} of ${total} passed` : total === 1 ? "The only check passed" : `All ${total} checks passed`),
+    fields.checks === undefined && h("p", { class: "quiet" }, "Nobody can tell which ones are required, or whether one is missing."),
     rest.length > 0 && h("ul", { class: "lines" }, rest.map(line)),
     good.length > 0 && (rest.length ? h("details", { id: "good" }, h("summary", {}, `${sums.passed} passed`), h("ul", { class: "lines" }, good.map(line))) : h("ul", { class: "lines" }, good.map(line))),
     more(data, "checks", `Only ${all.length} of ${total} are here. Those that did not pass come first.`));

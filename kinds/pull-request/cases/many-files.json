@@ -154,7 +154,8 @@
                     { "path": "menu/98.md", "changeType": "ADDED", "additions": 1, "deletions": 0 },
                     { "path": "menu/99.md", "changeType": "ADDED", "additions": 1, "deletions": 0 }
                   ]
-                }
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
               }
             }
           }
@@ -415,6 +416,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "not_passed": null,
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
