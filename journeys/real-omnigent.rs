@@ -187,6 +187,7 @@ fn an_agent_gets_neither_the_access_to_omnigent_nor_to_its_server() {
         (format!("in Omnigent: {}/c/", text(&there["address"])), 1),
         ("echo it tries".into(), 1),
         ("Somebody ran a command with ! in Omnigent: ".into(), 2),
+        ("It was refused.".into(), 2),
         ("Somebody wrote in Omnigent".into(), 0),
         ("Done".into(), 1),
         ("lost some lines".into(), 0),

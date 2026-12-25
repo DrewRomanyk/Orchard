@@ -510,7 +510,7 @@ class Accounts(Case):
         run = self.begin()
         # A hundred others stand between them, and the answers are slow.
         calls = [self.server.calls(self.session, "shell", command=f"make {n}") for n in range(110)]
-        self.server.log = 0.2
+        self.server.log = 0.01
         said, now = self.read_on(run)
         self.assertEqual(said[1:], [("ran", f"make {n}") for n in range(110)])
         for n, call in enumerate(calls):
@@ -659,11 +659,12 @@ class Accounts(Case):
 
     def test_a_slow_log_comes_in_parts_and_each_line_once(self):
         run = self.begin()
-        for n in range(130):
+        for n in range(80):
             self.server.says(self.session, "assistant", f"Line {n}")
-        self.server.log = 1.2
+        # As many as the plugin asks for at first would never come in time.
+        self.server.log = 0.07
         lines, now = self.read_on(run)
-        self.assertEqual([text for _, text in lines[1:]], [f"Line {n}" for n in range(130)])
+        self.assertEqual([text for _, text in lines[1:]], [f"Line {n}" for n in range(80)])
         self.assertEqual((now["state"]["is"], now["missing"]), ("working", "nothing"))
 
     def test_the_last_line_stays_the_last_one(self):
@@ -842,6 +843,15 @@ class Accounts(Case):
         self.assertEqual(self.look(run)["state"]["is"], "working")
         self.server.does(self.session, "terminal_command", kind="output", stdout=REFUSED)
         self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+
+    def test_without_an_answer_about_commands_nobody_says_that_the_agent_works(self):
+        run = self.begin()
+        self.assertEqual(self.look(run)["state"]["is"], "working")
+        self.server.gives[f"/v1/sessions/{self.session['id']}/items"] = (500, {})
+        self.assertEqual(self.look(run)["is"], "unseen")
+        # What ends the run in any case waits for none.
+        self.session["args"] = ["--yolo"]
+        self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
 
     def test_a_command_just_before_the_end_counts_and_one_after_it_is_only_told(self):
         for outputs, is_fine in (((REFUSED,), True), (("a secret line",), False), ((), False)):

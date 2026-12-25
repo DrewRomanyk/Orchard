@@ -45,19 +45,22 @@ The first line links to the session in Omnigent. After it comes what Orchard's o
 | In Omnigent | In Orchard's log |
 |---|---|
 | The agent's words | The words |
-| A command | The command, once it ended or something follows it. If it failed, also its code and the last 800 characters that it printed. |
+| A command | The command |
+| A command that failed | A line of its own: "A command from before ended with code 1", and the last 800 characters that it printed. Omnigent keeps the code only as the end of what it printed, and cuts that off after 1 MB. So a failure with more output than that is not told. |
 | Changed files | One path in each line, never what changed. Omnigent does not say if a change failed. |
 | An image that the agent looked at | Its path |
 | A message of a person | "Somebody wrote in Omnigent: …" |
-| A command of a person with `!` | "Somebody ran a command with ! in Omnigent: …". What it printed is not shown. |
+| A command of a person with `!` | "Somebody ran a command with ! in Omnigent: …", and then "It was refused." or that nothing shows that. What it printed is not shown. |
 | An error or a notice | Its text |
 | Any other tool | Its name |
 
 - **Calls of Orchard's own tools are not in it,** because Omnigent keeps none of them. What they saved shows in Orchard anyway.
 - **A text ends after 20,000 characters,** and the log says that the rest is only in Omnigent.
-- **What cannot be read is a gap.** That is an item that is gone or longer than 16 MB. Then the log says that lines are missing, and goes on from the newest item.
-- **The end of a run waits for no line.** If the last ones cannot be read, Orchard asks for half a minute and then says that some may be missing.
-- **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one.
+- **What cannot be read is a gap.** That is an item that is gone, longer than 16 MB or of a strange form. Then the log says that lines are missing. If its place is lost, it goes on from the newest item.
+- **The state of a run waits for no line.** Each look first asks how the run is, and then reads the log for at most three seconds. If the last lines cannot be read, Orchard asks for half a minute and then says that some may be missing.
+- **The last line stays the last one.** Before `over`, Omnigent confirmed that everything has ended which sends it the agent's items. The plugin waits two more seconds for what was on its way. What somebody writes in Omnigent later is not in the log.
+- **One line can be missing without a gap.** Omnigent keeps a message back that somebody sends while the session starts, and later puts it at its old place. If the log was past that place, the message is not in it. Nothing else that the log shows can change or come in before an older item. This was read in Omnigent's source, not tried.
+- **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one. If Codex on this computer is signed out or signed in anew during a run, the plugin no longer knows what to hide. Then the log shows no text of that run, and says why.
 
 ## Codex's sandbox
 
@@ -73,14 +76,14 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 
 | Way | Who can use it | What the plugin does |
 |---|---|---|
-| A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it, and says so in the log. If nothing shows that it was refused, the run ends as failed. |
+| A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it, and says so in the log. If nothing shows that it was refused, the run ends as failed. Each look checks that apart from the log, and once more after the agent has ended. |
 | Codex's own menu for permissions, in its window | The account | Sees it at the next look and ends the run. Until then the agent could have got to both sign-ins. |
 | A request to Omnigent that takes a program of one's own for the start of an agent's window | The account | Nothing. It does not see it. The program runs in the room, beside the sandbox. |
 | A second session on the same host, with an agent of one's own | The account | Nothing. It does not see it. There "New shell" and commands through Omnigent's interface run in the room, beside the sandbox. |
 | "New shell", and commands and files through Omnigent's interface, in the run's own session | Nobody | Closed, because the agent that the plugin describes there has neither. |
 | Anything that an admin of the server can do | **Not known.** Assume everything. | Nothing |
 
-All but the last row was tried with the real programs. That the plugin ends the run after the menu was used was tried only with the made-up Omnigent. [Issue 426](https://github.com/DrewRomanyk/Orchard/issues/426) keeps what is still open. The thorough answer is a room without a sign-in in it.
+All but the last row was tried with the real programs. That the plugin ends the run, after the menu was used or after a `!` that was not refused, was tried only with the made-up Omnigent. [Issue 426](https://github.com/DrewRomanyk/Orchard/issues/426) keeps what is still open. The thorough answer is a room without a sign-in in it.
 
 **How `!` is refused.** Codex runs such a command in a login shell, and never gives the agent one. The home folder of the room holds a profile for bash, zsh and sh that ends a login shell before it runs anything, with "Orchard does not let commands with ! run here." The first program in the room tries that with each shell that Codex could take. If one of them goes on, nothing starts, and the run says why. This is one more wall, not a proof: the profile belongs to the person in the room, and somebody with a shell there can delete it.
 

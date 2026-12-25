@@ -38,7 +38,7 @@ class Server(ThreadingHTTPServer):
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
         # How long a stop takes, and what somebody does just before it.
         self.stops_after, self.on_stop, self.refuses = 0, None, None
-        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or seconds that it takes.
+        # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
         self.log = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -172,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             if asked["order"] == ["asc"] and "type" not in asked and all_.log:
                 if all_.log == "fails":
                     return self.tell(500, {})
-                time.sleep(all_.log if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
+                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
             if after and after not in (of(one, "id") for one in items):
                 everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
                 at = next((at for at, one in enumerate(everything) if of(one, "id") == after), None)
