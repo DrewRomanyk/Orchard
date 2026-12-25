@@ -1707,6 +1707,7 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
                 _ => format!("{}?", one.words.title),
             },
             artifact_id: Some(one.artifact.clone()),
+            action_id: Some(one.id.clone()),
             at: moment(one.ended_at.unwrap_or(one.at)),
             ..item(task)
         });

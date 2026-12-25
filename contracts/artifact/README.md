@@ -96,6 +96,8 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 
 For a step from a field, that field has to mean the same thing each time. If it is about whatever comes first in a list, let the action name that one as an input and refuse if another one is first now.
 
+`valueTitles` gives the values of a choice words of their own, also in an input: `{"squash":"as one commit"}`. The page, the sentences of actions and rules, and the news show those. Conditions, what is sent and what is stored keep the value. A value without a title stands for itself.
+
 A **closed** field can hold no words of others, so it goes to an agent as a fact, also if a stranger caused it. The others are words of others. `null`, or no value, says that nobody knows it now. Then the last known value stays for the comparison, so a source that fails for a moment makes no news. If "there is none" is news as well, give the field a value for it, such as `none`.
 
 `perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again.
@@ -149,7 +151,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 
 | Field | Meaning |
 |---|---|
-| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines |
+| `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. Only what the owner sends counts. |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |

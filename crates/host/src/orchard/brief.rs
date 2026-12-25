@@ -71,6 +71,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         taken_up: vec![],
         commands: None,
         project_files: reads.map(|(_, files)| files),
+        artifacts: vec![],
         skills: vec![],
     }
 }
@@ -463,6 +464,7 @@ impl Orchard {
                 taken_up: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
+                artifacts: vec![],
                 skills: skill.into_iter().collect(),
             });
         };
@@ -505,6 +507,7 @@ impl Orchard {
             taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
             project_files: None,
+            artifacts: self.linked_to(task).await?,
             skills: skills.collect(),
         })
     }

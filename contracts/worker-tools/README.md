@@ -8,6 +8,9 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [attach_evidence](attach_evidence.schema.json) | worker | no |
 | [request_help](../request-help/README.md) | worker | yes |
 | [finish_phase](finish_phase.schema.json) | worker | yes |
+| [read_artifact](read_artifact.schema.json) | both | no |
+| [link_artifact](link_artifact.schema.json) | both | no |
+| [wait_for](wait_for.schema.json) | worker | yes |
 | [answer_question](answer_question.schema.json) | Lead | no |
 | [pass_up](pass_up.schema.json) | Lead | no |
 | [propose_tasks](../proposal/README.md) | Lead | no |
@@ -22,6 +25,14 @@ No field names a sender, a recipient, a phase or a kind of authority. The Host t
 The listed schema is simpler than the contract, because model providers refuse references and conditions. The tool's description names those conditions, and the Host still applies all of them. It also leaves out the fields that Orchard accepts and ignores. The [checker](../../crates/host/src/schema.rs) knows only the keywords used here and refuses a schema with another one. Every limit on what a call may contain is in the schemas. Both validators check the same [limits](limits.json).
 
 In a closed room they work for [one session](../runner/README.md#one-session-has-the-tools) of the run.
+
+## Things outside
+
+`read_artifact` and `link_artifact` answer with the same: the number of the reading, its age, `facts`, the events and actions of its [kind](../artifact/README.md), and `saidByOthers`. Only a [closed field](../artifact/README.md#fields) is a fact. The title, other fields and entries stand in `saidByOthers`, because anybody who can write there wrote them. The answer has at most about 12,000 bytes of entries, and says how many it left out. A run reads only what is linked to its own task, and a Lead what is linked to a task of its project. A kind that the owner did not agree to is refused, and nothing of it runs.
+
+What changed there comes with `take_messages` in `artifacts`. Each has an ID for `handled`, as a message does.
+
+`wait_for` saves and ends the run. It is refused before the brief and the messages were read whole, for an artifact whose news does not come to the phase, and for a `reading` that does not exist. Nothing is saved then, and the run goes on.
 
 ## The word of a review
 

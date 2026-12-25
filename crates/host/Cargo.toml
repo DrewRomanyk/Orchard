@@ -67,6 +67,10 @@ name = "what-is-told"
 path = "../../journeys/what-is-told.rs"
 
 [[test]]
+name = "act-on-an-artifact"
+path = "../../journeys/act-on-an-artifact.rs"
+
+[[test]]
 name = "plugin-runs"
 path = "../../journeys/plugin-runs.rs"
 
