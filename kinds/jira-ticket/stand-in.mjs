@@ -91,7 +91,8 @@ export class Jira {
         answer = { status: 501 };
       }
       const { status = 200, headers = {}, body = null, lost = false } = answer;
-      this.requests.push({ method: request.method, url, sent, status, headers, body });
+      // As it was then, because the ticket goes on changing.
+      this.requests.push(structuredClone({ method: request.method, url, sent, status, headers, body }));
       if (lost) return request.socket.destroy();
       response.writeHead(status, { date: NOW, "content-type": typeof body === "string" ? "text/html" : "application/json", ...headers });
       return response.end(body === null ? "" : typeof body === "string" ? body : JSON.stringify(body));

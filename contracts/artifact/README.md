@@ -262,7 +262,7 @@ A company calls a column "Shipped", merges only through its bot, or wants one re
 }
 ```
 
-[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. Some words of the schema [do nothing yet](additions.md#what-an-override-can-say-besides), and Orchard refuses them.
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [Acme’s Jira](overrides/jira-acme.json) does the same for [one that does](../../kinds/jira-ticket). Some words of the schema [do nothing yet](additions.md#what-an-override-can-say-besides), and Orchard refuses them.
 
 An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 

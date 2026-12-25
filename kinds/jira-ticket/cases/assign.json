@@ -1,0 +1,316 @@
+{
+  "why": "It goes to exactly one person, and not if the ticket changed",
+  "steps": [
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "action": "assign",
+        "input": {"who":"Bo Kim"},
+        "operation": "op-7",
+        "settings": {"blocked_by":"is blocked by"}
+      },
+      "outside": [
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/myself",
+          "status": 200,
+          "body": {
+            "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+            "displayName": "Kim Lee",
+            "active": true,
+            "emailAddress": "kim@acme.example",
+            "accountId": "5b10kim",
+            "accountType": "atlassian"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/issue/10042?fields=*all,-comment,-worklog,-attachment&expand=schema",
+          "status": 200,
+          "body": {
+            "id": "10042",
+            "key": "SHOP-12",
+            "self": "https://acme.atlassian.net/rest/api/3/issue/10042",
+            "fields": {
+              "summary": "New menu",
+              "description": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"The old one is from last year."}]}]},
+              "status": {"self":"https://acme.atlassian.net/rest/api/3/status/1","id":"1","name":"Backlog","statusCategory":{"id":2,"key":"new","name":"To Do"}},
+              "project": {"id":"10000","key":"SHOP","name":"Shop"},
+              "issuetype": {"id":"10001","name":"Story","subtask":false},
+              "priority": {"id":"3","name":"Medium"},
+              "assignee": null,
+              "creator": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+                "displayName": "Kim Lee",
+                "active": true,
+                "emailAddress": "kim@acme.example",
+                "accountId": "5b10kim",
+                "accountType": "atlassian"
+              },
+              "reporter": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "created": "2026-12-01T08:00:00.000+0000",
+              "updated": "2026-12-01T08:00:00.000+0000",
+              "fixVersions": [],
+              "resolution": null,
+              "issuelinks": [],
+              "customfield_10020": null
+            },
+            "schema": {
+              "summary": {"type":"string","system":"summary"},
+              "customfield_10020": {"type":"array","items":"json","custom":"com.pyxis.greenhopper.jira:gh-sprint","customId":10020}
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/user/assignable/search?query=Bo+Kim&issueKey=SHOP-12&maxResults=50",
+          "status": 200,
+          "body": [
+            {
+              "self": "https://acme.atlassian.net/rest/api/3/user?accountId=bo",
+              "displayName": "Bo Kim",
+              "active": true,
+              "emailAddress": "bo@acme.example",
+              "accountId": "5b10bo",
+              "accountType": "atlassian"
+            },
+            {
+              "self": "https://acme.atlassian.net/rest/api/3/user?accountId=bo2",
+              "displayName": "Bo Kim",
+              "active": true,
+              "emailAddress": "bo2@acme.example",
+              "accountId": "5b10bo2",
+              "accountType": "atlassian"
+            }
+          ]
+        }
+      ],
+      "answers": [{"refused":"2 people are called “Bo Kim”. Name the e-mail address of the right one."}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "action": "assign",
+        "input": {"who":"Ana Ünal"},
+        "operation": "op-7",
+        "settings": {"blocked_by":"is blocked by"}
+      },
+      "outside": [
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/myself",
+          "status": 200,
+          "body": {
+            "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+            "displayName": "Kim Lee",
+            "active": true,
+            "emailAddress": "kim@acme.example",
+            "accountId": "5b10kim",
+            "accountType": "atlassian"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/issue/10042?fields=*all,-comment,-worklog,-attachment&expand=schema",
+          "status": 200,
+          "body": {
+            "id": "10042",
+            "key": "SHOP-12",
+            "self": "https://acme.atlassian.net/rest/api/3/issue/10042",
+            "fields": {
+              "summary": "New menu",
+              "description": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"The old one is from last year."}]}]},
+              "status": {"self":"https://acme.atlassian.net/rest/api/3/status/1","id":"1","name":"Backlog","statusCategory":{"id":2,"key":"new","name":"To Do"}},
+              "project": {"id":"10000","key":"SHOP","name":"Shop"},
+              "issuetype": {"id":"10001","name":"Story","subtask":false},
+              "priority": {"id":"3","name":"Medium"},
+              "assignee": null,
+              "creator": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+                "displayName": "Kim Lee",
+                "active": true,
+                "emailAddress": "kim@acme.example",
+                "accountId": "5b10kim",
+                "accountType": "atlassian"
+              },
+              "reporter": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "created": "2026-12-01T08:00:00.000+0000",
+              "updated": "2026-12-01T08:00:00.000+0000",
+              "fixVersions": [],
+              "resolution": null,
+              "issuelinks": [],
+              "customfield_10020": null
+            },
+            "schema": {
+              "summary": {"type":"string","system":"summary"},
+              "customfield_10020": {"type":"array","items":"json","custom":"com.pyxis.greenhopper.jira:gh-sprint","customId":10020}
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/user/assignable/search?query=Ana+%C3%9Cnal&issueKey=SHOP-12&maxResults=50",
+          "status": 200,
+          "body": [
+            {
+              "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+              "displayName": "Ana Ünal",
+              "active": true,
+              "emailAddress": "ana@acme.example",
+              "accountId": "5b10ana",
+              "accountType": "atlassian"
+            }
+          ]
+        },
+        {"method":"PUT","url":"https://acme.atlassian.net/rest/api/3/issue/10042/assignee","sends":{"accountId":"5b10ana"},"status":204},
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/issue/10042?fields=*all,-comment,-worklog,-attachment&expand=schema",
+          "status": 200,
+          "body": {
+            "id": "10042",
+            "key": "SHOP-12",
+            "self": "https://acme.atlassian.net/rest/api/3/issue/10042",
+            "fields": {
+              "summary": "New menu",
+              "description": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"The old one is from last year."}]}]},
+              "status": {"self":"https://acme.atlassian.net/rest/api/3/status/1","id":"1","name":"Backlog","statusCategory":{"id":2,"key":"new","name":"To Do"}},
+              "project": {"id":"10000","key":"SHOP","name":"Shop"},
+              "issuetype": {"id":"10001","name":"Story","subtask":false},
+              "priority": {"id":"3","name":"Medium"},
+              "assignee": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "creator": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+                "displayName": "Kim Lee",
+                "active": true,
+                "emailAddress": "kim@acme.example",
+                "accountId": "5b10kim",
+                "accountType": "atlassian"
+              },
+              "reporter": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "created": "2026-12-01T08:00:00.000+0000",
+              "updated": "2026-12-01T08:00:00.000+0000",
+              "fixVersions": [],
+              "resolution": null,
+              "issuelinks": [],
+              "customfield_10020": null
+            },
+            "schema": {
+              "summary": {"type":"string","system":"summary"},
+              "customfield_10020": {"type":"array","items":"json","custom":"com.pyxis.greenhopper.jira:gh-sprint","customId":10020}
+            }
+          }
+        }
+      ],
+      "answers": [{"did":{"says":"Ana Ünal has it now.","version":"7b14e9e4ecb3c5d272ee2f3c20faab1e335950b6"}}]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": {"id":"acme.atlassian.net/10042","version":"5299dd219637c642736b9cb6480d40e97df796c1"},
+        "action": "assign",
+        "input": {"who":"me"},
+        "operation": "op-7",
+        "settings": {"blocked_by":"is blocked by"}
+      },
+      "outside": [
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/myself",
+          "status": 200,
+          "body": {
+            "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+            "displayName": "Kim Lee",
+            "active": true,
+            "emailAddress": "kim@acme.example",
+            "accountId": "5b10kim",
+            "accountType": "atlassian"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://acme.atlassian.net/rest/api/3/issue/10042?fields=*all,-comment,-worklog,-attachment&expand=schema",
+          "status": 200,
+          "body": {
+            "id": "10042",
+            "key": "SHOP-12",
+            "self": "https://acme.atlassian.net/rest/api/3/issue/10042",
+            "fields": {
+              "summary": "New menu",
+              "description": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"The old one is from last year."}]}]},
+              "status": {"self":"https://acme.atlassian.net/rest/api/3/status/1","id":"1","name":"Backlog","statusCategory":{"id":2,"key":"new","name":"To Do"}},
+              "project": {"id":"10000","key":"SHOP","name":"Shop"},
+              "issuetype": {"id":"10001","name":"Story","subtask":false},
+              "priority": {"id":"3","name":"Medium"},
+              "assignee": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "creator": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=kim",
+                "displayName": "Kim Lee",
+                "active": true,
+                "emailAddress": "kim@acme.example",
+                "accountId": "5b10kim",
+                "accountType": "atlassian"
+              },
+              "reporter": {
+                "self": "https://acme.atlassian.net/rest/api/3/user?accountId=ana",
+                "displayName": "Ana Ünal",
+                "active": true,
+                "emailAddress": "ana@acme.example",
+                "accountId": "5b10ana",
+                "accountType": "atlassian"
+              },
+              "created": "2026-12-01T08:00:00.000+0000",
+              "updated": "2026-12-01T08:00:00.000+0000",
+              "fixVersions": [],
+              "resolution": null,
+              "issuelinks": [],
+              "customfield_10020": null
+            },
+            "schema": {
+              "summary": {"type":"string","system":"summary"},
+              "customfield_10020": {"type":"array","items":"json","custom":"com.pyxis.greenhopper.jira:gh-sprint","customId":10020}
+            }
+          }
+        }
+      ],
+      "answers": [{"refused":"Somebody changed it since you looked. It is in “Backlog” now."}]
+    }
+  ]
+}

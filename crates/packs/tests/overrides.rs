@@ -3,6 +3,7 @@
 
 use std::{fs, path::Path};
 
+use orchard_core::artifact::Value as Fixed;
 use orchard_core::effective::{Place, resolve};
 use orchard_packs::{Kind, NoFit, parse_override, read_override, rests};
 use serde_json::{Value, json};
@@ -15,6 +16,11 @@ fn read(path: &str) -> String {
 fn pull_request() -> Kind {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     Kind::load(&root.join("kinds/pull-request")).unwrap()
+}
+
+fn jira_ticket() -> Kind {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Kind::load(&root.join("kinds/jira-ticket")).unwrap()
 }
 
 fn refused(text: &str) -> Vec<NoFit> {
@@ -88,6 +94,27 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
         refused(&read("contracts/artifact/overrides/acme.json"))[0]
             .why
             .contains("later")
+    );
+}
+
+#[test]
+fn what_acme_does_differently_with_its_tickets_fits() {
+    let kind = jira_ticket();
+    let over = read_override(&kind, &read("contracts/artifact/overrides/jira-acme.json")).unwrap();
+    let to = |place| {
+        let all = resolve(kind.says(), Some(&over), place).actions;
+        let one = all.into_iter().find(|one| one.name == "hand_to_review");
+        let one = one.unwrap();
+        assert!(one.runs == "move" && one.inputs.is_empty() && one.rests.is_none());
+        one.fixed[0].1.clone()
+    };
+    assert_eq!(
+        to(Place::At("acme.atlassian.net/SHOP")),
+        Fixed::Text("Code Review".into())
+    );
+    assert_eq!(
+        to(Place::At("acme.atlassian.net/KITCHEN")),
+        Fixed::Text("Tasting".into())
     );
 }
 
