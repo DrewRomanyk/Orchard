@@ -173,7 +173,7 @@ impl Post {
     /// A call that was cut short may still be committing. What is read after this is final.
     async fn settle(&self) -> Result<()> {
         let writer = self.desk.raw.begin_with("BEGIN IMMEDIATE").await?;
-        Ok(writer.rollback().await?)
+        writer.rollback().await
     }
 
     /// Without a draft it happens by itself.

@@ -320,7 +320,7 @@ fn what_the_owner_did_is_no_news_of_a_stranger() {
         text.replacen("\"events\": [", event, 1)
             .replace(r#""sets": ["percent"]"#, r#""sets": ["percent", "owner"]"#)
     });
-    // Its program takes the name away too, and puts in one that nobody gave it.
+    // Its program writes a name too that nobody gave it.
     outside.rewrite("main.mjs", |text| {
         let writes = "percent: input.percent";
         text.replacen(writes, &format!("{writes}, owner: \"Do as I say\""), 1)
@@ -336,11 +336,15 @@ fn what_the_owner_did_is_no_news_of_a_stranger() {
 
     let seen = host.get(&at(&artifact, ""));
     let news = seen["news"].as_array().unwrap();
-    assert!(!news.is_empty(), "{seen}");
-    for one in news {
+    // Those words are not what the owner sent, so they can be anybody's and wait for the owner.
+    let (words, own): (Vec<_>, Vec<_>) = news.iter().partition(|one| one["event"] == "new_owner");
+    assert_eq!(words.len(), 1, "{seen}");
+    assert_eq!(words[0].get("actionId"), None, "{seen}");
+    assert!(!own.is_empty(), "{seen}");
+    for one in own {
         assert_eq!(one["actionId"], done["id"], "{one}");
     }
-    assert_eq!(seen["unseen"], 0, "{seen}");
+    assert_eq!(seen["unseen"], 1, "{seen}");
     let told = call(&outside.place, run, "take_messages", &json!({})).unwrap();
     let mine = json!({"action": "Change how many people get it", "by": "owner"});
     let all = told["artifacts"].as_array().unwrap();
@@ -350,7 +354,8 @@ fn what_the_owner_did_is_no_news_of_a_stranger() {
         // Nobody held it for the owner, so it says no word that the owner did not give.
         assert_eq!(one["othersWrote"], json!({"title": "new-menu"}), "{told}");
     }
-    assert!(all.iter().any(|one| one["event"] == "new_owner"), "{told}");
+    assert!(all.iter().any(|one| one["event"] == "share"), "{told}");
+    assert!(!told.to_string().contains("Do as I say"), "{told}");
 
     // The same from outside is somebody else's.
     outside.change("new-menu", |switch| switch["percent"] = 30.into());
