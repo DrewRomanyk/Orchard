@@ -9,6 +9,7 @@ use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
+    document,
     handoff::Blocked,
     initiative::Standing,
     phase::{Blocker, Status},
@@ -402,6 +403,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 other_sections: edit.other.clone(),
                 closes: view.closes.clone(),
             }),
+            // Orchard writes the design of a review itself, and that template is meant as it stands.
+            untouched: (snapshot.as_ref().ok())
+                .filter(|_| view.review.is_none())
+                .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
@@ -454,6 +459,14 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         review: view.review.as_ref().map(super::reviews::shown),
     }
+}
+
+pub fn untouched(workflow: &packs::Workflow, design: &str) -> Option<Untouched> {
+    let left = document::untouched(&workflow.design_template, design)?;
+    Some(Untouched {
+        sections: left.sections,
+        all: left.all,
+    })
 }
 
 /// The names of the phases that the owner went on without.

@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::{Pack, visible};
+use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
     Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
     Workflow, WorkflowPhase,
@@ -302,6 +302,9 @@ impl<'a> Names<'a> {
             title: line.title.clone(),
             outcome: line.outcome.clone(),
             workflow: workflow(&line.workflow, view, packs),
+            untouched: (self.workflows.get(&line.workflow))
+                .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
+                .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
             design: line.design.clone(),
             approves: line.accept,
             initiative_id: line.initiative.clone(),

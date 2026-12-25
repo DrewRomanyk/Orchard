@@ -1,6 +1,6 @@
 import type {
   Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Reader, Run, Task,
+  Project, Proposal, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
 
@@ -71,6 +71,17 @@ export function editOf(before: string, after: string, closes: string[]): DesignE
     otherSections: changed.filter((k) => !PROTECTED.includes(k)),
     closes,
   };
+}
+
+/** What still says what the template says. The real rule lives in the Host. */
+export function untouchedOf(template: string, text: string): { untouched?: Untouched } {
+  const said = (all: string) => all.split(/^#+[ \t]+/m).slice(1).map((part) => {
+    const [name = "", ...body] = part.split("\n");
+    return { name, body: body.join("\n").trim() };
+  }).filter(({ body }) => body);
+  const [hints, written] = [said(template), said(text)];
+  const left = written.filter((one) => hints.some((hint) => hint.name === one.name && hint.body === one.body));
+  return left.length ? { untouched: { sections: left.map(({ name }) => name), all: left.length === written.length && left.length === hints.length } } : {};
 }
 
 const TEMPLATE = `# Design

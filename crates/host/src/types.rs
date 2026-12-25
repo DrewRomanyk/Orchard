@@ -810,6 +810,17 @@ sent! {
         publication: Publication,
         /// Present when `latest` is newer than the approved revision.
         edit: DesignEdit,
+        /// What nobody has written yet in `latest`. Absent if there is nothing like that.
+        untouched: Untouched,
+    }
+
+    /// Sections of a design that still say exactly what the template says. The template is the one of
+    /// the workflow as it was when the task or the list was made. It refuses nothing.
+    struct Untouched {
+        /// Their headings, in the order of the text.
+        sections: Vec<String>,
+        /// Nothing else stands there: the design is still the template.
+        all: bool,
     }
 
     struct RevisionLine { number: i64, author: String, at: String, }
@@ -1379,6 +1390,8 @@ sent! {
         task_id: Id,
         /// The thread that the Lead made it of. The Host lets it name only one that it was given.
         came_from: CameFrom,
+        /// See `Design.untouched`.
+        untouched: Untouched,
     }
 
     struct ProposalWait {

@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, Thread, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -210,6 +210,11 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+/** What nobody has written yet in a design. Only a remark: whoever approves it may want it like that. */
+export const stillTemplate = ({ sections, all }: Untouched) => (all ? "This design is still the template. The agent gets it as it is."
+  : sections.length === 1 ? `${sections[0]} still has the words of the template. The agent gets it as it is.`
+  : `${list(sections)} still have the words of the template. The agent gets them as they are.`);
 
 /** One command for a shell on a Mac or Linux, word for word. */
 export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");

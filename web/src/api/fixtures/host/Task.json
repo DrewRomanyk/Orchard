@@ -126,7 +126,13 @@
           "number": 1
         }
       ],
-      "title": "Inbox"
+      "title": "Inbox",
+      "untouched": {
+        "all": false,
+        "sections": [
+          "Scope"
+        ]
+      }
     },
     "draftedBy": "Claude Code",
     "id": "t-1",

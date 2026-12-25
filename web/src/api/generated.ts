@@ -537,6 +537,8 @@ export type Design = {
   publication?: Publication,
   /** Present when `latest` is newer than the approved revision. */
   edit?: DesignEdit,
+  /** What nobody has written yet in `latest`. Absent if there is nothing like that. */
+  untouched?: Untouched,
 };
 
 export type DesignEdit = {
@@ -1681,6 +1683,8 @@ export type ProposalLine = {
   taskId?: string,
   /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
   cameFrom?: CameFrom,
+  /** See `Design.untouched`. */
+  untouched?: Untouched,
 };
 
 /** Phases by name. The owner chooses the account, or that the line asks them first. */
@@ -2821,6 +2825,17 @@ export type TryCheck = {
   newest?: string,
 };
 
+/**
+ * Sections of a design that still say exactly what the template says. The template is the one of
+ * the workflow as it was when the task or the list was made. It refuses nothing.
+ */
+export type Untouched = {
+  /** Their headings, in the order of the text. */
+  sections: Array<string>,
+  /** Nothing else stands there: the design is still the template. */
+  all: boolean,
+};
+
 /** A thread as far as the page showed it. */
 export type UpTo = {
   threadId: string,
@@ -3120,7 +3135,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
-  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit" },
+  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
@@ -3182,7 +3197,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
   Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },

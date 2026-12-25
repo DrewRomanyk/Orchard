@@ -218,6 +218,8 @@ fn one_tap_reviews_exactly_what_was_shown() {
     again["requestId"] = json!(new_id());
     orchard.refused(&path, &again);
     assert_eq!(task["title"], "Review #12 from somebody else's copy");
+    // Orchard wrote that design, and most of it stands in the template on purpose.
+    assert_eq!(task["design"]["untouched"], Value::Null);
     let review = &task["review"];
     assert_eq!(
         (&review["version"], &review["base"]),

@@ -16,7 +16,7 @@ The store keeps a list, accepts it with one tap and declines it, see [the journe
 | `waits`, `flag` | As in [waits](../waits/README.md), but a task without a flag leaves `flag` out. |
 | `thread` | The thread that the task comes from, if the owner [handed one over](../../docs/decisions/017-threads.md#turning-it-into-a-task). The Lead names the `threadId` that `take_messages` gave it. The owner sees the thread at the line before the tap, and at the task afterwards. It says only where the task comes from. |
 
-A design in a list has at most 20,000 characters, fewer than one that the owner writes. A longer one belongs in a task of its own. The whole list has to fit into one message of 1 MiB.
+A design in a list has at most 20,000 characters, fewer than one that the owner writes. A longer one belongs in a task of its own. Fill in every section: where the tap approves a design that still has a hint of its workflow's template, the page tells the owner so. The whole list has to fit into one message of 1 MiB.
 
 The Host refuses the whole list and says which line and why, if
 

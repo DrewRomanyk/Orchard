@@ -3191,6 +3191,81 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     }
 }
 
+/// The owner reads which sections of a design nobody has written yet, on the task and in a Lead's
+/// list. Both go by the template that they began with, whatever becomes of the pack.
+#[test]
+fn a_design_names_what_still_has_the_words_of_its_template() {
+    const HINTS: &str = "# Ring\n\n## Outcome\n\nWho hears what.\n\n## Acceptance\n\n- Each case.\n\n\
+                         ## Scope\n\nWhat may change.\n";
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let flow = place.path("packs/a-pack/workflows/ring");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = json!({
+        "version": "1.0.0", "name": "Ring", "description": "It rings.",
+        "phases": [{ "name": "Build", "purpose": "Do it.", "proof": "It is there.",
+            "readOnly": false, "skills": [] }],
+    });
+    fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    fs::write(flow.join("design.md"), HINTS).unwrap();
+    let about = json!({
+        "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
+        "skills": [], "workflows": ["ring"],
+    });
+    fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+
+    let written = HINTS.replace("Who hears what.", "Everybody hears it at noon.");
+    let create = |design: &str| {
+        let task = json!({
+            "title": "Noon", "outcome": "Everybody hears it at noon.", "workflow": "a-pack/ring",
+            "design": design, "fingerprint": orchard.fingerprint("a-pack/ring"),
+        });
+        orchard.tap(&format!("/api/projects/{project}/tasks"), &task)
+    };
+    let left = |of: &Value| of["design"]["untouched"].clone();
+    let every = json!({ "sections": ["Outcome", "Acceptance", "Scope"], "all": true });
+    let two = json!({ "sections": ["Acceptance", "Scope"], "all": false });
+    assert_eq!(left(&create(HINTS)), every);
+    let begun = create(&written);
+    assert_eq!(left(&begun), two);
+    let id = text(&begun["id"]).to_owned();
+
+    orchard.add_lead(&project);
+    let says = json!({
+        "text": "Plan it.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0, "reviewed": false,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &says);
+    let line = |key: &str, design: &str| {
+        json!({ "key": key, "title": key, "outcome": "It rings.", "workflow": "a-pack/ring",
+            "waits": [], "design": { "text": design, "accept": true } })
+    };
+    let list = json!({ "why": "Bells.", "tasks": [
+        line("hints", HINTS), line("begun", &written), line("own", "## Outcome\n\nIt rings.\n"),
+    ] });
+    call(&place, &lead_at_work(&place), "propose_tasks", &list).unwrap();
+
+    // Now the pack asks something else, and one of its hints is what the owner wrote.
+    let other = HINTS
+        .replace("What may change.", "Where it may ring.")
+        .replace("Who hears what.", "Everybody hears it at noon.");
+    fs::write(flow.join("design.md"), &other).unwrap();
+    assert!(orchard.stop().success());
+    let orchard = Orchard::start(&place);
+    assert_eq!(left(&orchard.task(&id)), two);
+    let lines = &orchard.get(&format!("/api/projects/{project}/proposals"))[0]["tasks"];
+    let named: Vec<_> = (lines.as_array().unwrap().iter())
+        .map(|line| line["untouched"].clone())
+        .collect();
+    assert_eq!(named, [every, two, Value::Null]);
+
+    // It is a remark. Nobody has to write more.
+    let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&begun));
+    assert_eq!(approved["design"]["publication"]["revision"], 1);
+}
+
 /// Nothing on the page sets these yet, so the store does it here, as another program would.
 #[test]
 fn a_waiting_task_says_what_for_in_every_place() {
