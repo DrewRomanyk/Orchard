@@ -848,7 +848,13 @@ fn all_rooms_together_leave_half_of_the_files_to_the_host() {
     // Quickly, because one that asks for nothing gives its place back after 10 seconds.
     for own in [7, 7, 7, 7, 2] {
         let stage = room(&holds.replace("OWN", &own.to_string()));
-        let (run, events) = stage.start(&stage.plan()).unwrap();
+        // The files of its try are given back a moment after that, and until then there can be too few.
+        let mut started = None;
+        until("its try gave the files back", || {
+            started = stage.start(&stage.plan()).ok();
+            started.is_some()
+        });
+        let (run, events) = started.unwrap();
         until("it has its own", || home(&stage, "full").exists());
         full.push((stage, run, events));
     }
