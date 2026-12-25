@@ -2323,13 +2323,6 @@ export type StartPreview = {
   newest?: string,
 };
 
-/** Begins a thread and starts its agent with the same tap. */
-export type StartThread = {
-  requestId: string,
-  text: string,
-  accountId: string,
-  /** `Account.signedIn` on screen. */
-  signedIn?: string,
 /**
  * One tap for a review: the task, its design as shown, and its first worker. Everything is
  * `Incoming` as it was on screen.
@@ -2350,6 +2343,16 @@ export type StartReview = {
    * the project is not paused.
    */
   pause?: number,
+  asks?: Asks,
+};
+
+/** Begins a thread and starts its agent with the same tap. */
+export type StartThread = {
+  requestId: string,
+  text: string,
+  accountId: string,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
   asks?: Asks,
 };
 
@@ -2629,6 +2632,8 @@ export type ThreadMessage = {
   text: string,
   /** Only for the owner's. `with_lead` means that the agent at work has read it. */
   state?: TalkState,
+};
+
 export type ThrowAwayDraft = {
   requestId: string,
 };
