@@ -233,6 +233,12 @@ class Zero_is_unknown(Runner):
         return {**told, "facts": {**told["facts"], "tokens": 0, "commands": 0}}
 
 
+class Asked_is_answered(Runner):
+    def seen(self, *args, **more):
+        told = super().seen(*args, **more)
+        return {**told, "facts": {**told["facts"], "asked": "default", "model": "default"}}
+
+
 class Shows_the_token(Runner):
     def prepare(self, ask):
         token = Path(ask["place"]["tools"]["args"][-1]).read_text()
