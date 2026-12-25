@@ -401,7 +401,11 @@ fn has_no_token(log: &str) {
 
 #[test]
 fn a_phase_is_built_through_a_plugin_and_accepted() {
-    let shop = Workshop::new("yes", WORKS);
+    let mut shop = Workshop::new("yes", WORKS);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     assert!(shop.shown()["why"].is_null(), "{:#}", shop.shown());
     assert!(shop.shown()["risk"].is_null(), "it proves its end");
     let task = shop.begin();
@@ -417,10 +421,15 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(status, 422);
     assert!(why.contains("each start on it needs your tap"), "{why}");
     // Its lines come about once a second, so they can be later than its result.
-    shop.until_said(&task, "I read the brief.");
+    shop.until_said(&task, "I am done.");
+    let last_line = Instant::now();
     shop.host.accept(&task, "Implement", false);
     assert_eq!(shop.starts(), 1);
     shop.until_clean();
+    assert!(
+        last_line.elapsed().as_secs() >= 4,
+        "no time for a last call"
+    );
     // Nothing follows now, and each line is there once.
     let log = shop.log(&task);
     assert_eq!(log.matches("I read the brief.").count(), 1, "{log}");
@@ -884,7 +893,11 @@ fn the_brief_of_a_run_through_a_plugin_says_where_the_programs_are() {
 /// As with T3 Code: its thread is closed, and nobody can prove that nothing got away.
 #[test]
 fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
-    let shop = Workshop::new("no", WORKS);
+    let mut shop = Workshop::new("no", WORKS);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     let risk = shop.shown()["risk"].clone();
     assert!(text(&risk["says"]).contains("can't prove that every program"));
     assert!(risk["acceptedAt"].is_null());
@@ -919,12 +932,18 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     assert!(text(&risk["says"]).contains("can't prove"), "{risk:#}");
     behaves(&shop.place, &json!({ "proves": "no" }));
 
-    // The yes counts for the one that waits, and at once.
+    // The yes counts for the one that waits, and at once. Right after a try, the next one is far away.
+    shop.calls();
+    let tries = Instant::now();
+    while !shop.calls().contains(&"stop".into()) {
+        assert!(tries.elapsed().as_secs() < 40, "it never tried again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let accepted = shop.accept_risk(true);
     assert!(accepted["risk"]["acceptedAt"].is_string());
     let began = Instant::now();
     shop.until_said(&task, "You accepted that for this account on ");
-    assert!(began.elapsed().as_secs() < 10, "the yes did not wake it");
+    assert!(began.elapsed().as_secs() < 8, "the yes did not wake it");
     shop.until_clean();
     let done = shop.host.task(&task);
     assert!(phase(&done, "Implement")["run"]["closing"].is_null());
@@ -1703,7 +1722,7 @@ fn an_agent_that_stays_out_of_sight_needs_the_owner_once() {
     let mut shop = Workshop::new("yes", "write quiet.txt Half.\nsay Written.\nhang");
     shop.host.stop();
     // Here the third look is late enough.
-    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_UNSEEN_ASKS", "1")));
+    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_LIMITS", "unseen asks=1")));
     let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
     plugin_when(&shop.host, "described", is_ready);
     let task = shop.begin();

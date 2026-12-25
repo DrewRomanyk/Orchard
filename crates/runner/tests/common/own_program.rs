@@ -5,6 +5,7 @@
 //! uses, and right at its start, when Cargo has just put the one there that belongs to it.
 
 use std::{
+    env,
     fs::{self, File},
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
@@ -21,6 +22,12 @@ static OWN: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
 
 /// Where this process finds `program`, which is what `env!("CARGO_BIN_EXE_…")` says.
 pub fn own(program: &str) -> PathBuf {
+    // `scripts/rust-tests.mjs` starts each test in a process of its own, and took them once for all.
+    let taken = env::var_os("ORCHARD_OWN_PROGRAMS").map(PathBuf::from);
+    let taken = taken.map(|all| all.join(Path::new(program).file_name().unwrap()));
+    if let Some(taken) = taken.filter(|taken| taken.exists()) {
+        return taken;
+    }
     let mut own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
     let (folder, _) = own.get_or_insert_with(|| {
         // Beside the program, so that a link can lead to it.

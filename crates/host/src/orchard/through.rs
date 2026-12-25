@@ -28,7 +28,7 @@ use super::{
     plugins::{LOOK, Tail, fault_in_words, its_words, own, said},
     reviews::may_read_unheld,
     rooms,
-    runs::{End, LAST_WORDS, OutOfSight, Remains, Why, now},
+    runs::{End, OutOfSight, Remains, Why, last_words, now},
 };
 use crate::{
     RunFile, hash, secret,
@@ -113,7 +113,7 @@ impl Patience<'_> {
                     if changed.is_err() || why != Some(Why::SaidAll) {
                         return None;
                     }
-                    self.until.get_or_insert(Instant::now() + LAST_WORDS);
+                    self.until.get_or_insert(Instant::now() + last_words());
                 }
                 () = late => return None,
                 done = &mut work => return Some(done),
@@ -439,7 +439,7 @@ impl Orchard {
         let mut asked = HashSet::new();
         // Since when nobody saw it.
         let mut dark: Option<(i64, Instant)> = None;
-        let unseen_asks = fault::unseen_asks().unwrap_or(UNSEEN_ASKS);
+        let unseen_asks = fault::limit("unseen asks", UNSEEN_ASKS);
         loop {
             let next = Instant::now() + PAUSE;
             let look = followed.look.clone();
@@ -595,7 +595,11 @@ impl Orchard {
     /// The agent ended, and what it handed in at last can still be on its way. False if something
     /// else ended the run meanwhile, such as that.
     async fn last_calls(&self, worker: &Worker, patience: &mut Patience<'_>) -> bool {
-        if patience.wait(sleep(LAST_CALLS)).await.is_none() {
+        if patience
+            .wait(sleep(fault::limit("last calls", LAST_CALLS)))
+            .await
+            .is_none()
+        {
             return false;
         }
         let arrived = tokio::time::timeout(LONGEST_CALL, self.live.last_calls(worker));

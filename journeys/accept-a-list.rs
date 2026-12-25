@@ -2,6 +2,8 @@
 //! contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
+mod cuts;
+#[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
 use std::{
@@ -10,6 +12,7 @@ use std::{
     pin::pin,
 };
 
+use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     AccountKind, Budget,
