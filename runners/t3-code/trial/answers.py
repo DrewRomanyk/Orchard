@@ -35,6 +35,11 @@ def item(position, **more):
     }
 
 
+BY_A_TOOL = {"createdBy": "agent", "creationSource": "mcp"}
+BY_SOMEBODY = {"createdBy": "user", "creationSource": "web"}
+FIRST = item(0, type="user_message", text="Do it", **BY_A_TOOL)
+
+
 class Answers(unittest.TestCase):
     def setUp(self):
         self.t3 = Fake(self)
@@ -479,8 +484,7 @@ class Answers(unittest.TestCase):
         thread = self.t3.begin()
         for _ in range(runs - 1):
             self.t3.run(thread, "running")
-        first = item(0, type="user_message", text="Do it")
-        thread["items"] = [first, *(item(at, **one) for at, one in enumerate(more, 1))]
+        thread["items"] = [FIRST, *(item(at, **one) for at, one in enumerate(more, 1))]
         working = self.t3.look()["facts"]["steered"]
         self.assertIsNot(working, False, "Somebody can still write")
         for one in thread["runs"]:
@@ -494,18 +498,71 @@ class Answers(unittest.TestCase):
 
     def test_it_says_who_wrote_only_if_it_knows(self):
         runs, writes = {"commandInput": "ls"}, {"type": "user_message", "text": "Hurry"}
-        somebody = {**writes, "createdBy": "user", "creationSource": "web"}
+        somebody = {**writes, **BY_SOMEBODY}
         long = [runs] * 250
         self.assertEqual(self.steered(*long), (None, False))
         self.assertEqual(self.steered(runs, somebody, runs), (True, True))
         self.assertEqual(self.steered(*long, somebody), (None, True), "on a later page")
         self.assertEqual(self.steered(somebody, runs, runs=2), (True, True))
-        for kind in ("user_input_request", "approval_request", "subagent"):
+        # The last one is made up, as one that a later T3 Code could bring.
+        for kind in ("user_input_request", "approval_request", "subagent", "user_command"):
             self.assertEqual(self.steered({"type": kind}, runs), (None, None), kind)
-        by_a_tool = {**writes, "createdBy": "agent", "creationSource": "mcp"}
+        by_a_tool = {**writes, **BY_A_TOOL}
         self.assertEqual(self.steered(runs, by_a_tool), (None, None), "Orchard also uses those")
         self.assertEqual(self.steered(runs, runs=2), (None, None), "Who began the second turn?")
         self.assertEqual(self.steered(runs, status="rolled_back"), (None, None))
+
+    def after(self, change, items=(FIRST, item(1), item(2)), place="2"):
+        """What it says at the end if this happened while the agent worked."""
+        self.t3 = Fake(self)
+        thread = self.t3.begin()
+        thread["items"] = list(items)
+        change(thread)
+        self.t3.look()
+        thread["more"], thread["runs"][-1]["status"] = {}, "completed"
+        return self.t3.look(place)["facts"]["steered"]
+
+    def test_what_waited_or_helped_for_a_moment_leaves_a_doubt(self):
+        more = lambda **now: lambda thread: thread["more"].update(now)  # noqa: E731
+        task = lambda kind: more(pendingBackgroundTasks=[{"kind": kind}])  # noqa: E731
+        self.assertIs(self.after(task("command")), False)
+        self.assertIsNone(self.after(task("subagent")))
+        self.assertIsNone(self.after(more(pendingRequestCount=1)), "Somebody can have answered it")
+
+    def test_another_thread_in_the_project_leaves_a_doubt(self):
+        def opens(**how):
+            def act(thread):
+                self.t3.t3_thread_launch(thread["projectId"])
+                self.t3.threads[-1].update(how)
+            return act
+        self.assertIsNone(self.after(opens(archived=True)))
+        self.assertIsNone(self.after(opens(deleted="2026-01-01T00:00:00.000Z")))
+        self.assertIsNone(self.after(lambda _: self.t3.notes.rename(self.t3.folder / "gone")))
+
+    def test_nobody_is_said_only_for_a_thread_without_a_hole(self):
+        nothing = lambda _: None  # noqa: E731
+        self.assertIs(self.after(nothing), False)
+        for places in ((0, 1, 5), (3, 4, 5), (1, 2)):
+            items = [{**item(at), **({} if at else FIRST)} for at in places]
+            self.assertIsNone(self.after(nothing, items, str(places[-1])), places)
+        # Another version of the plugin passed it on, and this one never saw it in the log.
+        written = item(1, type="user_message", text="Hurry", **BY_A_TOOL)
+        self.assertIsNone(self.after(nothing, [FIRST, written, item(2)]))
+
+        def is_cut(_):
+            self.t3.instead["t3_thread_read"] = lambda wanted, usual: {
+                key: value for key, value in usual().items() if key != "hasMore"}
+        self.assertIsNone(self.after(is_cut), "Nobody knows if that was all")
+
+    def test_what_comes_after_the_noted_end_counts(self):
+        self.assertIs(self.after(lambda _: None), False)
+        items = self.t3.threads[-1]["items"]
+        items.append(item(3, type="checkpoint"))
+        self.assertIs(self.t3.look("2")["facts"]["steered"], False)
+        for how in (BY_SOMEBODY, BY_A_TOOL):
+            items[3:] = [item(3, type="user_message", text="Hurry", **how)]
+            told = self.t3.look("2")
+            self.assertEqual((told["last"], told["facts"]["steered"]), (True, None), how)
 
     def test_nobody_is_said_only_for_a_thread_that_it_read(self):
         thread = self.t3.begin("completed")
@@ -517,7 +574,7 @@ class Answers(unittest.TestCase):
         for looks in (True, False):
             self.t3 = Fake(self)
             thread = self.t3.begin("completed")
-            thread["items"] = [item(0, type="user_message", text="Do it"), item(1)]
+            thread["items"] = [FIRST, item(1)]
             file = self.t3.files / "notes.json"
             notes = json.loads(file.read_text())
             if not looks:
