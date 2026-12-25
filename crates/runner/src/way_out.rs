@@ -1095,7 +1095,8 @@ mod tests {
     #[test]
     fn a_server_that_only_pauses_is_not_cut_off() {
         let (client, passes, mut server) = upload();
-        thread::sleep(LAST_WORDS + Duration::from_secs(2));
+        // Longer than any limit that begins with the first look.
+        thread::sleep(LOOK + LAST_WORDS + Duration::from_secs(2));
         assert!(!passes.is_finished());
         client.shutdown(Shutdown::Write).unwrap();
         let mut all = Vec::new();
@@ -1120,20 +1121,22 @@ mod tests {
         assert_eq!((all.len(), passes.join().unwrap()), (UPLOAD, UPLOAD as u64));
     }
 
-    /// Also if that takes longer altogether than a silent one would have.
+    /// Also if that takes longer altogether than a silent one would have, and in one piece.
     #[test]
     fn a_slow_server_gets_everything_after_the_client_has_left() {
-        let (client, passes, mut server) = upload();
+        let ((client, from), (to, mut server)) = (pair(false), pair(true));
         drop(client);
-        let (mut all, left) = (0, Instant::now());
-        while left.elapsed() < LAST_WORDS + Duration::from_secs(2) {
+        let sends = thread::spawn(move || send_on(&from, &to, &[7; 2 * UPLOAD], nobody_knows));
+        let (mut all, began) = (0, Instant::now());
+        while began.elapsed() < LAST_WORDS + Duration::from_secs(4) {
             all += server.read(&mut [0; 4096]).unwrap();
             thread::sleep(Duration::from_millis(500));
         }
+        assert!(!sends.is_finished(), "too fast to tell");
         let mut rest = Vec::new();
         server.read_to_end(&mut rest).unwrap();
-        assert_eq!(all + rest.len(), UPLOAD);
-        assert_eq!(passes.join().unwrap(), UPLOAD as u64);
+        assert_eq!(all + rest.len(), 2 * UPLOAD);
+        sends.join().unwrap().unwrap();
     }
 
     #[test]
