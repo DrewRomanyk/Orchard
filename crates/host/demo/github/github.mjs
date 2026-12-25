@@ -1,6 +1,7 @@
 // The demo's GitHub: one pull request in a file, and nobody is asked over the network.
 // It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import * as bot from "./bot.mjs";
 
 // Not beside this one: a new file of a kind would ask for the owner's yes again.
 const file = new URL("../../github.json", import.meta.url);
@@ -75,6 +76,7 @@ function pullRequest(all) {
     repository: { nameWithOwner: "tide/timer", defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, viewerDefaultMergeMethod: "SQUASH" },
     baseRef: { branchProtectionRule: { requiredStatusChecks: ["Tests", "README names every function"].map((context) => ({ context, app: null })) }, refUpdateRule: null, rules: whole([]), compare: { behindBy: 0 } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: { nodes: [{ name: "timer" }] },
+    asked: whole(all.asked.map((login) => ({ __typename: "ReviewRequestedEvent", createdAt: minutes(58, all.began), requestedReviewer: { __typename: "User", login } }))),
     reviewRequests: whole(all.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
     comments: whole(all.comments.map((one) => said(one, "issuecomment-"))),
     reviews: whole(all.reviews.map(review)),
@@ -86,7 +88,8 @@ function pullRequest(all) {
   };
 }
 
-export async function graphql(_host, query, { number }) {
+export async function graphql(_host, query, { id, owner, name, number }) {
+  if (bot.knows({ id, owner, name })) return { ...bot.graphql(query, { id, number }, pullRequest(begin())), hidden: new Set() };
   const all = read();
   const hidden = new Set();
   if (query.startsWith("mutation")) {
@@ -100,6 +103,8 @@ export async function graphql(_host, query, { number }) {
 }
 
 export async function send(_host, method, path, body) {
+  const atAcme = bot.send(method, path, body);
+  if (atAcme) return atAcme;
   const all = read();
   const [, place, id, part] = path.match(/^\/repos\/tide\/timer\/(issues|pulls)\/(comments|12)(?:\/(.+))?$/) ?? [];
   if (!place) throw new Refused("GitHub does not show it.");

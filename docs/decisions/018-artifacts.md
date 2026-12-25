@@ -49,7 +49,7 @@ The owner chooses for each project and action: only me, the Lead, the worker of 
 - **Nothing changes between the look and the action through Orchard.** Both are one turn at the artifact, and the action names that look. A look that was cut off is none.
 - **Ten in a row without the owner** is the end, counted and not looked up by time, because a clock can go back, so two programs cannot answer each other for ever.
 - **Orchard is no wall.** An agent with a sign-in of its own can act past it. The page says so.
-- **The kind offers whole conditions, and the owner picks one** (decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#ready-made-choices)). "As soon as it can" and "when all reviewers agreed" are two sentences that anybody understands, and six conditions are not. The sentences are the kind's, or Orchard would know what a merge is.
+- **The kind offers whole conditions, and the owner picks one** (decided on 2026-12-25, [the format](../../contracts/artifact/README.md#ready-made-choices)). "As soon as it can" and "when all reviewers agreed" are two sentences that anybody understands, and six conditions are not. The sentences are the kind's, or Orchard would know what a merge is.
 
 ## Waiting
 
@@ -78,7 +78,7 @@ Not taken: a kind that inherits from another one, because then two programs answ
 
 ## An action that only asks
 
-Decided on 2026-12-25, [not built](../../contracts/artifact/additions.md#an-action-whose-outcome-comes-later). A comment asks a bot to merge, and a job does it minutes later or fails. "Did" is then true for the comment and wrong for the merge.
+Decided on 2026-12-25, [the format](../../contracts/artifact/README.md#an-action-whose-outcome-comes-later). A comment asks a bot to merge, and a job does it minutes later or fails. "Did" is then true for the comment and wrong for the merge.
 
 **So the outcome is a state of its own:** asked, running, happened, failed, or no answer. It is worked out from the next looks. The state of a named check counts, and the text of a bot does not, because anybody can write a comment.
 

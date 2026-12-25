@@ -87,6 +87,10 @@ name = "act-without-asking"
 path = "../../journeys/act-without-asking.rs"
 
 [[test]]
+name = "let-a-bot-merge"
+path = "../../journeys/let-a-bot-merge.rs"
+
+[[test]]
 name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 
