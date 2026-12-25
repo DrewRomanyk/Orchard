@@ -16,7 +16,7 @@ const SKIPPED: [&str; 9] = [
 const LONGEST_SKIP: usize = 40;
 const MOST_ROUNDS: usize = 8;
 /// Written for one of the signs that matter here. Every other one, such as `&lt;`, stays.
-const SIGNS: [&str; 5] = ["commat;", "num;", "lsqb;", "lbrack;", "lowbar;"];
+const SIGNS: [&str; 6] = ["commat;", "num;", "lsqb;", "lbrack;", "lowbar;", "sol;"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Does {
@@ -252,20 +252,22 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
     if !CLOSE.contains(&&rest[..long]) {
         return None;
     }
-    let gap = rest[long..].find(|c| is_word(c) || "#@".contains(c))?;
+    let gap = next_word(&rest[long..])?;
     let named = &rest[long + gap..];
     let named = &named[..named.find(char::is_whitespace).unwrap_or(named.len())];
+    // As the page shows it: `GH\-12` is `GH-12` there.
+    let read = named.replace('\\', "");
     let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
     // `#12` or `owner/name#12`, but not `C#8`.
-    let number = named.match_indices('#').any(|(i, _)| {
-        let whose = named[..i].trim_start_matches('@');
-        (whose.is_empty() || whose.contains('/') || whose.ends_with('#')) && digit(&named[i + 1..])
+    let number = read.match_indices('#').any(|(i, _)| {
+        let whose = read[..i].trim_start_matches('@');
+        (whose.is_empty() || whose.contains('/') || whose.ends_with('#')) && digit(&read[i + 1..])
     });
     let page = ["/issues/", "/pull/"].iter().any(|part| {
-        let mut all = named.match_indices(part);
-        all.any(|(i, _)| digit(&named[i + part.len()..]))
+        let mut all = read.match_indices(part);
+        all.any(|(i, _)| digit(&read[i + part.len()..]))
     });
-    let is_issue = number || page || named.strip_prefix("gh-").is_some_and(digit);
+    let is_issue = number || page || read.strip_prefix("gh-").is_some_and(digit);
     let issue = at + long + gap;
     // The word in between must not free a name that had a letter before it.
     let (over, instead) = match named.starts_with('@') {
@@ -278,6 +280,30 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
         place: issue..issue + over,
         instead: instead.into(),
     })
+}
+
+/// Where the next word begins that one can read. A sign by its name, such as `&nbsp;`, is none, and
+/// neither is a tag. `<https://…>` and `< #12 >` are no tags.
+fn next_word(text: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += text[at..].find(|c| is_word(c) || "#@&<".contains(c))?;
+        let sign = text.as_bytes()[at];
+        if !b"&<".contains(&sign) {
+            return Some(at);
+        }
+        at += 1;
+        let rest = &text[at..];
+        let name = rest.strip_prefix('/').unwrap_or(rest);
+        let after = name.trim_start_matches(is_word);
+        let is_tag = after.len() < name.len()
+            && (after.starts_with(['>', ' ', '\t', '\n']) || after.starts_with("/>"));
+        if sign == b'&' && after.starts_with(';') {
+            at = text.len() - after.len() + 1;
+        } else if sign == b'<' && is_tag {
+            at += rest.find('>').map_or(0, |end| end + 1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -314,6 +340,51 @@ mod tests {
                 Closes,
                 "closes issue https://github.com/tide/timer/issues/1",
             ),
+            // The same, written so that only the page shows it.
+            (
+                "Fixes GH\\-12",
+                "Fixes GH\\-12",
+                Closes,
+                "Fixes issue GH\\-12",
+            ),
+            ("Fixes \\#12", "Fixes \\#12", Closes, "Fixes \\issue #12"),
+            (
+                "Fixes tide/timer\\#12",
+                "Fixes tide/timer\\#12",
+                Closes,
+                "Fixes issue tide/timer\\#12",
+            ),
+            (
+                "Fixes https://a.b/c/d/issues\\/12",
+                "Fixes https://a.b/c/d/issues\\/12",
+                Closes,
+                "Fixes issue https://a.b/c/d/issues\\/12",
+            ),
+            (
+                "Fixes &nbsp;#12",
+                "Fixes &nbsp;#12",
+                Closes,
+                "Fixes &nbsp;issue #12",
+            ),
+            (
+                "Fixes <b title=x>GH-12",
+                "Fixes <b title=x>GH-12",
+                Closes,
+                "Fixes <b title=x>issue GH-12",
+            ),
+            (
+                "Fixes <tide/timer#12>",
+                "Fixes <tide/timer#12>",
+                Closes,
+                "Fixes <issue tide/timer#12>",
+            ),
+            (
+                "Fixes < #12 >",
+                "Fixes < #12",
+                Closes,
+                "Fixes < issue #12 >",
+            ),
+            ("\\@kim", "@kim", Calls, "\\@ kim"),
             ("Ask @kim-2 now", "@kim-2", Calls, "Ask @ kim-2 now"),
             ("`` ` `@tide/all`", "@tide/all", Calls, "`` ` `@ tide/all`"),
             ("<b>`@kim`", "@kim", Calls, "<b>`@ kim`"),
@@ -363,6 +434,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_by_its_name_hides_nothing() {
+        for (text, says) in [
+            ("Fixes &num;12", "Fixes & num;12"),
+            ("Fixes tide/timer&num;12", "Fixes tide/timer& num;12"),
+            ("Fixes tide&sol;timer#12", "Fixes tide& sol;timer#12"),
+            ("Fixes //a.b/issues&sol;12", "Fixes //a.b/issues& sol;12"),
+            ("&commat;kim", "& commat;kim"),
+        ] {
+            assert_eq!(apart(text), says);
+        }
+    }
+
+    #[test]
     fn ordinary_words_stay() {
         for text in [
             "Fix the header",
@@ -377,6 +461,8 @@ mod tests {
             "See https://example.com/@kim/bells",
             "Fix https://example.com/#top",
             "Fix C#8 and close it",
+            "Fix C\\#8",
+            "Fix <b>the</b> bell, see GH\\-12 and tide/timer\\#12",
             "Go by: foot",
             "",
         ] {
@@ -408,6 +494,8 @@ mod tests {
             "skip-checks: true",
             "<!--",
             "&#35;12",
+            "&nbsp;",
+            "GH\\-1",
             "&commat;kim",
             "é",
             "_",
