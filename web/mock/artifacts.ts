@@ -416,7 +416,10 @@ export class Artifacts {
       const draft = proposal === undefined ? undefined : one.actions.find((each) => each.id === proposal);
       if (proposal !== undefined && draft?.state !== "asks") throw this.#refuse("outdated", "This draft was answered already.");
       if (draft) one.actions = one.actions.filter((each) => each !== draft);
-      return this.#does(one, action, input, draft?.by ?? "owner", { decidedBy: this.owner, ...(draft?.why !== undefined && { why: draft.why }) });
+      const done = this.#does(one, action, input, draft?.by ?? "owner", { decidedBy: this.owner, ...(draft?.why !== undefined && { why: draft.why }) });
+      // What the owner did can be what a rule waited for.
+      this.#fire(one);
+      return done;
     }
     if (part === "seen") one.seen = Math.max(one.seen, (body as T.SeeNews).newest);
     else if (part === "look") one.readAt = at(0);

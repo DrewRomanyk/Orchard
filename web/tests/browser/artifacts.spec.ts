@@ -194,3 +194,12 @@ test("a panel that takes the keyboard while the owner types is closed, and their
   if (!page.viewportSize() || page.viewportSize()!.width > 1000) await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
   await expect(note).toHaveValue(/^Look at the flag first$/);
 });
+
+test("an address of an artifact that is gone says so and leaves the task", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays?artifact=art-gone");
+  if (test.info().project.name === "phone") {
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("This artifact does not exist");
+    await page.getByRole("link", { name: "Show who pays before every start" }).click();
+  } else await expect(page.getByRole("complementary", { name: "Artifact" })).toContainText("not here any more");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
+});

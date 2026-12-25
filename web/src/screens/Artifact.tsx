@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, HandleNews, How, Kind, KindAction, Kinds, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
@@ -64,11 +64,8 @@ export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
 
 export function ArtifactView({ id, task, page = false }: { id: string; task: Task; page?: boolean }) {
   const all = together({ artifact: useRead(paths.read.artifact(id)), kinds: useRead(paths.read.kinds) });
-  return (
-    <Wait of={all} what="the artifact">
-      {({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} page={page} />}
-    </Wait>
-  );
+  const shown = ({ artifact, kinds }: { artifact: Artifact; kinds: Kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} page={page} />;
+  return page ? <WaitPage of={all} name="artifact">{shown}</WaitPage> : <Wait of={all} what="the artifact">{shown}</Wait>;
 }
 
 function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind | undefined; task: Task; page: boolean }) {
