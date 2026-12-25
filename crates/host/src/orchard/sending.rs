@@ -405,6 +405,8 @@ struct Earlier<'a> {
     id: &'a str,
     number: i64,
     what: &'a NewSending,
+    named: Option<&'a String>,
+    artifact: Option<&'a String>,
     as_sent: bool,
     stood: Stood,
     says: Words,
@@ -652,9 +654,9 @@ impl Orchard {
         let new = (&*upstream.host, &*upstream.repository, &*branch);
         let leaves = view.sending.as_ref().map(|old| old.leaves(new));
         let leaves = show::left(&leaves.unwrap_or_default());
-        let becomes = match (&onto, &view.sending) {
-            (Some(_), Some(one)) => self.counts_for(&view, one).await?,
-            _ => {
+        let becomes = match &onto {
+            Some(one) => (self.counts_for(&view, one.what, one.named, one.artifact)).await?,
+            None => {
                 let all = self.all_kinds().await?;
                 let mut becomes = becomes(&all, upstream);
                 if let Some(one) = &mut becomes
@@ -757,10 +759,12 @@ impl Orchard {
     pub(super) async fn counts_for(
         &self,
         view: &TaskView,
-        one: &SendingView,
+        what: &NewSending,
+        named: Option<&String>,
+        artifact: Option<&String>,
     ) -> Reply<Option<Becomes>> {
-        let kind = match &one.artifact {
-            None => one.named.clone(),
+        let kind = match artifact {
+            None => named.cloned(),
             Some(id) => {
                 let links = self.store.news_of_task(SPACE, &view.summary.id).await?;
                 let mut links = links.iter().map(|news| &news.link);
@@ -777,11 +781,11 @@ impl Orchard {
         let mut becomes = Becomes {
             kind_id: known.kind.name.clone(),
             title: known.kind.title.clone(),
-            opens: one.what.opens.is_some() && !matches!(one.state, SendingState::Opened { .. }),
+            opens: false,
             by_itself: vec![],
         };
-        let place = place_of_kinds(&one.what.host, &one.what.repository);
-        let artifact = one.artifact.as_deref();
+        let place = place_of_kinds(&what.host, &what.repository);
+        let artifact = artifact.map(String::as_str);
         becomes.by_itself = (self.without_a_tap(known, &place, view, artifact)).await?;
         Ok(Some(becomes))
     }
@@ -1071,9 +1075,11 @@ impl Orchard {
     /// The one that was opened for the task last, with how it stands now. An old answer is not
     /// enough, because a pull request can be merged at any moment.
     async fn opened_before<'a>(&self, one: &'a SendingView) -> Reply<Option<Earlier<'a>>> {
-        let (id, number, what) = match (&one.state, &one.before) {
-            (SendingState::Opened { number, .. }, _) => (&one.id, *number, &one.what),
-            (_, Some(before)) => (&before.id, before.number, &before.what),
+        let (id, number, what, named, artifact) = match (&one.state, &one.before) {
+            (SendingState::Opened { number, .. }, _) => {
+                (&one.id, *number, &one.what, &one.named, &one.artifact)
+            }
+            (_, Some(it)) => (&it.id, it.number, &it.what, &it.named, &it.artifact),
             (_, None) => return Ok(None),
         };
         let request = self.request(what)?;
@@ -1090,6 +1096,8 @@ impl Orchard {
             id,
             number,
             what,
+            named: named.as_ref(),
+            artifact: artifact.as_ref(),
             as_sent,
             stood,
             says,

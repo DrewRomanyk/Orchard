@@ -639,6 +639,91 @@ fn opens_something_else(mode: &str, late: bool, says: &str) {
     let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
     orchard.tap(&look, &json!({}));
     assert_eq!(desk.merges(), 0, "{mode}: nobody said yes to that");
+    if mode == "kind-no-draft" && !late {
+        follows_its_branch(&desk.there, &desk.github);
+        better(&orchard, &task, "Quieter.");
+        let would = orchard.get(&path);
+        assert_eq!(would["sends"]["onto"], 7);
+        assert!(would["sends"]["becomes"].is_null(), "{would}");
+    }
+}
+
+/// Before the kind found it, somebody adds a commit to it, or takes theirs out again.
+fn changes_before_the_link(theirs_first: bool) {
+    let desk = Desk::new();
+    desk.set("kind-finds-nothing", true);
+    if theirs_first {
+        desk.set("kind-more", true);
+    }
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    let sent = ended(&orchard, &task, 1);
+    assert_eq!(sent["changed"], theirs_first, "{sent}");
+    orchard.stop();
+    let (ours, theirs) = (text(&sent["commit"]).to_owned(), "1".repeat(40));
+    let (was, now) = match theirs_first {
+        true => (&theirs, &ours),
+        false => (&ours, &theirs),
+    };
+    let all = desk.read("all").replace(was, now);
+    fs::write(desk.github.join("all"), all).unwrap();
+    let orchard = Orchard::start(&desk.place);
+    until("Orchard sees it", || {
+        orchard.task(&task)["pullRequest"]["changed"] != theirs_first
+    });
+    orchard.stop();
+    desk.set("kind-finds-nothing", false);
+    let orchard = Orchard::start(&desk.place);
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(link(&orchard, &sent)["confirmed"], false, "{theirs_first}");
+}
+
+#[test]
+fn what_changes_before_the_link_waits_for_the_owner_too() {
+    changes_before_the_link(false);
+    changes_before_the_link(true);
+}
+
+#[test]
+fn what_goes_onto_one_that_was_opened_again_opens_nothing() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    merges_by_itself(&orchard, &project);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    let first = desk.is_there_once(&orchard, &task);
+    let state = |is: &str| {
+        let was = if is == "open" { "closed" } else { "open" };
+        let (was, is) = [was, is].map(|one| format!("\"state\":\"{one}\"")).into();
+        let all = desk.read("all").replace(&was, &is);
+        fs::write(desk.github.join("all"), all).unwrap();
+    };
+    better(&orchard, &task, "Quieter.");
+    state("closed");
+    let would = orchard.get(&path);
+    assert_eq!(would["sends"]["becomes"]["opens"], true, "{would}");
+    desk.set("kind-refuses", true);
+    orchard.tap(&path, &draft(&would));
+    assert_eq!(ended(&orchard, &task, 1)["state"], "half");
+    state("open");
+    let would = orchard.get(&path);
+    assert_eq!(would["sends"]["onto"], 7, "{would}");
+    let becomes = json!({
+        "kindId": KIND, "title": "Pull request", "opens": false, "byItself": ["Merge"],
+    });
+    assert_eq!(would["sends"]["becomes"], becomes);
+    orchard.tap(&path, &send_all(&would));
+    until("the later one is there", || {
+        let sent = &orchard.task(&task)["pullRequest"];
+        sent["onto"] == true && sent["state"] == "opened"
+    });
+    assert_eq!(
+        orchard.task(&task)["pullRequest"]["artifactId"],
+        first["artifactId"]
+    );
+    assert_eq!(desk.asked("create").len(), 2);
 }
 
 #[test]

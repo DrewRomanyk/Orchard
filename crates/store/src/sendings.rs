@@ -72,6 +72,9 @@ pub struct Before {
     /// How it was when Orchard asked last.
     pub stood: Stood,
     pub what: NewSending,
+    /// As in [`SendingView`].
+    pub named: Option<String>,
+    pub artifact: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,8 +241,17 @@ pub struct Arrived {
     pub merged_as: Option<String>,
 }
 
+/// The kind that the owner's yes still names.
+fn named(row: &SqliteRow) -> Result<Option<String>> {
+    let (state, verified): (String, bool) = (row.try_get("state")?, row.try_get("verified")?);
+    let confirms: Option<String> = row.try_get("confirms")?;
+    Ok(confirms.filter(|_| verified || state != "opened"))
+}
+
 fn opened_before(row: &SqliteRow) -> Result<Before> {
     Ok(Before {
+        named: named(row)?,
+        artifact: row.try_get("artifact")?,
         id: row.try_get("id")?,
         stood: stood(row)?,
         number: row.try_get("number")?,
@@ -299,12 +311,10 @@ pub(crate) async fn sending(
     });
     let state: String = row.try_get("state")?;
     let number: Option<i64> = row.try_get("number")?;
-    let what = what(&row)?;
-    let verified: bool = row.try_get("verified")?;
     Ok(Some(SendingView {
         id: row.try_get("id")?,
-        named: (what.confirms.clone()).filter(|_| verified || number.is_none()),
-        what,
+        named: named(&row)?,
+        what: what(&row)?,
         state: match (number, &*state) {
             (Some(number), _) => SendingState::Opened {
                 number,
@@ -485,6 +495,8 @@ impl Store {
                 stood,
                 number,
                 what: old.what,
+                named: old.named,
+                artifact: old.artifact,
             }),
             _ => old.before,
         });

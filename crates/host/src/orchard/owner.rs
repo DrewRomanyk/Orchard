@@ -409,7 +409,12 @@ impl Orchard {
         if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
             && sent.state == SendingState::Half
         {
-            sent.becomes = self.counts_for(&view, one).await?;
+            let becomes =
+                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
+            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
+                opens: one.what.opens.is_some(),
+                ..becomes
+            });
         }
         self.with_artifacts(shown).await
     }
