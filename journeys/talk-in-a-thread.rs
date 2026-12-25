@@ -10,7 +10,7 @@ use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
     Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
     NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown,
-    TalkState, Tapped, ThreadView, Worker,
+    TalkState, Tapped, ThreadForLead, ThreadView, UpTo, Word, Worker,
 };
 use sqlx::Result;
 
@@ -405,7 +405,7 @@ async fn a_thread_reaches_neither_a_project_nor_another_thread() -> Result<()> {
     let to_lead = store.write_to_lead(
         tap(),
         &desk.project,
-        Some("Plan it."),
+        Some("Plan it.".into()),
         TalkShown::default(),
         "base",
         order(),
@@ -602,5 +602,85 @@ async fn a_task_and_the_thread_it_came_from_name_each_other() -> Result<()> {
     let plain = desk.task("Four").await?;
     let plain = store.task("home", &plain).await?.unwrap();
     assert_eq!(plain.came_from, None);
+    Ok(())
+}
+
+/// The Lead gets what the owner had on screen, and nothing that came after it.
+#[tokio::test]
+async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let (id, agent) = desk.begin("Why is it slow?\nIt was fast.", order()).await?;
+    desk.answers(&agent, "No cache.").await?;
+    let first = desk.thread(&id).await?.newest;
+    done(desk.write(&id, Some("Later")).await?);
+    let hand = |says, thread, newest| Word {
+        says,
+        thread: Some(UpTo { thread, newest }),
+    };
+    let write = async |tap, word, shown| {
+        let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    // The words are the wish, so there have to be some. Neither is anything made up of a thread.
+    let nothing = TalkShown::default();
+    let refused = write(tap(), hand(" ", &id, first), nothing).await?;
+    assert_eq!(refused, Refusal::NoteNeeded.into());
+    for (thread, newest) in [("h99", first), (&*id, 99)] {
+        let refused = write(tap(), hand("Do it", thread, newest), nothing).await?;
+        assert_eq!(refused, Refusal::Missing.into());
+    }
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+
+    let cursor = store.changes("home", None).await?.cursor;
+    let done_once = write(named("hand"), hand("Do it", &id, first), nothing).await?;
+    let lead = done(done_once).unwrap().worker;
+    let again = write(named("hand"), hand("Do it", &id, first), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let other = write(named("hand"), hand("Do it", &id, first + 1), nothing).await?;
+    assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
+    assert!(
+        (store.changes("home", Some(cursor)).await?.threads).contains(&id),
+        "its page says so"
+    );
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((&handed[0].project, handed[0].newest), (project, first));
+
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let with = talk.lines[0].thread.as_ref().unwrap();
+    assert_eq!(
+        (&with.thread, &*with.begins, with.newest),
+        (&id, "Why is it slow?", first)
+    );
+    let says = |thread: &ThreadForLead| -> Vec<String> {
+        thread.lines.iter().map(|one| one.says.clone()).collect()
+    };
+    let [thread] = &talk.threads[..] else {
+        panic!("{:?}", talk.threads)
+    };
+    assert_eq!(says(thread), ["Why is it slow?\nIt was fast.", "No cache."]);
+    // The agent of the thread hears nothing of all this.
+    let own = store.talk_for_lead(&agent, 20).await?.unwrap();
+    assert!(own.threads.is_empty() && own.lines.iter().all(|one| one.thread.is_none()));
+
+    // Handed over again, it comes once and with what is new. What is too long comes without its start.
+    desk.answers(&agent, &"b".repeat(59_999)).await?;
+    let newest = desk.thread(&id).await?.newest;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: talk.lines[0].seq,
+        ..nothing
+    };
+    done(write(tap(), hand("With this", &id, newest), shown).await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    assert_eq!(talk.threads.len(), 1);
+    assert_eq!(talk.threads[0].lines.len(), 1);
+    assert_eq!(talk.threads[0].left_out, 3);
+    let handed = desk.thread(&id).await?.handed_to;
+    assert_eq!((handed.len(), handed[0].newest), (1, newest));
     Ok(())
 }

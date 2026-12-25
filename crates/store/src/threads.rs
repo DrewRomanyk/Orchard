@@ -16,10 +16,13 @@ use crate::{
     pauses::For,
     projects::dispatch,
     read::{LeadStatus, RunView, models},
-    talk::{Talk, TalkShown, TalkView},
+    talk::{Row as Line, Talk, TalkShown, TalkView, ThreadForLead, UpTo, view},
     values::{from_json, json, new_id, one_line},
     workers::{Handed, Order, Worker, review},
 };
+
+/// How many characters of all threads together a Lead gets at once.
+const FOR_LEAD: usize = 60_000;
 
 /// A folder of the owner's that a thread reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +89,16 @@ pub struct ThreadView {
     pub reads: Option<FolderRead>,
     /// The tasks that the owner made of it, oldest first.
     pub became: Vec<Became>,
+    /// Each Lead that the owner handed it to, with the last time.
+    pub handed_to: Vec<HandedTo>,
+}
+
+/// The Lead of this project got the thread up to its message `newest`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct HandedTo {
+    pub project: String,
+    pub newest: i64,
+    pub at: String,
 }
 
 /// A task that came from a thread.
@@ -366,6 +379,119 @@ async fn reads_at(tx: &mut SqliteConnection, worker: &Worker, at: &ReadAt) -> Re
     Ok(())
 }
 
+/// The owner hands a thread to a Lead with this message. `false` if there is no such thread, or it has
+/// no such message.
+pub(crate) async fn hand_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    message: i64,
+    UpTo { thread, newest }: UpTo<'_>,
+) -> Result<bool> {
+    let kept = sqlx::query(
+        "INSERT INTO thread_handovers(message,space,phase,newest)
+        SELECT ?, m.space, m.phase, m.seq FROM threads t
+        JOIN thread_messages m ON m.space=t.space AND m.phase=t.phase
+        WHERE t.space=? AND t.id=? AND m.seq=?",
+    )
+    .bind(message)
+    .bind(space)
+    .bind(thread)
+    .bind(newest)
+    .execute(tx)
+    .await?;
+    Ok(kept.rows_affected() > 0)
+}
+
+/// What a Lead gets of the threads that came with these messages. Each one comes once, as far as the
+/// owner handed it over last. If they are too long together, the oldest messages are missing, and a
+/// thread without room for any is left out. Whatever this run gets, it may name in a list.
+pub(crate) async fn read_for_lead(
+    tx: &mut SqliteConnection,
+    lead: &Worker,
+    talk: &[TalkView],
+) -> Result<Vec<ThreadForLead>> {
+    let mut room = FOR_LEAD;
+    let mut threads: Vec<ThreadForLead> = vec![];
+    for with in talk.iter().rev().filter_map(|line| line.thread.as_ref()) {
+        if threads.iter().any(|one| one.thread == with.thread) {
+            continue;
+        }
+        let rows: Vec<Line> = sqlx::query_as(&format!(
+            "{} WHERE m.space=?1 AND {} AND m.seq<=?3 ORDER BY m.seq DESC",
+            Talk::Thread.lines(),
+            Talk::Thread.whose(),
+        ))
+        .bind(&lead.space)
+        .bind(&with.thread)
+        .bind(with.newest)
+        .fetch_all(&mut *tx)
+        .await?;
+        let all = rows.len();
+        let mut lines = vec![];
+        for line in rows.into_iter().map(view) {
+            let Some(left) = room.checked_sub(line.says.chars().count()) else {
+                break;
+            };
+            room = left;
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        lines.reverse();
+        sqlx::query(
+            "INSERT OR IGNORE INTO thread_given(space,phase,generation,thread) VALUES (?,?,?,?)",
+        )
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(lead.generation)
+        .bind(&with.thread)
+        .execute(&mut *tx)
+        .await?;
+        threads.push(ThreadForLead {
+            thread: with.thread.clone(),
+            left_out: (all - lines.len()) as i64,
+            lines,
+        });
+    }
+    Ok(threads)
+}
+
+/// Whether this run of a Lead got the thread to read.
+pub(crate) async fn was_given(
+    tx: &mut SqliteConnection,
+    lead: &Worker,
+    thread: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM thread_given
+            WHERE space=? AND phase=? AND generation=? AND thread=?)",
+    )
+    .bind(&lead.space)
+    .bind(&lead.phase)
+    .bind(lead.generation)
+    .bind(thread)
+    .fetch_one(tx)
+    .await
+}
+
+/// The first line of its first message.
+pub(crate) async fn begins(
+    tx: &mut SqliteConnection,
+    space: &str,
+    thread: &str,
+) -> Result<Option<String>> {
+    let says: Option<String> = sqlx::query_scalar(
+        "SELECT m.says FROM threads t JOIN thread_messages m ON m.space=t.space
+            AND m.phase=t.phase WHERE t.space=? AND t.id=? ORDER BY m.seq LIMIT 1",
+    )
+    .bind(space)
+    .bind(thread)
+    .fetch_optional(tx)
+    .await?;
+    Ok(says.map(|says| one_line(&says).into()))
+}
+
 /// The task came from this thread. `false` if there is no such thread.
 pub(crate) async fn became(
     tx: &mut SqliteConnection,
@@ -390,20 +516,19 @@ pub(crate) async fn came_from(
     space: &str,
     task: &str,
 ) -> Result<Option<CameFrom>> {
-    let found: Option<(String, String)> = sqlx::query_as(
-        "SELECT t.id, (SELECT says FROM thread_messages m WHERE m.space=t.space
-            AND m.phase=t.phase ORDER BY m.seq LIMIT 1)
-        FROM thread_tasks x JOIN threads t ON t.space=x.space AND t.phase=x.phase
+    let thread: Option<String> = sqlx::query_scalar(
+        "SELECT t.id FROM thread_tasks x JOIN threads t ON t.space=x.space AND t.phase=x.phase
         WHERE x.space=? AND x.task=?",
     )
     .bind(space)
     .bind(task)
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(found.map(|(thread, begins)| CameFrom {
-        thread,
-        begins: one_line(&begins).into(),
-    }))
+    let Some(thread) = thread else {
+        return Ok(None);
+    };
+    let begins = begins(tx, space, &thread).await?;
+    Ok(begins.map(|begins| CameFrom { thread, begins }))
 }
 
 async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Result<Option<String>> {
@@ -429,6 +554,13 @@ const THREADS: &str = concat!(
         (SELECT json_group_array(json_object('task',k.id,'title',k.title) ORDER BY x.rowid)
             FROM thread_tasks x JOIN tasks k ON k.space=x.space AND k.id=x.task
             WHERE x.space=t.space AND x.phase=t.phase) AS became,
+        (SELECT json_group_array(json_object('project',m.project,'newest',x.newest,'at',m.at)
+                ORDER BY m.seq)
+            FROM thread_handovers x JOIN lead_messages m ON m.seq=x.message
+            WHERE x.space=t.space AND x.phase=t.phase AND NOT EXISTS
+                (SELECT 1 FROM thread_handovers y JOIN lead_messages l ON l.seq=y.message
+                WHERE y.space=x.space AND y.phase=x.phase AND l.project=m.project
+                AND l.seq>m.seq)) AS handed_to,
         f.folder, f.git, a.branch, a.version, ",
     models!(),
     "
@@ -486,6 +618,7 @@ impl ThreadView {
             run: RunView::from(row)?,
             reads: FolderRead::from(row)?,
             became: from_json(row.try_get("became")?)?,
+            handed_to: from_json(row.try_get("handed_to")?)?,
         })
     }
 }

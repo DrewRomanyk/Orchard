@@ -690,6 +690,13 @@ export type GoOn = {
   starts: Array<SeenStart>,
 };
 
+/** The Lead got the thread up to its message `newest`, and nothing that came after it. */
+export type HandedTo = {
+  projectId: string,
+  newest: number,
+  at: string,
+};
+
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
 
 export type HelpOption = {
@@ -959,6 +966,8 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's: the thread that they handed over with it. */
+  thread?: WithThread,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -1653,6 +1662,8 @@ export type ProposalLine = {
   starts?: ProposalStarts,
   /** The task that it became. */
   taskId?: string,
+  /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
+  cameFrom?: CameFrom,
 };
 
 /** Phases by name. The owner chooses the account, or that the line asks them first. */
@@ -2707,6 +2718,8 @@ export type Thread = {
   run: Run,
   /** The tasks that the owner made of it, oldest first. */
   became: Array<Became>,
+  /** The projects whose Leads the owner handed it to, each with the last time. */
+  handedTo: Array<HandedTo>,
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
@@ -2761,6 +2774,12 @@ export type TryCheck = {
   base: string,
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
+};
+
+/** A thread as far as the page showed it. */
+export type UpTo = {
+  threadId: string,
+  newest: number,
 };
 
 /**
@@ -2885,6 +2904,14 @@ export type Whose = "place" | "own_copy" | "others_copy";
 
 export type With = "lead" | "owner";
 
+/** The Lead gets the thread up to its message `newest`, to read and not as an instruction. */
+export type WithThread = {
+  threadId: string,
+  /** `Thread.begins`. */
+  begins: string,
+  newest: number,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -2996,6 +3023,8 @@ export type WriteToLead = {
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,
+  /** Hands over a thread with the text, which it then needs. The text is the wish. */
+  thread?: UpTo,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */

@@ -36,7 +36,7 @@ A start of the Host finishes these for the last one before it starts any agent. 
 | `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `checks`, of those that the look offered, `accountId` `asks` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed`, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed`, `thread` with the last message of it on screen, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` | `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |

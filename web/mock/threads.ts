@@ -15,18 +15,19 @@ export interface KeptThread {
   reads?: FolderRead;
   /** The tasks that the owner made of it. */
   became?: Thread["became"];
+  handedTo?: Thread["handedTo"];
   isEnding?: boolean;
   needsReview?: boolean;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, became = [], isEnding = false, needsReview = false }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, needsReview = false }: KeptThread): Thread => {
   const waits = status !== "working" && !isEnding ? talk.find(open) : undefined;
   const last = talk.at(-1)!;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, ...(waits && { waits: waits.at }), ...(reads && { reads }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(reads && { reads }),
   };
 };
 
@@ -88,6 +89,13 @@ export class Threads {
   becomes(one: KeptThread, task: Thread["became"][number]): Task["cameFrom"] {
     one.became = [...one.became ?? [], task];
     return { threadId: one.id, begins: shown(one).begins };
+  }
+
+  /** With a message to the Lead of this project. */
+  handOver(one: KeptThread, projectId: string, newest: number): No | undefined {
+    if (!one.talk.some(({ n }) => n === newest)) return ["not_found", "Orchard has no such thing."];
+    one.handedTo = [...(one.handedTo ?? []).filter((to) => to.projectId !== projectId), { projectId, newest, at: new Date().toISOString() }];
+    return undefined;
   }
 
   /** Only an agent that looked has read what waits, some time after its start. */

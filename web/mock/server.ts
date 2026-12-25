@@ -231,9 +231,9 @@ export class Mock {
   }
 
   /** The owner's message without the tap that starts the Lead, as after a restart. */
-  leftForLead(projectId: string, text: string): void {
+  leftForLead(projectId: string, text: string, thread?: T.WithThread): void {
     const talk = this.#talk(projectId);
-    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits" });
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }) });
     this.changed([], [projectId]);
   }
 
@@ -273,6 +273,7 @@ export class Mock {
     const text = body.text?.trim();
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
+    if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
     if (!body.working) {
@@ -289,7 +290,13 @@ export class Mock {
     if (text === undefined && (working || !waits.length)) throw new Refused("invalid", "Write a note, so the next worker knows why.");
     if (!working && lead.needsReview && !body.reviewed)
       throw new Refused("blocked", "The Lead's last run did not end normally, and it had its own logins. Look at what it did and say so first.");
-    if (text !== undefined) this.leftForLead(projectId, text);
+    if (text !== undefined) {
+      const thread = body.thread && this.thread(body.thread.threadId);
+      const no = thread && this.threads.handOver(thread, projectId, body.thread!.newest);
+      if (no) throw new Refused(...no);
+      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest });
+      if (thread) this.changed([], [], [thread.id]);
+    }
     lead.left = 10;
     if (!working) {
       lead.needsReview = false;
@@ -1395,7 +1402,7 @@ export class Mock {
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
     for (const line of list.tasks) {
       const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
-      const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint }).id);
+      const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint, ...(line.cameFrom && { thread: line.cameFrom.threadId }) }).id);
       line.taskId = task.id;
       task.plan.version = 1;
       if (line.flag !== undefined) Object.assign(task.plan, { flag: line.flag, flagByOwner: true });

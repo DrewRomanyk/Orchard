@@ -781,6 +781,16 @@ sent! {
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
+        /// Only for the owner's: the thread that they handed over with it.
+        thread: WithThread,
+    }
+
+    /// The Lead gets the thread up to its message `newest`, to read and not as an instruction.
+    struct WithThread {
+        thread_id: Id,
+        /// `Thread.begins`.
+        begins: String,
+        newest: i64,
     }
 
     struct Design {
@@ -1222,6 +1232,8 @@ sent! {
         run: Run,
         /// The tasks that the owner made of it, oldest first.
         became: Vec<Became>,
+        /// The projects whose Leads the owner handed it to, each with the last time.
+        handed_to: Vec<HandedTo>,
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
@@ -1234,6 +1246,13 @@ sent! {
     struct Became {
         task_id: Id,
         title: String,
+    }
+
+    /// The Lead got the thread up to its message `newest`, and nothing that came after it.
+    struct HandedTo {
+        project_id: Id,
+        newest: i64,
+        at: String,
     }
 
     struct CameFrom {
@@ -1350,6 +1369,8 @@ sent! {
         starts: ProposalStarts,
         /// The task that it became.
         task_id: Id,
+        /// The thread that the Lead made it of. The Host lets it name only one that it was given.
+        came_from: CameFrom,
     }
 
     struct ProposalWait {
@@ -2599,6 +2620,8 @@ received! {
         request_id: RequestId,
         /// Left out, the tap only starts the Lead for the messages that have no answer.
         text: Option<String>,
+        /// Hands over a thread with the text, which it then needs. The text is the wish.
+        thread: Option<UpTo>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -2613,6 +2636,9 @@ received! {
         /// As in `AskLead`.
         pause: Option<i64>,
     }
+
+    /// A thread as far as the page showed it.
+    struct UpTo { thread_id: Id, newest: i64, }
 
     /// All tasks of the list on screen, or nothing.
     struct AcceptProposal {

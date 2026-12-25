@@ -530,6 +530,11 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
         by: s(if state.is_some() { "Drew" } else { "codex" }),
         at: s(AT),
         text: s("What is left?"),
+        thread: state.is_some().then(|| WithThread {
+            thread_id: s("h1"),
+            begins: s("Why is the export slow?"),
+            newest: 4,
+        }),
         state,
     }
 }
@@ -1032,6 +1037,14 @@ pub fn thread(status: LeadStatus) -> Thread {
                 title: s("Cache the export"),
             }],
         },
+        handed_to: match stopped {
+            true => vec![],
+            false => vec![HandedTo {
+                project_id: s("project-1"),
+                newest: 2,
+                at: s(AT),
+            }],
+        },
         // One that stopped reads none.
         reads: (!stopped).then(|| FolderRead {
             folder: s("/Users/drew/bells"),
@@ -1465,6 +1478,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
+            "thread": {"threadId": "h1", "newest": 2},
             "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
         ),
         (
@@ -1517,6 +1531,10 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             phases: vec![s("Implement")],
         }),
         task_id: full.then(|| s("t-1")),
+        came_from: full.then(|| CameFrom {
+            thread_id: s("h1"),
+            begins: s("Why is the export slow?"),
+        }),
     }
 }
 

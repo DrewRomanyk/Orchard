@@ -16,7 +16,7 @@ use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
     LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running,
     Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
-    Undoes,
+    Undoes, Word,
 };
 
 use super::{
@@ -1043,6 +1043,9 @@ impl OwnerDesk for Orchard {
         if let Some(text) = &write.text {
             needs_words("The message", text)?;
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
+        } else if write.thread.is_some() {
+            let why = "Say what the Lead should do with the thread.";
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
@@ -1067,13 +1070,19 @@ impl OwnerDesk for Orchard {
             reviewed: write.reviewed,
             newest: write.newest,
         };
-        let text = write.text.as_deref();
+        let word = write.text.as_deref().map(|says| Word {
+            says,
+            thread: write.thread.as_ref().map(|up_to| store::UpTo {
+                thread: &up_to.thread_id,
+                newest: up_to.newest,
+            }),
+        });
         // What the Lead asks its tool for is its own setting, which the store reads.
         let order = Order {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        let wrote = (self.store).write_to_lead(tap, project, text, shown, &base, order);
+        let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_the_lead)? {
             fault::point("lead started");
             self.launch(handed.worker, account.id, write.signed_in);

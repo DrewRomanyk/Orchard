@@ -343,6 +343,11 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        thread: message.thread.map(|with| WithThread {
+            thread_id: with.thread,
+            begins: with.begins,
+            newest: with.newest,
+        }),
     }
 }
 

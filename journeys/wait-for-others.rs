@@ -17,7 +17,7 @@ use orchard_core::{
 use orchard_store::{
     Ending, Impossible, LeadSaid, LeadShown, LeadStarted, List, NO_RESET, NewWait, Order, Plan,
     Planned, Progress, Proposed, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsShown,
-    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, WaitView, Worker,
+    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, WaitView, Word, Worker,
 };
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -502,7 +502,10 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     };
     order.policy.route = claude.route();
     order.policy.balanced = false;
-    let write = |tap, says, shown| store.write_to_lead(tap, project, says, shown, "base", order);
+    let write = |tap, says: Option<&'static str>, shown| {
+        let says = says.map(Word::from);
+        store.write_to_lead(tap, project, says, shown, "base", order)
+    };
     let nothing = TalkShown::default();
     let no_lead = write(tap(), Some("Hello?"), nothing).await?;
     assert_eq!(no_lead, Tapped::Refused(Refusal::NoLead));
@@ -523,7 +526,7 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         account: "codex",
         ..order
     };
-    let refused = store.write_to_lead(tap(), project, Some("Hm"), nothing, "base", other);
+    let refused = store.write_to_lead(tap(), project, Some("Hm".into()), nothing, "base", other);
     assert_eq!(refused.await?, Tapped::Refused(Refusal::Outdated));
     let refused = write(tap(), Some("  "), nothing).await?;
     assert_eq!(refused, Tapped::Refused(Refusal::NoteNeeded));
@@ -667,7 +670,14 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
     done(lead.await?);
     let write = async |says, shown| {
         store
-            .write_to_lead(tap(), &desk.project, Some(says), shown, "base", order())
+            .write_to_lead(
+                tap(),
+                &desk.project,
+                Some(Word::from(says)),
+                shown,
+                "base",
+                order(),
+            )
             .await
     };
     let lead = done(write("What is left?", TalkShown::default()).await?);
@@ -723,7 +733,14 @@ async fn a_pile_of_messages_is_read_in_parts() -> Result<()> {
             reviewed: false,
         };
         let says = (n + 1).to_string();
-        let write = store.write_to_lead(tap(), &desk.project, Some(&says), shown, "base", order());
+        let write = store.write_to_lead(
+            tap(),
+            &desk.project,
+            Some((&*says).into()),
+            shown,
+            "base",
+            order(),
+        );
         lead = done(write.await?).or(lead);
     }
     let lead = lead.unwrap().worker;
@@ -752,8 +769,14 @@ async fn data_of_number_8_gets_the_conversation_with_the_lead() -> Result<()> {
     let version: i64 = version.fetch_one(&desk.raw).await?;
     assert!(version > 8, "an Orchard of number 8 would open this");
     let shown = TalkShown::default();
-    let wrote =
-        (desk.store).write_to_lead(tap(), &desk.project, Some("Hello"), shown, "base", order());
+    let wrote = (desk.store).write_to_lead(
+        tap(),
+        &desk.project,
+        Some("Hello".into()),
+        shown,
+        "base",
+        order(),
+    );
     assert!(done(wrote.await?).is_some());
     Ok(())
 }
@@ -2169,7 +2192,14 @@ async fn a_lead_and_a_thread_end_when_their_time_is_up_and_a_worker_does_not() -
     let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
     done(lead.await?);
     let (shown, says) = (TalkShown::default(), Some("Plan it."));
-    let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
+    let wrote = store.write_to_lead(
+        tap(),
+        &desk.project,
+        says.map(Word::from),
+        shown,
+        "base",
+        order(),
+    );
     let lead = done(wrote.await?).unwrap().worker;
     let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
     let thread = store.start_thread(tap(), "Why?", None, "base", order());

@@ -72,9 +72,14 @@ pub use sendings::{
 };
 pub use sessions::Role;
 pub use sqlx::Error;
-pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
+pub use talk::{
+    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WithThread,
+    Word,
+};
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
-pub use threads::{Became, CameFrom, Finds, Folder, FolderRead, NewFolder, ReadAt, ThreadView};
+pub use threads::{
+    Became, CameFrom, Finds, Folder, FolderRead, HandedTo, NewFolder, ReadAt, ThreadView,
+};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,

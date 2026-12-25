@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Orchard, Reply, SPACE, brief, fault, lists, runner,
     runs::{Answer, Why, left_out},
-    show,
+    show, threads,
 };
 use crate::{
     Tool,
@@ -727,6 +727,7 @@ impl WorkerDesk for Orchard {
                 conversation: talk.lines.into_iter().map(show::talk).collect(),
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
+                threads: talk.threads.into_iter().map(threads::to_read).collect(),
             });
         }
         if worker.role == Role::Thread {
@@ -766,6 +767,7 @@ impl WorkerDesk for Orchard {
             conversation: vec![],
             conversation_left_out: 0,
             conversation_more: 0,
+            threads: vec![],
         })
     }
 

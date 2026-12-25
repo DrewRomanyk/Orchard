@@ -448,6 +448,7 @@ const PARTS: &[&str] = &[
     "Finding",
     "FolderRead",
     "FoundAt",
+    "HandedTo",
     "HelpOption",
     "LeadOffer",
     "LeadShown",
@@ -475,10 +476,12 @@ const PARTS: &[&str] = &[
     "StopPreview",
     "StopTrial",
     "Take",
+    "UpTo",
     "UpstreamAt",
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
+    "WithThread",
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {

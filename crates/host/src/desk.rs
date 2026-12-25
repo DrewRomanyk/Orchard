@@ -480,7 +480,25 @@ told! {
         /// How many newer ones of the owner wait until these are answered.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_more: i64,
+        /// Only for a Lead. The threads that the owner handed over in that conversation.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<ThreadToRead>,
     }
+
+    /// A talk of the owner with an agent that knows no project.
+    struct ThreadToRead {
+        thread_id: Id,
+        /// What it is, before the agent reads it.
+        note: &'static str,
+        /// Oldest first.
+        messages: Vec<ThreadLine>,
+        /// How many older ones are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        left_out: i64,
+    }
+
+    /// Not called `from`, because an entry with that is what the owner says to this Lead.
+    struct ThreadLine { who: Speaker, at: String, text: String, }
 
     struct Handed {
         #[serde(flatten)]
@@ -863,6 +881,7 @@ taken! {
         workflow: String,
         initiative: Option<Id>,
         flag: Option<String>,
+        thread: Option<Id>,
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,

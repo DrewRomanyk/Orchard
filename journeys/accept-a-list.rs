@@ -20,8 +20,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Aim, Asks, Completing, Ending, Line, LineWait, List, Misfit, NotAccepted, On, Order,
-    Proposed, Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, Worker,
-    Workflow, WorkflowPhase,
+    Proposed, Refusal, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo,
+    Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -63,6 +63,7 @@ fn line(key: &str, title: &str) -> Line {
         workflow: CHANGE.into(),
         initiative: None,
         flag: None,
+        thread: None,
         waits: vec![],
         design: format!("How {title} works"),
         accept: false,
@@ -162,7 +163,7 @@ impl Desk {
     async fn lead_of(&self, project: &str) -> Result<Worker> {
         let lead = (self.store).set_lead(tap(), project, Some("codex"), false, None, None);
         done(lead.await?);
-        let (shown, says) = (TalkShown::default(), Some("Plan the export."));
+        let (shown, says) = (TalkShown::default(), Some("Plan the export.".into()));
         let wrote = (self.store).write_to_lead(tap(), project, says, shown, "base", order());
         Ok(done(wrote.await?).unwrap().worker)
     }
@@ -792,5 +793,68 @@ async fn data_of_number_11_gets_the_lists() -> Result<()> {
     assert!(version > 11, "an Orchard of number 11 would open this");
     let number = desk.sends(&lead, "c1", &example()).await?;
     done(desk.accepts(tap(), number).await?.unwrap());
+    Ok(())
+}
+
+/// The link says where a task comes from, so a Lead cannot name just any thread. The owner reads it
+/// before the tap, and both sides have it afterwards.
+#[tokio::test]
+async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let thread = async |says| -> Result<String> {
+        let begun = store.start_thread(tap(), says, None, "empty", order());
+        Ok(done(begun.await?).0)
+    };
+    let (slow, other) = (
+        thread("Why is it slow?\nTell me.").await?,
+        thread("Other").await?,
+    );
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let newest = store.thread("home", &slow).await?.unwrap().newest;
+    let word = Word {
+        says: "Do that.",
+        thread: Some(UpTo {
+            thread: &slow,
+            newest,
+        }),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), &desk.project, Some(word), shown, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    let from = |thread: &str| {
+        let mut list = example();
+        list.tasks[1].thread = Some(thread.into());
+        list
+    };
+    let refused = async |thread: &str| -> Result<()> {
+        let (list, workflows) = (from(thread), workflows());
+        let sent = store.propose(&lead, "c0", &list, &workflows);
+        let why = Misfit {
+            line: "button".into(),
+            why: Unfit::NotGiven(thread.into()),
+        };
+        assert_eq!(sent.await?, Proposed::Misfit(why));
+        Ok(())
+    };
+    // It has not read it yet.
+    refused(&slow).await?;
+    store.talk_for_lead(&lead, 20).await?.unwrap();
+    refused(&other).await?;
+    refused("h99").await?;
+    let number = desk.sends(&lead, "c1", &from(&slow)).await?;
+    let shown = store.proposal("home", number).await?.unwrap();
+    let begins = BTreeMap::from([(slow.clone(), "Why is it slow?".to_owned())]);
+    assert_eq!(shown.threads, begins);
+    assert_eq!(store.thread("home", &slow).await?.unwrap().became, []);
+
+    let tasks = done(desk.accepts(tap(), number).await?.unwrap());
+    let button = store.task("home", &tasks["button"]).await?.unwrap();
+    assert_eq!(button.came_from.unwrap().thread, slow);
+    let format = store.task("home", &tasks["format"]).await?.unwrap();
+    assert_eq!(format.came_from, None);
+    let became = store.thread("home", &slow).await?.unwrap().became;
+    assert_eq!((became.len(), &became[0].task), (1, &tasks["button"]));
     Ok(())
 }

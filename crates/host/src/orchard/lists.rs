@@ -83,6 +83,7 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         workflow: task.workflow,
         initiative: task.initiative,
         flag: task.flag,
+        thread: task.thread,
         design: task.design.text,
         accept: task.design.accept,
         starts: task.starts.map(|starts| Suggested {
@@ -305,6 +306,12 @@ impl<'a> Names<'a> {
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
+            came_from: line.thread.as_ref().and_then(|thread| {
+                Some(types::CameFrom {
+                    thread_id: thread.clone(),
+                    begins: view.threads.get(thread)?.clone(),
+                })
+            }),
             starts,
             task_id: became.and_then(|decision| decision.tasks.get(&line.key).cloned()),
         }
@@ -330,6 +337,10 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::InitiativeComplete(name) => {
             format!("“{its}” cannot go into “{name}”, because that initiative is complete.")
         }
+        Unfit::NotGiven(thread) => format!(
+            "“{its}” names the thread {thread}, which you did not get. Use a `threadId` from \
+             `threads` in take_messages, or leave `thread` out."
+        ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
             plans::title_of(names.tasks, id)

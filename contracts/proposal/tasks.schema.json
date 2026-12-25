@@ -28,6 +28,7 @@
             "description": "The feature flag that the change ships behind. Left out, there is none.",
             "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
           },
+          "thread": { "$ref": "#/$defs/ref", "description": "The thread that this task comes from, by the `threadId` that take_messages gave. Left out, it comes from none." },
           "waits": {
             "description": "The whole list of what it waits for.",
             "type": "array",

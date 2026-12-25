@@ -14,8 +14,8 @@ use crate::{
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
     projects::dispatch,
-    threads::ReadAt,
-    values::{PhaseFacts, json},
+    threads::{ReadAt, hand_over, read_for_lead},
+    values::{PhaseFacts, json, one_line},
     workers::{Handed, Order, Worker, review, with_pause},
 };
 
@@ -25,6 +25,37 @@ const MOST: i64 = 10;
 /// How many messages without an answer a Lead gets at once. Each has a limited length, so this
 /// limits the whole.
 const AT_ONCE: i64 = 20;
+
+/// What the owner writes to a Lead.
+#[derive(Clone, Copy, Debug)]
+pub struct Word<'a> {
+    pub says: &'a str,
+    /// They hand over this thread with it. The words are the wish, and the thread is only to read.
+    pub thread: Option<UpTo<'a>>,
+}
+
+impl<'a> From<&'a str> for Word<'a> {
+    fn from(says: &'a str) -> Self {
+        Self { says, thread: None }
+    }
+}
+
+/// A thread up to one of its messages.
+#[derive(Clone, Copy, Debug)]
+pub struct UpTo<'a> {
+    pub thread: &'a str,
+    pub newest: i64,
+}
+
+/// The thread that came with a message to a Lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WithThread {
+    pub thread: String,
+    /// The first line of its first message.
+    pub begins: String,
+    /// The Lead gets it up to this message.
+    pub newest: i64,
+}
 
 /// What the owner saw of the Lead and of the conversation when they wrote.
 #[derive(Clone, Copy, Debug, Default)]
@@ -59,6 +90,8 @@ pub struct TalkView {
     pub state: Option<TalkState>,
     /// What the agent who wrote this in a thread had of its folder.
     pub read: Option<ReadAt>,
+    /// What the owner handed to the Lead with this.
+    pub thread: Option<WithThread>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -100,32 +133,38 @@ impl Talk {
     }
 
     /// Its messages in the order that they came, as `m`.
-    fn lines(self) -> String {
+    pub(crate) fn lines(self) -> String {
         let table = self.table();
-        let read = match self {
-            Self::Lead => "",
+        let more = match self {
+            Self::Lead => {
+                " LEFT JOIN thread_handovers x ON x.message=m.seq
+                LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase"
+            }
             Self::Thread => {
                 " LEFT JOIN thread_reads f ON f.space=m.space AND f.phase=m.phase
                     AND f.generation=m.generation AND m.speaker='agent'"
             }
         };
-        let (branch, version) = match self {
-            Self::Lead => ("NULL", "NULL"),
-            Self::Thread => ("f.branch", "f.version"),
+        let what = match self {
+            Self::Lead => {
+                "NULL, NULL, t.id, x.newest, (SELECT b.says FROM thread_messages b
+                    WHERE b.space=x.space AND b.phase=x.phase ORDER BY b.seq LIMIT 1)"
+            }
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL",
         };
         format!(
             "SELECT m.seq, m.written_by, m.says, m.at, CASE
                 WHEN m.speaker<>'owner' THEN NULL
                 WHEN m.answer IS NOT NULL THEN 'answered'
                 WHEN w.state='active' THEN 'with_lead'
-                ELSE 'waits' END, {branch}, {version}
+                ELSE 'waits' END, {what}
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
-                AND w.generation=m.generation{read}"
+                AND w.generation=m.generation{more}"
         )
     }
 
     /// Which of them belong to a project or a thread, by its ID.
-    fn whose(self) -> &'static str {
+    pub(crate) fn whose(self) -> &'static str {
         match self {
             Self::Lead => "m.project=?2",
             Self::Thread => "m.phase=(SELECT t.phase FROM threads t WHERE t.space=?1 AND t.id=?2)",
@@ -133,7 +172,7 @@ impl Talk {
     }
 }
 
-type Row = (
+pub(crate) type Row = (
     i64,
     String,
     String,
@@ -141,9 +180,13 @@ type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
 );
 
-fn view((seq, by, says, at, state, branch, commit): Row) -> TalkView {
+pub(crate) fn view(row: Row) -> TalkView {
+    let (seq, by, says, at, state, branch, commit, thread, newest, begins) = row;
     TalkView {
         seq,
         by,
@@ -157,6 +200,11 @@ fn view((seq, by, says, at, state, branch, commit): Row) -> TalkView {
         read: branch
             .zip(commit)
             .map(|(branch, commit)| ReadAt { branch, commit }),
+        thread: (thread.zip(newest).zip(begins)).map(|((thread, newest), begins)| WithThread {
+            thread,
+            begins: one_line(&begins).into(),
+            newest,
+        }),
     }
 }
 
@@ -169,6 +217,18 @@ pub struct TalkForLead {
     pub left_out: i64,
     /// How many newer ones of the owner wait until it answered these.
     pub more: i64,
+    /// The threads that came with these messages, the one handed over last first.
+    pub threads: Vec<ThreadForLead>,
+}
+
+/// A thread as a Lead reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ThreadForLead {
+    pub thread: String,
+    /// Oldest first, up to the message that the owner handed over.
+    pub lines: Vec<TalkView>,
+    /// How many older ones it does not get.
+    pub left_out: i64,
 }
 
 impl Store {
@@ -182,12 +242,15 @@ impl Store {
         &self,
         tap: Tap<'_>,
         project: &str,
-        says: Option<&str>,
+        word: Option<Word<'_>>,
         shown: TalkShown,
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
-        let says = says.map(str::trim).filter(|says| !says.is_empty());
+        let says = word
+            .map(|word| word.says.trim())
+            .filter(|says| !says.is_empty());
+        let thread = word.and_then(|word| word.thread);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
             (
@@ -197,6 +260,10 @@ impl Store {
                 shown.newest,
             ),
         ));
+        let what = match thread {
+            None => what,
+            Some(UpTo { thread, newest }) => json(&(what, thread, newest)),
+        };
         let what = with_pause(what, order.pause);
         let space = tap.space;
         let mut tx = self.write().await?;
@@ -236,7 +303,7 @@ impl Store {
         if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
             return Ok(Refusal::Outdated.into());
         }
-        if says.is_none() && (working || !unanswered) {
+        if says.is_none() && (working || !unanswered || thread.is_some()) {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
@@ -254,17 +321,22 @@ impl Store {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
         if let Some(says) = says {
-            sqlx::query(
+            let message: i64 = sqlx::query_scalar(
                 "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
-                VALUES (?,?,'owner',?,?,?)",
+                VALUES (?,?,'owner',?,?,?) RETURNING seq",
             )
             .bind(space)
             .bind(project)
             .bind(tap.owner)
             .bind(says)
             .bind(&lead.phase)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
+            if let Some(up_to) = thread
+                && !hand_over(&mut tx, space, message, up_to).await?
+            {
+                return Ok(Refusal::Missing.into());
+            }
         }
         let mut handed = None;
         if !working {
@@ -432,10 +504,14 @@ impl Store {
         .bind(last)
         .fetch_all(&mut *tx)
         .await?;
+        let left_out = all - rows.len() as i64;
+        let lines: Vec<_> = rows.into_iter().map(view).collect();
+        let threads = read_for_lead(&mut tx, lead, &lines).await?;
         tx.commit().await?;
         Ok(Some(TalkForLead {
-            left_out: all - rows.len() as i64,
-            lines: rows.into_iter().map(view).collect(),
+            threads,
+            left_out,
+            lines,
             more: (waits - AT_ONCE).max(0),
         }))
     }
