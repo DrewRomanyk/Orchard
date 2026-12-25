@@ -214,6 +214,7 @@ impl Orchard {
         let usable = all.worth_waiting_for();
         if !self.store.end_waits(SPACE, &usable, now).await?.is_empty() {
             self.changed();
+            self.maybe_free.notify_one();
         }
         let mut due: BTreeMap<String, Vec<ToLook>> = BTreeMap::new();
         for one in linked {
@@ -645,7 +646,7 @@ fn link(view: &LinkView) -> ArtifactLink {
 }
 
 /// `version` is the present one of the artifact.
-fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
+pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
     let sorts = known.into_iter().flat_map(|known| &known.kind.entries);
     let mut sorts = sorts.filter(|(name, _)| *name == view.sort);
     ArtifactEntry {

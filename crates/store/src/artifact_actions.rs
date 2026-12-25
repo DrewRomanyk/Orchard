@@ -1,7 +1,7 @@
 //! What Orchard does to things outside. Each action is saved as running before the program of its kind
 //! starts, so after a crash everybody knows that it may have happened.
 
-use orchard_core::artifact::Values;
+use orchard_core::{RunFor, artifact::Values};
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -10,10 +10,13 @@ use crate::{
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
-    values::{from_json, json, new_id},
+    leads::may_act,
+    values::{PhaseFacts, from_json, json, new_id},
+    workers::Worker,
 };
 
 const MOST_ACTIONS: i64 = 50;
+const MOST_WANTED: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {
@@ -117,6 +120,35 @@ pub struct Made<'a> {
     pub theirs: &'a str,
     pub title: &'a str,
     pub link: Option<&'a str>,
+}
+
+/// What an agent wants done. The owner answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct WantedAction<'a> {
+    pub artifact: &'a str,
+    pub action: &'a str,
+    pub input: &'a Values,
+    /// The reading that the agent decided on.
+    pub reading: i64,
+    pub digest: &'a str,
+    pub words: &'a ActionWords,
+    pub why: &'a str,
+    /// The same call again is the same draft, also after it was answered.
+    pub call: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// It waits for the owner now, or the same one did already.
+    There(String),
+    Fenced,
+    /// It is not linked to a task of this agent.
+    NotLinked,
+    /// The artifact has this reading now.
+    Newer(i64),
+    /// So many wait there for the owner that another one only hides them.
+    TooMany,
+    Refused(Refusal),
 }
 
 /// How an action ended.
@@ -239,7 +271,7 @@ impl Store {
                 draft.to_owned()
             }
             None => {
-                let id = new_id(&mut *tx, "x").await?;
+                let id = new_id(&mut tx, "x").await?;
                 sqlx::query(
                     "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
                         words,operation,state,by,at,decided_by,decided_at,again_of)
@@ -265,6 +297,105 @@ impl Store {
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
+    }
+
+    /// An agent wants something done, and leaves that to the owner.
+    pub async fn propose_action(
+        &self,
+        worker: &Worker,
+        new: WantedAction<'_>,
+        now: i64,
+    ) -> Result<Wanted> {
+        let space = &*worker.space;
+        let mut tx = self.write().await?;
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(Wanted::Fenced);
+        }
+        let call = json(&(&worker.phase, worker.generation, new.call));
+        let same: Option<String> =
+            sqlx::query_scalar("SELECT id FROM artifact_actions WHERE space=? AND proposed_by=?")
+                .bind(space)
+                .bind(&call)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(same) = same {
+            return Ok(Wanted::There(same));
+        }
+        let facts = PhaseFacts::read(&mut tx, space, &worker.phase).await?;
+        let (by, own, project) = match facts.map(|facts| facts.is_for) {
+            Some(RunFor::Task { task, project }) => (ActionBy::Agent, Some(task), project),
+            Some(RunFor::Lead { project }) => (ActionBy::Lead, None, project),
+            _ => return Ok(Wanted::NotLinked),
+        };
+        let task: Option<String> = sqlx::query_scalar(
+            "SELECT l.task FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND t.project=?3
+            AND (?4 IS NULL OR l.task=?4) ORDER BY l.at, l.id LIMIT 1",
+        )
+        .bind(space)
+        .bind(new.artifact)
+        .bind(project)
+        .bind(own)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(task) = task else {
+            return Ok(Wanted::NotLinked);
+        };
+        if let Some(why) = Touches::Task(&task).refused(&mut tx, space).await? {
+            return Ok(Wanted::Refused(why));
+        }
+        let (version, reading, gone): (String, i64, bool) =
+            sqlx::query_as("SELECT version, reading, gone FROM artifacts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(new.artifact)
+                .fetch_one(&mut *tx)
+                .await?;
+        if reading != new.reading || gone {
+            return Ok(Wanted::Newer(reading));
+        }
+        let input = values_json(new.input);
+        let open: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT id, action=? AND input=? AND version=? FROM artifact_actions
+            WHERE space=? AND artifact=? AND state='asks'",
+        )
+        .bind(new.action)
+        .bind(&input)
+        .bind(&version)
+        .bind(space)
+        .bind(new.artifact)
+        .fetch_all(&mut *tx)
+        .await?;
+        if let Some((same, _)) = open.iter().find(|(_, is_same)| *is_same) {
+            return Ok(Wanted::There(same.clone()));
+        }
+        if open.len() >= MOST_WANTED {
+            return Ok(Wanted::TooMany);
+        }
+        let id = new_id(&mut tx, "x").await?;
+        sqlx::query(
+            "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
+                state,by,proposed_by,task,why,at)
+            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(&id)
+        .bind(new.artifact)
+        .bind(new.action)
+        .bind(input)
+        .bind(version)
+        .bind(new.digest)
+        .bind(json(new.words))
+        .bind(by.name())
+        .bind(call)
+        .bind(task)
+        .bind(new.why)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Wanted::There(id))
     }
 
     /// Keep how it ended, with the link to what it made. `false` if it ended before, or if the owner

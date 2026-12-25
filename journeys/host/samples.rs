@@ -308,6 +308,7 @@ pub fn full_phase() -> Phase {
         }),
         handoff_blocked: Some(s("The last worker may still run.")),
         chosen_before: Some(vec![chosen_before()]),
+        waits_for: Some(phase_wait()),
         ..phase()
     }
 }
@@ -1305,6 +1306,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
             "version": "9c1d", "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
         ),
+        (
+            "SetRule",
+            json!({"requestId": "1", "kindId": "example/switch-file", "action": "set_percent", "taskId": "t-1",
+            "artifactId": "artifact-1", "who": "by_itself", "conditions": [{"field": "test", "is": "passed"}],
+            "input": [{"name": "percent", "from": "percent", "step": 10, "atMost": 50}], "everyHours": 24,
+            "shown": "f1", "number": 0}),
+        ),
+        ("EndRules", json!({"requestId": "1"})),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
         ("Unlink", json!({"requestId": "1", "number": 1})),
@@ -1836,6 +1845,7 @@ pub fn an_account() -> Account {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
+        artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
             number: 3,
             account_id: s("codex"),

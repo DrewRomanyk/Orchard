@@ -39,6 +39,7 @@ mod workers;
 
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
+    Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
@@ -510,6 +511,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "DROP TABLE IF EXISTS subscriptions",
             "DROP TABLE IF EXISTS automatic_batches",
             "DROP TABLE IF EXISTS chosen_people",
+            // It did not know that a wait also saves.
+            "DROP TRIGGER IF EXISTS calls_save",
         ] {
             tx.execute(old).await?;
         }

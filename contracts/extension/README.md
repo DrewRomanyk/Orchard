@@ -8,9 +8,9 @@ An extension is a program that looks at something and reports what it saw. It ha
 |---|---|
 | `command` | Program and arguments, never a shell string. A part that starts with `./` is a file in the extension's folder. No other part may contain a path. |
 | `observes` | The type of artifact it looks at |
-| `reports` | The only event kinds it may report: `check_changed` and kinds of its own. Only `check_changed` means something to Orchard, and nothing reads the others yet. |
+| `reports` | The only event kinds it may report: `check_changed` and kinds of its own |
 
-What stands outside, such as a pull request, is an [artifact](../artifact/README.md) and no extension.
+Only `check_changed` means something to Orchard, and nothing reads the others yet. What stands outside, such as a pull request, is an [artifact](../artifact/README.md) and no extension.
 
 ## One run
 

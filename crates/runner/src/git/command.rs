@@ -52,8 +52,7 @@ const SETTINGS: &[(&str, &str)] = &[
 ];
 
 /// Before 2.41 git does not know `GIT_ATTR_SOURCE` and says nothing. The files of a project could
-/// then change what is saved. The extension stack-watch needs `show-ref --exists` from 2.43, and
-/// one number is easier to keep than two.
+/// then change what is saved. Orchard is tested with 2.43 and newer.
 const OLDEST: (u32, u32) = (2, 43);
 
 /// Refuses a git that is too old, by what `git version` prints.

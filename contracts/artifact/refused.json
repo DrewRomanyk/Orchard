@@ -29,5 +29,7 @@
   { "why": "a panel that says yes", "file": "panel", "change": { "method": "orchard/approve" } },
   { "why": "a panel that names an artifact", "file": "panel", "change": { "params": { "action": "set_percent", "input": {}, "artifact": "other" } } },
   { "why": "a panel that opens a script", "file": "panel", "change": { "method": "ui/open-link", "params": { "url": "javascript:alert(1)" } } },
-  { "why": "a panel that calls a tool", "file": "panel", "change": { "method": "tools/call", "params": { "name": "merge", "arguments": {} } } }
+  { "why": "a panel that calls a tool", "file": "panel", "change": { "method": "tools/call", "params": { "name": "merge", "arguments": {} } } },
+  { "why": "a title for something that is not one of the values", "file": "kind.json", "change": { "fields": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"], "valueTitles": { "half": "in part" } }] } },
+  { "why": "a form that begins with a field that is not there", "file": "kind.json", "change": { "actions": [{ "name": "set", "title": "Set", "says": "Sets it.", "input": [{ "name": "percent", "title": "Percent", "type": "number", "startsWith": "share" }], "changes": "It is set.", "protects": "Nothing.", "seenByOthers": false, "canBeUndone": true }] } }
 ]

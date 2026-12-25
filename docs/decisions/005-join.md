@@ -76,6 +76,18 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
 | `POST /api/accounts/:id/take-back` | `at` | `stops`, the same |
+| `POST /api/kinds/:kind/agree` | `shown` | |
+| `POST /api/kinds/:kind/take-back` | `at` | |
+| `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
+| `POST /api/artifacts` | | `kindId` `theirs` `taskId` `role` `wants` `phaseId` |
+| `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
+| `POST /api/artifacts/:id/look` | | |
+| `POST /api/artifacts/:id/act` | `version` `shown` `proposal` `againOf` | `action` `input` |
+| `POST /api/actions/:id/decline` | | |
+| `POST /api/actions/:id/settle` | | `happened` |
+| `POST /api/links/:id` | `number` | `role` `wants` `phaseId` |
+| `POST /api/links/:id/unlink` | `number` | |
+| `POST /api/links/:id/news` | `news` | `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks` `reviewed`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |

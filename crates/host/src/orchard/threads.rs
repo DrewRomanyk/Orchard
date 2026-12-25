@@ -260,6 +260,7 @@ impl Orchard {
         Ok(Some(Digest {
             messages: vec![],
             questions: vec![],
+            artifacts: vec![],
             results: vec![],
             news: vec![],
             news_left_out: 0,

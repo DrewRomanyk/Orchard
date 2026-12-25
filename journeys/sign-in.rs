@@ -1067,6 +1067,16 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/readers/:id/take-back",
             // It starts and decides nothing, and an old page cannot take back what a newer one said.
             "POST /api/threads/:id/seen",
+            // The person or the artifact is named by the ID that its source gave it, and a second time
+            // changes nothing.
+            "POST /api/kinds/:kind/people",
+            "POST /api/artifacts",
+            // The same as for a thread, and a look changes nothing outside.
+            "POST /api/artifacts/:id/seen",
+            "POST /api/artifacts/:id/look",
+            // Nobody can change a draft or an unsure action, and the store refuses one that is over.
+            "POST /api/actions/:id/decline",
+            "POST /api/actions/:id/settle",
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",

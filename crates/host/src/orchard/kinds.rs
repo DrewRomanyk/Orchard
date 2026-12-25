@@ -361,7 +361,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
     }
 }
 
-fn action(action: &packs::KindAction) -> KindAction {
+pub(super) fn action(action: &packs::KindAction) -> KindAction {
     let input = action.inputs.iter().map(|input| KindInput {
         name: input.name.clone(),
         title: input.title.clone(),

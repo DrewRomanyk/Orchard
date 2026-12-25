@@ -257,7 +257,7 @@ impl Orchard {
 }
 
 /// The words of the kind for exactly this one, as the owner reads them before the yes.
-fn words(action: &OfAction, input: &Values, acts_as: Option<String>) -> ActionWords {
+pub(super) fn words(action: &OfAction, input: &Values, acts_as: Option<String>) -> ActionWords {
     let filled = |text: &str| filled(text, &action.inputs, input);
     ActionWords {
         title: action.title.clone(),
@@ -271,7 +271,7 @@ fn words(action: &OfAction, input: &Values, acts_as: Option<String>) -> ActionWo
 }
 
 /// What somebody wants an action to get, if the kind takes it.
-fn read_input(action: &OfAction, given: Vec<InputValue>) -> Reply<Values> {
+pub(super) fn read_input(action: &OfAction, given: Vec<InputValue>) -> Reply<Values> {
     let mut input = Values::new();
     let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
     for InputValue { name, value } in given {
@@ -298,7 +298,7 @@ fn read_input(action: &OfAction, given: Vec<InputValue>) -> Reply<Values> {
     }
 }
 
-fn shown(view: ActionView) -> ArtifactAction {
+pub(super) fn shown(view: ActionView) -> ArtifactAction {
     let input = view.input.iter().map(|(name, value)| InputValue {
         name: name.clone(),
         value: scalar(value),
