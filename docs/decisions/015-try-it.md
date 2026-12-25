@@ -129,7 +129,7 @@ Orchard gives the number back only after it has taken the link away, also when t
 
 **Orchard passes every connection on** and does not look at `Host` or `Origin`. So another page that is open in the owner's browser can reach the program as well, on a Mac too, and the page of the try can use the browser's own network. There is no check of `Host`, because a real page may well use a name of its own.
 
-**Known limits:** in WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And if a program on the owner's laptop has the number at one of the two addresses, the browser can meet it in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses and end if one is taken.
+**Known limits:** a program that closes only its sending side, which browsers do not do, is cut off if the server then pauses for more than 10 seconds. In WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And if a program on the owner's laptop has the number at one of the two addresses, the browser can meet it in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses and end if one is taken.
 
 **Tried with Orchard's own page:** on 2026-12-24, on Ubuntu under WSL with Chromium 161 on the same computer. The link opened "Needs you" from a result in 0.6 seconds, with 170 requests and the live connection of Vite. Fifteen reloads lost nothing. A browser on another computer was not tried.
 
