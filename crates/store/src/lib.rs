@@ -1,15 +1,17 @@
-mod actions;
+mod artifact_actions;
+mod artifact_links;
+mod artifacts;
 mod beforehand;
 mod board;
 mod checks;
 mod commands;
-mod comments;
 mod copy;
 mod drafts;
 mod drops;
 mod events;
 mod host;
 mod initiatives;
+mod kinds;
 mod lead_accepts;
 mod leads;
 mod left_out;
@@ -35,21 +37,29 @@ mod who_accepts;
 mod words;
 mod workers;
 
-pub use actions::{Act, Outcome as ActionOutcome};
+pub use artifact_actions::{
+    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
+};
+pub use artifact_links::{
+    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
+    TaskNews, ToContinue, Waiting, WaitsFor,
+};
+pub use artifacts::{
+    ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, Seen, ToLook, WholeArtifact,
+};
 pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use comments::Who;
 pub use copy::{NotStopped, copy_data, data_number, not_stopped, now_on_the_clock, on_the_clock};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
-pub use events::{Change, CheckResult, Head, Recorded, Saved, Snapshot, Watch};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing, Worked,
 };
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
@@ -148,7 +158,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 40;
+pub const VERSION: i64 = 41;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -161,6 +171,9 @@ const REVIEWS: i64 = 28;
 
 /// The version that says which runs had a closed room.
 const ROOMS: i64 = 34;
+
+/// The version that brought artifacts, in the place of a design that no Host ever used.
+const ARTIFACTS: i64 = 41;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -485,6 +498,21 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     if version < ROOMS {
         tx.execute("DROP VIEW IF EXISTS ran_on").await?;
+    }
+    if version < ARTIFACTS {
+        for old in [
+            "DROP VIEW IF EXISTS phase_facts",
+            "DROP VIEW IF EXISTS chosen_events",
+            "DROP VIEW IF EXISTS new_commits",
+            "DROP TABLE IF EXISTS actions",
+            "DROP TABLE IF EXISTS grants",
+            "DROP TABLE IF EXISTS heads",
+            "DROP TABLE IF EXISTS subscriptions",
+            "DROP TABLE IF EXISTS automatic_batches",
+            "DROP TABLE IF EXISTS chosen_people",
+        ] {
+            tx.execute(old).await?;
+        }
     }
     rebuild::phases(&mut tx).await?;
     // The view says whether it is the old one, because data can have this number from another build.

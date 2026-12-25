@@ -58,6 +58,42 @@ pub struct Field {
     pub per_version: bool,
 }
 
+/// How a task gets an event of an artifact that is linked to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// It is on the page and goes to nobody.
+    Observe,
+    /// It goes along with the next messages of the task's agent.
+    Batch,
+    /// It also ends a wait.
+    Wake,
+}
+
+impl How {
+    pub const ALL: [Self; 3] = [Self::Observe, Self::Batch, Self::Wake];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Observe => "observe",
+            Self::Batch => "batch",
+            Self::Wake => "wake",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|how| how.name() == name)
+    }
+
+    /// For one of [`OWN_EVENTS`], which no kind suggests.
+    pub fn of_own(event: &str) -> Option<Self> {
+        match event {
+            GONE => Some(Self::Wake),
+            GAP => Some(Self::Batch),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum When {
     Changes(String),
@@ -92,6 +128,32 @@ pub struct Entry {
     pub text: String,
     /// The version that it is about.
     pub about: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub title: String,
+    pub link: Option<String>,
+    pub acts_as: Option<String>,
+    /// What counts for news.
+    pub reading: Reading,
+    /// Who wrote each of its entries, in the same order.
+    pub signed: Vec<Signed>,
+    /// For the panel, as JSON.
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signed {
+    /// The account, as the source knows it. Without one nobody knows who wrote it.
+    pub by_id: Option<String>,
+    pub by: Option<String>,
+    pub at: Option<String>,
+    pub link: Option<String>,
+    /// Where in the artifact it stands, such as a file and a line.
+    pub place: Option<String>,
+    /// The entry that it answers.
+    pub reply_to: Option<String>,
 }
 
 /// What Orchard remembers for the next comparison.
@@ -523,6 +585,9 @@ impl Limit {
     }
 }
 
+/// The words of the kind for the values of a choice.
+pub type ValueTitles = BTreeMap<String, String>;
+
 /// One input of an action, as its kind describes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
@@ -530,9 +595,13 @@ pub struct Input {
     pub title: String,
     pub of: Type,
     pub values: Vec<String>,
+    /// How to say a value. One that is not here stands for itself.
+    pub value_titles: ValueTitles,
     pub at_least: Option<f64>,
     pub at_most: Option<f64>,
     pub optional: bool,
+    /// The field whose value its form begins with. What the owner sends counts.
+    pub starts_with: Option<String>,
 }
 
 impl Input {
@@ -578,6 +647,7 @@ pub struct Titled {
     pub field: Field,
     pub title: String,
     pub values: Vec<String>,
+    pub value_titles: ValueTitles,
 }
 
 /// Whether a choice of the owner fits the action. The error is one sentence.
@@ -657,7 +727,7 @@ pub fn says(choice: &Choice, action: &str, inputs: &[Input], fields: &[Titled]) 
             least.into_iter().chain(most).collect::<Vec<_>>()
         };
         let what = match limit {
-            Limit::Is(value) => shown(value),
+            Limit::Is(value) => shown(value, &input.value_titles),
             Limit::Open => "open".into(),
             Limit::Within { at_least, at_most } => match bounds(at_least, at_most) {
                 none if none.is_empty() => "any number".into(),
@@ -703,18 +773,25 @@ pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
     let field = fields.iter().find(|one| one.field.name == condition.field);
     let title = field.map_or(&condition.field, |one| &one.title);
     match &condition.test {
-        Test::Is(value) => format!("{title} is {}", shown(value)),
+        Test::Is(value) => {
+            let value = field.map_or_else(
+                || shown(value, &ValueTitles::new()),
+                |one| shown(value, &one.value_titles),
+            );
+            format!("{title} is {value}")
+        }
         Test::AtLeast(n) => format!("{title} is at least {n}"),
         Test::AtMost(n) => format!("{title} is at most {n}"),
     }
 }
 
-pub fn shown(value: &Value) -> String {
+/// A value in words. Whatever is stored, compared or sent keeps the value itself.
+pub fn shown(value: &Value, titles: &ValueTitles) -> String {
     match value {
         Value::YesNo(true) => "yes".into(),
         Value::YesNo(false) => "no".into(),
         Value::Number(n) => n.to_string(),
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => titles.get(text).unwrap_or(text).clone(),
     }
 }
 
@@ -726,11 +803,14 @@ pub fn filled(sentence: &str, inputs: &[Input], given: &Values) -> String {
     // One pass, so what an input says is never filled in again.
     while let Some((before, after)) = rest.split_once('{') {
         text += before;
-        let named = after.split_once('}');
-        let named = named.filter(|(name, _)| inputs.iter().any(|input| input.name == *name));
+        let named = after.split_once('}').and_then(|(name, after)| {
+            let input = inputs.iter().find(|input| input.name == name)?;
+            Some((input, after))
+        });
         match named {
-            Some((name, after)) => {
-                text += &given.get(name).map_or_else(|| "–".into(), shown);
+            Some((input, after)) => {
+                let value = given.get(&input.name);
+                text += &value.map_or_else(|| "–".into(), |v| shown(v, &input.value_titles));
                 rest = after;
             }
             None => {

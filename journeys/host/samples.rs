@@ -1284,6 +1284,36 @@ fn new_wait() -> Value {
 
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
+        ("AgreeToKind", json!({"requestId": "1", "shown": "f1"})),
+        ("TakeBackKind", json!({"requestId": "1", "at": AT})),
+        (
+            "ChoosePerson",
+            json!({"requestId": "1", "person": "kim", "name": "Kim", "choose": true}),
+        ),
+        (
+            "LinkArtifact",
+            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json",
+            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1"}),
+        ),
+        (
+            "ChangeLink",
+            json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
+            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1"}),
+        ),
+        (
+            "ActOnArtifact",
+            json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
+            "version": "9c1d", "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
+        ),
+        ("DeclineAction", json!({"requestId": "1"})),
+        ("SettleAction", json!({"requestId": "1", "happened": true})),
+        ("Unlink", json!({"requestId": "1", "number": 1})),
+        ("LookAgain", json!({"requestId": "1"})),
+        ("SeeNews", json!({"requestId": "1", "newest": 7})),
+        (
+            "HandleNews",
+            json!({"requestId": "1", "news": [7], "send": true}),
+        ),
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
         (
             "TakeBackYes",
@@ -1847,4 +1877,326 @@ pub fn full_task() -> Task {
 
 pub fn log() -> Vec<LogLine> {
     vec![log_line(LogKind::Said)]
+}
+
+pub fn percent() -> KindInput {
+    KindInput {
+        name: s("percent"),
+        title: s("Percent"),
+        of: FieldType::Number,
+        values: vec![],
+        value_titles: BTreeMap::new(),
+        optional: false,
+        starts_with: Some(s("percent")),
+        at_least: Some(Scalar::Number(0.into())),
+        at_most: Some(Scalar::Number(100.into())),
+    }
+}
+
+pub fn passed() -> Condition {
+    Condition {
+        field: s("test"),
+        is: Some(Scalar::Text(s("passed"))),
+        at_least: None,
+        at_most: None,
+    }
+}
+
+pub fn kind() -> Kind {
+    let field = |name: &str, title: &str, of, values: &[&str]| KindField {
+        name: s(name),
+        title: s(title),
+        of,
+        closed: of != FieldType::Text,
+        values: values.iter().map(|value| s(value)).collect(),
+        value_titles: values
+            .iter()
+            .map(|one| (s(one), one.replace('_', " ")))
+            .collect(),
+    };
+    Kind {
+        id: s("example/switch-file"),
+        version: s("1.0.0"),
+        title: s("Switch in a file"),
+        description: s("One switch of a program that stands in a JSON file on this computer."),
+        folder: s("/Users/drew/kinds/switch-file"),
+        own: false,
+        command: s("node ./main.mjs"),
+        reaches: vec![s(
+            "Reads and writes the files that you name, and nothing else.",
+        )],
+        shown: s("f1"),
+        finds: vec![KindFinds {
+            says: s("The full path of its file"),
+            example: s("/home/kim/shop/new-menu.switch.json"),
+        }],
+        fields: vec![
+            field("percent", "People who get it", FieldType::Number, &[]),
+            field("test", "Test", FieldType::Choice, &["passed", "failed"]),
+        ],
+        entries: vec![KindEntry {
+            name: s("remark"),
+            title: s("Remark"),
+        }],
+        events: vec![KindEvent {
+            name: s("test_failed"),
+            says: s("The test failed"),
+            suggests: How::Wake,
+        }],
+        actions: vec![kind_action()],
+        moments: vec![s("result_accepted")],
+        has_panel: true,
+        changed: vec![s("main.mjs")],
+        people: vec![ChosenPerson {
+            id: s("kim"),
+            name: s("Kim"),
+        }],
+        everyone: false,
+        icon: Some(s("switch")),
+        token: Some(s("switch-login token")),
+        agreed_at: Some(s(AT)),
+        yes_at: Some(s(AT)),
+        why: Some(s("It got no token.")),
+    }
+}
+
+pub fn kind_action() -> KindAction {
+    KindAction {
+        name: s("set_percent"),
+        title: s("Change how many people get it"),
+        says: s("Writes the new number into the file."),
+        input: vec![percent()],
+        changes: s("{percent} % of the people get it."),
+        protects: s("The switch still says what it said when you looked."),
+        suggests: vec![passed()],
+        seen_by_others: true,
+        can_be_undone: true,
+        risk: Some(s("If another program writes the file, one change is lost.")),
+    }
+}
+
+pub fn kinds() -> Kinds {
+    Kinds {
+        refused: vec![refused(FolderKind::Kind)],
+        missing: vec![s("example/letter")],
+        attached: vec![kind()],
+        folder: s("/Users/drew/orchard/kinds"),
+    }
+}
+
+pub fn found() -> Found {
+    Found {
+        found: vec![found_artifact()],
+        problems: vec![s(
+            "Switch in a file could not find it. There is no such file.",
+        )],
+    }
+}
+
+pub fn found_artifact() -> FoundArtifact {
+    FoundArtifact {
+        kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
+        title: s("New menu"),
+        link: Some(s("https://shop.test/new-menu")),
+        artifact_id: Some(s("artifact-1")),
+    }
+}
+
+pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
+    ArtifactSummary {
+        id: s("artifact-1"),
+        kind_id: s("example/switch-file"),
+        kind: s("Switch in a file"),
+        title: s("New menu"),
+        state,
+        reading: 3,
+        fields: vec![artifact_field()],
+        links: vec![artifact_link()],
+        asks: 1,
+        unseen: 2,
+        icon: Some(s("switch")),
+        link: Some(s("https://shop.test/new-menu")),
+        version: Some(s("9c1d")),
+        acts_as: Some(s("kim")),
+        read_at: Some(s(AT)),
+        why: Some(s("The file cannot be read as JSON.")),
+        why_since: Some(s(AT)),
+    }
+}
+
+pub fn artifact_field() -> ArtifactField {
+    ArtifactField {
+        name: s("test"),
+        title: s("Test"),
+        of: FieldType::Choice,
+        value: Some(Scalar::Text(s("passed"))),
+        value_title: Some(s("went well")),
+        tone: Some(Tone::Good),
+    }
+}
+
+pub fn artifact_link() -> ArtifactLink {
+    ArtifactLink {
+        id: s("link-1"),
+        task_id: s("t-1"),
+        role: s("The switch of the new menu"),
+        wants: vec![Wanted {
+            event: s("test_failed"),
+            how: How::Wake,
+        }],
+        by: ActionBy::Agent,
+        confirmed: false,
+        number: 1,
+        phase_id: Some(s("p-1")),
+    }
+}
+
+pub fn artifact_entry() -> ArtifactEntry {
+    ArtifactEntry {
+        id: s("r1"),
+        sort: s("Remark"),
+        text: s("Why so slow?"),
+        edited: false,
+        ours: false,
+        by: Some(s("Kim")),
+        by_id: Some(s("kim")),
+        at: Some(s(AT)),
+        link: Some(s("https://shop.test/new-menu#r1")),
+        older_version: Some(s("8b0c")),
+        place: Some(s("src/menu.ts:12")),
+        reply_to: Some(s("r0")),
+    }
+}
+
+pub fn artifact_news() -> ArtifactNews {
+    ArtifactNews {
+        id: 7,
+        event: s("test_failed"),
+        says: s("The test failed"),
+        at: s(AT),
+        reading: 3,
+        version: Some(s("9c1d")),
+        was: Some(Scalar::Text(s("went well"))),
+        is: Some(Scalar::Text(s("failed"))),
+        entry: Some(artifact_entry()),
+    }
+}
+
+pub fn artifact() -> Artifact {
+    Artifact {
+        summary: artifact_summary(ArtifactState::Known),
+        entries: vec![artifact_entry()],
+        more: true,
+        news: vec![artifact_news()],
+        actions: vec![artifact_action(ActionState::Did)],
+        rules: vec![RuleHere {
+            project_id: s("pr-1"),
+            number: 1,
+            action: s("set_percent"),
+            who: WhoMay::ByItself,
+            says: s("By itself: Change how many people get it, if Test is passed."),
+            conditions: vec![ConditionHere {
+                says: s("Test is passed"),
+                holds: Some(true),
+            }],
+            rests: Some(s("The files of its kind have changed.")),
+        }],
+        data: s("{\"history\":[5,10]}"),
+        panel: Some(PanelAt {
+            address: s("p1"),
+            version: s("f1"),
+        }),
+        began_again_at: Some(s(AT)),
+    }
+}
+
+pub fn artifact_action(state: ActionState) -> ArtifactAction {
+    ArtifactAction {
+        id: s("action-1"),
+        artifact_id: s("artifact-1"),
+        artifact: s("New menu"),
+        action: s("set_percent"),
+        title: s("Change how many people get it"),
+        input: vec![InputValue {
+            name: s("percent"),
+            value: Scalar::Number(25.into()),
+        }],
+        changes: s("25 % of the people get it."),
+        protects: s("The switch still says what it said when you looked."),
+        version: s("9c1d"),
+        state,
+        by: ActionBy::Agent,
+        at: s(AT),
+        seen_by_others: true,
+        can_be_undone: true,
+        acts_as: Some(s("kim")),
+        risk: Some(s("If another program writes the file, one change is lost.")),
+        task_id: Some(s("t-1")),
+        why: Some(s("The test passed.")),
+        decided_by: Some(s("Drew")),
+        rule: Some(s("By itself: Change how many people get it.")),
+        decided_at: Some(s(AT)),
+        ended_at: Some(s(AT)),
+        says: Some(s("25 % of the people get it now.")),
+        made: Some(s("artifact-2")),
+        again_of: Some(s("action-0")),
+    }
+}
+
+pub fn action_rule() -> ActionRule {
+    ActionRule {
+        kind_id: s("example/switch-file"),
+        action: s("set_percent"),
+        title: s("Change how many people get it"),
+        who: WhoMay::ByItself,
+        conditions: vec![passed()],
+        input: vec![InputLimit {
+            name: s("percent"),
+            is: None,
+            from: Some(s("percent")),
+            step: Some(Scalar::Number(10.into())),
+            at_least: None,
+            at_most: Some(Scalar::Number(50.into())),
+        }],
+        says: s("By itself: Change how many people get it, if Test is passed."),
+        by: s("Drew"),
+        at: s(AT),
+        number: 1,
+        task_id: Some(s("t-1")),
+        artifact_id: Some(s("artifact-1")),
+        every_hours: Some(24),
+        rests: Some(s("The files of its kind have changed.")),
+    }
+}
+
+pub fn rules() -> Rules {
+    Rules {
+        rules: vec![action_rule()],
+    }
+}
+
+pub fn task_artifact() -> TaskArtifact {
+    TaskArtifact {
+        link_id: s("link-1"),
+        artifact: artifact_summary(ArtifactState::Known),
+        held: vec![artifact_news()],
+        waiting: vec![artifact_news()],
+        asks_again: true,
+    }
+}
+
+pub fn phase_wait() -> PhaseWait {
+    PhaseWait {
+        on: vec![WaitsOn {
+            artifact_id: s("artifact-1"),
+            title: s("New menu"),
+            events: vec![s("test_failed")],
+        }],
+        since: s(AT),
+        until: s(AT),
+        ends_at: Some(s(AT)),
+        ended: Some(s("New menu is gone.")),
+        needs_tap: Some(s("Codex starts nothing by itself.")),
+    }
 }

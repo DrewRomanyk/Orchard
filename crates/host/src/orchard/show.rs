@@ -57,6 +57,12 @@ pub struct Around {
     pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
+    /// The wait of the last run of a phase for something outside, by phase.
+    pub news_waits: BTreeMap<String, store::NewsWaitView>,
+    /// News of artifacts that the owner has to look at.
+    pub news: Vec<store::ForOwner>,
+    /// Actions on artifacts that wait for the owner.
+    pub actions: Vec<store::ActionView>,
     /// What a phase would start without, by phase.
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
@@ -140,6 +146,7 @@ pub fn status(status: Status) -> PhaseStatus {
         Status::Asks => PhaseStatus::Asks,
         Status::Stopped => PhaseStatus::Stopped,
         Status::Continue => PhaseStatus::Continue,
+        Status::Waits => PhaseStatus::Waits,
         Status::Result => PhaseStatus::Result,
         Status::Done => PhaseStatus::Done,
         Status::LeftOut => PhaseStatus::LeftOut,
@@ -1432,7 +1439,6 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
 pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
-        Blocked::UnknownOutcome => "Something the last worker did may or may not have happened.",
         Blocked::NotStopped => {
             "Orchard has not confirmed yet that the last worker stopped. If this takes longer than \
              a minute, the end of its log says what may still run. End that, or restart your \
@@ -1582,6 +1588,8 @@ pub struct More {
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
     pub threads: Vec<Id>,
+    /// The kinds of artifacts that stand still until the owner agreed again.
+    pub kinds: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1626,7 +1634,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         items,
         asks,
         plugins: count(more.plugins),
-        kinds: vec![],
+        kinds: more.kinds,
         leads: more.leads,
         proposals: more.proposals,
         threads: more.threads,
@@ -1684,6 +1692,39 @@ fn about(task: &store::TaskSummary, around: &Around) -> Vec<InboxItem> {
     }
     for phase in &task.phases {
         items.extend(phase_item(task, phase, around));
+    }
+    let mine = |one: &&store::ActionView| one.for_task.as_ref() == Some(&task.id);
+    for one in around.actions.iter().filter(mine) {
+        items.push(InboxItem {
+            id: format!("{}:action:{}", task.id, one.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::Action,
+            title: one.of.clone(),
+            detail: match one.state {
+                store::ActionState::Unsure => {
+                    format!("Nobody knows whether this happened: {}", one.words.title)
+                }
+                _ => format!("{}?", one.words.title),
+            },
+            artifact_id: Some(one.artifact.clone()),
+            at: moment(one.ended_at.unwrap_or(one.at)),
+            ..item(task)
+        });
+    }
+    for news in around.news.iter().filter(|news| news.task == task.id) {
+        items.push(InboxItem {
+            id: format!("{}:news:{}", task.id, news.artifact),
+            section: Section::NeedsYou,
+            kind: InboxKind::News,
+            title: news.title.clone(),
+            detail: match news.many {
+                1 => "One piece of news waits for you.".into(),
+                many => format!("{many} pieces of news wait for you."),
+            },
+            artifact_id: Some(news.artifact.clone()),
+            at: moment(news.newest),
+            ..item(task)
+        });
     }
     let lead = task
         .requests
@@ -1772,9 +1813,22 @@ fn phase_item(
             at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
             ..base
         },
-        Status::Continue => InboxItem {
-            kind: InboxKind::Continue,
-            detail: "Something waits for the next worker.".into(),
+        Status::Continue => {
+            let over = around.news_waits.get(&phase.id);
+            let why = over.and_then(|wait| wait.why.clone());
+            InboxItem {
+                kind: InboxKind::Continue,
+                detail: why
+                    .or_else(|| around.stuck(&phase.id))
+                    .unwrap_or_else(|| "Something waits for the next worker.".into()),
+                ..base
+            }
+        }
+        Status::Waits => InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: "Its agent waits for news of something outside.".into(),
+            at: (around.news_waits.get(&phase.id)).map_or(base.at, |wait| moment(wait.since)),
             ..base
         },
         Status::Ready => {

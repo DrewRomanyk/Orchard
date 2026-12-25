@@ -552,6 +552,7 @@ impl Orchard {
             proposals: lists.map(|(project, _)| project).collect(),
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
+            kinds: self.standing_kinds().await?,
             threads: (talks.into_iter())
                 .filter(threads::needs_a_tap)
                 .map(|one| one.id)

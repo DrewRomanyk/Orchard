@@ -726,6 +726,22 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/accounts/:id/take-back",
         "Drew take_back_account x 1",
     ),
+    ("GET /api/kinds", ""),
+    ("POST /api/kinds/:kind/agree", "Drew agree_to_kind x 1"),
+    ("POST /api/kinds/:kind/take-back", "Drew take_back_kind x 1"),
+    ("POST /api/kinds/:kind/people", "Drew choose_person x 1"),
+    ("GET /api/artifacts", ""),
+    ("GET /api/artifacts/find", "find_artifact c1"),
+    ("POST /api/artifacts", "Drew link_artifact 1"),
+    ("GET /api/artifacts/:id", "artifact x"),
+    ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
+    ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
+    ("POST /api/artifacts/:id/act", "Drew act x 1"),
+    ("POST /api/links/:id", "Drew change_link x 1"),
+    ("POST /api/links/:id/unlink", "Drew unlink x 1"),
+    ("POST /api/links/:id/news", "Drew handle_news x 1"),
+    ("POST /api/actions/:id/decline", "Drew decline_action x 1"),
+    ("POST /api/actions/:id/settle", "Drew settle_action x 1"),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -918,7 +934,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => {
             json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "proposals": [], "threads": [], "drafts": [], "paused": []})
+                "kinds": [], "proposals": [], "threads": [], "drafts": [], "paused": []})
         }
         "Pausing" => json!(samples::pausing()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
@@ -947,6 +963,19 @@ fn sample_of(answer: &str) -> Value {
         "Bundles" => json!(samples::bundles()),
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
+        "Kinds" => json!(samples::kinds()),
+        "Found" => json!(samples::found()),
+        "ArtifactSummary" => {
+            json!(samples::artifact_summary(
+                orchard_host::types::ArtifactState::Known
+            ))
+        }
+        "Artifact" => json!(samples::artifact()),
+        "ArtifactAction" => {
+            json!(samples::artifact_action(
+                orchard_host::types::ActionState::Did
+            ))
+        }
         "Reader" => json!(samples::reader()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
@@ -982,6 +1011,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
         }
         let (path, about) = (
             path.replace(":id", "x")
+                .replace(":kind", "x")
                 .replace(":revision", "1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")

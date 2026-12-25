@@ -37,7 +37,7 @@ pub fn done<T>(tapped: Tapped<T>) -> T {
     }
 }
 
-fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
+pub fn order(policy: RoutePolicy, reach: Reach) -> Order<'static> {
     Order {
         account: "any",
         publication: 1,
@@ -151,18 +151,6 @@ impl Host {
             Tapped::Done(handed) => Some(handed.worker),
             Tapped::Repeat(_) | Tapped::Refused(_) => None,
         })
-    }
-
-    pub async fn grant(&self, space: &str, phase: &str, kind: &str) -> Result<()> {
-        self.ready(space, phase).await?;
-        let number = TAPS.fetch_add(1, Ordering::Relaxed);
-        let tap = Tap {
-            space,
-            owner: "drew",
-            request: &format!("grant {} {number}", std::process::id()),
-        };
-        done(self.store.grant(tap, phase, kind).await?);
-        Ok(())
     }
 
     pub async fn save(

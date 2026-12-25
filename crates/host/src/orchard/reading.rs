@@ -270,15 +270,13 @@ impl Orchard {
         batch: &Batch,
     ) -> Reply<Vec<ResultToRead>> {
         let mut results = Vec::new();
-        let lines = batch.digest.iter();
-        for line in lines.filter(|line| line.kind == RESULT && line.connection.is_none()) {
-            let phase = line.key.as_deref().unwrap_or_default();
-            match self.result_to_read(worker, &line.artifact, phase).await {
+        for line in batch.messages.iter().filter(|line| line.kind == RESULT) {
+            match self.result_to_read(worker, &line.about, &line.key).await {
                 Ok(result) => results.extend(result),
                 Err(refusal) if self.is_closing() => return Err(refusal),
                 Err(refusal) => {
                     eprintln!("The Lead cannot read a result: {}", refusal.message);
-                    self.store.give_unreadable(SPACE, &line.artifact).await?;
+                    self.store.give_unreadable(SPACE, &line.about).await?;
                     self.changed();
                 }
             }

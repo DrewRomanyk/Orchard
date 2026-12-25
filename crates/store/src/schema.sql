@@ -40,23 +40,6 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS events_by_artifact ON events (space, artifact, seq);
 
-CREATE TABLE IF NOT EXISTS heads (
-    space TEXT NOT NULL,
-    artifact TEXT NOT NULL,
-    revision TEXT NOT NULL CHECK (revision <> '' AND revision NOT GLOB '*[^A-Za-z0-9._/-]*'),
-    version INTEGER NOT NULL CHECK (version > 0),
-    PRIMARY KEY (space, artifact)
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS subscriptions (
-    space TEXT NOT NULL,
-    phase TEXT NOT NULL,
-    artifact TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    required_only INTEGER NOT NULL CHECK (required_only IN (0, 1)),
-    PRIMARY KEY (space, artifact, phase, kind, required_only)
-) STRICT;
-
 -- Every ID the store makes comes from here, so none is used twice, not even for another kind.
 CREATE TABLE IF NOT EXISTS ids (
     only INTEGER PRIMARY KEY CHECK (only = 1),
@@ -269,10 +252,11 @@ CREATE TABLE IF NOT EXISTS deliveries (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    -- A question is withdrawn if it was answered or moved before the Lead took it.
+    -- A question is withdrawn if it was answered or moved before the Lead took it, and news of an
+    -- artifact if the run is over that had it.
     state TEXT NOT NULL CHECK (state IN ('held', 'pending', 'leased', 'done', 'withdrawn')),
     generation INTEGER,
-    -- A worker took this comment without a tap. A tap clears it.
+    -- Words of others that a worker took without a tap.
     automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
@@ -280,63 +264,255 @@ CREATE TABLE IF NOT EXISTS deliveries (
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
 
--- One row each time a worker took new comments without a tap. `at` is the latest event then.
-CREATE TABLE IF NOT EXISTS automatic_batches (
-    id INTEGER PRIMARY KEY,
+-- The owner let Orchard run the program of a kind of artifact, as long as its files are these. `files`
+-- has the hash of each, so that the page can say which one is another one now.
+CREATE TABLE IF NOT EXISTS kind_yes (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
-    phase TEXT NOT NULL,
-    artifact TEXT NOT NULL,
-    at INTEGER NOT NULL
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS grants (
-    space TEXT NOT NULL,
-    phase TEXT NOT NULL,
     kind TEXT NOT NULL,
-    PRIMARY KEY (space, phase, kind)
+    digest TEXT NOT NULL,
+    files TEXT NOT NULL CHECK (json_valid(files)),
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
 ) STRICT;
 
--- An action is its phase, kind and exact content, so a new worker that repeats it finds this row.
--- `sent` means it may have happened. Only an outcome moves it on.
-CREATE TABLE IF NOT EXISTS actions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE UNIQUE INDEX IF NOT EXISTS one_kind_yes ON kind_yes (space, kind) WHERE ended_at IS NULL;
+
+-- Whose words go to an agent without a tap, from then on. `person` is the account as the source knows
+-- it. Everyone is its own flag, so a missing name can never mean everyone.
+CREATE TABLE IF NOT EXISTS news_people (
     space TEXT NOT NULL,
-    phase TEXT NOT NULL,
     kind TEXT NOT NULL,
-    content TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('sent', 'landed', 'never_landed', 'abandoned')),
-    receipt TEXT,
-    UNIQUE (space, phase, kind, content),
-    CHECK ((receipt IS NOT NULL) = (state = 'landed'))
-) STRICT;
-
--- Whose comments may send themselves. Choosing covers what is written from then on.
--- Everyone is its own flag, so a missing name can never mean everyone.
-CREATE TABLE IF NOT EXISTS chosen_people (
-    space TEXT NOT NULL,
-    connection TEXT NOT NULL,
-    author TEXT NOT NULL,
+    person TEXT NOT NULL,
+    name TEXT NOT NULL,
     everyone INTEGER NOT NULL CHECK (everyone IN (0, 1)),
     since INTEGER NOT NULL,
-    PRIMARY KEY (space, connection, author),
-    CHECK (everyone = 1 OR trim(author, ' ' || char(9, 10, 13)) <> '')
+    PRIMARY KEY (space, kind, person),
+    CHECK ((everyone = 1) = (trim(person, ' ' || char(9, 10, 13)) = ''))
 ) STRICT;
 
-CREATE VIEW IF NOT EXISTS chosen_events AS
+CREATE VIEW IF NOT EXISTS chosen_news AS
 SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13)) <> '' AND EXISTS (
-    SELECT 1 FROM chosen_people p WHERE p.space = e.space AND p.connection = e.connection
-    AND (p.everyone = 1 OR p.author = e.author) AND e.seq > p.since);
+    SELECT 1 FROM news_people p WHERE p.space = e.space AND p.kind = e.connection
+    AND (p.everyone = 1 OR p.person = e.author) AND e.seq > p.since);
 
--- When each artifact last got a commit it never had before. The first head the Host reads is
--- not news, and neither is a force push back to an old one.
-CREATE VIEW IF NOT EXISTS new_commits AS
-SELECT h.space, h.artifact, max(h.seq) AS seq FROM events h
-WHERE h.kind = 'head_changed'
-AND EXISTS (SELECT 1 FROM events o WHERE o.space = h.space AND o.artifact = h.artifact
-    AND o.kind = h.kind AND o.seq < h.seq)
-AND NOT EXISTS (SELECT 1 FROM events o WHERE o.space = h.space AND o.artifact = h.artifact
-    AND o.kind = h.kind AND o.seq < h.seq AND o.revision = h.revision)
-GROUP BY h.space, h.artifact;
+-- One thing outside, and what its last reading said. `theirs` is the ID that its kind gave it.
+-- `reading` goes up when something in it is different. `fields` is what the last look knew, and
+-- `known` the last value of each field that anybody ever knew, which the next comparison needs.
+-- `digest` is the kind's files at that reading. `looks` counts the looks that began and `kept` is the
+-- newest one that was kept, so an older one never replaces it. `seen` is the newest news that the
+-- owner had on screen. All times are Unix milliseconds.
+CREATE TABLE IF NOT EXISTS artifacts (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    theirs TEXT NOT NULL,
+    title TEXT NOT NULL,
+    link TEXT,
+    acts_as TEXT,
+    reading INTEGER NOT NULL DEFAULT 0,
+    version TEXT NOT NULL DEFAULT '',
+    fields TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(fields)),
+    known TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(known)),
+    more INTEGER NOT NULL DEFAULT 0 CHECK (more IN (0, 1)),
+    data TEXT NOT NULL DEFAULT 'null',
+    digest TEXT NOT NULL DEFAULT '',
+    changed_at INTEGER NOT NULL,
+    read_at INTEGER,
+    asked_at INTEGER,
+    not_before INTEGER,
+    gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1)),
+    why TEXT,
+    why_since INTEGER,
+    began_again INTEGER,
+    looks INTEGER NOT NULL DEFAULT 0,
+    kept INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (space, id),
+    UNIQUE (space, kind, theirs),
+    CHECK ((why IS NULL) = (why_since IS NULL)),
+    CHECK (gone = 0 OR why IS NOT NULL)
+) STRICT;
+
+-- Every entry that was ever read. `here` is 0 once its source does not have it any more.
+CREATE TABLE IF NOT EXISTS artifact_entries (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    id TEXT NOT NULL,
+    sort TEXT NOT NULL,
+    text TEXT NOT NULL,
+    about TEXT,
+    by_id TEXT,
+    by_name TEXT,
+    at TEXT,
+    link TEXT,
+    place TEXT,
+    reply_to TEXT,
+    edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
+    here INTEGER NOT NULL DEFAULT 1 CHECK (here IN (0, 1)),
+    UNIQUE (space, artifact, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+) STRICT;
+
+-- What was different between two readings. Each is an event too, with its kind as the connection, so
+-- it goes to an agent like every other message. `closed` means that no words of others are in it.
+CREATE TABLE IF NOT EXISTS artifact_news (
+    space TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    artifact TEXT NOT NULL,
+    event TEXT NOT NULL,
+    says TEXT NOT NULL,
+    reading INTEGER NOT NULL,
+    version TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    closed INTEGER NOT NULL CHECK (closed IN (0, 1)),
+    was TEXT CHECK (json_valid(was)),
+    is_now TEXT CHECK (json_valid(is_now)),
+    entry TEXT,
+    edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
+    -- The entry is about an older version, so it ends no wait.
+    older INTEGER NOT NULL CHECK (older IN (0, 1)),
+    PRIMARY KEY (space, seq),
+    FOREIGN KEY (space, seq) REFERENCES events (space, seq),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS artifact_news_by_artifact ON artifact_news (space, artifact, seq);
+
+-- What an artifact is for a task. `wants` has the events that come otherwise than the kind suggests.
+-- `phase` is there if only that one gets its news. `confirmed` means that the owner linked it or saw
+-- it, and rules count only then. `number` goes up with each change. `batches` counts how often words
+-- of others went to an agent by themselves since the owner did something about it.
+CREATE TABLE IF NOT EXISTS artifact_links (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    task TEXT NOT NULL,
+    role TEXT NOT NULL,
+    wants TEXT NOT NULL CHECK (json_valid(wants)),
+    phase TEXT,
+    by TEXT NOT NULL CHECK (by IN ('owner', 'agent', 'lead')),
+    who TEXT NOT NULL,
+    confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
+    number INTEGER NOT NULL DEFAULT 1,
+    at INTEGER NOT NULL,
+    batches INTEGER NOT NULL DEFAULT 0,
+    ended INTEGER,
+    PRIMARY KEY (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_link ON artifact_links (space, artifact, task)
+    WHERE ended IS NULL;
+CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
+
+-- What Orchard does to an artifact. `input`, `version` and `digest`, which stands for the files of its
+-- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
+-- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
+-- is the version that came of it, `entry` what it wrote there and `made` another artifact.
+CREATE TABLE IF NOT EXISTS artifact_actions (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    action TEXT NOT NULL,
+    input TEXT NOT NULL CHECK (json_valid(input)),
+    version TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    words TEXT NOT NULL CHECK (json_valid(words)),
+    operation TEXT UNIQUE,
+    state TEXT NOT NULL CHECK (state IN
+        ('asks', 'declined', 'outdated', 'running', 'did', 'refused', 'unsure', 'did_not')),
+    by TEXT NOT NULL CHECK (by IN ('owner', 'agent', 'lead', 'kind', 'rule')),
+    -- The run or the moment that proposed it.
+    proposed_by TEXT,
+    task TEXT,
+    why TEXT,
+    at INTEGER NOT NULL,
+    decided_by TEXT,
+    -- The words of the rule that allowed it.
+    rule TEXT,
+    decided_at INTEGER,
+    ended_at INTEGER,
+    says TEXT,
+    after TEXT,
+    entry TEXT,
+    made TEXT,
+    again_of TEXT,
+    PRIMARY KEY (space, id),
+    CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, made) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, again_of) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
+
+-- Those that are not over. An unsure one is over once it was tried again.
+CREATE VIEW IF NOT EXISTS open_actions AS
+SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
+    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id));
+
+-- News on its way to a task. It belongs to no phase before an agent takes it. `delivery` is there
+-- while one has it, or if one dealt with it. `wakes` ends a wait. `times` is how many agents had it.
+CREATE TABLE IF NOT EXISTS link_news (
+    space TEXT NOT NULL,
+    link TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('held', 'waiting', 'given', 'settled', 'dismissed')),
+    wakes INTEGER NOT NULL CHECK (wakes IN (0, 1)),
+    times INTEGER NOT NULL DEFAULT 0,
+    delivery INTEGER,
+    PRIMARY KEY (space, link, seq),
+    CHECK ((delivery IS NOT NULL) = (state IN ('given', 'settled'))),
+    FOREIGN KEY (space, link) REFERENCES artifact_links (space, id),
+    FOREIGN KEY (space, seq) REFERENCES artifact_news (space, seq)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS link_news_by_delivery ON link_news (delivery) WHERE delivery IS NOT NULL;
+
+-- An agent ended its run to wait for news. `for_events` is a list of an artifact, the number of the
+-- reading that the agent saw, and events. `by_news` says that it ended because of them, and `why` in
+-- words what ended it otherwise.
+CREATE TABLE IF NOT EXISTS news_waits (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    for_events TEXT NOT NULL CHECK (json_valid(for_events)),
+    since INTEGER NOT NULL,
+    until INTEGER NOT NULL,
+    ended INTEGER,
+    by_news INTEGER NOT NULL DEFAULT 0 CHECK (by_news IN (0, 1)),
+    why TEXT,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
+    CHECK (ended IS NOT NULL OR by_news = 0),
+    CHECK ((why IS NOT NULL) = (ended IS NOT NULL AND by_news = 0))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS open_news_waits ON news_waits (space) WHERE ended IS NULL;
+
+-- A run that is over dealt with what it saved as handled. The rest goes back, for whoever comes next.
+-- Words of others that went by themselves are held again, because the next one can run on another
+-- account.
+CREATE TRIGGER IF NOT EXISTS news_goes_back AFTER UPDATE OF state ON workers
+WHEN old.state = 'active' AND new.state <> 'active' BEGIN
+    UPDATE link_news SET delivery = NULL, state = (SELECT iif(d.automatic = 1, 'held', 'waiting')
+        FROM deliveries d WHERE d.id = link_news.delivery)
+    WHERE state = 'given' AND delivery IN (SELECT d.id FROM deliveries d WHERE d.space = new.space
+        AND d.phase = new.phase AND d.generation = new.generation AND d.state = 'leased');
+    UPDATE deliveries SET state = 'withdrawn', generation = NULL
+    WHERE space = new.space AND phase = new.phase AND generation = new.generation
+        AND state = 'leased'
+        AND seq IN (SELECT n.seq FROM artifact_news n WHERE n.space = new.space);
+END;
 
 -- What a worker ran on and how that ended. `base` is the commit it started from. The process is
 -- recorded before it is told to go. `aside_files` is NULL until the Host has looked for edits
@@ -827,8 +1003,22 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         AND q.state = 'open') AS open_question,
     EXISTS (SELECT 1 FROM deliveries d JOIN events e ON e.space = d.space AND e.seq = d.seq
         WHERE d.space = p.space AND d.phase = p.id AND d.state IN ('pending', 'leased')
-        AND e.kind IN ('decision', 'interpretation', 'note', 'design')) AS has_message
+        AND e.kind IN ('decision', 'interpretation', 'note', 'design')) AS has_message,
+    -- The wait that its newest worker began: whether it goes on, or is over.
+    (SELECT iif(n.ended IS NULL, 'goes_on', 'over') FROM news_waits n WHERE n.space = p.space
+        AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
+            WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
 FROM phases p;
+
+-- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
+-- one that is not. NULL after the last one, and then the owner gets it.
+CREATE VIEW IF NOT EXISTS link_phases AS
+SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
+    (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
+        AND f.accepted = 0 AND f.left_out = 0),
+    (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
+        AND f.accepted = 0 AND f.left_out = 0 ORDER BY f.position LIMIT 1)) AS phase
+FROM artifact_links l WHERE l.ended IS NULL;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
 -- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
@@ -847,8 +1037,8 @@ LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.
 WHERE f.files IS NOT NULL;
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
--- `task` mean the whole space, such as an account. `project` can also be a thread, because no two
--- things have the same ID. The triggers below cover every write, so no caller can forget one.
+-- `task` mean the whole space, such as an account. `project` can also be a thread or an artifact,
+-- because no two things have the same ID. The triggers below cover every write, so no caller can forget one.
 CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -982,12 +1172,73 @@ CREATE TRIGGER IF NOT EXISTS deliveries_update AFTER UPDATE ON deliveries BEGIN
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
-CREATE TRIGGER IF NOT EXISTS actions_insert AFTER INSERT ON actions BEGIN
+CREATE TRIGGER IF NOT EXISTS kind_yes_insert AFTER INSERT ON kind_yes BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS kind_yes_update AFTER UPDATE ON kind_yes BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_people_insert AFTER INSERT ON news_people BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_people_delete AFTER DELETE ON news_people BEGIN
+    INSERT INTO changes (space) VALUES (old.space);
+END;
+
+-- An artifact is told apart by its ID, as a thread is.
+CREATE TRIGGER IF NOT EXISTS artifacts_insert AFTER INSERT ON artifacts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS artifacts_update AFTER UPDATE OF title, reading, kept, why, seen, not_before ON artifacts BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS actions_insert AFTER INSERT ON artifact_actions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS actions_update AFTER UPDATE ON artifact_actions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND artifact = new.artifact AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS links_insert AFTER INSERT ON artifact_links BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS links_update AFTER UPDATE ON artifact_links BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.artifact);
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS link_news_insert AFTER INSERT ON link_news BEGIN
+    INSERT INTO changes (space, project) SELECT space, artifact FROM artifact_links
+        WHERE space = new.space AND id = new.link;
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND id = new.link;
+END;
+
+CREATE TRIGGER IF NOT EXISTS link_news_update AFTER UPDATE ON link_news BEGIN
+    INSERT INTO changes (space, project) SELECT space, artifact FROM artifact_links
+        WHERE space = new.space AND id = new.link;
+    INSERT INTO changes (space, task) SELECT space, task FROM artifact_links
+        WHERE space = new.space AND id = new.link;
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_waits_insert AFTER INSERT ON news_waits BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
-CREATE TRIGGER IF NOT EXISTS actions_update AFTER UPDATE ON actions BEGIN
+CREATE TRIGGER IF NOT EXISTS news_waits_update AFTER UPDATE ON news_waits BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;

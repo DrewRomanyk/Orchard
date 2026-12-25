@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orchard_core::{
     Disposition, RoutePolicy, RunFor, Trigger,
-    delivery::{DECISION, INTERPRETATION, Line, digest},
+    delivery::{DECISION, Delivery, INTERPRETATION, NEWS},
     handoff::{Asker, Blocked, Fenced, may_replace},
     phase::Status,
 };
@@ -11,11 +11,10 @@ use sqlx::{Executor, Result, Row as _, Sqlite, SqliteConnection, sqlite::SqliteR
 
 use crate::{
     Store,
-    actions::has_unknown_outcome,
+    artifact_links::{GivenNews, given, goes_on as waits_no_more, settle, take_news},
     beforehand::started_on,
     checks::expect_checks,
     commands::{Refusal, Tap, Tapped, Touches},
-    comments::take_chosen,
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
     pauses::{For, PauseShown, goes_on},
@@ -35,7 +34,7 @@ pub struct Worker {
 /// What a worker can touch. This decides what must be checked before it is replaced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// Every outside action goes through [`Store::act`].
+    /// It has no sign-in anywhere, so it changes nothing outside without Orchard.
     HostOnly,
     /// It also has its own login somewhere, such as a GitHub token.
     OwnLogins,
@@ -161,10 +160,14 @@ pub enum Replaced {
 }
 
 /// Everything the worker has been handed and not yet handled.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Batch {
+    /// The deliveries of all of it.
     pub ids: Vec<i64>,
-    pub digest: Vec<Line>,
+    /// What Orchard itself, the owner or a Lead said, oldest first.
+    pub messages: Vec<Delivery>,
+    /// What changed at artifacts that are linked to its task, oldest first.
+    pub news: Vec<GivenNews>,
     /// Answers in it about an earlier approval or about work that was discarded when an earlier
     /// phase was reopened. They decide nothing now.
     pub outdated: Vec<i64>,
@@ -188,8 +191,6 @@ pub enum Progress {
     OutOfOrder,
     /// It names a delivery this worker was not handed or already handled. Nothing changed.
     NotHanded,
-    /// An action may or may not have happened. Settle it first. Nothing changed.
-    UnknownOutcome,
     /// The owner wrote or an answer came, and this worker never got it. It has to read that
     /// before it can propose a result. Nothing changed.
     Unread,
@@ -207,8 +208,8 @@ impl Store {
     /// get, as shown. See [`crate::PhaseView::waiting`]. Only the Host knows the workflow, so it
     /// makes sure that none is missing. Here every one of them must still stand.
     ///
-    /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::replace`], the project's Lead
-    /// and a thread make a worker.
+    /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::go_on`],
+    /// [`Store::replace`], the project's Lead and a thread make a worker.
     pub async fn start(
         &self,
         tap: Tap<'_>,
@@ -441,7 +442,7 @@ impl Store {
         Ok(Replaced::By(handed.worker, save))
     }
 
-    /// Hand over everything outstanding, with the comments that may send themselves. Safe to
+    /// Hand over everything outstanding, with the words of others that may send themselves. Safe to
     /// repeat. `None` means the worker was fenced.
     ///
     /// `policy` belongs to the account this worker runs on. Nothing sends itself before this
@@ -467,7 +468,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(account) = account {
-            take_chosen(&mut tx, space, phase, &account, policy).await?;
+            take_news(&mut tx, worker, &account, policy).await?;
         }
         withdraw_refused(&mut tx, worker, policy).await?;
         withdraw_settled(&mut tx, space, phase).await?;
@@ -499,10 +500,14 @@ impl Store {
         .bind(INTERPRETATION)
         .fetch_all(&mut *tx)
         .await?;
+        let news = given(&mut tx, worker).await?;
         tx.commit().await?;
         Ok(Some(Batch {
             ids: leased.iter().map(|delivery| delivery.id).collect(),
-            digest: digest(&leased),
+            messages: (leased.into_iter())
+                .filter(|delivery| delivery.kind != NEWS)
+                .collect(),
+            news,
             outdated,
         }))
     }
@@ -646,9 +651,6 @@ pub(crate) async fn save_in(
         return Ok(Progress::OutOfOrder);
     }
     let number = latest + 1;
-    if has_unknown_outcome(&mut *tx, space, phase).await? {
-        return Ok(Progress::UnknownOutcome);
-    }
     sqlx::query(
         "INSERT INTO saves(space,phase,number,generation,files,handled,note) VALUES (?,?,?,?,?,?,?)",
     )
@@ -675,6 +677,7 @@ pub(crate) async fn save_in(
         if done.rows_affected() != 1 {
             return Ok(Progress::NotHanded);
         }
+        settle(tx, id).await?;
     }
     expect_checks(tx, space, phase, files).await?;
     Ok(Progress::Saved(number))
@@ -682,8 +685,8 @@ pub(crate) async fn save_in(
 
 /// Whether the owner saw every message from a person or the Lead that the next worker will get.
 ///
-/// Check results and what connectors send do not count. They come by themselves, so they could
-/// refuse one tap after another, and the owner's own settings decide who may send comments.
+/// Check results and news of artifacts do not count. They come by themselves, so they could refuse one
+/// tap after another, and the owner's own settings decide whose words an agent gets.
 async fn sees_waiting(
     tx: &mut SqliteConnection,
     space: &str,
@@ -799,7 +802,7 @@ pub(crate) async fn first_worker(
 }
 
 /// The phase an order is for, if it is still what was on screen and work may go on there.
-async fn startable(
+pub(crate) async fn startable(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
@@ -837,14 +840,14 @@ async fn startable(
     })
 }
 
-enum Next {
+pub(crate) enum Next {
     Handed(Handed),
     Blocked(Blocked),
     NotFenced,
     Refused(Refusal),
 }
 
-async fn hand_over(
+pub(crate) async fn hand_over(
     tx: &mut SqliteConnection,
     old: &Worker,
     asker: Asker,
@@ -854,9 +857,10 @@ async fn hand_over(
     let Some(fenced) = fenced(tx, old).await? else {
         return Ok(Next::NotFenced);
     };
-    let (by_owner, trigger) = match asker {
-        Asker::Owner => (true, Trigger::OwnerRequest),
-        Asker::Host => (false, Trigger::Replacement),
+    let trigger = match asker {
+        Asker::Owner => Trigger::OwnerRequest,
+        Asker::Host => Trigger::Replacement,
+        Asker::News => Trigger::Awaited,
     };
     let policy = dispatch(
         tx,
@@ -870,18 +874,21 @@ async fn hand_over(
     let Some(policy) = policy else {
         return Ok(Next::Refused(Refusal::Missing));
     };
-    if let Err(blocked) = may_replace(fenced, policy, by_owner) {
+    if let Err(blocked) = may_replace(fenced, policy, asker) {
         return Ok(Next::Blocked(blocked));
     }
     // The rule in core would allow one automatic replacement. The MVP makes none.
-    if !by_owner {
+    if asker == Asker::Host {
         return Ok(Next::Blocked(Blocked::AskOwner));
     }
     // An open question or a result waits for the owner first.
-    if !matches!(facts.status, Status::Stopped | Status::Continue) {
+    if !matches!(
+        facts.status,
+        Status::Stopped | Status::Continue | Status::Waits
+    ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let handed = follow(tx, old, facts, order, false).await?;
+    let handed = follow(tx, old, facts, order, asker != Asker::Owner).await?;
     Ok(Next::Handed(handed))
 }
 
@@ -898,7 +905,6 @@ pub(crate) async fn follow(
         phase,
         generation,
     } = old;
-    // What sent itself to the old account is decided again for the new one.
     sqlx::query("UPDATE workers SET state='replaced' WHERE space=? AND phase=? AND generation=?")
         .bind(space)
         .bind(phase)
@@ -906,8 +912,7 @@ pub(crate) async fn follow(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE deliveries SET generation=NULL,
-        state=CASE automatic WHEN 1 THEN 'held' ELSE 'pending' END
+        "UPDATE deliveries SET generation=NULL, state='pending'
         WHERE space=? AND phase=? AND state='leased'",
     )
     .bind(space)
@@ -971,6 +976,7 @@ pub(crate) async fn insert_worker(
     .bind(&order.asks.effort)
     .execute(&mut *tx)
     .await?;
+    waits_no_more(tx, space, phase, !automatic).await?;
     started_on(tx, space, phase, order.account).await
 }
 
@@ -992,7 +998,6 @@ pub(crate) async fn fenced(tx: &mut SqliteConnection, worker: &Worker) -> Result
         return Ok(None);
     };
     Ok(Some(Fenced {
-        unknown_outcome: has_unknown_outcome(&mut *tx, &worker.space, &worker.phase).await?,
         own_logins,
         stopped,
         reviewed,

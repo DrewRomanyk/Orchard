@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy, RunFor,
     document::{Edit, compare},
-    handoff::{Blocked, Fenced, may_replace},
+    handoff::{Asker, Blocked, Fenced, may_replace},
     lead::{LastRun, Skip},
     phase::{Status, status},
     point::{Point, Stage},
@@ -579,6 +579,7 @@ pub struct Changes {
     pub tasks: Vec<String>,
     pub projects: Vec<String>,
     pub threads: Vec<String>,
+    pub artifacts: Vec<String>,
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
@@ -1024,24 +1025,28 @@ impl Store {
             tasks: Vec::new(),
             projects: Vec::new(),
             threads: Vec::new(),
+            artifacts: Vec::new(),
         };
         let Some(after) = after.filter(|after| (0..=cursor).contains(after)) else {
             return Ok(changes);
         };
-        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
             "SELECT project, task, EXISTS (SELECT 1 FROM threads t
-                WHERE t.space=c.space AND t.id=c.project)
+                WHERE t.space=c.space AND t.id=c.project),
+            EXISTS (SELECT 1 FROM artifacts a WHERE a.space=c.space AND a.id=c.project)
             FROM changes c WHERE space=? AND seq>? ORDER BY seq",
         )
         .bind(space)
         .bind(after)
         .fetch_all(&mut *tx)
         .await?;
-        changes.everything = rows.iter().any(|(p, t, _)| p.is_empty() && t.is_empty());
+        changes.everything = rows.iter().any(|(p, t, ..)| p.is_empty() && t.is_empty());
         if !changes.everything {
-            for (project, task, is_thread) in rows {
+            for (project, task, is_thread, is_artifact) in rows {
                 if is_thread {
                     changes.threads.push(project);
+                } else if is_artifact {
+                    changes.artifacts.push(project);
                 } else if task.is_empty() {
                     changes.projects.push(project);
                 } else {
@@ -1771,8 +1776,6 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
-        EXISTS (SELECT 1 FROM actions a WHERE a.space=f.space AND a.phase=f.phase
-            AND a.state='sent') AS unknown_outcome,
         EXISTS (SELECT 1 FROM unsettled u WHERE u.space=f.space AND u.task=f.task
             AND u.phase<>f.phase) AS other_runs,
         (SELECT iif(n.decision='accepted' AND n.superseded=0,NULL,n.decision) FROM results n
@@ -1799,8 +1802,19 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             _ => None,
         };
         // A result or a question waits for the owner, not for another worker.
-        let old = old.filter(|_| matches!(facts.status, Status::Stopped | Status::Continue));
-        let may_start = [Status::Ready, Status::Stopped, Status::Continue].contains(&facts.status);
+        let old = old.filter(|_| {
+            matches!(
+                facts.status,
+                Status::Stopped | Status::Continue | Status::Waits
+            )
+        });
+        let may_start = [
+            Status::Ready,
+            Status::Stopped,
+            Status::Continue,
+            Status::Waits,
+        ]
+        .contains(&facts.status);
         let other_runs = may_start && row.try_get("other_runs")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
@@ -1815,7 +1829,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
                     reviewed: true,
                     ..old
                 };
-                may_replace(reviewed, Disposition::EligibleForDispatch, true).err()
+                may_replace(reviewed, Disposition::EligibleForDispatch, Asker::Owner).err()
             }))
             .or(other_runs.then_some(Blocked::OtherPhaseRuns)),
             runs: runs.remove(&id).unwrap_or_default(),
@@ -1847,7 +1861,6 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
 
 fn fenced(row: &SqliteRow) -> Result<Fenced> {
     Ok(Fenced {
-        unknown_outcome: row.try_get("unknown_outcome")?,
         own_logins: row.try_get("own_logins")?,
         stopped: row.try_get("stopped")?,
         reviewed: row.try_get("reviewed")?,

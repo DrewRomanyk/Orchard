@@ -148,6 +148,17 @@
               "$ref": "#/$defs/name"
             }
           },
+          "valueTitles": {
+            "description": "Words for a value. The page and agents show them, and everything else keeps the value.",
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/name"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/text",
+              "maxLength": 60
+            }
+          },
           "perVersion": {
             "description": "What it says is about one version. After a new version it starts as unknown.",
             "type": "boolean"
@@ -181,7 +192,8 @@
         },
         "else": {
           "properties": {
-            "values": false
+            "values": false,
+            "valueTitles": false
           }
         }
       }
@@ -407,6 +419,17 @@
                     "$ref": "#/$defs/name"
                   }
                 },
+                "valueTitles": {
+                  "description": "Words for a value. The page and agents show them, and everything else keeps the value.",
+                  "type": "object",
+                  "propertyNames": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/text",
+                    "maxLength": 60
+                  }
+                },
                 "atLeast": {
                   "type": "number"
                 },
@@ -415,6 +438,10 @@
                 },
                 "optional": {
                   "type": "boolean"
+                },
+                "startsWith": {
+                  "description": "The field whose present value the form begins with. It has the same type.",
+                  "$ref": "#/$defs/name"
                 }
               },
               "if": {
@@ -431,7 +458,8 @@
               },
               "else": {
                 "properties": {
-                  "values": false
+                  "values": false,
+                  "valueTitles": false
                 }
               }
             }
@@ -514,7 +542,7 @@
     "text": {
       "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
       "type": "string",
-      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb\udb40\udc00-\udb43\udfff]+$"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff9-\\ufffb󠀀-󠿿]+$"
     },
     "name": {
       "type": "string",

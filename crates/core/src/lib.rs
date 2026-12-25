@@ -106,6 +106,8 @@ pub enum Trigger {
     ChosenComment,
     /// A worker asked its project's Lead something.
     LeadQuestion,
+    /// The news came that an agent ended its run to wait for. See [`artifact`].
+    Awaited,
     /// The owner approved this start beforehand, with the account. See [`beforehand`].
     ApprovedStart,
 }
@@ -187,11 +189,13 @@ impl RoutePolicy {
                 Disposition::Inbox
             }
             // Ask me means ask, even where other automatic work is allowed.
-            (_, Trigger::Replacement | Trigger::ChosenComment | Trigger::LeadQuestion)
-                if !(self.balanced && may_start_itself) =>
-            {
-                Disposition::Inbox
-            }
+            (
+                _,
+                Trigger::Replacement
+                | Trigger::ChosenComment
+                | Trigger::LeadQuestion
+                | Trigger::Awaited,
+            ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
             // The last one is the owner's own request too, only earlier. So Ask me does not count
             // for it, and a Claude plan takes it as well.
             (
@@ -200,7 +204,8 @@ impl RoutePolicy {
                 | Trigger::ApprovedStart
                 | Trigger::Replacement
                 | Trigger::ChosenComment
-                | Trigger::LeadQuestion,
+                | Trigger::LeadQuestion
+                | Trigger::Awaited,
             )
             | (
                 ExecutionRoute::Managed {
@@ -246,9 +251,10 @@ mod tests {
                 Trigger::Replacement,
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
+                Trigger::Awaited,
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
-            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
             answers[0] == Disposition::Inbox
         };
         for plan in PLANS {
@@ -290,6 +296,7 @@ mod tests {
             Trigger::Replacement,
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::Awaited,
             Trigger::ApprovedStart,
         ];
         let routes = [

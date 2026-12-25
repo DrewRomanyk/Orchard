@@ -362,6 +362,7 @@ async fn host(
         room_proxy: serve.room_proxy.clone(),
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
+        own_kinds: own.join("kinds"),
         path,
         stand_in: serve.stand_in.clone(),
         demo: demo.map(Demo::repository),

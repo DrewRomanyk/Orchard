@@ -169,6 +169,11 @@ impl OwnerDesk for Desk {
         }
     }
 
+    async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
+        self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
+        Ok(samples::artifact())
+    }
+
     async fn phase_log(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         self.note(format!("phase_log {phase} {part:?}"));
         Ok(samples::log())
@@ -212,9 +217,13 @@ impl OwnerDesk for Desk {
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];
+        show kinds() -> Kinds = samples::kinds();
+        show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read find_artifact(text: &str) -> Found = samples::found();
+        read artifact(artifact: &str) -> Artifact = samples::artifact();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -238,6 +247,17 @@ impl OwnerDesk for Desk {
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
+        tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
+        tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
+        tap see_news(SeeNews) -> Artifact = samples::artifact();
+        tap look_again(LookAgain) -> Artifact = samples::artifact();
+        tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap change_link(ChangeLink) -> Artifact = samples::artifact();
+        tap unlink(Unlink) -> Artifact = samples::artifact();
+        tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();

@@ -66,6 +66,11 @@ macro_rules! show {
 }
 
 #[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct Of {
     of: String,
 }
@@ -98,6 +103,32 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         read("/api/events", events),
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
+        show!("/api/kinds", kinds),
+        tap!("/api/kinds/{kind}/agree", agree_to_kind),
+        tap!("/api/kinds/{kind}/take-back", take_back_kind),
+        tap!("/api/kinds/{kind}/people", choose_person),
+        show!("/api/artifacts", artifacts),
+        read(
+            "/api/artifacts/find",
+            async |State(app): Host<D>, Query(Text { text }): Query<Text>| {
+                app.desk.find_artifact(&text).await.map(Json)
+            },
+        ),
+        show!("/api/artifacts/{id}", artifact, id),
+        change(
+            "/api/artifacts",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.link_artifact(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/artifacts/{id}/seen", see_news),
+        tap!("/api/artifacts/{id}/look", look_again),
+        tap!("/api/artifacts/{id}/act", act),
+        tap!("/api/actions/{id}/decline", decline_action),
+        tap!("/api/actions/{id}/settle", settle_action),
+        tap!("/api/links/{id}", change_link),
+        tap!("/api/links/{id}/unlink", unlink),
+        tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),
         show!("/api/projects/{id}/tasks", project_tasks, id),
         show!("/api/projects/{id}/lead/notes", lead_notes, id),

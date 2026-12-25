@@ -10,8 +10,8 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Entry, Event, Field, Input, OWN_EVENTS, Reading, Test, Titled, Type, VERSION, Value,
-    Values, When, check_input,
+    Condition, Entry, Event, Field, How, Input, Look, OWN_EVENTS, Reading, Signed, Test, Titled,
+    Type, VERSION, Value, ValueTitles, Values, When, check_input,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -51,14 +51,6 @@ pub enum Tone {
     Good,
     Warn,
     Bad,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum How {
-    Observe,
-    Batch,
-    Wake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -189,32 +181,6 @@ pub enum Seen {
     Gone(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Look {
-    pub title: String,
-    pub link: Option<String>,
-    pub acts_as: Option<String>,
-    /// What counts for news.
-    pub reading: Reading,
-    /// Who wrote each of its entries, in the same order.
-    pub signed: Vec<Signed>,
-    /// For the panel, as JSON.
-    pub data: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Signed {
-    /// The account, as the source knows it. Without one nobody knows who wrote it.
-    pub by_id: Option<String>,
-    pub by: Option<String>,
-    pub at: Option<String>,
-    pub link: Option<String>,
-    /// Where in the artifact it stands, such as a file and a line.
-    pub place: Option<String>,
-    /// The entry that it answers.
-    pub reply_to: Option<String>,
-}
-
 /// One action on one artifact, as somebody allowed it.
 #[derive(Clone, Debug)]
 pub struct Act<'a> {
@@ -321,6 +287,8 @@ struct FieldFile {
     #[serde(default)]
     values: Vec<String>,
     #[serde(default)]
+    value_titles: ValueTitles,
+    #[serde(default)]
     per_version: bool,
     #[serde(default)]
     tones: BTreeMap<String, Tone>,
@@ -339,7 +307,7 @@ struct EventFile {
     name: String,
     says: String,
     when: WhenFile,
-    suggests: How,
+    suggests: String,
 }
 
 #[derive(Deserialize)]
@@ -380,10 +348,13 @@ struct InputFile {
     of: TypeFile,
     #[serde(default)]
     values: Vec<String>,
+    #[serde(default)]
+    value_titles: ValueTitles,
     at_least: Option<f64>,
     at_most: Option<f64>,
     #[serde(default)]
     optional: bool,
+    starts_with: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -456,7 +427,7 @@ impl Kind {
                 "version is in each kind already, so no field can have this name".into()
             })?;
             check_line("title", &one.title, 60)?;
-            check_values(one.of, &one.values)?;
+            check_values(one.of, &one.values, &one.value_titles)?;
             ensure(!matches!(one.of, TypeFile::LongText), || {
                 "only an input can be a long_text, because a long text in a reading is an entry"
                     .into()
@@ -475,6 +446,7 @@ impl Kind {
                 },
                 title: one.title,
                 values: one.values,
+                value_titles: one.value_titles,
             });
         }
         count("entries", file.entries.len(), 0, 16)?;
@@ -549,6 +521,21 @@ impl Kind {
 
     pub fn event(&self, name: &str) -> Option<&KindEvent> {
         self.events.iter().find(|event| event.event.name == name)
+    }
+
+    /// The words for the values that an event is about.
+    pub fn titles_of_event(&self, name: &str) -> Option<&ValueTitles> {
+        let (When::Changes(field)
+        | When::Becomes(field, _)
+        | When::RisesTo(field, _)
+        | When::FallsTo(field, _)) = &self.event(name)?.event.when
+        else {
+            return None;
+        };
+        let mut fields = self.fields.iter();
+        fields
+            .find(|one| one.field.name == *field)
+            .map(|one| &one.value_titles)
     }
 
     /// Whether it wants to be asked about such a text.
@@ -1109,7 +1096,13 @@ fn check_names<'a>(field: &str, names: impl Iterator<Item = &'a String>) -> Chec
     check_list(field, &names.cloned().collect::<Vec<_>>(), usize::MAX)
 }
 
-fn check_values(of: TypeFile, values: &[String]) -> Checked {
+fn check_values(of: TypeFile, values: &[String], titles: &ValueTitles) -> Checked {
+    for (value, title) in titles {
+        ensure(values.contains(value), || {
+            "valueTitles names something that is not one of the values".into()
+        })?;
+        check_line("valueTitles", title, 60)?;
+    }
     if !matches!(of, TypeFile::Choice) {
         return ensure(values.is_empty(), || "only a choice has values".into());
     }
@@ -1183,7 +1176,7 @@ fn event(
             when,
         },
         says: file.says,
-        suggests: file.suggests,
+        suggests: How::named(&file.suggests).ok_or("suggests has to be observe, batch or wake")?,
     })
 }
 
@@ -1206,19 +1199,28 @@ fn action(file: ActionFile, fields: &[Titled]) -> Result<KindAction, String> {
     for one in file.input {
         check_kind("input", &one.name)?;
         check_line("title", &one.title, 60)?;
-        check_values(one.of, &one.values)?;
+        check_values(one.of, &one.values, &one.value_titles)?;
         let bounds = one.at_least.or(one.at_most).is_some();
         ensure(!bounds || matches!(one.of, TypeFile::Number), || {
             "only a number has atLeast and atMost".into()
         })?;
+        if let Some(from) = &one.starts_with {
+            let from = fields.iter().find(|field| field.field.name == *from);
+            ensure(
+                from.is_some_and(|from| from.field.of == one.of.into()),
+                || "startsWith needs a field of the same type".into(),
+            )?;
+        }
         inputs.push(Input {
             name: one.name,
             title: one.title,
             of: one.of.into(),
             values: one.values,
+            value_titles: one.value_titles,
             at_least: one.at_least,
             at_most: one.at_most,
             optional: one.optional,
+            starts_with: one.starts_with,
         });
     }
     let mut suggests = vec![];

@@ -641,8 +641,7 @@ impl Repo {
         revision: &str,
         items: &[(&str, Value)],
     ) -> (Vec<String>, Result<Observation, Problem>) {
-        let folders =
-            ["run-checks", "stack-watch"].map(|n| repository().join("extensions").join(n));
+        let folders = [repository().join("extensions").join("run-checks")];
         let loaded = load_extensions(&folders);
         assert_eq!(loaded.refused, []);
         let mut all = loaded.ready.iter();
@@ -1076,54 +1075,4 @@ fn run_checks_runs_a_single_check() {
         assert_eq!(values(&result), [("only", expected)]);
         assert_eq!(result.reports[0].output.as_deref(), Some("hi\n"));
     }
-}
-
-#[test]
-fn stack_watch_tells_when_a_base_moved_or_is_gone() {
-    let repo = Repo::new();
-    repo.git(&["checkout", "-q", "-b", "a"]);
-    repo.commit("a1");
-    repo.git(&["checkout", "-q", "-b", "b"]);
-    let b = repo.commit("b1");
-    let bases = [("main", Value::Null), ("a", Value::Null)];
-    let watch = || {
-        let seen = repo.run("stack-watch", &b, &bases).1.unwrap();
-        let reports = seen.reports.into_iter();
-        reports
-            .map(|r| (r.about, r.kind, r.value))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(watch(), []);
-
-    repo.git(&["checkout", "-q", "a"]);
-    let moved = repo.commit("a2");
-    let seen = watch();
-    assert_eq!(seen.len(), 1);
-    assert_eq!((&*seen[0].0, &*seen[0].1), ("a", "base_moved"));
-    assert!(seen[0].2.starts_with(&moved), "{}", seen[0].2);
-
-    repo.git(&["checkout", "-q", "b"]);
-    repo.git(&["branch", "-q", "-D", "a"]);
-    let seen = watch();
-    assert_eq!((&*seen[0].0, &*seen[0].1), ("a", "base_missing"));
-
-    // Not being able to look is not the same as nothing to see.
-    let unable = |revision: &str, base: &str| {
-        let result = repo.run("stack-watch", revision, &[(base, Value::Null)]).1;
-        let why = result.unwrap_err().why;
-        assert!(matches!(why, Why::Crashed(_)), "{base}: {why}");
-    };
-    unable(&"0".repeat(40), "a");
-    let broken = repo.folder.path().join(".git/refs/heads/broken");
-    fs::write(broken, "not a commit").unwrap();
-    unable(&b, "broken");
-    // Each of these would name a commit if it were not taken as a branch.
-    for name in ["../HEAD", "../heads/main", "main~0", "main^{commit}"] {
-        unable(&b, name);
-    }
-    let empty = Repo {
-        folder: TempDir::new().unwrap(),
-    };
-    let result = empty.run("stack-watch", &b, &bases).1;
-    assert!(matches!(result.unwrap_err().why, Why::Crashed(_)));
 }
