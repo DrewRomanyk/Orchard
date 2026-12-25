@@ -1,6 +1,6 @@
 # What a run can send
 
-The input of each tool that `orchard mcp` offers and that has no contract of its own. The [Host](../../crates/host/src/tools.rs) adds the descriptions, offers a run only the tools of its role and checks every call against the schema here before anything happens. `get_brief`, `take_messages` and `read_plan` take nothing.
+The input of each tool that `orchard mcp` offers and that has no contract of its own. The [Host](../../crates/host/src/tools.rs) adds the descriptions, offers a run only the tools of its role and checks every call against the schema here before anything happens. `get_brief`, `take_messages` and `read_plan` take only the [part](read_part.schema.json) of a [long answer](#a-long-answer).
 
 | Tool | Role | Ends the run |
 |---|---|---|
@@ -40,6 +40,16 @@ A yes counts only if everything that would send it to the owner is still quiet i
 ## The plan
 
 A Lead reads its project with `read_plan`: the open tasks with their phases, their flag and what they wait for, the newest finished ones, the initiatives that can still get tasks, and the workflows and accounts that a new task could use. It has every ID that [a list of new tasks](../proposal/README.md) has to name. An account of a plugin is left out, because nothing starts by itself there. It never says who is signed in.
+
+## A long answer
+
+An agent tool can cut a long answer or put it into a file, and Orchard does not hear of it. Codex and Claude Code are [told to take 500,000 bytes whole](../../crates/runner/README.md#long-answers-from-orchard). For every other tool, and for anything longer, `get_brief`, `take_messages` and `read_plan` come in parts of less than 20,000 bytes. The agent calls without `part` first. Each part but the last ends with one sentence that there is more and which call brings it.
+
+- **All parts belong to one text.** Orchard writes the brief again for each part and compares it. If it changed since part 1, the agent is told to begin again. The messages and the plan stay as they were at part 1, and news comes with the next call without `part`.
+- **The same call brings the same part again.**
+- **Nothing ends before the last part was handed out.** `finish_phase` and `finish` are refused while a part of the brief or the messages is missing, and no message can be marked as handled or answered. The refusal names the next part. An agent can still ask for help.
+- Orchard keeps in memory what was read. After a restart the agent begins again.
+- That a part was handed out does not prove that a model read it.
 
 ## The brief again
 

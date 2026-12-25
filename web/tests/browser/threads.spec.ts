@@ -188,6 +188,126 @@ test("the owner stops an agent, and what they wrote waits", async ({ page, orcha
   expect(sentTo(orchard, "/h3/stop")).toEqual([expect.objectContaining({ generation: 1 })]);
 });
 
+/** From another device: the owner writes in this thread, which starts an agent on that account. */
+const startsElsewhere = (orchard: Orchard, id: string, accountId: string) => {
+  const one = orchard.mock.thread(id);
+  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n, reviewed: false })).toBeUndefined();
+  orchard.mock.changed([], [], [id]);
+};
+
+test("a new thread starts on the account that the owner read about, and once, also if the answer is lost", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await page.getByLabel("What do you want to think over?").fill("One list?");
+  orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
+  orchard.mock.changed([], [], ["h3"]);
+  await expect(await row(page, "h3")).toBeVisible();
+  await closeDrawer(page);
+  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  orchard.mock.loseAnswers = true;
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
+  orchard.mock.loseAnswers = false;
+  // Whoever comes back finds what they sent, although the last thread is another one by now.
+  await page.goto(`${orchard.url}#/accounts`);
+  orchard.mock.threads.start({ text: "One more", accountId: "acc-codex" });
+  orchard.mock.changed([], [], ["h5"]);
+  await expect(await row(page, "h5")).toBeVisible();
+  await closeDrawer(page);
+  await page.goto(`${orchard.url}#/threads/new`);
+  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.locator("h1")).toHaveText("One list?");
+  // The browser repeats a request by itself whose connection dropped, so there can be more than two.
+  const [first, ...again] = sentTo(orchard, "/threads");
+  expect(first).toEqual(expect.objectContaining({ text: "One list?", accountId: "acc-claude" }));
+  expect(again.length).toBeGreaterThan(0);
+  for (const one of again) expect(one).toEqual(first);
+  expect(orchard.mock.threads.all).toHaveLength(5);
+});
+
+test("another agent that starts in the thread while the owner writes is named before it gets their words", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  startsElsewhere(orchard, "h2", "acc-codex");
+  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  await expect(page.getByText("which account the agent at work is on")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ accountId: "acc-codex", generation: 2, working: true })]);
+});
+
+test("another account that the next run would go on with is named, unless the owner chose one themselves", async ({ page, orchard }) => {
+  const elsewhere = async (account: string, answer: string) => {
+    startsElsewhere(orchard, "h2", account);
+    orchard.mock.agentReplies("h2", answer);
+    await expect(page.getByRole("log").getByText(answer)).toBeVisible();
+  };
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  await elsewhere("acc-codex", "Then make it shorter.");
+  await expect(page.getByText("which account the agent starts on")).toBeVisible();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  // Now with a choice of theirs, which stays whatever ran in between.
+  await page.getByRole("button", { name: "Choose another account" }).click();
+  await page.getByRole("radio", { name: /^Claude Code/ }).check();
+  await elsewhere("acc-claude", "Shorter still.");
+  await expect(page.getByText("what you and the agent wrote")).toBeVisible();
+  await expect(page.getByText("which account the agent starts on")).toHaveCount(0);
+  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+});
+
+test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await field(page).fill("And after a year?");
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  await page.getByRole("button", { name: "Stop the agent" }).click();
+  await expect(page.getByText("Not at work. Last on Codex.")).toBeVisible();
+  expect(sentTo(orchard, "/h1/stop")).toEqual([expect.objectContaining({ generation: 2 })]);
+});
+
+test("an answer that comes while the page says that it showed the one before is not left bold", async ({ page, orchard }) => {
+  const seen = () => sentTo(orchard, "/h2/seen").map(({ newest }) => newest);
+  orchard.mock.slow = 1000;
+  await orchard.open("threads/h2");
+  await expect.poll(seen).toEqual([4]);
+  startsElsewhere(orchard, "h2", "acc-claude");
+  orchard.mock.agentReplies("h2", "Then make it shorter.");
+  await expect(page.getByRole("log").getByText("Then make it shorter.")).toBeInViewport();
+  expect(seen()).toEqual([4]);
+  await expect.poll(seen).toEqual([4, 6]);
+  await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
+});
+
+test("a page that may not say that it showed an answer does not ask again and again", async ({ page, orchard }) => {
+  let asked = 0;
+  await page.route("**/h2/seen", (route) => { asked += 1; return route.fulfill({ status: 409, json: { error: "outdated", message: "No." } }); });
+  await orchard.open("threads/h2");
+  await expect.poll(() => asked).toBe(1);
+  orchard.mock.changed([], [], ["h2"]);
+  await page.waitForTimeout(500);
+  expect(asked).toBe(1);
+});
+
+test("a message whose answer was lost leaves no choice behind once it arrived", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  await page.getByRole("button", { name: "Choose another account" }).click();
+  await page.getByRole("radio", { name: /^Codex/ }).check();
+  orchard.mock.loseAnswers = true;
+  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  orchard.mock.loseAnswers = false;
+  await expect(field(page)).toHaveValue("");
+  orchard.mock.agentReplies("h2", "Then the folder.");
+  startsElsewhere(orchard, "h2", "acc-claude");
+  orchard.mock.agentReplies("h2", "Fine.");
+  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+});
+
 test("the first thread has no account before it, so the owner chooses one", async ({ page, orchard }) => {
   orchard.mock.world.threads.length = 0;
   await orchard.open("threads");

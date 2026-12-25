@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -12,7 +12,7 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useHost, useRead, useStatus, useUnsure } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
 import { accountName, modelWord, threadWord, tooLong } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -77,10 +77,17 @@ function Begin({ last }: { last: Thread | undefined }) {
   const accounts = useAccounts().value;
   const change = useChange(undefined, true);
   const unsure = useUnsure(paths.threads);
+  const sending = useSending(paths.threads);
+  // What was sent, as long as nobody knows what became of it. Only the very same is safe to repeat: anything else would be a second thread.
+  const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
+  const over = told !== undefined && !unsure && !sending;
+  useEffect(() => { if (over) tell(undefined); }, [over, tell]);
   const set = (next: Draft) => keep(next.text || next.account !== undefined ? next : undefined);
-  // Whoever began a thread before goes on with the same account. The first time, the owner has to choose.
-  const before = last && { accountId: last.run.accountId, asks: last.run.asks };
-  const paying = usePayer({ about: "new-thread", accounts, picked: draft.account, before });
+  // Whoever began a thread before goes on with the same account. The first time, the owner has to choose. It is the thread that
+  // was the last one when they came here: one that is newer by now changes nothing under them.
+  const [first] = useState(() => last && { accountId: last.run.accountId, asks: last.run.asks });
+  const before = told ? { accountId: told.accountId, asks: told.asks } : first;
+  const paying = usePayer({ about: "new-thread", accounts, picked: told?.accountId ?? draft.account, before });
   const { payer, choosing } = paying;
   const { account } = payer;
   const text = draft.text.trim();
@@ -104,8 +111,10 @@ function Begin({ last }: { last: Thread | undefined }) {
       <Act look="go" change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
-        void change.send<Thread, StartThread>(paths.threads, { text, ...chosenAccount(by), ...payer.more }, {
-          say: "The agent has started and gets your message", sent: "new-thread", done: () => choosing.drop(), next: ({ id }) => go(href(["threads", id])),
+        const now = told ?? { text, ...chosenAccount(by), ...payer.more };
+        tell(now);
+        void change.send<Thread, StartThread>(paths.threads, now, {
+          say: "The agent has started and gets your message", sent: "new-thread", done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
         });
       }}>{account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Send and start"}</Act>
     </section>
@@ -128,7 +137,7 @@ export function ThreadPage({ id }: { id: string }) {
             <Now thread={thread} accounts={accounts} />
           </div>
           <Messages key={id} to={theAgent(thread)} talk={talk} accounts={accounts} />
-          <Seen thread={thread} talk={talk} />
+          <Seen key={`seen ${id}`} thread={thread} talk={talk} />
           <Reply thread={thread} talk={talk} accounts={accounts} />
           <End ready={accounts !== undefined} />
         </div>
@@ -138,38 +147,53 @@ export function ThreadPage({ id }: { id: string }) {
 }
 
 function Now({ thread: { id, status, run }, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
-  const change = useChange();
-  const shown = useShown({ generation: run.generation }, { generation: "which run this is" });
   const model = modelWord(run);
   return (
     <>
       <p className="text-muted-foreground">
         {status === "working" ? <><span className="font-semibold text-working">At work</span> on</> : "Not at work. Last on"} <Inert text={accountName(accounts, run.accountId)} />.{model && <> <Inert text={model} />.</>}
       </p>
-      {status === "working" && (
-        <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Thread, Stop>(`${paths.thread(id)}/stop`, was, { say: "The agent was stopped", shows: paths.read.thread(id), focus: "title" })}>Stop the agent</Act>
-      )}
+      {status === "working" && <StopIt key={run.generation} id={id} generation={run.generation} />}
       <More title="The log of its runs">{() => <Log path={paths.read.threadLog(id)} run={run} />}</More>
     </>
+  );
+}
+
+/** Is only there while this run is at work, so the first tap always stops it: no earlier run is left to have changed. */
+function StopIt({ id, generation }: { id: string; generation: number }) {
+  const change = useChange();
+  const shown = useShown({ generation }, { generation: "which run this is" });
+  return (
+    <Act look="stop" change={change} shown={shown} onAct={(was) =>
+      void change.send<Thread, Stop>(`${paths.thread(id)}/stop`, was, { say: "The agent was stopped", shows: paths.read.thread(id), focus: "title" })}>Stop the agent</Act>
   );
 }
 
 /**
  * Stands below the last message. Once that is on screen, the owner has had it in front of them, and the Host keeps that
  * for all their devices. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
- * It says so once for each message, because the Host tells every open page.
+ * It says so once for each message, because the Host tells every open page, and also if the Host refuses. One that comes
+ * while the last word is on its way waits for that to end.
  */
 function Seen({ thread: { id, unread }, talk }: { thread: Thread; talk: ThreadMessage[] }) {
   const host = useHost();
   const { online } = useStatus();
   const mark = useRef<HTMLDivElement>(null);
+  const said = useRef(0);
+  const at = `${paths.thread(id)}/seen`;
+  const sending = useSending(at);
   const newest = talk.at(-1)?.n;
   useEffect(() => {
-    if (!unread || !online || newest === undefined) return undefined;
+    if (!unread || !online || sending || newest === undefined || newest <= said.current) return undefined;
     const look = new IntersectionObserver((all) => {
       if (document.hidden || !all.some((one) => one.isIntersecting)) return;
       stop();
-      void host.change<Thread, SeeThread>(`${paths.thread(id)}/seen`, { newest }, paths.read.thread(id));
+      const before = said.current;
+      said.current = newest;
+      void host.change<Thread, SeeThread>(at, { newest }, paths.read.thread(id)).then(({ kind }) => {
+        // Orchard never heard it, or nobody knows. It is said again once Orchard is back.
+        if (kind === "ignored" || kind === "unknown") said.current = before;
+      });
     });
     // It looks again when the owner comes back to this tab.
     const again = () => { look.disconnect(); if (!document.hidden) look.observe(mark.current!); };
@@ -177,7 +201,7 @@ function Seen({ thread: { id, unread }, talk }: { thread: Thread; talk: ThreadMe
     document.addEventListener("visibilitychange", again);
     again();
     return stop;
-  }, [host, id, unread, online, newest]);
+  }, [host, id, at, unread, online, sending, newest]);
   return <div ref={mark} className="h-px" />;
 }
 
@@ -193,11 +217,12 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   const paying = usePayer({
     about: `${key} ${run.generation}`, accounts, picked: written.told?.accountId ?? picked, before: run, reader: status === "working" ? run.accountId : undefined,
   });
+  const done = () => { pick(undefined); paying.choosing.drop(); };
   return (
-    <Write to={to} talk={talk} written={written} change={change} id={FIELD} label="Write back">
+    <Write to={to} talk={talk} written={written} change={change} id={FIELD} label="Write back" done={done}>
       <Send to={to} talk={talk} payer={paying.payer} written={written} focus={FIELD} change={change}
         off={isEnding ? "Orchard still cleans up after the last run. That takes a moment." : undefined}
-        done={() => { pick(undefined); paying.choosing.drop(); }}>
+        done={done}>
         <fieldset disabled={change.busy || written.told !== undefined} className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           <Pays group={key} accounts={accounts} payer={paying} pick={(account) => pick(account === run.accountId ? undefined : account)} />
         </fieldset>
