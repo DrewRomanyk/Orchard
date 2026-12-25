@@ -17,6 +17,7 @@ import { accountName, modelWord, threadWord, tooLong } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
+import { Became } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Log } from "./Log.tsx";
 import { Pays, usePayer } from "./Payer.tsx";
@@ -142,7 +143,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   );
 }
 
-const theAgent = ({ id, status, run, needsReview }: Thread): Partner =>
+export const theAgent = ({ id, status, run, needsReview }: Thread): Partner =>
   ({ is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run, needsReview });
 
 export function ThreadPage({ id }: { id: string }) {
@@ -167,7 +168,8 @@ export function ThreadPage({ id }: { id: string }) {
   );
 }
 
-function Now({ thread: { id, status, run, reads }, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
+function Now({ thread, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
+  const { id, status, run, reads } = thread;
   const model = modelWord(run);
   return (
     <>
@@ -175,6 +177,7 @@ function Now({ thread: { id, status, run, reads }, accounts }: { thread: Thread;
         {status === "working" ? <><span className="font-semibold text-working">At work</span> on</> : "Not at work. Last on"} <Inert text={accountName(accounts, run.accountId)} />.{model && <> <Inert text={model} />.</>}
       </p>
       {reads && <Reads reads={reads} />}
+      <Became thread={thread} />
       {status === "working" && <StopIt key={run.generation} id={id} generation={run.generation} />}
       <More title="The log of its runs">{() => <Log path={paths.read.threadLog(id)} run={run} />}</More>
     </>

@@ -7,6 +7,7 @@ import { Title } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, phaseWord } from "../ui/words.ts";
+import { FromThread } from "./HandOver.tsx";
 import { nextOf } from "./Next.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
@@ -43,6 +44,7 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
       <Title name={task.title} className="font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
       <p className="max-w-[66ch] text-muted-foreground"><Inert text={task.outcome} /></p>
       {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. The brief of each worker says so too.</p>}
+      {task.cameFrom && <p className="max-w-[66ch] text-muted-foreground">From the thread <FromThread from={task.cameFrom} /></p>}
     </header>
   );
 }

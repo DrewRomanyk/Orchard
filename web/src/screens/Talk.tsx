@@ -7,6 +7,7 @@ import { Tick } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useDraft, useHost, useSeenEnd, VoiceContext, type Change } from "../ui/use.ts";
 import { accountName, howItEnded, tooLong } from "../ui/words.ts";
@@ -111,6 +112,7 @@ export function Messages({ to, talk, accounts }: { to: Partner; talk: Line[]; ac
       ) : (
         <div key={one.n} role="group" aria-label="You" className="grid max-w-[85%] gap-1.5 justify-self-end rounded-lg border border-border bg-hover px-3.5 py-2.5">
           <p><Inert text={one.text} /></p>
+          {"thread" in one && one.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", one.thread.threadId])}><Inert text={one.thread.begins} /></a></p>}
           <p className="text-sm text-muted-foreground"><When at={one.at} />{(current || one.state === "answered") && stateOf(one, to)}</p>
         </div>);
 
@@ -151,10 +153,10 @@ type Body = WriteToLead & WriteInThread;
 /** What was sent. */
 export type Told = Omit<Body, "requestId">;
 
-/** What the owner writes, and what became of it. */
-export function useWritten(key: string) {
+/** What the owner writes, and what became of it. `sent` is what a tap is known by, if one text can go to several. */
+export function useWritten(key: string, sent = key) {
   const [text = "", set] = useDraft<string>(key);
-  const [told, tell] = useDraft<Told>(`${key} sent`);
+  const [told, tell] = useDraft<Told>(`${sent} sent`);
   return { key, text, set, told, tell };
 }
 
@@ -167,9 +169,12 @@ export interface Written {
   tell: (told: Told | undefined) => void;
 }
 
-/** The field for the owner's words. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
-export function Write({ to, talk, written, change, id, label, done, children }: {
-  to: Partner; talk: Line[]; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
+/** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
+export interface HandedOver { id: string; newest: number; says: string }
+
+/** The field for the owner's words. `apart` means that the page does not show what was written before. What stands in `children` says what becomes of them. `done` puts away what else belonged to a message that arrived. */
+export function Write({ to, talk, apart = false, written, change, id, label, done, children }: {
+  to: Partner; talk: Line[]; apart?: boolean; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; done?: (() => void) | undefined; children: ReactNode;
 }) {
   const { text, set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
@@ -193,7 +198,8 @@ export function Write({ to, talk, written, change, id, label, done, children }: 
       <label htmlFor={id} className="font-semibold">{label}</label>
       <Textarea ref={field} id={id} rows={3} className="scroll-mb-32" disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
-      {waits > 0 && !told && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
+      {waits > 0 && !told && apart && <p>The Lead also gets what you wrote to it before and what has no answer yet.</p>}
+      {waits > 0 && !told && !apart && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
       {children}
     </section>
   );
@@ -252,10 +258,10 @@ export interface Payer {
 /**
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a text it only starts one,
  * for the messages that have no answer. What stands in `children` says who pays, and is only there if something starts.
- * `reads` is the ID of what says which files go out with it, if the agent gets any.
+ * `reads` is the ID of what says which files go out with it, if the agent gets any. `next` is where the owner goes afterwards.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, off: not, reads, done, children }: {
-  to: Partner; talk: Line[]; payer: Payer; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; done?: () => void; children: ReactNode;
+export function Send({ to, talk, payer, paused, written, focus, change, off: not, reads, thread, done, next, children }: {
+  to: Partner; talk: Line[]; payer: Payer; paused?: Paused | undefined; written?: Written; focus: string; change: Change; off?: string | undefined; reads?: string | undefined; thread?: HandedOver; done?: () => void; next?: () => void; children: ReactNode;
 }) {
   const { account } = payer;
   const { run, needsReview, atWork } = to;
@@ -264,10 +270,10 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
   const starts = !written || !atWork;
   const text = written?.text.trim() ?? "";
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
-  const idle = !text && !(starts && waiting(talk).length > 0);
+  const idle = !text && (thread !== undefined || !(starts && waiting(talk).length > 0));
   const named = <T,>(name: (was: T, now: T) => string | undefined) => (was: T, now: T) => (idle ? undefined : name(was, now));
   const shown = useShown(account && (written || !atWork) ? {
-    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number },
+    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, talk: talk.map(({ n, from }) => ({ n, from })), pause: paused && { pause: paused.number }, thread: thread && { newest: thread.newest },
   } : undefined, {
     payer: named((was, now) => payer.changed(was, now, starts)),
     // A new need is never silent, because a confirmation counts for one run only. That it is met takes nothing from anybody.
@@ -281,6 +287,8 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
     },
     // One at work gets it, whatever is paused.
     pause: named((was, now) => (starts ? pauseChanged(was, now) : undefined)),
+    // What was sent goes out again as it was, and the page names what is newer beside it.
+    thread: named((was, now) => (was?.newest === now?.newest || written?.told ? undefined : "the thread, which has a new message")),
     // Where the owner writes, they know their own words.
     talk: named((was, now) => (now.some(({ n, from }) => (from !== "owner" || !written) && n > (was.at(-1)?.n ?? 0)) ? `what you and the ${to.is} wrote` : undefined)),
   });
@@ -303,19 +311,21 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && { ...COPYING, about: reads })} onAct={(was) => {
+      <Act change={change} shown={shown} off={off} look={written ? "go" : "plain"} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && { ...COPYING, about: reads })} {...(thread && { about: thread.says })} onAct={(was) => {
         const by = payer.of(was.payer);
         if (!by) return;
         const told = written?.told ?? {
           ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.talk.at(-1)?.n ?? 0, reviewed, ...was.pause,
+          ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         };
         const over = () => written?.tell(undefined);
         if (text) written?.tell(told);
         void change.send<unknown, Body>(to.talk, told, {
-          say: starts ? `${They(to)} has started and gets your message` : `Sent. ${They(to)} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(text && written && { sent: written.key }),
+          say: starts ? `${They(to)} has started and gets your message` : `Sent. ${They(to)} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && written && { sent: written.key }),
         });
       }}>
-        {!starts ? "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
+        {!starts ? thread ? "Hand it over" : "Send" : account?.limit ? <>Try anyway with <Inert text={account.name} /></>
+          : thread ? "Hand it over and start the Lead"
           : lead ? text ? "Send and start the Lead" : "Start the Lead"
           : text || idle ? "Send and start" : "Start an agent"}
       </Act>
