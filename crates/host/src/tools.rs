@@ -189,7 +189,8 @@ impl Tool {
                     starts by itself: the owner chooses. If a task comes from one of the `threads` \
                     whose messages take_messages gave you, name its ID in `thread`. Orchard \
                     refuses the whole list if one part does not fit, and says which. If the \
-                    message is too long, send fewer tasks. Your run continues, so tell the owner with reply_to_owner what waits.",
+                    message is too long, send fewer tasks. Your run continues, so tell \
+                    the owner with reply_to_owner what waits.",
                 schema: contract!("proposal/tasks.schema.json"),
             },
             Self::AnswerQuestion => About {
