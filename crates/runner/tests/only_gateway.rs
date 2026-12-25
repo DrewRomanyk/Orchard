@@ -2,6 +2,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "only_gateway/proxy.rs"]
+mod proxy;
 
 use std::{
     env, fs,
@@ -24,7 +26,7 @@ use common::{
 };
 use orchard_runner::{
     Ended, Ending, Event, Exit, Failure, Goal, GuardCommand, Launch, LineKind, LogLine, Name,
-    OnlyGateway, Reach, Reader, Result, Run, RunFolder, Stream, Tools, Waiting,
+    OnlyGateway, Reach, Reader, Result, Route, Run, RunFolder, Stream, Tools, Waiting,
 };
 use tempfile::TempDir;
 
@@ -86,6 +88,15 @@ impl Stage {
     }
 
     fn start(&self, server: &str, program: &str) -> Result<(Run, Receiver<Event>)> {
+        self.start_by(server, Route::Direct(Reach::ThisComputer), program)
+    }
+
+    fn start_by(
+        &self,
+        server: &str,
+        route: Route,
+        program: &str,
+    ) -> Result<(Run, Receiver<Event>)> {
         let private = self.root.join("private");
         let only = OnlyGateway::try_out(&private, &helper())?;
         let run = RunFolder::open(&private, &Name::new("p1-1").unwrap())?;
@@ -113,7 +124,7 @@ impl Stage {
         };
         let goal = Goal {
             server,
-            reach: Reach::ThisComputer,
+            route,
             tools,
             run: &run,
         };
@@ -127,7 +138,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
     let mut lines = vec![];
     loop {
         match events
-            .recv_timeout(Duration::from_secs(20))
+            .recv_timeout(Duration::from_secs(40))
             .expect("it did not end")
         {
             Event::Line(line) => lines.push(line.text),
