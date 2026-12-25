@@ -17,6 +17,7 @@ pub mod guard;
 pub mod in_room;
 pub mod leash;
 pub mod limits;
+mod only_gateway;
 mod port;
 mod private;
 pub mod room;
@@ -45,6 +46,7 @@ pub use git::{
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;
+pub use only_gateway::{Goal, OnlyGateway};
 pub use port::{Listening, free_port};
 pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};

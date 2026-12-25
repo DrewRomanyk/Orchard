@@ -99,7 +99,7 @@ The Codex rows were tested with `codex sandbox` and the exact profile from this 
 - Every tool sends what it reads to its provider. That is how it works.
 - The tool itself runs as the owner, outside its own sandbox, with its own sign-in. So does `orchard mcp`. The sandbox covers what the agent asks the tool to do.
 - If the owner's own setup sends Claude Code or Codex through a gateway, a run would go past it, because it leaves that setup out. So Orchard asks each tool where its requests go, starts nothing if that is not its maker, and names the gateway. For Claude Code a proxy counts too, from its settings or from the terminal that Orchard was started in. Limits: a proxy that this terminal sets for Codex is left out in silence. Settings that an organization manages do hold for a run of Claude Code, but it does not say where an address comes from, so nothing starts there either. The owner can add an account for the gateway instead, see [decision 003](../../docs/decisions/003-dispatch.md#an-account-that-is-paid-by-use).
-- On an account that is paid by use, the tool sends its requests where its settings say, but nothing stops it from another address. [A test with the real tools](../../journeys/paid-by-use.rs) saw none. [Issue 258](https://github.com/DrewRomanyk/Orchard/issues/258) is about that.
+- On an account that is paid by use, Linux [holds the tool to its gateway](#only-the-gateway). On a Mac nothing stops it from another address. [A test with the real tools](../../journeys/paid-by-use.rs) saw none.
 - A disk that the owner mounted a second time inside a folder that is open, such as below `/usr`, shows what is on it, to every tool and to checks.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`. `codex debug prompt-input` shows it, and we found no switch for one run.
@@ -116,7 +116,7 @@ A tool can shorten the answer of an MCP tool before the model reads it, and Orch
 |---|---|---|
 | Codex 0.179.0 and 0.180.0 | Tested: it cuts the middle out of more than some 40,000 bytes and leaves the start and the end. | Tested: 390 KB arrive whole. It takes two settings, one without the other changes nothing. |
 | Claude Code | Read: more than 50,000 characters or 25,000 tokens go into a file, and the model gets its path. | Read: up to 500,000 characters arrive whole, because Orchard's list of tools asks for it with [`_meta`](https://code.claude.com/docs/en/mcp). No run has shown it. |
-| Antigravity, and tools behind a plugin | Not known | Nothing is set. [Issue 346](https://github.com/DrewRomanyk/Orchard/issues/346) is about that. |
+| Antigravity, and tools behind a plugin | Not known | Nothing is set there. The Host gives them [parts of less than 20,000 bytes](../../contracts/worker-tools/README.md#a-long-answer). |
 
 - For the first setting, Codex offers Orchard's tools beside its own `exec` instead of inside it. Nothing else in what the model is told or offered changed, and no approval was asked.
 - If a later Codex drops or renames one of the settings, `--strict-config` refuses it, no run starts, and the log names it. If it only calls Orchard's tools by another name, it says nothing, and [`tests/long_answers.rs`](tests/long_answers.rs) fails.
@@ -184,6 +184,19 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - **While a command runs, empty files stand in the worker's folder** on Linux, one for each name that is forbidden and not there. Two are Orchard's, `.claude` and `.mcp.json`, in every spelling only where the disk takes them for the same name, and ten the package adds, such as `.bashrc` and `.idea`. Orchard writes all twelve into `.git/info/exclude` of the worker's copy, so `git status` and `git add .` pass over them. If a later version forbids more names, `git add .` fails there again until they are added to `FORBIDDEN`. A save knows such a file by its look: at the top of the folder, empty, with exactly the mode `0444`. It passes over one of the twelve names if nothing was there before. If something was, the worker may have removed or emptied it, so the save keeps the old one and names it. Any other new name is left out and named, and any other file that held something is saved as empty.
 - Its temporary files go to the run's own folder, because `/tmp` and `/private/var/folders` are closed to its commands. If its commands fail at once in the first run, look here first.
 - The first run Drew starts is also the first test of all this. The log says so if another MCP server was loaded or Orchard's was not reached.
+
+## Only the gateway
+
+`OnlyGateway` holds the program of a run to one server. Linux only. The Host uses it for each run on an account that is paid by use.
+
+- **Only the network is another one.** Bubblewrap shows the same files, variables and processes. `orchard room` starts first, hands the ports to the Host and starts the tool, as in the [closed room](#a-closed-room-for-an-agent) below. The way out, its limits and its lines in the log are the same.
+- **`OnlyGateway::try_out`** builds one and a second network in it, as a tool does for its commands. It refuses with the reason and the next step if that does not work, before anything starts. The Host asks for that together with the tool, so an account says before a start that it does not work here. One try takes at most 10 seconds, and then everything of it is ended.
+- **It also closes** sockets without a file, which belong to a network, and sockets to the computer around a virtual machine. The program is in a session of its own, so it cannot write into the terminal that Orchard runs in.
+- **What stays open:** other programs on this computer. The program can use a service through a socket that is a file, such as Docker or systemd, or change a file that another program runs later. Two such services look up names for whoever asks, `systemd-resolved` and `nscd`, and a name can carry something out. The sockets of these two are covered. Another one with the same job is not.
+- **Any program of the owner can find the socket for the ports,** also the held one of another run. So Orchard and `orchard room` share a random secret, in a variable that a held program cannot read. Each proves that it knows it, together with the network that the ports are from. Whoever comes first without it gets nothing, and that run does not start. The closed room does the same.
+- **The guard sees everything below it,** because the process list stays the same. A stop gives the tool its time, as without this.
+- **Ubuntu 24.04 with its restriction for AppArmor was not tried.** The profile for bubblewrap there may forbid the second network. Then nothing starts on such an account.
+- **Not as root.** Linux gives root without its extra rights no second network inside the first, so it is refused there too.
 
 ## A closed room for an agent
 

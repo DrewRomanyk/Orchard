@@ -7,6 +7,7 @@ mod taps;
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -3581,4 +3582,121 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     assert!(!said.status.success());
     let why = String::from_utf8_lossy(&said.stderr);
     assert!(why.contains("Start the newer Orchard instead."), "{why}");
+}
+
+/// Orchard cannot tell Antigravity to take a long answer whole, and a cut one would look like a
+/// whole one. So the brief and the messages come in parts, and nothing ends before the last part.
+#[test]
+fn a_tool_that_could_cut_an_answer_gets_it_in_parts_and_has_to_read_them_all() {
+    let place = Place::lasting();
+    let (tools, home) = (place.path("tools"), place.path("home"));
+    fs::create_dir(&tools).unwrap();
+    fs::create_dir(&home).unwrap();
+    let script = r#"#!/bin/sh
+case "$1" in
+--version) echo 1.6.3 ;;
+mcp) echo "No MCP servers configured." ;;
+plugin) echo "[]" ;;
+models) echo "Gemini" ;;
+*) exec sleep 600 ;;
+esac
+"#;
+    fs::write(tools.join("agy"), script).unwrap();
+    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
+    let began = Instant::now();
+    loop {
+        let accounts = orchard.get("/api/accounts");
+        let mut accounts = accounts.as_array().unwrap().iter();
+        let account = accounts.find(|a| a["id"] == "antigravity").unwrap();
+        if account["available"] == true {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{account}");
+        sleep(Duration::from_millis(100));
+    }
+    let design = format!(
+        "# Quiet hours\n\nfirst-code\n\n{}\n\nmiddle-code\n\n{}\n\nlast-code",
+        "\u{591c}\u{95f4}\u{9759}\u{97f3}".repeat(1_500),
+        "\u{1f319}x".repeat(3_000)
+    );
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    let (path, mut body) = start(&orchard.task(&task), BUILD);
+    orchard.choose(&mut body, "antigravity");
+    orchard.tap(&path, &body);
+    let now = orchard.until_status(&task, BUILD, "working");
+    let build = phase(&now, BUILD);
+    let say = |tool: &str, given: Value| told(&place, build, tool, &given);
+    // Every part of an answer, joined again, and how many there were.
+    let whole = |tool: &str| {
+        let (mut all, mut part) = (String::new(), 1);
+        loop {
+            let said = say(tool, json!({ "part": part })).unwrap();
+            assert!(said.len() < 20_000, "{}", said.len());
+            let again = say(tool, json!({ "part": part })).unwrap();
+            assert_eq!(said, again);
+            let (text, end) = said.rsplit_once("\n\n").unwrap();
+            all += text;
+            if !end.starts_with(&format!("This was only part {part} of ")) {
+                return (serde_json::from_str::<Value>(&all).unwrap(), part);
+            }
+            part += 1;
+            let next = format!("Call {tool} with `part`: {part} for the next one");
+            assert!(end.contains(&next), "{end}");
+        }
+    };
+    let done = |handled: Value| {
+        let given = json!({ "summary": "Done", "gaps": [], "handled": handled });
+        say("finish_phase", given)
+    };
+
+    let first = say("get_brief", json!({})).unwrap();
+    assert!(first.contains("first-code") && !first.contains("last-code"));
+    let refused = done(json!([])).unwrap_err();
+    let why = "You have not read all of get_brief, so nothing was saved. Call get_brief with \
+               `part`: 2";
+    assert!(refused.starts_with(why), "{refused}");
+    let no_such = say("get_brief", json!({ "part": 99 })).unwrap_err();
+    assert!(no_such.starts_with("There is no part 99."), "{no_such}");
+    // The save stands in the brief, so the parts from before belong to another text.
+    say("save_progress", json!({ "note": "Begun" })).unwrap();
+    let changed = say("get_brief", json!({ "part": 2 })).unwrap_err();
+    let why = "This changed since you read part 1";
+    assert!(changed.starts_with(why), "{changed}");
+    let (brief, parts) = whole("get_brief");
+    assert!(parts > 1);
+    assert_eq!(brief["design"]["text"], design);
+
+    for n in 0..12 {
+        let words = format!("{n} {}", "x".repeat(1_900));
+        let (path, body) = note(&orchard.task(&task), BUILD, &words);
+        orchard.tap(&path, &body);
+    }
+    // The save has checks, and what they found arrives here too.
+    orchard.until_checked(&task, BUILD);
+    let first = say("take_messages", json!({})).unwrap();
+    let id = first.split("\"id\": \"").nth(1).unwrap();
+    let id = id.split('"').next().unwrap();
+    for refused in [
+        done(json!([id])),
+        done(json!([])),
+        say("save_progress", json!({ "note": "Early", "handled": [id] })),
+    ] {
+        let refused = refused.unwrap_err();
+        let why = "You have not read all of take_messages";
+        assert!(refused.starts_with(why), "{refused}");
+    }
+    let (messages, parts) = whole("take_messages");
+    assert!(parts > 1);
+    let messages = messages["messages"].as_array().unwrap();
+    let notes = messages
+        .iter()
+        .filter(|one| one.to_string().contains("xxx"));
+    assert_eq!(notes.count(), 12);
+    let all: Vec<_> = messages.iter().map(|one| &one["id"]).collect();
+    done(json!(all)).unwrap();
+    let ended = orchard.until_status(&task, BUILD, "result");
+    assert_eq!(phase(&ended, BUILD)["waiting"], json!([]));
+    orchard.stop();
 }
