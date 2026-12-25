@@ -3155,7 +3155,7 @@ async fn an_account_whose_yes_was_taken_back_is_as_new_and_nothing_starts_on_it(
     let project = team.project.clone();
     assert_eq!(
         seen.iter().map(shown).collect::<Vec<_>>(),
-        [(build, Some(task.clone()), project)]
+        [(build, Some(task.clone()), Some(project))]
     );
     let other = team.new_task(&team.project).await?;
     let elsewhere = team.start(&team.phases_of(&other).await?[0]).await?;

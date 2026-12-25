@@ -70,6 +70,8 @@ desk! {
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
+        /// For the owner to copy. This asks nobody.
+        review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there.
         pull_request(task: &str) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
@@ -95,6 +97,12 @@ desk! {
         at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
+        /// Those that belong to no project. The one with the newest message comes first.
+        threads() -> Vec<Thread>;
+        thread(thread: &str) -> Thread;
+        thread_talk(thread: &str, part: LogPart) -> Vec<ThreadMessage>;
+        /// Of all its runs.
+        thread_log(thread: &str, part: LogPart) -> Vec<LogLine>;
         /// What connected tools wrote down for the owner, the oldest first.
         drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.
@@ -169,6 +177,11 @@ desk! {
         /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
+        start_thread(owner: &str, start: StartThread) -> Thread;
+        write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
+        stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
+        /// Its answers are read up to this message.
+        see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
         let_draft(owner: &str, reader: &str, set: LetDraft) -> Vec<Reader>;
         opened_draft(owner: &str, draft: &str, opened: OpenedDraft) -> Vec<Draft>;
         throw_away_draft(owner: &str, draft: &str, throw: ThrowAwayDraft) -> Vec<Draft>;
@@ -208,6 +221,8 @@ pub struct Worker {
 pub enum Role {
     Worker,
     Lead,
+    /// The agent of a thread, which belongs to no project.
+    Thread,
 }
 
 desk! {
@@ -257,7 +272,7 @@ desk! {
         /// Accepts a result by the right that the owner gave for its phase, or leaves it to them.
         answer_result(worker: &Worker, call: &str, answer: AnswerResult) -> ResultAnswered;
         reply_to_owner(worker: &Worker, call: &str, reply: ReplyToOwner) -> Replied;
-        /// Saves the Lead's notes and ends the run in the same step.
+        /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
 }
@@ -334,8 +349,10 @@ told! {
         /// is. That note is the order for this run, so it stands before everything else.
         #[serde(skip_serializing_if = "Option::is_none")]
         returned: Option<String>,
-        project: String,
-        /// Absent for a Lead, which works for the whole project.
+        /// Absent in a thread, which belongs to none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// Absent for a Lead, which works for the whole project, and in a thread.
         #[serde(skip_serializing_if = "Option::is_none")]
         task: Option<BriefTask>,
         phase: String,
@@ -461,10 +478,10 @@ told! {
         /// How many older ones are left out.
         #[serde(skip_serializing_if = "is_zero")]
         news_left_out: i64,
-        /// Only for a Lead. What the owner and the project's Leads wrote, oldest first.
+        /// Only for a Lead or in a thread. What the owner and its agents wrote, oldest first.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         conversation: Vec<LeadMessage>,
-        /// How many older ones are left out.
+        /// How many are left out. In a thread, one that waits can stand before them.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_left_out: i64,
         /// How many newer ones of the owner wait until these are answered.
@@ -810,6 +827,8 @@ taken! {
         gaps: Vec<String>,
         review: Option<ReviewWord>,
         #[serde(default)]
+        findings: Vec<Finding>,
+        #[serde(default)]
         handled: Vec<Id>,
     }
 
@@ -832,7 +851,12 @@ taken! {
 
     struct ReadResult { result_id: Id, part: usize, }
 
-    struct AnswerResult { result_id: Id, answer: LeadWord, reason: String, }
+    struct AnswerResult {
+        result_id: Id,
+        answer: LeadWord,
+        reason: String,
+        repair: Option<String>,
+    }
 
     struct ReplyToOwner { answers: i64, text: String, }
 

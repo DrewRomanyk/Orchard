@@ -34,11 +34,13 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod review_text;
 mod reviews;
 mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod threads;
 mod through;
 mod tool_logs;
 mod trials;
@@ -446,14 +448,16 @@ impl Orchard {
             }
             cursor = changes.cursor;
             self.maybe_free.notify_one();
-            let nothing = changes.tasks.is_empty() && changes.projects.is_empty();
-            // Two empty lists mean everything, so an empty change must not be sent.
+            let lists = [&changes.tasks, &changes.projects, &changes.threads];
+            let nothing = lists.iter().all(|list| list.is_empty());
+            // Empty lists only mean everything, so an empty change must not be sent.
             if changes.everything {
                 self.everything_changed();
             } else if !nothing && let Some(outside) = self.outside.get() {
                 outside.feed.changed(Changed {
                     tasks: changes.tasks,
                     projects: changes.projects,
+                    threads: changes.threads,
                 });
             }
             // Agents can write many lines in a moment.
@@ -467,6 +471,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![project.into()],
+                threads: vec![],
             });
         }
     }
@@ -476,6 +481,7 @@ impl Orchard {
             outside.feed.changed(Changed {
                 tasks: vec![],
                 projects: vec![],
+                threads: vec![],
             });
         }
     }
@@ -613,11 +619,6 @@ impl Orchard {
         let accounts = self.store.accounts(SPACE).await?.into_iter();
         Ok(accounts.map(|account| (account.id, account.name)).collect())
     }
-}
-
-/// Nothing makes a run for one, so nobody sees this before the first step that does.
-fn no_threads_yet() -> Refusal {
-    Refusal::new(Problem::Failed, "This Orchard cannot run a thread yet.")
 }
 
 fn nothing_here(what: &str) -> Refusal {

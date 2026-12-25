@@ -53,7 +53,7 @@ pub(super) enum Did<T> {
 }
 
 impl<T> Did<T> {
-    fn map<U>(self, change: impl FnOnce(T) -> U) -> Did<U> {
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Did<U> {
         match self {
             Self::Now(done) => Did::Now(change(done)),
             Self::Before(about) => Did::Before(about),
@@ -310,7 +310,8 @@ impl Orchard {
     async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
         let running = self.store.running_on(SPACE, yes).await?;
         let tasks = self.store.task_lines(SPACE, None).await?;
-        Ok(show::at_work(running, &tasks))
+        let threads = self.store.threads(SPACE).await?;
+        Ok(show::at_work(running, &tasks, &threads))
     }
 
     /// No other tap and no start comes between, see `owner_turn`.
@@ -338,7 +339,7 @@ impl Orchard {
     /// Ends the runs that the store has cut off, because the owner ended what they are for. The same
     /// tap again ends all that are cut off and still here. If the first one broke off in between,
     /// no other tap could end them. `recorded` is the point where a test breaks it off.
-    async fn end_cut_off(
+    pub(super) async fn end_cut_off(
         &self,
         done: Did<Vec<store::Worker>>,
         recorded: &str,
@@ -487,7 +488,7 @@ impl Orchard {
         }
     }
 
-    async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+    pub(super) async fn log_of(&self, phase: &str, part: LogPart) -> Reply<Vec<LogLine>> {
         let lines = match part.after {
             Some(after) => self.store.log_after(SPACE, phase, after, LOG_LINES).await?,
             None => {
@@ -668,6 +669,10 @@ impl OwnerDesk for Orchard {
 
     async fn newer_base(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
         self.would_bring(phase, of, save).await
+    }
+
+    async fn review_text(&self, task: &str) -> Reply<ReviewText> {
+        self.text_of_review(task).await
     }
 
     async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
@@ -1751,6 +1756,43 @@ impl OwnerDesk for Orchard {
         self.plugins.look_again();
         self.everything_changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn threads(&self) -> Reply<Vec<Thread>> {
+        self.all_threads().await
+    }
+
+    async fn thread(&self, thread: &str) -> Reply<Thread> {
+        self.show_thread(thread).await
+    }
+
+    async fn thread_talk(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
+        self.talk_in(thread, part).await
+    }
+
+    async fn thread_log(&self, thread: &str, part: LogPart) -> Reply<Vec<LogLine>> {
+        self.log_in(thread, part).await
+    }
+
+    async fn start_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
+        self.begin_thread(owner, start).await
+    }
+
+    async fn write_in_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        write: WriteInThread,
+    ) -> Reply<Thread> {
+        self.write_there(owner, thread, write).await
+    }
+
+    async fn stop_thread(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
+        self.stop_there(owner, thread, stop).await
+    }
+
+    async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
+        self.see_there(thread, see.newest).await
     }
 
     async fn readers(&self) -> Reply<Vec<Reader>> {

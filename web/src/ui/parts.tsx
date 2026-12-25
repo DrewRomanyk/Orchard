@@ -199,7 +199,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;
@@ -267,23 +267,28 @@ export function CommandWords({ command }: { command: string[] }) {
   );
 }
 
-/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
-export function ToCopy({ text, what }: { text: string; what: string }) {
-  const box = useRef<HTMLElement>(null);
+/** What became of copying. If the browser refuses it, `select` marks the text for the owner's own keys. */
+export function useCopy(select: () => void): [said: string | undefined, copy: (text: string) => Promise<void>] {
   const [said, say] = useState<string>();
-  const copy = async () => {
+  return [said, async (text) => {
     try {
       await navigator.clipboard.writeText(text);
       say("Copied.");
     } catch {
-      if (box.current) getSelection()?.selectAllChildren(box.current);
+      select();
       say("It is selected now, so you can copy it yourself.");
     }
-  };
+  }];
+}
+
+/** Something for another program, with a button that copies it. Where a browser does not allow that, the button selects it. */
+export function ToCopy({ text, what }: { text: string; what: string }) {
+  const box = useRef<HTMLElement>(null);
+  const [said, copy] = useCopy(() => { if (box.current) getSelection()?.selectAllChildren(box.current); });
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <code ref={box}><Inert text={text} /></code>
-      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy {what}</Button>
+      <Button variant="outline" size="sm" onClick={() => void copy(text)}>Copy {what}</Button>
       <span className="text-sm text-muted-foreground" role="status">{said}</span>
     </div>
   );

@@ -461,7 +461,8 @@ CREATE TABLE IF NOT EXISTS result_checks (
 
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
--- with which a review ends, see `orchard_core::review`.
+-- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
+-- found, as `Finding` in results.rs.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -480,6 +481,7 @@ CREATE TABLE IF NOT EXISTS results (
     despite_checks INTEGER NOT NULL DEFAULT 0 CHECK (despite_checks IN (0, 1)),
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
     review TEXT CHECK (review IN ('clear', 'findings')),
+    findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -556,7 +558,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
 -- what the Host saw in the change: four JSON lists of files, those that agents follow, those that a
 -- check runs, other tests and scripts, and those that the Lead cannot read. `checks` is a JSON list of each check with its attempt, as
 -- they were then. `owner_because` says in plain words why the owner has it,
--- and `lead_note` is what the Lead wrote when it handed it up.
+-- and `lead_note` is what the Lead wrote when it handed it up. `repair` is what it would ask the worker
+-- to change. The worker gets only what the owner sends, and that is the `note` of the result.
 CREATE TABLE IF NOT EXISTS result_offers (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -566,6 +569,7 @@ CREATE TABLE IF NOT EXISTS result_offers (
     deadline INTEGER NOT NULL,
     owner_because TEXT,
     lead_note TEXT NOT NULL DEFAULT '',
+    repair TEXT NOT NULL DEFAULT '' CHECK (repair = '' OR lead_note <> ''),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK (lead_note = '' OR owner_because IS NOT NULL)
@@ -840,8 +844,8 @@ LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.
 WHERE f.files IS NOT NULL;
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
--- `task` mean the whole space, such as an account. The triggers below cover every write, so no
--- caller can forget one.
+-- `task` mean the whole space, such as an account. `project` can also be a thread, because no two
+-- things have the same ID. The triggers below cover every write, so no caller can forget one.
 CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -934,10 +938,11 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project, and in a thread one of the space.
+-- What happens in a Lead's phase is a change of its project, and in a thread's one of the thread.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT space, id AS phase, iif(task IS NULL, coalesce(project, ''), '') AS project, coalesce(task, '') AS task
-FROM phases;
+SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
+    iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
+FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
@@ -1166,6 +1171,56 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
 ) STRICT;
+
+-- A talk of the owner with an agent that belongs to no project, see decision 017. Its runs are those
+-- of its phase, which nothing else has.
+CREATE TABLE IF NOT EXISTS threads (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    -- The last message that the owner had on screen, on any of their devices.
+    seen INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (space, id),
+    UNIQUE (space, phase),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+-- The same as `lead_messages`, for a thread.
+CREATE TABLE IF NOT EXISTS thread_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    speaker TEXT NOT NULL CHECK (speaker IN ('owner', 'agent')),
+    written_by TEXT NOT NULL,
+    says TEXT NOT NULL CHECK (trim(says) <> ''),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    phase TEXT NOT NULL,
+    generation INTEGER,
+    call TEXT,
+    answer INTEGER REFERENCES thread_messages (seq),
+    UNIQUE (space, phase, generation, call),
+    CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
+    FOREIGN KEY (space, phase) REFERENCES threads (space, phase),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS thread_messages_by_phase ON thread_messages (space, phase, seq);
+-- For the list of all threads, which says in each whether something waits.
+CREATE INDEX IF NOT EXISTS thread_messages_waiting ON thread_messages (space, phase)
+    WHERE speaker = 'owner' AND answer IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_messages_insert AFTER INSERT ON thread_messages BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS thread_messages_update AFTER UPDATE ON thread_messages BEGIN
+    INSERT INTO changes (space, project) SELECT space, id FROM threads
+        WHERE space = new.space AND phase = new.phase;
+END;
 
 CREATE TRIGGER IF NOT EXISTS lead_messages_insert AFTER INSERT ON lead_messages BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);

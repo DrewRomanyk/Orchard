@@ -67,7 +67,11 @@ impl Orchard {
             && let Some(outside) = self.outside.get()
         {
             let projects = vec![];
-            outside.feed.changed(Changed { tasks, projects });
+            outside.feed.changed(Changed {
+                tasks,
+                projects,
+                threads: vec![],
+            });
         }
     }
 

@@ -6,9 +6,10 @@ import { Quote, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { ToLead, waiting } from "./LeadRun.tsx";
+import { ToLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Above, Line } from "./Needs.tsx";
+import { waiting } from "./Talk.tsx";
 
 /** A message that the Lead gets only after a tap of the owner, as a row under "Needs you". The Host's inbox says which project has one. */
 export function LeadWaits({ id, project }: { id: string; project: Project | undefined }) {

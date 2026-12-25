@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Wait } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { oneWorker, Worker } from "./Pause.tsx";
@@ -63,7 +64,7 @@ function Ask({ yes, cancel }: { yes: Yes; cancel: () => void }) {
             <p className="font-semibold">{running.length === 1 ? "One is at work there now, and Orchard ends it:" : `${running.length} are at work there now, and Orchard ends them:`}</p>
             <ul className="list-disc pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Who of={worker} /></li>)}</ul>
             <p>What was saved is kept. Anything newer is set aside as unfinished. What was used so far still counts, on your plan or on the bill.</p>
-            <p>Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on, and Orchard says so at its task. Nothing it does from then on counts, and nothing takes its place before that is settled.</p>
+            <p>Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on, and Orchard says so at its task or thread. Nothing it does from then on counts, and nothing takes its place before that is settled.</p>
           </div>
         )}
       </Wait>
@@ -79,9 +80,10 @@ function Ask({ yes, cancel }: { yes: Yes; cancel: () => void }) {
   );
 }
 
-/** Accounts belong to no project, so a Lead needs the name of its own. */
+/** Accounts belong to no project, so a Lead needs the name of its own. Threads belong to none either. */
 function Who({ of }: { of: RunsNow }): ReactNode {
   const projects = useRead(paths.read.projects).value;
   const project = projects?.find(({ id }) => id === of.projectId)?.name;
+  if (of.threadId !== undefined) return <>The thread <a className="text-primary" href={href(["threads", of.threadId])}><Inert text={of.title ?? "without a name"} /></a></>;
   return of.taskId === undefined ? <>The Lead of <Inert text={project ?? "a project"} /></> : <Worker of={of} />;
 }

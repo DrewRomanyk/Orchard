@@ -8,7 +8,7 @@ use orchard_core::{
     question::Refused,
     review::{Misfit, Word},
 };
-use orchard_runner::Commit;
+use orchard_runner::{Commit, Misplaced};
 use orchard_store::{
     self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
     Choice, Finished, LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported,
@@ -25,11 +25,20 @@ use crate::{
     Tool,
     by_use::Token,
     desk::*,
-    types::{HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary, With},
+    types::{
+        Finding, HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary,
+        Weight, With,
+    },
 };
 
 const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
     take_messages and use the `resultId` of one of the `results`.";
+
+const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
+    name each finding in `gaps`.";
+
+/// How much a refusal repeats of the name of a file.
+const NAME: usize = 100;
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
@@ -117,19 +126,18 @@ fn holder(worker: &Worker) -> Holder {
     }
 }
 
-/// A thread's run has no tools yet, so its token opens nothing.
-fn role(holds: Holds) -> Option<Role> {
+fn role(holds: Holds) -> Role {
     match holds {
-        Holds::Phase => Some(Role::Worker),
-        Holds::Lead => Some(Role::Lead),
-        Holds::Thread => None,
+        Holds::Phase => Role::Worker,
+        Holds::Lead => Role::Lead,
+        Holds::Thread => Role::Thread,
     }
 }
 
-/// The project of a worker or a Lead.
+/// The project of a worker or a Lead. An agent of a thread has no tool that needs one.
 fn project_of(standing: &Standing) -> Reply<&str> {
     let project = standing.is_for.project();
-    project.ok_or_else(super::no_threads_yet)
+    project.ok_or_else(|| super::nothing_here("project"))
 }
 
 fn over() -> Refusal {
@@ -185,16 +193,42 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
         }
         Misfit::NoReview => "This phase is not the independent review. Leave `review` out.",
         Misfit::ClearWithGaps => {
-            "`clear` goes only with empty `gaps`. If something has to be repaired before going on, \
-             or could not be checked, keep the gaps and say `findings`. Something small that can \
-             stay belongs in `summary`."
+            "`clear` goes only with empty `gaps`, and in the review of a pull request also without a \
+             finding that is more than `small`. If something has to be repaired before going on, \
+             or could not be checked, keep it and say `findings`. Something small that can stay \
+             belongs in `summary`."
         }
         Misfit::FindingsWithoutText => {
-            "`findings` needs text, and `gaps` is empty. Name each finding there."
+            "`findings` needs text, and `gaps` is empty. Name each finding there, or in the review \
+             of a pull request in the list `findings`. A `small` one alone goes with `clear`."
         }
     };
+    not_proposed(why)
+}
+
+fn not_proposed(why: &str) -> Refusal {
     let rest = "Then call finish_phase again. Nothing was proposed, and your run goes on.";
     refuse(Problem::Invalid, &format!("{why} {rest}"))
+}
+
+/// The name of a file as one word of a sentence, however long it is and whatever stands in it.
+fn one_name(file: &str) -> String {
+    let start: String = file.chars().take(NAME).collect();
+    let more = if start.len() < file.len() { "…" } else { "" };
+    format!("{start:?}{more}")
+}
+
+fn found(one: Finding) -> orchard_store::Finding {
+    orchard_store::Finding {
+        weight: match one.weight {
+            Weight::Blocks => orchard_store::Weight::Blocks,
+            Weight::Matters => orchard_store::Weight::Matters,
+            Weight::Small => orchard_store::Weight::Small,
+        },
+        place: one.place.map(|place| (place.file, place.line)),
+        text: one.text,
+        evidence: one.evidence,
+    }
 }
 
 /// Something about a call that is there although the store just said it was made.
@@ -308,8 +342,9 @@ impl Orchard {
     async fn write(&self, worker: &Holder, note: &str, handled: &[Id]) -> Reply<Written> {
         let standing = self.standing(worker).await?;
         let handled = self.unhandled(worker, handled).await?;
-        // A read-only phase keeps its files as they are. Its edits are set aside at the end.
-        if standing.is_for.task().is_some() && standing.read_only {
+        // A read-only phase keeps its files as they are, and so does a thread. Edits are set aside
+        // at the end. A Lead saves its notes.
+        if !matches!(standing.is_for, RunFor::Lead { .. }) && standing.read_only {
             return Ok(Written {
                 commit: standing.files.clone(),
                 standing,
@@ -398,6 +433,48 @@ impl Orchard {
         if let RunFor::Task { project, .. } = &written.standing.is_for {
             self.check(project);
         }
+    }
+
+    /// Refuses findings at a place that the reviewed commit does not have, so that each one on the
+    /// page leads somewhere.
+    async fn has_places(
+        &self,
+        project: &str,
+        commit: &str,
+        findings: &[orchard_store::Finding],
+    ) -> Reply<()> {
+        let listed = findings.iter().enumerate();
+        let (which, places): (Vec<_>, Vec<_>) = listed
+            .filter_map(|(at, one)| Some((at + 1, one.place.clone()?)))
+            .unzip();
+        if places.is_empty() {
+            return Ok(());
+        }
+        let (copy, commit) = (self.copy_of(project).await?, Commit::parse(commit)?);
+        let asked = places.clone();
+        let wrong = runner(move || copy.misplaced(&commit, &asked)).await?;
+        let Some((at, why)) = wrong else {
+            return Ok(());
+        };
+        let (number, file) = (which[at], one_name(&places[at].0));
+        let why = match why {
+            Misplaced::NoFile => format!(
+                "names the file {file}, which the reviewed commit does not have. Write its real path \
+                 from the top of the repository, as `git ls-files -z` gives it, without git's quotes \
+                 and escapes. If the pull request removed it, or its name cannot be written, leave \
+                 out `place` and name it in `text`."
+            ),
+            Misplaced::Ends(lines) => format!(
+                "names a line that is not there: at the reviewed commit {file} ends at line {lines}. \
+                 Count in the whole file, not in the difference. If the pull request removed the \
+                 line, leave out `place` and name it in `text`."
+            ),
+            Misplaced::TooLarge => format!(
+                "names a line of {file}, which is too large to count its lines. Leave out `line`, and \
+                 say in `text` where it is."
+            ),
+        };
+        Err(not_proposed(&format!("Finding {number} {why}")))
     }
 
     /// Whatever the agent still does no longer counts, so it may only finish its last words.
@@ -553,20 +630,17 @@ fn lead_refused(why: Refused) -> Refusal {
 impl WorkerDesk for Orchard {
     async fn admitted(&self, token_hash: &str) -> Reply<Option<Worker>> {
         let found = self.store.admitted(token_hash).await?;
-        Ok(found.and_then(|(worker, holds)| {
-            Some(Worker {
-                space: worker.space,
-                phase: worker.phase,
-                generation: worker.generation,
-                role: role(holds)?,
-            })
+        Ok(found.map(|(worker, holds)| Worker {
+            space: worker.space,
+            phase: worker.phase,
+            generation: worker.generation,
+            role: role(holds),
         }))
     }
 
     async fn receipt(&self, token_hash: &str, call: &str) -> Reply<Option<Receipt>> {
         let found = self.store.once_admitted(token_hash).await?;
-        let Some((worker, role)) = found.and_then(|(worker, holds)| Some((worker, role(holds)?)))
-        else {
+        let Some((worker, role)) = found.map(|(worker, holds)| (worker, role(holds))) else {
             return Ok(None);
         };
         let Some(made) = self.made(&worker, call).await? else {
@@ -654,6 +728,9 @@ impl WorkerDesk for Orchard {
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
             });
+        }
+        if worker.role == Role::Thread {
+            return self.whole_talk(&holder).await?.ok_or_else(over);
         }
         let standing = self.standing(&holder).await?;
         let task = self.task_view(standing.is_for.task().unwrap_or_default());
@@ -828,6 +905,7 @@ impl WorkerDesk for Orchard {
         match self.store.keep_feedback(&worker, call, &content).await? {
             Reported::Kept(_) => {}
             Reported::Fenced => return Err(over()),
+            Reported::WrongRole => return Err(not_saved(&Progress::WrongRole)),
             Reported::TooMany => {
                 let why =
                     "This run has sent as much feedback as one run may. Go on with your work.";
@@ -928,12 +1006,19 @@ impl WorkerDesk for Orchard {
         self.has_read(&worker, Tool::TakeMessages)?;
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
+        // The store asks again. Here nobody first repairs a place in a list that they may not have.
+        if !finish.findings.is_empty() && written.standing.before.is_none() {
+            return Err(not_proposed(NO_LIST));
+        }
         self.is_solved(
             &worker.phase,
             project_of(&written.standing)?,
             &written.commit,
         )
         .await?;
+        let findings: Vec<_> = finish.findings.into_iter().map(found).collect();
+        self.has_places(project_of(&written.standing)?, &written.commit, &findings)
+            .await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
         if let Some(made) = begun.await? {
@@ -944,12 +1029,14 @@ impl WorkerDesk for Orchard {
             ReviewWord::Clear => Word::Clear,
             ReviewWord::Findings => Word::Findings,
         });
+        let (summary, gaps) = (&finish.summary, &finish.gaps);
         let finished = (self.store)
-            .finish(&worker, saving, &finish.summary, &finish.gaps, word)
+            .finish_review(&worker, saving, summary, gaps, word, &findings)
             .await?;
         match finished {
             Finished::NotSaved(progress) => return Err(not_saved(&progress)),
             Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
+            Finished::NoList => return Err(not_proposed(NO_LIST)),
             Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");
@@ -1084,13 +1171,25 @@ impl WorkerDesk for Orchard {
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let policy = self.policy(&self.account_of(&worker).await?);
         let (id, reason) = (&answer.result_id, &answer.reason);
+        let repair = answer.repair.as_deref().unwrap_or_default();
         let accepts = answer.answer == LeadWord::Accept;
+        if accepts && !repair.trim().is_empty() {
+            let why = "You accept this result and also name something to repair, so nothing was \
+                       accepted. Say leave_to_owner if the worker should change something. If \
+                       not, accept it without `repair`.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         if accepts && let Some(why) = self.has_not_read(&worker, id).await? {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let said = match accepts {
             true => (self.store.accept_as_lead(&worker, id, reason, policy)).await?,
-            false => (self.store.hand_up_result(&worker, id, reason, policy)).await?,
+            false => {
+                (self
+                    .store
+                    .hand_up_result(&worker, id, reason, repair, policy))
+                .await?
+            }
         };
         let mut accepted = accepts;
         let because = match said {
@@ -1148,8 +1247,8 @@ impl WorkerDesk for Orchard {
                 return Err(refuse(
                     Problem::Blocked,
                     "`answers` names no message of the owner that waits. Nothing was sent. Call \
-                     take_messages and use the `n` of the last one you answer. If the owner wrote \
-                     nothing, pass up the question that needs them.",
+                     take_messages and use the `n` of the last one you answer. If a question of a \
+                     worker needs the owner, use pass_up.",
                 ));
             }
             LeadSaid::TooMany => {

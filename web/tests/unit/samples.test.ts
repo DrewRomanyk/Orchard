@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
 import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
-import type { Task } from "../../src/api/types.ts";
+import type { Task, Thread, ThreadMessage } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -63,6 +63,17 @@ for (const [file, name, path] of [
   test(`${name} is drawn`, async () => {
     const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives], common);
     assert.match(html, /<h1/);
+    assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
+  });
+}
+
+for (const thread of sample("host/Thread") as Thread[]) {
+  test(`a thread that is ${thread.status} is drawn`, async () => {
+    const talk = (sample("host/ThreadMessage") as ThreadMessage[]).map((one, i) => ({ ...one, n: i + 1 }));
+    const [here, said] = [paths.read.thread(thread.id), paths.read.threadTalk(thread.id)];
+    const html = await draw("Threads", "ThreadPage", { id: thread.id }, [here, said, paths.read.accounts], { ...common, [here]: thread, [said]: talk });
+    assert.match(html, /<h1/);
+    assert.match(html, thread.status === "working" ? /Stop the agent/ : /Who pays/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
 }

@@ -188,25 +188,28 @@ test("an account that is confirmed again asks again about the risk", async ({ pa
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accept: true, number: 2 });
 });
 
-/** Two phases and the Lead of Orchard work on it. */
+/** A phase, the Lead of Orchard and a thread work on it. */
 function working({ mock }: Orchard) {
   const [review, task] = mock.phase("t-pays-review");
   const { lead, name } = mock.project(task.projectId);
   for (const run of [review.run!, lead!.run!]) run.accountId = "plugin-t3-code";
-  return { review, task, name };
+  const { id } = mock.threads.start({ text: "Why is it slow?\nIt was fast.", accountId: "plugin-t3-code" });
+  return { review, task, name, thread: id };
 }
 
 test("the owner takes back an account of a plugin, and reads which agents end with it", async ({ page, orchard }) => {
   const { account } = confirmed(orchard);
-  const { review, task, name } = working(orchard);
+  const { review, task, name, thread } = working(orchard);
   await orchard.open("accounts");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
   await row.getByRole("button", { name: `Take back your yes to ${account.name}` }).click();
   const ask = page.getByRole("region", { name: `Take back your yes to ${account.name}?` });
   await expect(ask.getByRole("heading")).toBeFocused();
-  await expect(ask).toContainText("2 are at work there now, and Orchard ends them:");
+  await expect(ask).toContainText("3 are at work there now, and Orchard ends them:");
   await expect(ask).toContainText(`Review of ${task.title}`);
   await expect(ask).toContainText(`The Lead of ${name}`);
+  await expect(ask).toContainText("The thread Why is it slow?");
+  await expect(ask.getByRole("link", { name: "Why is it slow?" })).toHaveAttribute("href", `#/threads/${thread}`);
   await expect(ask).toContainText("Only the plugin can stop an agent. If it does not answer, or something in its folder has changed, the agent may work on");
   await audit(page);
 
@@ -219,14 +222,14 @@ test("the owner takes back an account of a plugin, and reads which agents end wi
   await expect(ask.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("who is at work there");
   await expect(back).toHaveAttribute("aria-disabled", "true");
   await ask.getByRole("button", { name: "I read what changed" }).click();
-  await expect(ask).toContainText("3 are at work there now");
+  await expect(ask).toContainText("4 are at work there now");
   await back.click();
 
   await expect(page.getByRole("heading", { name: account.name, level: 2 })).toBeFocused();
   const [{ path, body }] = orchard.sent() as [{ path: string; body: Record<string, unknown> }];
   expect(path).toBe("/api/accounts/plugin-t3-code/take-back");
   expect(body).toMatchObject({ at: "2026-12-23T09:30:00Z" });
-  expect(body.stops).toHaveLength(3);
+  expect(body.stops).toHaveLength(4);
   await expect(ask).toHaveCount(0);
   await expect(row).toContainText("You took back your yes to this account. Nothing starts on it before you confirm it again");
   await expect(row).not.toContainText("What it can reach");
@@ -276,7 +279,7 @@ test("the owner takes back a plugin that has changed, with its account, and says
   await expect(card).not.toContainText("It is not what you agreed to before");
   await expect(card.getByRole("button", { name: /Take back/ })).toHaveCount(0);
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
-  await expect(row).toContainText("You took back your yes to this account.");
+  await expect(row).toContainText("You took back your yes to the plugin t3-code. Agree to it again on the Accounts page first, and then confirm this account again.");
   await audit(page);
 
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();

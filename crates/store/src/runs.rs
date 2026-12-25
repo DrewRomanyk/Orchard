@@ -338,17 +338,19 @@ impl<'a> Of<'a> {
 pub struct AtWork {
     pub phase: String,
     pub generation: i64,
-    pub project: String,
-    /// `None` for the project's Lead.
+    /// `None` in a thread, which belongs to none.
+    pub project: Option<String>,
+    /// `None` for the project's Lead, and in a thread.
     pub task: Option<String>,
     /// That of the phase.
     pub name: String,
 }
 
-/// Every worker that is at work, the Leads last, also one whose agent the Host still prepares.
+/// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
 pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<Vec<AtWork>> {
     let (which, id) = of.sql();
-    let found: Vec<(String, i64, String, Option<String>, String)> = sqlx::query_as(&format!(
+    type Row = (String, i64, Option<String>, Option<String>, String);
+    let found: Vec<Row> = sqlx::query_as(&format!(
         "SELECT w.phase, w.generation, coalesce(p.project,t.project), p.task, p.name FROM workers w
         JOIN phases p ON p.space=w.space AND p.id=w.phase
         LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task

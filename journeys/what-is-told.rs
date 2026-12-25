@@ -455,6 +455,11 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        // Said before anything about the place, which is wrong too.
+        let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
+        let given = json!({ "summary": "Done", "gaps": [], "findings": list });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Only the review of a pull request"), "{why}");
         finish(&now, None, &["No phone"]).unwrap();
         let done = orchard.until_status(&task, name, "result");
         assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
@@ -468,7 +473,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     for (word, gaps, says) in [
         (None, &[][..], "`review` is missing"),
         (None, &["No phone"], "`review` is missing"),
-        (Some("clear"), &["No phone"], "keep the gaps"),
+        (Some("clear"), &["No phone"], "keep it and say `findings`"),
         (Some("findings"), &[], "`gaps` is empty"),
         (Some("fine"), &[], "must be one of"),
     ] {
@@ -1928,6 +1933,27 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
     }
 }
 
+/// The owner begins a thread, writes to its agent at work, stops it and has read it.
+fn tap_a_thread(taps: &mut Taps) {
+    let begin = json!({ "text": "Why is it slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = taps.tap("POST /api/threads", "/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    let write = json!({
+        "text": "It was fast.", "accountId": STAND_IN, "generation": 1, "working": true,
+        "newest": 1, "reviewed": false,
+    });
+    let route = "POST /api/threads/:id/messages";
+    let told = taps.tap(route, &format!("{path}/messages"), &write);
+    assert_eq!(told["newest"], 2, "sent twice, it is one message");
+    let stop = json!({ "generation": 1 });
+    let ended = taps.tap("POST /api/threads/:id/stop", &format!("{path}/stop"), &stop);
+    assert_eq!(ended["status"], "stopped");
+    let seen = json!({ "newest": 2 });
+    taps.tap("POST /api/threads/:id/seen", &format!("{path}/seen"), &seen);
+    let all = taps.orchard.get("/api/threads");
+    assert_eq!(all.as_array().unwrap().len(), 1, "sent twice, it began one");
+}
+
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
 fn end_work(taps: &mut Taps, project: &str, task: &str) {
     let orchard = taps.orchard;
@@ -2042,6 +2068,7 @@ finish
 "#,
     );
     place.script("lead", "call get_brief {}\nhang\n");
+    place.script("thread", "hang\n");
     attach_the_fake(&place);
     // A page still shows the account that is paid by use as it was before its command changed.
     let keep = |command| keep_account(&place, "claude", "https://gateway.example", command);
@@ -2213,6 +2240,7 @@ finish
         "newest": 0, "reviewed": false,
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    tap_a_thread(&mut taps);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
     let task = taps.tap("POST /api/requests/:id/take", &path, &take);

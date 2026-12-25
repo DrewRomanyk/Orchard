@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeadMessage } from "../../src/api/types.ts";
-import { atBeginning, joinMessages, prepend } from "../../src/screens/leadHistory.ts";
+import { atBeginning, joinMessages, prepend } from "../../src/screens/talkHistory.ts";
 
 function message(n: number): LeadMessage {
   return { n, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: String(n), state: "waits" };

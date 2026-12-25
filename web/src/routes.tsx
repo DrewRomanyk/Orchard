@@ -15,6 +15,7 @@ import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
@@ -46,6 +47,9 @@ const ROUTES = [
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
+  route("threads", () => <ThreadsPage />),
+  route("threads/new", () => <NewThreadPage />),
+  route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <AccountsPage />),
   route("connected-tools", () => <ConnectedToolsPage />),
   route("packs", (_, query) => <PacksPage params={query} />),

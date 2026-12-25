@@ -974,6 +974,51 @@ fn an_account_that_the_owner_took_back_ends_its_run_and_is_as_new() {
     shop.host.stop();
 }
 
+/// A thread belongs to no project, and its agent works on the account all the same.
+#[test]
+fn an_agent_in_a_thread_ends_with_the_yes_too() {
+    let shop = Workshop::new("yes", WRITES);
+    let mut begin = json!({ "text": "Why is it slow?\nIt was fast." });
+    shop.host.choose(&mut begin, &shop.account);
+    let thread = shop.host.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    let began = Instant::now();
+    while !shop
+        .host
+        .get(&format!("{path}/log"))
+        .to_string()
+        .contains("Written.")
+    {
+        assert!(began.elapsed().as_secs() < 60, "its agent never began");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let agent = shop.agent();
+    let there = shop.host.get("/api/plugins/workshop/at-work");
+    let names = ["name", "title", "threadId", "projectId", "taskId"];
+    let shown = names.map(|name| there[0][name].clone());
+    let expected = json!(["Thread", "Why is it slow?", thread["id"], null, null]);
+    assert_eq!(json!(shown), expected);
+
+    let (back, body) = shop.take_back_tap(false);
+    assert_eq!(body["stops"].as_array().unwrap().len(), 1);
+    shop.host.tap(&back, &body);
+    let began = Instant::now();
+    let ended = loop {
+        let now = shop.host.get(&path);
+        if now["status"] != "working" && now["isEnding"] == false {
+            break now;
+        }
+        assert!(began.elapsed().as_secs() < 60, "{now:#}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(ended["run"]["detail"], NO_YES);
+    assert!(!lives(&agent));
+    let (status, why) = shop.host.refused("/api/threads", &begin);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.starts_with("You took back your yes"), "{why}");
+    shop.host.stop();
+}
+
 /// From the tap on Orchard asks the plugin for one thing only: to end what it had started.
 #[test]
 fn a_plugin_that_the_owner_took_back_is_only_asked_to_end_its_runs() {

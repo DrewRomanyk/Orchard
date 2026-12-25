@@ -207,8 +207,8 @@ impl Store {
     /// get, as shown. See [`crate::PhaseView::waiting`]. Only the Host knows the workflow, so it
     /// makes sure that none is missing. Here every one of them must still stand.
     ///
-    /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::replace`] and the project's
-    /// Lead make a worker.
+    /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::replace`], the project's Lead
+    /// and a thread make a worker.
     pub async fn start(
         &self,
         tap: Tap<'_>,

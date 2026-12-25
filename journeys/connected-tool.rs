@@ -486,6 +486,50 @@ fn a_connected_tool_reads_and_changes_nothing() {
     );
 }
 
+/// An agent of a thread that ended without an answer starts again only by a tap.
+#[test]
+fn a_connected_tool_hears_of_a_thread_that_waits() {
+    let place = Place::new();
+    place.script("thread", "hang\n");
+    let orchard = Orchard::start(&place);
+    let mut client = Client::start(&connect(&orchard, "Claude Code"));
+    orchard.allow_spending();
+    let begin = json!({ "text": "Why so slow?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = orchard.tap("/api/threads", &begin);
+    let id = text(&thread["id"]);
+    assert_eq!(
+        client.needs()["needsYou"],
+        json!([]),
+        "its agent is at work"
+    );
+    let stop = json!({ "generation": 1 });
+    orchard.tap(&format!("/api/threads/{id}/stop"), &stop);
+    until_runs_are_over(&place);
+    // The first message has its answer. The second one waits, and it is not the newest.
+    place.sql(
+        "INSERT INTO thread_messages(space,phase,speaker,written_by,says,generation,call)
+        SELECT space, phase, 'agent', 'codex', 'No cache.', 1, 'a' FROM threads",
+    );
+    place.sql("UPDATE thread_messages SET answer=2 WHERE seq=1");
+    place.sql(
+        "INSERT INTO thread_messages(space,phase,speaker,written_by,says,at)
+        SELECT space, phase, 'owner', 'dee', 'And now?', '2026-12-01T10:0' || n || ':00.000Z'
+        FROM threads, (SELECT 2 AS n UNION SELECT 3) ORDER BY n",
+    );
+    let needs = client.needs();
+    let need = &needs["needsYou"][0];
+    assert!(text(&need["what"]).contains("in a thread"), "{needs:#}");
+    assert_eq!(need["since"], "2026-12-01T10:02:00.000Z", "{need}");
+    // Its text would be the first message, which can have its answer long ago.
+    assert_eq!(need.get("said"), None, "{need}");
+    assert!(
+        text(&need["page"]).ends_with(&format!("/#/threads/{id}")),
+        "{need}"
+    );
+    assert_eq!(need.get("project"), None);
+    assert_eq!(needs["projects"], json!([]));
+}
+
 /// A tool stays open for days. Orchard comes and goes, and rarely has the same port again.
 #[test]
 fn a_connected_tool_finds_orchard_again() {

@@ -786,14 +786,33 @@ fn result(result: &store::ResultView) -> PhaseResult {
             },
             because: some(&offer.because),
             note: some(&offer.note),
+            repair: some(&offer.repair),
         }),
         test_it: None,
+        findings: (!result.findings.is_empty())
+            .then(|| result.findings.iter().map(finding).collect()),
         review: result.review.map(|word| Reviewed {
             word: match word {
                 Says::Clear => ReviewWord::Clear,
                 Says::Findings => ReviewWord::Findings,
             },
             generation: result.generation,
+        }),
+    }
+}
+
+fn finding(one: &store::Finding) -> Finding {
+    Finding {
+        weight: match one.weight {
+            store::Weight::Blocks => Weight::Blocks,
+            store::Weight::Matters => Weight::Matters,
+            store::Weight::Small => Weight::Small,
+        },
+        text: one.text.clone(),
+        evidence: one.evidence.clone(),
+        place: (one.place.as_ref()).map(|(file, line)| FoundAt {
+            file: file.clone(),
+            line: *line,
         }),
     }
 }
@@ -1140,14 +1159,23 @@ fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
 }
 
 /// `tasks` has all that they can be of.
-pub fn at_work(running: Vec<store::AtWork>, tasks: &[store::TaskLine]) -> Vec<RunsNow> {
-    let running = running.into_iter().map(|one| RunsNow {
-        title: one.task.as_deref().map(|id| title_of(tasks, id)),
-        phase_id: one.phase,
-        generation: one.generation,
-        name: one.name,
-        project_id: one.project,
-        task_id: one.task,
+pub fn at_work(
+    running: Vec<store::AtWork>,
+    tasks: &[store::TaskLine],
+    threads: &[store::ThreadView],
+) -> Vec<RunsNow> {
+    let running = running.into_iter().map(|one| {
+        let thread = threads.iter().find(|thread| thread.phase == one.phase);
+        let title = one.task.as_deref().map(|id| title_of(tasks, id));
+        RunsNow {
+            title: title.or_else(|| thread.map(|thread| thread.begins.clone())),
+            phase_id: one.phase,
+            generation: one.generation,
+            name: one.name,
+            project_id: one.project,
+            task_id: one.task,
+            thread_id: thread.map(|thread| thread.id.clone()),
+        }
     });
     running.collect()
 }
@@ -1176,7 +1204,7 @@ pub fn pausing(
     });
     Pausing {
         newest: pause.number,
-        running: at_work(running, tasks),
+        running: at_work(running, tasks, &[]),
         starts: starts.collect(),
     }
 }
@@ -1440,6 +1468,7 @@ pub struct More {
     pub proposals: Vec<Id>,
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
+    pub threads: Vec<Id>,
 }
 
 /// Everything that needs the owner. What a paused project would ask is only counted.
@@ -1486,6 +1515,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         plugins: count(more.plugins),
         leads: more.leads,
         proposals: more.proposals,
+        threads: more.threads,
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
     }

@@ -201,11 +201,13 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 with: With::Lead,
                 because: None,
                 note: None,
+                repair: None,
             }),
             Some(ResultVerdict::SentBack) => Some(LeadOffer {
                 with: With::Owner,
                 because: Some(s("The Lead leaves it to you.")),
                 note: Some(s("The words on the button are a matter of taste.")),
+                repair: Some(s("Test the alarm at 23:00.")),
             }),
             Some(ResultVerdict::Accepted) => None,
         },
@@ -220,6 +222,20 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+        }),
+        findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            let found = |weight, place| Finding {
+                weight,
+                text: s("It rings late."),
+                evidence: s("Ran it."),
+                place,
+            };
+            let (file, line) = (s("ring.txt"), Some(3));
+            vec![
+                found(Weight::Blocks, Some(FoundAt { file, line })),
+                found(Weight::Matters, None),
+                found(Weight::Small, None),
+            ]
         }),
     }
 }
@@ -587,9 +603,22 @@ pub fn runs_now(task: Option<&str>) -> RunsNow {
         phase_id: s("p-1"),
         generation: 3,
         name: s(task.map_or("Lead", |_| "Build")),
-        project_id: s("pr-1"),
+        project_id: Some(s("pr-1")),
         task_id: task.map(s),
+        thread_id: None,
         title: task.map(|_| s("Quiet hours")),
+    }
+}
+
+pub fn thread_runs_now() -> RunsNow {
+    RunsNow {
+        phase_id: s("p-2"),
+        generation: 1,
+        name: s("Thread"),
+        project_id: None,
+        task_id: None,
+        thread_id: Some(s("h-1")),
+        title: Some(s("Why is the export slow?")),
     }
 }
 
@@ -994,6 +1023,38 @@ pub fn missing_plugin() -> MissingPlugin {
     }
 }
 
+pub fn thread(status: LeadStatus) -> Thread {
+    let stopped = status == LeadStatus::Stopped;
+    Thread {
+        id: s("h1"),
+        begins: s("Why is the export slow?"),
+        newest: 4,
+        at: s(AT),
+        status,
+        waits: stopped.then(|| s(AT)),
+        is_ending: false,
+        needs_review: stopped,
+        unread: !stopped,
+        run: run(),
+    }
+}
+
+/// One of the owner in this state, or one of the agent.
+pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
+    let (from, by) = match state {
+        Some(_) => (Speaker::Owner, "Drew"),
+        None => (Speaker::Agent, "codex"),
+    };
+    ThreadMessage {
+        n: 2,
+        from,
+        by: s(by),
+        at: s(AT),
+        text: s("Why is the export slow?"),
+        state,
+    }
+}
+
 pub fn reader() -> Reader {
     Reader {
         id: s("e1"),
@@ -1141,6 +1202,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "TakeBackYes",
             json!({"requestId": "1", "at": AT, "stops": [{"phaseId": "p", "generation": 3}]}),
         ),
+        (
+            "StartThread",
+            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),
+        ),
+        (
+            "WriteInThread",
+            json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
+            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+        ),
+        ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
             "AllowReader",
             json!({"requestId": "1", "name": "Claude Code"}),
@@ -1538,6 +1609,14 @@ pub fn would_bring() -> WouldBring {
         commits: 3,
         conflicts: vec![s("src/lib.rs")],
         taken_back: vec![s("src/bell.rs")],
+    }
+}
+
+pub fn review_text() -> ReviewText {
+    ReviewText {
+        start: s("**Review of commit c1.**"),
+        parts: vec![s("It rings late.")],
+        end: s("A model wrote it."),
     }
 }
 

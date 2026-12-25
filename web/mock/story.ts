@@ -2,6 +2,7 @@ import type {
   Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Reader, Run, Task,
 } from "../src/api/types.ts";
+import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
 
@@ -30,6 +31,7 @@ export interface World {
   leadNotes: Map<string, FileChange[]>;
   /** What the owner and a Lead wrote to each other, by project. */
   leadTalk: Map<string, LeadMessage[]>;
+  threads: KeptThread[];
   /** By project, newest first. */
   feedback: Map<string, Feedback[]>;
   /** The first answer to this question finds that its wording has just changed. */
@@ -156,23 +158,23 @@ export function story(now = Date.now()): World {
       id: "acc-codex", name: "Codex", kind: "codex", available: true, budget: "no_limit", starts: "balanced",
       runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
       pays: "Your ChatGPT plan. Each run uses its limits.",
-      reach: "Its own copy of the repository. No network, and none of your other tools.",
+      reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
       id: "acc-claude", name: "Claude Code", kind: "claude", available: true, budget: "not_set", starts: "ask",
       signedIn: "somebody-1",
       pays: "Your Claude plan. Each run uses its limits.",
-      reach: "Its own copy of the repository. No network, and none of your other tools.",
+      reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", available: false, why: "Signed out. Open Antigravity and sign in.",
-      budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Its own copy of the repository.",
+      budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", available: true, budget: "no_limit", starts: "balanced",
       signedIn: "somebody-1",
-      pays: "Nobody. It is a small script for trying things out.", reach: "Its own copy of the repository.",
+      pays: "Nobody. It is a small script for trying things out.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
     },
   ];
 
@@ -273,6 +275,19 @@ export function story(now = Date.now()): World {
     { n: 1, from: "owner", by: "Drew", at: ago(190), text: "Which task should I look at first?", state: "answered" },
     { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
   ]]]);
+  const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
+  const threads: KeptThread[] = [
+    { id: "h1", status: "idle", seen: 2, run: talked("acc-codex", 3000), talk: [
+      { n: 1, from: "owner", by: "Drew", at: ago(3000), text: "Should a finished task still show its log?", state: "answered" },
+      { n: 2, from: "agent", by: "acc-codex", at: ago(2998), text: "Yes, but folded. Whoever comes back to it looks for the result first." },
+    ] },
+    { id: "h2", status: "idle", seen: 3, run: talked("acc-claude", 40), talk: [
+      { n: 3, from: "owner", by: "Drew", at: ago(40), text: "Why do people leave the first run?\nI see it in the numbers, but not where.", state: "answered" },
+      { n: 4, from: "agent", by: "acc-claude", at: ago(38), text: "Three places are likely: the choice of a folder, the wait for the first answer, and the first question that they do not understand.\n\nWhich of them can you measure today?" },
+    ] },
+  ];
+  logs.set("h1", [{ n: 1, at: ago(2998), kind: "said", text: "Answered your message." }]);
+  logs.set("h2", [{ n: 1, at: ago(38), kind: "said", text: "Answered your message." }]);
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
@@ -704,7 +719,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
 /** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */

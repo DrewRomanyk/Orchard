@@ -577,6 +577,8 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         talk().await?,
         [&before[..], &[is("Which?", waits)]].concat()
     );
+    let unread = store.reply_to_owner(&first, "c0", 3, "Both.").await?;
+    assert_eq!(unread, LeadSaid::NotAsked, "it never got that one");
     let more = store.reply_to_owner(&first, "c2", 1, "Both small.").await?;
     assert_eq!(more, LeadSaid::Kept(4));
     assert_eq!(talk().await?[2], is("Which?", waits));
@@ -684,6 +686,7 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
         reviewed: false,
     };
     assert_eq!(done(write("And now?", shown).await?), None);
+    store.talk_for_lead(&lead, 9).await?;
     let said = store.reply_to_owner(&lead, "c10", 12, "More.").await?;
     assert_eq!(said, LeadSaid::TooMany);
     let saving = Saving {
@@ -1935,8 +1938,9 @@ async fn with_older_phases(
 ) -> Result<()> {
     let table = made["phases"].replace("project TEXT,", "project TEXT NOT NULL,");
     let table = table.replace(",\n    CHECK (project IS NOT NULL OR task IS NULL)", "");
-    let owners = made["phase_owners"].replace("coalesce(project, '')", "project");
-    assert!(table != made["phases"] && owners != made["phase_owners"]);
+    let owners = "CREATE VIEW phase_owners AS SELECT space, id AS phase,
+        iif(task IS NULL, project, '') AS project, coalesce(task, '') AS task FROM phases";
+    assert!(table != made["phases"]);
     let options = SqliteConnectOptions::new().filename(file);
     let options = options
         .foreign_keys(false)
@@ -2065,7 +2069,7 @@ async fn the_phases_move_to_their_new_table_as_a_whole_or_not_at_all() -> Result
     one.close().await
 }
 
-/// Nothing makes one yet. Whoever does finds a place for it, and nobody takes it for a Lead.
+/// Whatever it is for, nobody takes it for a Lead. The journey `talk-in-a-thread` has the threads.
 #[tokio::test]
 async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     let desk = Desk::open().await?;
@@ -2135,7 +2139,7 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
     .execute(&desk.raw)
     .await?;
 
-    // What only a Lead does is refused, and its end gives nobody's questions away.
+    // What only a Lead does is refused. It ends in the same way, but gives nobody's questions away.
     let list = List {
         why: String::new(),
         tasks: vec![],
@@ -2150,16 +2154,16 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         note: "",
     };
     let finished = store.finish_lead(&worker, saving).await?;
-    assert_eq!(finished, Progress::WrongRole);
-    assert!(store.end_run(&worker, Ending::Finished, "", None).await?);
+    assert!(matches!(finished, Progress::Saved(_)), "{finished:?}");
     assert_eq!(store.projects("home").await?, projects);
     assert_eq!(store.tasks("home").await?, tasks);
     Ok(())
 }
 
-/// A Lead's limits are not for a run beside it that belongs to no project.
+/// The owner looks after a task's worker, however long it takes. A run in a thread ends like a
+/// Lead's.
 #[tokio::test]
-async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
+async fn a_lead_and_a_thread_end_when_their_time_is_up_and_a_worker_does_not() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
@@ -2168,28 +2172,22 @@ async fn only_a_lead_ends_when_its_time_is_up() -> Result<()> {
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
     let lead = done(wrote.await?).unwrap().worker;
     let begun = done(desk.start(&desk.ready("Volume").await?, 0).await?);
+    let thread = store.start_thread(tap(), "Why?", "base", order());
+    let thread = done(thread.await?).1.worker;
     sqlx::raw_sql(
-        "INSERT INTO phases(space,id,position,name,purpose,proof,read_only,skills)
-        VALUES ('home','one',0,'','','',0,'[]');
-        INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
-        VALUES ('home','one',1,'active',0,0);
-        INSERT INTO runs(space,phase,generation,account,publication,base)
-        VALUES ('home','one',1,'codex',0,'base');
-        UPDATE runs SET started_at='2000-01-01T00:00:00.000Z';
-        DELETE FROM run_deadlines;",
+        "UPDATE runs SET started_at='2000-01-01T00:00:00.000Z'; DELETE FROM run_deadlines;",
     )
     .execute(&desk.raw)
     .await?;
-    let alone = Worker {
-        phase: "one".into(),
-        ..lead.clone()
-    };
-    assert_eq!(
-        store.hand_up_overdue("home").await?,
-        std::slice::from_ref(&lead)
-    );
-    assert!(!store.is_active(&lead).await?);
-    assert!(store.is_active(&alone).await? && store.is_active(&begun.worker).await?);
+    let mut ended = store.hand_up_overdue("home").await?;
+    ended.sort_by(|a, b| a.phase.cmp(&b.phase));
+    let mut both = [lead, thread];
+    both.sort_by(|a, b| a.phase.cmp(&b.phase));
+    assert_eq!(ended, both);
+    for one in &both {
+        assert!(!store.is_active(one).await?);
+    }
+    assert!(store.is_active(&begun.worker).await?);
     Ok(())
 }
 

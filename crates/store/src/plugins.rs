@@ -337,7 +337,7 @@ impl Store {
         confirmed_accounts(&self.0, space).await
     }
 
-    /// Every worker that is at work on it, the Leads last, also one whose agent the Host still
+    /// Every worker that is at work on it, the Leads and threads last, also one whose agent the Host still
     /// prepares. The page shows them before the tap, and [`Store::take_back`] gets them.
     pub async fn running_on(&self, space: &str, yes: Yes<'_>) -> Result<Vec<AtWork>> {
         at_work(&self.0, space, Of::Yes(yes)).await
