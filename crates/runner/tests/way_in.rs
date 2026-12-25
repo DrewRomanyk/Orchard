@@ -8,9 +8,10 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
+    ops::RangeInclusive,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU16, Ordering},
     thread::{scope, sleep},
     time::{Duration, Instant},
 };
@@ -19,8 +20,18 @@ use common::{own_program::own, room::Room};
 use orchard_runner::{Attempt, GuardCommand, Launch, Network, Served, WayIn};
 
 const SECOND: Duration = Duration::from_secs(1);
-/// Far from the ones of the Host. Each test gets others, because whoever has one keeps it.
-const PORTS: std::ops::RangeInclusive<u16> = 22000..=22999;
+
+/// Eight numbers that no other test here gets, not even one that has just become free. Another
+/// process with these tests begins elsewhere. Far from the ones of the Host, and below those that
+/// the system gives to connections.
+fn ports() -> RangeInclusive<u16> {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    const BLOCKS: u16 = 750;
+    let start = u16::try_from(std::process::id() % u32::from(BLOCKS)).unwrap();
+    let block = (start + NEXT.fetch_add(1, Ordering::SeqCst)) % BLOCKS;
+    let first = 26000 + 8 * block;
+    first..=first + 7
+}
 
 /// Answers everybody at the address that it gets, on the port that `PORT` names.
 const SERVE: &str = "import os, socket, sys\n\
@@ -39,11 +50,7 @@ struct Try {
 
 impl Try {
     fn start(code: &str, more: &[&str]) -> Self {
-        let way_in = WayIn::open(PORTS).unwrap().unwrap();
-        Self::with(way_in, code, more)
-    }
-
-    fn with(way_in: WayIn, code: &str, more: &[&str]) -> Self {
+        let way_in = WayIn::open(ports()).unwrap().unwrap();
         let port = way_in.port();
         let (room, attempt) = room(port);
         let served = Served::start_open(&leashed(&room, &attempt, code, more), way_in);
@@ -164,19 +171,10 @@ fn everything_goes_through_in_both_directions() {
     assert!(got == sent, "{} bytes came back", got.len());
 }
 
-/// Three in a row that nobody has.
-fn three() -> u16 {
-    let mut first = 23000;
-    while !(first..first + 3).all(is_free) {
-        first += 3;
-    }
-    first
-}
-
 /// As with a stranger at the other address, whom a browser would meet instead.
 #[test]
 fn the_first_port_that_is_free_at_both_addresses_is_taken_and_kept() {
-    let first = three();
+    let first = *ports().start();
     let _one = TcpListener::bind(("127.0.0.1", first)).unwrap();
     let _other = TcpListener::bind(("::1", first + 1)).unwrap();
     assert!(WayIn::open(first..=first + 1).unwrap().is_none());
@@ -246,8 +244,7 @@ fn the_program_gets_nothing_of_the_way_in() {
 /// Whatever a check may reach, it is started exactly as before, and nobody outside gets to it.
 #[test]
 fn a_room_without_a_way_in_has_none() {
-    // One that no other test here takes.
-    let port = WayIn::open(25000..=25999).unwrap().unwrap().port();
+    let port = *ports().start();
     let (mut room, attempt) = room(port);
     let held = leashed(&room, &attempt, SERVE, &["127.0.0.1"]);
     for network in [Network::Closed, Network::Loopback] {
@@ -294,8 +291,12 @@ fn a_room_that_is_killed_leaves_no_process_and_no_port() {
         sleep(Duration::from_millis(20));
     }
     assert!(is_free(one.port));
-    browser.set_read_timeout(Some(SECOND)).unwrap();
-    assert!(!matches!(browser.read(&mut [0; 9]), Ok(1..)));
+    // Its connection has ended too. That nothing comes would not say so.
+    browser.set_read_timeout(Some(5 * SECOND)).unwrap();
+    match browser.read(&mut [0; 9]) {
+        Ok(count) => assert_eq!(count, 0),
+        Err(why) => assert_eq!(why.kind(), ErrorKind::ConnectionReset),
+    }
 }
 
 const NAMES_ITS_PORT: &str = "ORCHARD_TEST_HOST";
@@ -406,7 +407,8 @@ fn a_program_that_never_answers_holds_up_nobody() {
     });
 }
 
-/// As a page that is loaded again and again.
+/// As a page that is loaded again and again, also in the middle of an upload that the program does
+/// not read.
 #[test]
 fn a_program_that_closes_nothing_does_not_keep_the_places() {
     let keeps = "import os, socket\n\
@@ -423,10 +425,29 @@ fn a_program_that_closes_nothing_does_not_keep_the_places() {
         (there.read_exact(&mut said).is_ok() && said == *b"here").then_some(there)
     };
     // More than the most that one room may have.
-    let all: Vec<_> = (0..120).map(|_| open()).collect();
-    let most = all.iter().flatten().count();
+    let all: Vec<_> = (0..120).filter_map(|_| open()).collect();
+    let most = all.len();
     assert!((1..=100).contains(&most), "{most}");
-    assert!(all.last().unwrap().is_none());
+    assert!(open().is_none());
+    // Until nothing goes any more, all the way to the program. More of them would need much memory.
+    scope(|scope| {
+        for mut there in all.iter().take(5) {
+            scope.spawn(move || {
+                there.set_write_timeout(Some(SECOND)).unwrap();
+                while there.write(&[7; 64 * 1024]).is_ok() {}
+            });
+        }
+    });
+    assert!(open().is_none());
     drop(all);
-    until(&|| "No place".into(), || open().is_some());
+    // Every single place comes back.
+    let mut again = Vec::new();
+    let end = Instant::now() + 30 * SECOND;
+    while again.len() < most {
+        assert!(Instant::now() < end, "{} of {most}", again.len());
+        match open() {
+            Some(there) => again.push(there),
+            None => sleep(Duration::from_millis(50)),
+        }
+    }
 }

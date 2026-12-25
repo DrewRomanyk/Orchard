@@ -28,6 +28,8 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+    net::{SendFlags, send},
     process::{Resource, getrlimit},
 };
 
@@ -55,6 +57,17 @@ pub(crate) const SOCKET: &str = "out";
 const LONGEST_HEAD: usize = 8 * 1024;
 /// For all of what a program asks for, and for the system to find the addresses of a server.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// What one side gets to take what is left, or to say something more, once the other has left.
+/// Without an end, a server that never closes anything would soon have all places.
+pub(crate) const LAST_WORDS: Duration = Duration::from_secs(10);
+/// How often to ask whether somebody left whose bytes nobody takes.
+const LOOK: Duration = Duration::from_secs(2);
+/// What the system says of somebody who sends nothing any more. Only Linux has rooms with a way out
+/// or in. Elsewhere this is only for the compiler.
+#[cfg(target_os = "linux")]
+const LEAVES: PollFlags = PollFlags::RDHUP;
+#[cfg(not(target_os = "linux"))]
+const LEAVES: PollFlags = PollFlags::HUP;
 /// For that and for all addresses together.
 const NO_ANSWER: Duration = Duration::from_secs(20);
 /// From one room at the same time, however many files the Host may open. See [`share`].
@@ -626,10 +639,10 @@ impl Placed {
         }
         from.set_read_timeout(None)?;
         let (one, other) = (Arc::clone(from), Arc::clone(&to));
-        let there = thread::Builder::new().spawn(move || pass(&one, &other));
+        let there = thread::Builder::new().spawn(move || pass(&one, &other, nobody_knows));
         // Without that thread nothing could be sent.
         let there = there.inspect_err(|_| drop(to.shutdown(Shutdown::Both)))?;
-        let got = pass(&to, from);
+        let got = pass(&to, from, nobody_knows);
         let sent = there.join().unwrap_or_default();
         let route = self.shared.servers.get(&server);
         let shown = route.map_or(server.clone(), |route| route.shown(&server));
@@ -951,8 +964,14 @@ fn named(server: &str) -> Option<String> {
     })
 }
 
-/// Passes everything on, one way, and says how much. A reader that is slow holds up only this.
-pub(crate) fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
+/// Passes everything on, one way, and says how much. A reader that is slow holds up only this, and
+/// not for ever once `from` has left. `has_left` is asked while `to` takes nothing: the system tells
+/// that by itself only after everything that `from` had sent before was taken.
+pub(crate) fn pass(
+    mut from: &TcpStream,
+    to: &TcpStream,
+    has_left: impl Fn(&TcpStream) -> bool,
+) -> u64 {
     let mut buffer = [0; 16 * 1024];
     let mut all = 0;
     loop {
@@ -966,7 +985,7 @@ pub(crate) fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
                 let _ = to.shutdown(Shutdown::Write);
                 return all;
             }
-            Ok(count) => to.write_all(&buffer[..count]).map(|()| count),
+            Ok(count) => send_on(from, to, &buffer[..count], &has_left).map(|()| count),
             Err(error) => Err(error),
         };
         let Ok(count) = passed else {
@@ -977,9 +996,145 @@ pub(crate) fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
     }
 }
 
+/// The other end is in a room or on another computer, so Orchard has no list with it.
+fn nobody_knows(_: &TcpStream) -> bool {
+    false
+}
+
+/// As long as `from` is there, `to` may pause however long it likes. Once `from` has left, nobody
+/// would see that any more. Then `to` has to take something in every [`LAST_WORDS`], or this ends.
+fn send_on(
+    from: &TcpStream,
+    to: &TcpStream,
+    mut rest: &[u8],
+    has_left: impl Fn(&TcpStream) -> bool,
+) -> io::Result<()> {
+    let mut left_alone: Option<Instant> = None;
+    // By the system, which never takes it back.
+    let mut is_told = false;
+    while !rest.is_empty() {
+        match send(to, rest, SendFlags::DONTWAIT) {
+            Ok(count) => {
+                rest = &rest[count..];
+                left_alone = left_alone.map(|_| Instant::now());
+                continue;
+            }
+            Err(Errno::INTR) => continue,
+            Err(Errno::AGAIN) => {}
+            Err(why) => return Err(why.into()),
+        }
+        let left = match left_alone {
+            Some(since) => LAST_WORDS.saturating_sub(since.elapsed()),
+            None => LOOK,
+        };
+        if left.is_zero() {
+            // A list can miss somebody once, while others come and go.
+            if is_told || has_left(from) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            left_alone = None;
+            continue;
+        }
+        let left = Timespec::try_from(left).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let mut both = [PollFd::new(to, PollFlags::OUT), PollFd::new(from, LEAVES)];
+        // Whoever left stays gone, and asking for them again would come back at once every time.
+        let asked = if left_alone.is_some() { 1 } else { 2 };
+        let changes = match poll(&mut both[..asked], Some(&left)) {
+            Err(Errno::INTR) => continue,
+            changes => changes?,
+        };
+        is_told |= !both[1].revents().is_empty();
+        if left_alone.is_none() && (is_told || changes == 0 && has_left(from)) {
+            left_alone = Some(Instant::now());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use rustix::net::sockopt::{set_socket_recv_buffer_size, set_socket_send_buffer_size};
+
     use super::*;
+
+    /// Two ends of one connection. If it is narrow, a pause of the second one is soon felt.
+    fn pair(is_narrow: bool) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        if is_narrow {
+            set_socket_recv_buffer_size(&listener, 16 * 1024).unwrap();
+        }
+        let one = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        if is_narrow {
+            set_socket_send_buffer_size(&one, 16 * 1024).unwrap();
+        }
+        (one, listener.accept().unwrap().0)
+    }
+
+    /// Too much for the server to take at once, and little enough that all of it leaves the client.
+    const UPLOAD: usize = 110 * 1024;
+
+    /// Something is on its way from the first to the last, and the last one reads nothing yet.
+    fn upload() -> (TcpStream, thread::JoinHandle<u64>, TcpStream) {
+        let ((mut client, from), (to, server)) = (pair(false), pair(true));
+        let passes = thread::spawn(move || pass(&from, &to, nobody_knows));
+        client.write_all(&[7; UPLOAD]).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        (client, passes, server)
+    }
+
+    #[test]
+    fn whoever_leaves_during_an_upload_is_noticed() {
+        let (client, passes, _server) = upload();
+        let left = Instant::now();
+        drop(client);
+        assert!(passes.join().unwrap() < UPLOAD as u64);
+        let took = left.elapsed();
+        assert!(took >= LAST_WORDS && took < LAST_WORDS * 2, "{took:?}");
+    }
+
+    #[test]
+    fn a_server_that_only_pauses_is_not_cut_off() {
+        let (client, passes, mut server) = upload();
+        thread::sleep(LAST_WORDS + Duration::from_secs(2));
+        assert!(!passes.is_finished());
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut all = Vec::new();
+        server.read_to_end(&mut all).unwrap();
+        assert_eq!((all.len(), passes.join().unwrap()), (UPLOAD, UPLOAD as u64));
+    }
+
+    /// The kernel's list missed it once.
+    #[test]
+    fn whoever_only_seemed_to_leave_is_not_cut_off() {
+        let ((mut client, from), (to, mut server)) = (pair(false), pair(true));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asks = Arc::clone(&asked);
+        let once = move |_: &TcpStream| asks.fetch_add(1, Ordering::SeqCst) == 0;
+        let passes = thread::spawn(move || pass(&from, &to, once));
+        client.write_all(&[7; UPLOAD]).unwrap();
+        thread::sleep(LOOK + LAST_WORDS + Duration::from_secs(1));
+        assert!(asked.load(Ordering::SeqCst) >= 2 && !passes.is_finished());
+        drop(client);
+        let mut all = Vec::new();
+        server.read_to_end(&mut all).unwrap();
+        assert_eq!((all.len(), passes.join().unwrap()), (UPLOAD, UPLOAD as u64));
+    }
+
+    /// Also if that takes longer altogether than a silent one would have.
+    #[test]
+    fn a_slow_server_gets_everything_after_the_client_has_left() {
+        let (client, passes, mut server) = upload();
+        drop(client);
+        let (mut all, left) = (0, Instant::now());
+        while left.elapsed() < LAST_WORDS + Duration::from_secs(2) {
+            all += server.read(&mut [0; 4096]).unwrap();
+            thread::sleep(Duration::from_millis(500));
+        }
+        let mut rest = Vec::new();
+        server.read_to_end(&mut rest).unwrap();
+        assert_eq!(all + rest.len(), UPLOAD);
+        assert_eq!(passes.join().unwrap(), UPLOAD as u64);
+    }
 
     #[test]
     fn full_rooms_leave_enough_for_another_one() {
