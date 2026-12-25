@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { EVERY_SPEC, whatToCheck } from "./what-to-check.mjs";
+import { EVERY_SPEC, changedFiles, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -189,8 +190,34 @@ function checkChoice() {
   }
 }
 
+// Whatever changed has to be seen, or the choice above is about too little.
+function checkChanged() {
+  const folder = mkdtempSync(join(tmpdir(), "orchard-changed-"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8" }).trim();
+  const write = (name, text) => writeFileSync(join(folder, name), text);
+  try {
+    git("init", "--quiet");
+    for (const name of ["edited", "gone", "left", "old place"]) write(name, `What stands in ${name}.\n`.repeat(20));
+    write(".gitignore", "ignored\n");
+    git("add", ".");
+    git("commit", "--quiet", "--message", "Before");
+    const before = git("rev-parse", "HEAD");
+    renameSync(join(folder, "old place"), join(folder, "new place"));
+    rmSync(join(folder, "gone"));
+    git("add", "--all");
+    git("commit", "--quiet", "--message", "After");
+    write("edited", "Not committed.\n");
+    write("ignored", "");
+    write("never added", "");
+    assert.deepEqual(changedFiles(folder, before).sort(), ["edited", "gone", "never added", "new place", "old place"]);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+
 checkSkills();
 checkChoice();
+checkChanged();
 checkCommands();
 checkBoundaries();
 checkDocs();

@@ -1,6 +1,7 @@
 // Says which checks a list of changed files needs. Whatever it does not know needs all of them.
 // The rows are tried in order, and the first that fits a file counts.
 
+import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
 /** Each file with browser tests, by its name, and the tests against a real Host. */
@@ -51,6 +52,13 @@ const TABLE = [
   [/^web\/src\/text\//, { web: true, rust: ["orchard-packs"], browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
 ];
+
+/** What differs in `folder` from the commit `since`, also what nobody committed yet. A file that moved counts at both
+ * places, because what its old one needed can be broken too. */
+export const changedFiles = (folder, since) => [
+  ["diff", "--name-only", "--no-renames", "-z", since],
+  ["ls-files", "--others", "--exclude-standard", "-z"],
+].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
