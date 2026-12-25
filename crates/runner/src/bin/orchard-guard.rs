@@ -1,4 +1,4 @@
-//! Runs the guard on its own, for tests. The `orchard` program has it as a subcommand.
+//! For tests. The `orchard` program has it as a subcommand.
 
 use std::process::ExitCode;
 

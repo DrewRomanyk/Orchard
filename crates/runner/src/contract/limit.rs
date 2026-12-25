@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long one call may take. A clone in another thread can give the call up before that.
+/// A clone in another thread can give the call up before the time is over.
 #[derive(Debug, Clone)]
 pub struct Limit {
     end: Instant,
@@ -39,7 +39,7 @@ impl Limit {
         self.left().is_zero()
     }
 
-    /// Waits this long, or until the call is over. Says whether it may go on.
+    /// Also ends when the call is over. Says whether it may go on.
     pub fn pause(&self, time: Duration) -> bool {
         let time = time.min(self.left());
         let (given_up, changed) = &*self.given_up;

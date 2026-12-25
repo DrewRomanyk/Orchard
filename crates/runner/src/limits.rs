@@ -1,9 +1,7 @@
-//! What keeps an agent or a check from filling the disk with one file or taking every process the
-//! owner may have. A small step of the `orchard` program, [`main`], sets both limits for itself
-//! and then becomes the agent. The guard cannot do that for itself, because it has to stay without
-//! limits to clean up, and a limit put on a program that already runs would miss what it started.
-//! A shell could be the step, but each has other words for a limit, and some set it only until
-//! somebody raises it again.
+//! The step [`main`] sets the limits for itself and then becomes the agent. The guard has to stay
+//! without limits to clean up, and a limit put on a program that already runs would miss what it
+//! started. A shell could be the step, but each has other words for a limit, and some set it only
+//! until somebody raises it again.
 
 use std::{
     fs, io,
@@ -17,15 +15,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::group::Table;
 
-/// The first argument for [`main`]. Every program that runs [`crate::guard::main`] or
-/// [`crate::leash::main`] has to know it too.
+/// Every program that runs [`crate::guard::main`] or [`crate::leash::main`] has to know it too.
 pub const LIMITED: &str = "limited";
 
-/// The largest file a worker or a check may write.
 const LARGEST_FILE: u64 = 8 * 1024 * 1024 * 1024;
-/// How many more processes than now may run. The system counts all of the owner's together, and
-/// Linux counts every thread as one. So whatever the owner starts later uses this up as well, and
-/// builds and browsers beside a long run start thousands of threads.
+/// The system counts all of the owner's together, and Linux counts every thread as one. So whatever
+/// the owner starts later uses this up as well, and builds and browsers beside a long run start
+/// thousands of threads.
 const MORE_PROCESSES: u64 = if cfg!(target_os = "linux") {
     4000
 } else {
@@ -38,9 +34,9 @@ const SPARE: u64 = 200;
 /// With less than this an agent would only fail in ways that nobody understands.
 const LEAST: u64 = 100;
 
-/// The program and its arguments, started so that neither it nor its children can undo the limits.
-/// `counts_apart` is for a room that sets its own limit with [`InRoom::set`]. The one from here
-/// then holds for all of the owner's processes together, so it has to be as high as theirs.
+/// Started so that neither the program nor its children can undo the limits. `counts_apart` is for
+/// a room that sets its own limit with [`InRoom::set`]. The one from here then holds for all of the
+/// owner's processes together, so it has to be as high as theirs.
 pub(crate) fn limited(program: &Path, args: &[String], counts_apart: bool) -> io::Result<Command> {
     let file = LARGEST_FILE.min(allowed(Resource::Fsize));
     let (_, now) = running_and_most()?;
@@ -56,7 +52,6 @@ pub(crate) fn limited(program: &Path, args: &[String], counts_apart: bool) -> io
     Ok(command)
 }
 
-/// How many run now, and how many may run from now on if all of the owner's count together.
 fn running_and_most() -> io::Result<(u64, u64)> {
     let running = Table::read()?.tasks();
     let room = room(Path::new("/sys/fs/cgroup"), &own_cgroup());
@@ -64,7 +59,7 @@ fn running_and_most() -> io::Result<(u64, u64)> {
     Ok((running, processes(running, allowed)?))
 }
 
-/// The limit for a room, made outside of it and set inside.
+/// Made outside of the room and set inside.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct InRoom {
     /// If only what runs in the room counts.
@@ -129,7 +124,6 @@ pub fn main(args: &[String]) -> ExitCode {
     ExitCode::from(127)
 }
 
-/// Only comes back if it failed.
 fn become_limited(args: &[String]) -> io::Result<()> {
     let wrong = || io::Error::other("Orchard starts this itself");
     let [file, processes, program, args @ ..] = args else {
@@ -148,7 +142,7 @@ fn become_limited(args: &[String]) -> io::Result<()> {
     Err(io::Error::new(error.kind(), why))
 }
 
-/// What the owner's own limits leave. Orchard never loosens one.
+/// Orchard never loosens one of the owner's own limits.
 fn allowed(resource: Resource) -> u64 {
     let limit = getrlimit(resource);
     let most = |limit: Option<u64>| limit.unwrap_or(u64::MAX);

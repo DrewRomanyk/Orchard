@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 
 use super::through;
 
-/// The proof of one side. It has always this length.
+/// It has always this length.
 type Proof = [u8; 32];
 
 fn proof(side: &str, network: &str, secret: &str) -> Proof {

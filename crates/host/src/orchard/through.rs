@@ -665,8 +665,10 @@ fn local(assignment: &Assignment, readable: &Path) -> Reply<Local> {
 
 /// The same as for a tool that Orchard starts itself, so that it means the same.
 fn exit(plugin: &str, end: &contract::End) -> Exit {
+    // A plugin does not say whether its tool gave a code for it.
     let failed = |failure, detail: &str| Exit::Failed {
         failure,
+        sure: false,
         detail: format!(
             "The plugin {plugin} says: {}",
             super::sentence(&said(detail))
@@ -674,6 +676,7 @@ fn exit(plugin: &str, end: &contract::End) -> Exit {
     };
     let unknown = |detail: String| Exit::Failed {
         failure: Failure::Unknown,
+        sure: false,
         detail,
     };
     use contract::Failed;
@@ -701,5 +704,37 @@ fn exit(plugin: &str, end: &contract::End) -> Exit {
             Failed::Connection { detail } => failed(Failure::Connection, detail),
             Failed::Unknown { detail } => failed(Failure::Unknown, detail),
         },
+    }
+}
+
+/// Its schema has no place for a code of the tool, so the owner must not read it as certain.
+#[test]
+fn no_reason_of_a_plugin_is_sure() {
+    use serde_json::json;
+    let limit = Failure::UsageLimit { resets: None };
+    for (because, expected) in [
+        ("usage_limit", limit),
+        ("signed_out", Failure::SignedOut),
+        ("permission_denied", Failure::PermissionDenied),
+        ("refusal", Failure::Refusal),
+        ("connection", Failure::Connection),
+        ("unknown", Failure::Unknown),
+    ] {
+        let end = json!({ "is": "failed", "because": because, "detail": "No", "resets": null });
+        let end: contract::End = serde_json::from_value(end).unwrap();
+        let failed = Exit::Failed {
+            failure: expected,
+            sure: false,
+            detail: "The plugin workshop says: No.".into(),
+        };
+        assert_eq!(exit("workshop", &end), failed, "{because}");
+    }
+    for is in ["interrupted", "unknown"] {
+        let end: contract::End = serde_json::from_value(json!({ "is": is })).unwrap();
+        let ended = exit("workshop", &end);
+        assert!(
+            matches!(ended, Exit::Failed { sure: false, .. }),
+            "{ended:?}"
+        );
     }
 }

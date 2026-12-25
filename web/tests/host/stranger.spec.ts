@@ -1,7 +1,6 @@
 import { createServer, request, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect } from "@playwright/test";
-import { test } from "./real.ts";
+import { expect, test } from "./orchard.ts";
 
 /** Sends its own tab to Orchard's name, where a browser gives this program the cookie. */
 const PAGE = `<!doctype html><title>Stranger</title><script>
@@ -32,8 +31,9 @@ async function stranger(shows = PAGE) {
   return { port, cookies, close: () => [four, six].forEach((server) => { server.closeAllConnections(); server.close(); }) };
 }
 
-test("a program that got the owner's cookie can read nothing, change nothing and end nothing", async ({ page, real }) => {
-  await page.goto(real.link);
+test("a program that got the owner's cookie can read nothing, change nothing and end nothing", async ({ page, start }) => {
+  const real = await start();
+  await page.goto(await real.link());
   await expect(page.locator("#main")).toBeVisible();
   const bad = await stranger();
   try {
@@ -81,6 +81,6 @@ test("what a program left behind on Orchard's port is gone after a visit", async
   await expect(page.getByRole("heading", { level: 1 }), "it goes during the visit").toHaveText("Sign in with your one-time code");
   const scripts = () => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).flatMap(({ active, waiting, installing }) => [active, waiting, installing]).flatMap((worker) => worker ? [new URL(worker.scriptURL).pathname] : []));
   await expect.poll(scripts, "only Orchard's own").toEqual(["/sw.js"]);
-  await page.goto(link);
+  await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
 });

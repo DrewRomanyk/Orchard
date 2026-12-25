@@ -787,6 +787,19 @@ impl Tools {
         Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
+    /// Whether Orchard starts the tool of this account itself. Not so for a plugin's.
+    pub fn knows(&self, id: &str) -> bool {
+        self.find(id).is_some()
+    }
+
+    /// The command with which the owner signs in to the tool of this account. Not for a plugin's.
+    pub fn sign_in(&self, id: &str) -> Option<&'static str> {
+        match &self.find(id)?.how {
+            How::Installed(adapter) => adapter.kind().sign_in(),
+            _ => None,
+        }
+    }
+
     /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
     pub fn adapter(
         &self,

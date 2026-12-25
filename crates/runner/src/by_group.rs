@@ -1,5 +1,5 @@
-//! The guard's work where the system cannot give it whatever detaches below it, which is on a Mac.
-//! It knows its own group, and what it sees leaving that.
+//! For a Mac, where the system cannot give the guard whatever detaches below it. It knows its own
+//! group, and what it sees leaving that.
 
 use std::{
     io::{self, Read},
@@ -47,8 +47,8 @@ pub(crate) fn run(launch: &Launch, mut stdin: impl Read + Send + 'static) -> io:
     Ok(code(status))
 }
 
-/// Ends every other process of the group. If that fails, the whole group goes, with the guard and
-/// the agent's exit code. That is still better than leaving something behind.
+/// If that fails, the whole group goes, with the guard and the agent's exit code. That is still
+/// better than leaving something behind.
 fn stop_leftovers() {
     let mut tree = Tree::new(std::process::id());
     if !tree
@@ -75,7 +75,7 @@ fn stop_all(ended: &AtomicBool) -> ! {
     std::process::exit(1)
 }
 
-/// The agent's own exit code, or 128 and the signal, as shells do.
+/// Or 128 and the signal, as shells do.
 fn code(status: ExitStatus) -> ExitCode {
     let code = status
         .code()

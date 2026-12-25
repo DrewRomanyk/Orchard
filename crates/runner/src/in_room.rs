@@ -14,7 +14,7 @@ use crate::{limits::InRoom, sandbox::Ids};
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Inside {
     pub made_of: Ids,
-    /// The folder with the socket where the Host waits for the ports of the room.
+    /// The Host waits there for the ports of the room.
     pub door: PathBuf,
     /// Those with a number that is known before.
     pub ports: Vec<u16>,
@@ -130,7 +130,6 @@ mod inside {
     }
 }
 
-/// Used by [`crate::AgentRoom`] for what the program finds in its variables.
 pub(crate) fn environment(home: &str) -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = ["USER", "LOGNAME"]
         .iter()

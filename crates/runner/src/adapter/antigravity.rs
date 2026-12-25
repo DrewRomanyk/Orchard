@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, Assignment, Availability, Ending, Exit, Failure, Kind, LONGEST_CALL, LineKind,
-    LogLine, Reader, Stream, Trouble, WhatIsLeft, WhyNot, at, check, environment, failure, folded,
+    LogLine, Reader, Stream, Trouble, WhatIsLeft, WhyNot, at, check, environment, folded,
     installed, instructions_stay_inside, left, probe, ran, reached_out, spellings,
     steers::{ANTIGRAVITY, CUSTOM, GEMINI},
     text,
@@ -21,7 +21,6 @@ use crate::{
 /// Google's Antigravity CLI. Checked with agy 1.6.1.
 pub struct Antigravity {
     pub program: PathBuf,
-    /// The owner's home folder, where its own setup is.
     pub home: PathBuf,
 }
 
@@ -33,13 +32,12 @@ const HARMLESS: &[&str] = &["skills", "rules", "AGENTS.md", "GEMINI.md", ".DS_St
 /// time after the run, and no setting leaves them out.
 const HOOK: &str = include_str!("antigravity-hook.sh");
 
-/// What the hook says when it refuses.
 const REFUSED: &str = "Orchard does not allow this. Go on without it.";
 
 /// What the hook reads a call with. The first is part of macOS, the second a package on Linux.
 const HOOK_READERS: [&str; 2] = ["/usr/bin/plutil", "/usr/bin/jq"];
 
-/// Tools that look at files. The log says at which.
+/// The log says at which files.
 const READS: &[&str] = &[
     "read_file",
     "view_file",
@@ -52,7 +50,6 @@ const READS: &[&str] = &[
 /// refuses it. Models try it anyway and go on without it.
 const NOTES: &str = "update_steps";
 
-/// Tools that stay in the folder and need no more than their name in the log.
 const LOCAL: &[&str] = &[
     "command_status",
     "manage_task",
@@ -177,7 +174,7 @@ impl Antigravity {
         (!servers.is_empty()).then(|| WhyNot::definite(servers_in_the_way(&servers)))
     }
 
-    /// The names in the owner's own file. `None` if it is there and cannot be understood.
+    /// `None` if the file is there and cannot be understood.
     fn servers_in_file(&self) -> Option<Vec<String>> {
         let text = match fs::read_to_string(self.home.join(".gemini/config/mcp_config.json")) {
             Ok(text) if text.trim().is_empty() => return Some(vec![]),
@@ -212,7 +209,6 @@ impl Antigravity {
         self.own_files().map(WhyNot::definite)
     }
 
-    /// What its files say about hooks and rules.
     fn own_files(&self) -> Option<&'static str> {
         if fs::symlink_metadata(self.home.join(".gemini/config/hooks.json")).is_ok() {
             return Some("Antigravity has hooks, which one run cannot turn off");
@@ -543,6 +539,8 @@ impl Reader for AntigravityReader {
 impl AntigravityReader {
     fn step(&mut self, step: &Value) -> Vec<LogLine> {
         let active = step["state"] == "ACTIVE";
+        // Also one that only began or that failed: the tool was at work after its complaint.
+        self.trouble.went_on();
         match at(step, "/step_type") {
             "agent_response" => {
                 self.saying.push_str(at(step, "/text_delta"));
@@ -647,7 +645,7 @@ fn result(result: &Value) -> Ending {
             "" => at(result, "/status"),
             error => error,
         };
-        return Ending::failed(failure(detail), detail);
+        return Ending::said(detail);
     }
     // A denied action ends the turn at once, and it still calls that a success. What it said
     // before proves nothing.
@@ -656,7 +654,7 @@ fn result(result: &Value) -> Ending {
         .is_some_and(|d| !d.is_empty());
     if denied {
         let action = at(result, "/denied_actions/0/action");
-        let detail = format!("It stopped because an action is not allowed: {action}");
+        let detail = format!("Denied action: {action}");
         return Ending::failed(Failure::PermissionDenied, &detail);
     }
     Ending::Finished

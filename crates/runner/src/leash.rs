@@ -1,5 +1,5 @@
-//! What holds one check. Two small processes, both run by the `orchard` program through [`main`]
-//! and put in place by [`crate::CheckRoom::leashed`].
+//! Two small processes, both run by the `orchard` program through [`main`] and put in place by
+//! [`crate::CheckRoom::leashed`].
 //!
 //! The one *inside* the sandbox starts the check, and sees to it that nothing the check started
 //! outlives it. How it does that depends on the system.
@@ -52,12 +52,11 @@ pub const LEFT_RUNNING: u8 = 76;
 pub(crate) const INSIDE: &str = "inside";
 pub(crate) const AROUND: &str = "around";
 
-/// What a restarted Host needs to find the processes of a check.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Record {
     pub leash: Recorded,
     pub seen: Vec<Seen>,
-    /// When the computer started. After a restart nothing of the check can be left.
+    /// After a restart of the computer nothing of the check can be left.
     pub boot: String,
     /// The leash finished its work and knows that nothing is left.
     pub clean: bool,

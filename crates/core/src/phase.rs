@@ -1,4 +1,4 @@
-//! What a phase is doing, worked out from facts. Nothing stores it.
+//! Worked out from facts. Nothing stores it.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Worker {
@@ -12,10 +12,8 @@ pub enum Worker {
 pub enum Outcome {
     /// None, sent back, or made for an earlier approval.
     Nothing,
-    /// It waits for the owner.
     Proposed,
     Accepted,
-    /// The owner went on without it, so it has no result.
     LeftOut,
 }
 
@@ -23,12 +21,10 @@ pub enum Outcome {
 pub struct Facts {
     /// Some revision of the design is approved.
     pub approved: bool,
-    /// Every earlier phase has an accepted result.
     pub previous_done: bool,
-    /// Something this phase waits for in another task is not reached. See [`crate::wait`].
+    /// See [`crate::wait`].
     pub held: bool,
-    /// The design was written against one of another task that has changed since. See
-    /// [`crate::point::read_again`].
+    /// See [`crate::point::read_again`].
     pub read_again: bool,
     pub worker: Worker,
     pub open_question: bool,
@@ -53,19 +49,17 @@ pub enum Status {
     Asks,
     /// The worker ended and left nothing to act on.
     Stopped,
-    /// Nothing is running, and something waits for the next worker.
     Continue,
     Result,
     Done,
     LeftOut,
 }
 
-/// A phase starts when everything before it is reached: the approved design, the phase before it
-/// and what it waits for in other tasks. Its design has to fit the ones it was built on. Going on
-/// after a worker ended is a start too.
+/// A phase starts when everything before it is reached, and its design has to fit the ones it was
+/// built on. Going on after a worker ended is a start too.
 ///
-/// The first two are undone only after the phase was stopped. Another task can change at any
-/// time, so that never hides what a worker does or left to decide.
+/// The approved design and the phase before are undone only after the phase was stopped. Another
+/// task can change at any time, so that never hides what a worker does or left to decide.
 ///
 /// A question comes before a result, because its answer can change what the owner accepts.
 pub fn status(facts: Facts) -> Status {
@@ -95,9 +89,9 @@ pub fn status(facts: Facts) -> Status {
     }
 }
 
-/// Whether it began, is not accepted yet, and now waits for something in another task. That was
-/// undone or added since. Nothing stops for it, so the owner has to see it. A phase whose own task
-/// went back to an earlier step starts over, so it is not ahead of anything.
+/// Whether it began, is not accepted yet, and now waits for something in another task. Nothing
+/// stops for it, so the owner has to see it. A phase whose own task went back to an earlier step
+/// starts over, so it is not ahead of anything.
 pub fn went_ahead(facts: Facts) -> bool {
     let over = matches!(facts.outcome, Outcome::Accepted | Outcome::LeftOut);
     let its_turn = facts.approved && facts.previous_done && !over;
@@ -135,7 +129,7 @@ mod tests {
         all
     }
 
-    /// Checked against what each status promises, written without the order `status` uses.
+    /// Written without the order `status` uses.
     #[test]
     fn every_combination_of_facts_has_the_status_it_promises() {
         assert_eq!(all().len(), 768);

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
     LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
-    WhyNot, at, check, environment, failure, for_commands, gateway, installed,
-    instructions_stay_inside, left, models,
+    WhyNot, at, check, environment, for_commands, gateway, installed, instructions_stay_inside,
+    left, models,
     probe::{self, Next, Talked},
     ran, started_by, steers, text,
 };
@@ -92,7 +92,7 @@ impl Codex {
         Self { program, by_use }
     }
 
-    /// The sandbox for every command and file edit. It starts from nothing readable.
+    /// It starts from nothing readable.
     fn permissions(assignment: &Assignment, program: &Path) -> String {
         let mut rules = vec![
             (":root".to_owned(), "deny"),
@@ -146,9 +146,8 @@ impl Codex {
 /// How long Codex waits for a token. The Host gives up earlier.
 const TOKEN_LIMIT: Duration = Duration::from_secs(110);
 
-/// The settings that send every request to the account's address. Codex runs the command for a
-/// token itself, without a shell and outside of the sandbox of its commands: at first, after some
-/// minutes, and when the old one is refused.
+/// Codex runs the command for a token itself, without a shell and outside of the sandbox of its
+/// commands: at first, after some minutes, and when the old one is refused.
 fn through(by_use: &ByUse, assignment: &Assignment) -> Result<[String; 2]> {
     let Some(token) = &assignment.token else {
         return refused("Such an account needs a command for its token");
@@ -403,9 +402,16 @@ impl Reader for CodexReader {
             }
         };
         match at(&event, "/type") {
-            "item.completed" => {
+            kind @ ("item.started" | "item.updated" | "item.completed") => {
                 let item = &event["item"];
-                if at(item, "/type") == "error" {
+                let is_error = at(item, "/type") == "error";
+                if !is_error {
+                    self.trouble.went_on();
+                }
+                if kind != "item.completed" {
+                    return Vec::new();
+                }
+                if is_error {
                     self.model = rerouted(at(item, "/message"));
                 }
                 did(item)
@@ -416,12 +422,13 @@ impl Reader for CodexReader {
             }
             "turn.failed" => {
                 let mut said = at(&event, "/error/message");
-                let mut failure = failure(said);
+                let mut ending = Ending::said(said);
                 // It goes on about files of this run.
                 if said.contains("provider auth command") {
-                    (failure, said) = (Failure::SignedOut, "Codex got no token");
+                    said = "Codex got no token";
+                    ending = Ending::failed(Failure::SignedOut, said);
                 }
-                self.ending = Some(Ending::failed(failure, said));
+                self.ending = Some(ending);
                 vec![LogLine::new(LineKind::Problem, said)]
             }
             // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.

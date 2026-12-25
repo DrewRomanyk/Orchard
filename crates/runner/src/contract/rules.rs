@@ -1,4 +1,4 @@
-//! How one line has to fit the others. `scripts/runner_rules.py` has the same rules.
+//! `scripts/runner_rules.py` has the same rules.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,22 +37,19 @@ pub struct Talk {
     heard: u64,
 }
 
-/// How many answers were heard before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Moment(u64);
 
-/// What was said about one run. A `Moment` is the first time that something was heard.
+/// A `Moment` is the first time that something was heard.
 #[derive(Debug)]
 struct Told {
     files: FullPath,
     demands: Option<Prepare>,
     started: Option<Moment>,
-    /// It was seen at work.
     ran: Option<Moment>,
     over: Option<Moment>,
     closed: Option<Moment>,
     sent_is_missing: Option<Moment>,
-    /// The place after its last line.
     last: Option<(Moment, Id)>,
     end: Option<End>,
     thread: Option<Id>,
@@ -85,7 +82,7 @@ fn ensure(fits: bool, why: &'static str) -> Fits {
 }
 
 impl Talk {
-    /// Call this before a request is sent, and keep the moment for its answer.
+    /// Before a request is sent. Keep the moment for its answer.
     pub fn sends(&mut self, request: &Request) -> Moment {
         if let Some((run, files)) = request.run() {
             let new = || Told::new(files);
@@ -338,7 +335,7 @@ impl Told {
         Ok(())
     }
 
-    /// Says how much the run has asked with these.
+    /// Returns how much the run has asked with these.
     fn check_wishes(&self, wishes: &[Wish]) -> Result<usize, NoAnswer> {
         let (mut ids, mut asked) = (BTreeSet::new(), self.asked);
         for wish in wishes {

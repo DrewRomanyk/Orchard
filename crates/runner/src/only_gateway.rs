@@ -1,10 +1,9 @@
-//! Holds the program of a run to the gateway of its account. It sees the same files as without this,
-//! but its network has nothing in it except one way out to the gateway and one to Orchard's tools
-//! for this run. The sandbox that a tool makes for its commands stands inside of it. Linux only.
+//! See the README. The program sees the same files as without this, and the sandbox that a tool
+//! makes for its commands stands inside of it. Linux only.
 //!
 //! What this does not close: other programs on this computer. A program could ask a service that
-//! listens on a socket that is a file to do something outside, or change a file that another program
-//! runs later.
+//! listens on a socket that is a file to do something outside, or change a file that another
+//! program runs later.
 
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
@@ -19,13 +18,12 @@ use crate::{
     way_out::{Route, Secret, Tools, WayOut, allows, local, why_not_there},
 };
 
-/// Where the program of a run may go.
 pub struct Goal<'a> {
-    /// The name and the port of the gateway, in small letters.
+    /// With its port, in small letters.
     pub server: &'a str,
-    /// How the owner confirmed that it is reached.
+    /// As the owner confirmed it.
     pub route: Route,
-    /// Those of this run, with what else its program asks of Orchard.
+    /// With what else the run's program asks of Orchard.
     pub tools: Tools,
     pub run: &'a RunFolder,
 }
@@ -35,7 +33,6 @@ pub struct Goal<'a> {
 pub struct OnlyGateway(Sandbox);
 
 impl OnlyGateway {
-    /// Whether this kind of system can do it at all.
     pub const EXISTS: bool = cfg!(target_os = "linux");
 
     /// Why no run could ever reach this server that way, however the computer is set up. `tools` is
@@ -46,21 +43,20 @@ impl OnlyGateway {
             .map(|why| why.to_string())
     }
 
-    /// Why a run could not get to this server now, looked up once and within `limit`. Behind a proxy
-    /// it looks up the proxy and never the server.
+    /// Looked up once and within `limit`. Behind a proxy it looks up the proxy and never the
+    /// server.
     pub fn why_not_there(server: &str, route: &Route, limit: Duration) -> Option<WhyNot> {
         why_not_there(server, route, limit)
     }
 
-    /// Builds such a network and a sandbox in it, and refuses with the reason and the next step if
-    /// that does not work. `private` is Orchard's private folder. `helper` is how to run
-    /// [`crate::in_room::main`], such as `orchard room`.
+    /// Refuses with the reason and the next step if that does not work. `private` is Orchard's
+    /// private folder. `helper` is how to run [`crate::in_room::main`], such as `orchard room`.
     pub fn try_out(private: &Path, helper: &GuardCommand) -> Result<Self> {
         Sandbox::for_tools(private, helper).map(Self)
     }
 
-    /// The same program in that network. Start it with a guard from [`Self::guard`]. The reader has
-    /// to stay with the run, because the way out ends with it.
+    /// Start it with a guard from [`Self::guard`]. The reader has to stay with the run, because the
+    /// way out ends with it.
     pub fn around(
         &self,
         mut launch: Launch,

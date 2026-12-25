@@ -1,4 +1,4 @@
-//! Holds a program that goes on until somebody ends it, such as a server that the owner looks at.
+//! For a server that the owner looks at, which goes on until somebody ends it.
 
 use std::{
     io::{self, Read},
@@ -36,8 +36,8 @@ impl Served {
         Self::launch(command(held))
     }
 
-    /// The same, and whoever opens the port of `way_in` on this computer reaches the server that
-    /// listens on it in the room. See [`crate::WayIn`].
+    /// Whoever opens the port of `way_in` on this computer reaches the server that listens on it in
+    /// the room. See [`crate::WayIn`].
     #[cfg(target_os = "linux")]
     pub fn start_open(held: &Launch, mut way_in: crate::WayIn) -> Result<Self> {
         let mut command = command(held);
@@ -67,8 +67,8 @@ impl Served {
         Ok(served)
     }
 
-    /// How it ended, or `None` while it runs. A way in keeps its port until [`Self::stop`], so nobody
-    /// else answers there while a link still leads to it.
+    /// `None` while it runs. A way in keeps its port until [`Self::stop`], so nobody else answers
+    /// there while a link still leads to it.
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
             self.ended = self.leash.try_wait()?;
@@ -76,21 +76,18 @@ impl Served {
         Ok(self.ended)
     }
 
-    /// Whether a server in the room listens on the port of the way in. An error means that nobody
-    /// knows. Without a way in nobody does.
+    /// On the port of the way in. An error means that nobody knows. Without a way in nobody does.
     #[cfg(target_os = "linux")]
     pub fn is_answered(&self) -> Result<bool> {
         let way_in = self.way_in.as_ref();
         Ok(way_in.map_or(Ok(false), crate::WayIn::is_answered)?)
     }
 
-    /// The end of what it printed until now.
     pub fn printed(&self) -> String {
         let printed = self.printed.lock().unwrap_or_else(PoisonError::into_inner);
         plain(&printed, LONGEST)
     }
 
-    /// Asks the leash to end everything, and waits for that.
     pub fn stop(&mut self) {
         #[cfg(target_os = "linux")]
         drop(self.way_in.take());
@@ -173,7 +170,6 @@ mod tests {
     use super::*;
     use crate::group::{Recorded, State, Table};
 
-    /// The folder has to stay while it runs.
     fn serve(script: &str) -> (tempfile::TempDir, Served) {
         let folder = tempfile::tempdir().unwrap();
         let held = Launch {

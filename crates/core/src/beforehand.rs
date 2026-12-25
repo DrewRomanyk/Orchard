@@ -1,16 +1,11 @@
-//! The owner approves beforehand that phases of a task start by themselves. See decision 003.
-//!
-//! It is for what was on screen: the design, the account and what the task waits for. If one of
-//! these changes, the owner is asked again. It holds for the first worker of each phase that it
-//! names, and for nothing after that.
+//! For what was on screen, the first worker of each named phase and nothing after that. See
+//! decision 003.
 
-/// What happened since the owner approved it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Since {
     pub taken_back: bool,
     /// Also if the task was taken up again.
     pub dropped: bool,
-    /// The owner went on without the phases that were left.
     pub left_out: bool,
     /// Another approval, or a revision that nobody has approved yet.
     pub design: bool,
@@ -47,13 +42,12 @@ impl Ended {
     }
 }
 
-/// What it means that a tool never says who is signed in. The owner reads it before they approve, and
-/// as long as that holds.
+/// For a tool that never says who is signed in. The owner reads this before they approve, and as
+/// long as it holds.
 pub fn runs_as(name: &str) -> String {
     format!("Orchard cannot tell who is signed in to {name}, so it runs as whoever that is then.")
 }
 
-/// Why it does not hold any more. `None` if it does.
 pub fn ended(since: Since) -> Option<Ended> {
     let reasons = [
         (since.taken_back, Ended::TakenBack),

@@ -17,7 +17,6 @@ use super::system::{Interface, interfaces};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reach {
-    /// Somewhere on the internet.
     Outside,
     /// The owner's own network, also one at work or behind a tunnel.
     OwnNetwork,
@@ -39,7 +38,7 @@ impl Reach {
         farthest(&Self::all_within(limit, server)?)
     }
 
-    /// The kind of each address of this server. `None` for all if nobody finds it within `limit`.
+    /// `None` for all if nobody finds it within `limit`.
     pub(super) fn all_within(limit: Duration, server: &str) -> Option<Vec<Option<Self>>> {
         let server = server.to_owned();
         let all = in_time(limit, move || {
@@ -51,7 +50,7 @@ impl Reach {
     }
 }
 
-/// Where a server, a name with a port, leads now. For the owner, before they agree to it.
+/// For the owner, before they agree to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeadsTo {
     /// With addresses of several kinds it is the farthest one, and then only those are ever used.

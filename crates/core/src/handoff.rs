@@ -1,5 +1,3 @@
-//! When another worker may take over a phase.
-
 use crate::Disposition;
 
 /// What the Host knows about a fenced worker.
@@ -43,8 +41,8 @@ pub enum Blocked {
     Paused,
 }
 
-/// `policy` is dispatch policy's answer for whoever is asking. `by_owner` is true if that is
-/// the owner. The blockers a person must look into come before asking the owner to continue.
+/// `policy` is the answer for whoever is asking. Blockers that a person must look into come before
+/// asking the owner to continue.
 pub fn may_replace(old: Fenced, policy: Disposition, by_owner: bool) -> Result<(), Blocked> {
     if policy == Disposition::Block {
         Err(Blocked::Denied)
