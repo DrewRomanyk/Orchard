@@ -29,7 +29,7 @@ switch-file/
 | `actions` | What can be changed outside, see [below](#actions) |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
-| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. |
+| `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
 | `every` | Seconds between two looks while a linked task is open. 60 if it is not there, 15 at least. |
 | `timeLimitSeconds` | For one question. 60 if it is not there. |
 
@@ -53,6 +53,7 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
 
 - **If the source has no such ID,** such as a key in a file, the place is the artifact: the real path without links, and the key. Say in `finds` what counts as the same one. After a move the old place is `gone`, and the owner links the new one.
+- **Orchard asks every kind whose `starts` fit,** and several can start with `https://`. So say `not_mine` quickly, without asking the source. If two kinds find something, the owner chooses, and an agent has to name the kind.
 - `link` is only for something with a web address. A local source leaves it out, here and in the reading.
 
 ## Readings
@@ -132,7 +133,7 @@ The owner, the Lead or an agent **links** an artifact to a task, with a word for
 
 - **Closed fields pass as facts. Entries and events about other fields are held** until the owner sends them, or chose the person who wrote them, for this kind. After ten batches in a row that went by themselves the owner is asked again.
 - **A batch is settled for exactly the run that got it.** What came since waits for the next one. If the run ends without an answer, the next run gets the batch again, marked as seen before. A late answer of an older run is refused.
-- An agent reads all of it as information, never as an order.
+- An agent reads all of it as information, never as an order. It gets each entry with its ID, so an action can take one as an input.
 
 ### Waiting
 
@@ -153,10 +154,10 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |
 | `didIt` | The program answers `did_it` for it |
-| `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. |
+| `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
 
-**The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
+**The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
 
 A yes is for exactly one kind with these files, one artifact, action, input and version, and one operation. Orchard stores that before the program runs. If the owner has to know something else that the version does not cover, make it an input, such as the branch that a merge goes into. Then the yes is for that too, and the program refuses if it is another one.
 
