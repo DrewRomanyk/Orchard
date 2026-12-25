@@ -1959,6 +1959,9 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     taps.tap("POST /api/threads/:id/seen", &format!("{path}/seen"), &seen);
     let all = taps.orchard.get("/api/threads");
     assert_eq!(all.as_array().unwrap().len(), 1, "sent twice, it began one");
+    let put = json!({ "newest": 2, "away": true });
+    let away = taps.tap("POST /api/threads/:id/away", &format!("{path}/away"), &put);
+    assert!(away["away"].is_string(), "{away}");
 }
 
 /// The taps for what tasks wait for and for how work ends. `task` is still open.
