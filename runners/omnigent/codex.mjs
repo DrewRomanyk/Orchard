@@ -38,7 +38,7 @@ function claims(token) {
   }
 }
 
-/** Never says anything of what is in the file but who it is and how long it lasts. */
+/** Who it is and how long it lasts. `secrets` is only for taking them out of a text. */
 export function signIn(now = Date.now()) {
   const folder = process.env.CODEX_HOME || join(homedir(), ".codex");
   let file, said;
@@ -61,5 +61,6 @@ export function signIn(now = Date.now()) {
   const lasts = Number.isFinite(exp) && exp * 1000 - now >= ENOUGH;
   const why = "Codex's sign-in is almost used up, and nobody can renew it in a closed room. Run "
     + "`codex login`.";
-  return { file, who: [user, account], ...lasts ? {} : { why } };
+  const { access_token: access, refresh_token: refresh, id_token: id } = said.tokens;
+  return { file, who: [user, account], secrets: [access, refresh, id], ...lasts ? {} : { why } };
 }
