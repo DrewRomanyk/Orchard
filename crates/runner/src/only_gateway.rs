@@ -95,7 +95,7 @@ impl OnlyGateway {
         let files = WayOut::files(&servers, Some(&tools))?;
         let secret = Secret::new()?;
         launch.env.push(secret.variable());
-        let way_out = WayOut::open(&door, servers, Some(tools), files, secret)?;
+        let way_out = WayOut::open(&door, servers, None, Some(tools), files, secret)?;
         let launch = Launch {
             program: bwrap,
             args,

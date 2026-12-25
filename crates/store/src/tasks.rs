@@ -11,6 +11,7 @@ use crate::{
     drafts::{End, end},
     events::HostEvent,
     left_out::{ends, is_left_out},
+    threads::became,
     values::{json, new_id},
 };
 
@@ -38,6 +39,15 @@ pub struct NewPhase<'a> {
     /// It is the independent review, so its result needs a [`Word`](orchard_core::review::Word).
     pub review: bool,
     pub skills: &'a [String],
+}
+
+/// What the owner had beside them when they wrote a task.
+#[derive(Clone, Copy, Debug)]
+pub enum Began<'a> {
+    /// The draft of a connected tool. It ends with the task, whatever the owner changed.
+    Draft(i64),
+    /// A thread, which stays as it is and can go on.
+    Thread(&'a str),
 }
 
 /// The approval button, with everything that was on screen beside it.
@@ -71,13 +81,12 @@ pub struct Published {
 }
 
 impl Store {
-    /// Create a task with its phases and the first revision of its design. Nothing starts. If the
-    /// owner began with the `draft` of a connected tool, that ends with it, whatever they changed.
+    /// Create a task with its phases and the first revision of its design. Nothing starts.
     pub async fn create_task(
         &self,
         tap: Tap<'_>,
         new: NewTask<'_>,
-        draft: Option<i64>,
+        began: Option<Began<'_>>,
     ) -> Result<Tapped<String>> {
         let space = tap.space;
         // The pack may have changed since, so only what the client sent has to match.
@@ -89,9 +98,10 @@ impl Store {
             new.workflow,
             new.design,
         );
-        let what = match draft {
+        let what = match began {
             None => json(&sent),
-            Some(draft) => json(&(sent, draft)),
+            Some(Began::Draft(draft)) => json(&(sent, draft)),
+            Some(Began::Thread(thread)) => json(&(sent, thread)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -107,10 +117,14 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         let (id, _) = insert(&mut tx, space, tap.owner, new).await?;
-        if let Some(draft) = draft
-            && !end(&mut tx, space, draft, End::Used(&id)).await?
-        {
-            return Ok(Refusal::Outdated.into());
+        match began {
+            Some(Began::Draft(draft)) if !end(&mut tx, space, draft, End::Used(&id)).await? => {
+                return Ok(Refusal::Outdated.into());
+            }
+            Some(Began::Thread(thread)) if !became(&mut tx, space, thread, &id).await? => {
+                return Ok(Refusal::Missing.into());
+            }
+            _ => {}
         }
         tap.record(&mut tx, &what, &id, Some(new.project)).await?;
         tx.commit().await?;

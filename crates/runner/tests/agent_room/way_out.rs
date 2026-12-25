@@ -201,6 +201,162 @@ print(json.dumps({{
     assert_eq!(has(&["and a port: 1. Orchard refused"]), 1);
 }
 
+/// The stand-in for a company's proxy alone knows where the one server is. The others are near.
+#[test]
+fn behind_a_proxy_each_server_has_one_way_and_nobody_gets_to_the_proxy_itself() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (send, asked) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for mut one in listener.incoming().flatten() {
+            let (mut head, mut byte) = (vec![], [0]);
+            while !head.ends_with(b"\r\n\r\n") && one.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            send.send(String::from_utf8_lossy(&head).into_owned())
+                .unwrap();
+            let _ = one.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            greet(one, "behind it");
+        }
+    });
+    let mut stage = Stage::new();
+    let by = |port| Route::Proxy {
+        server: format!("localhost:{port}"),
+        reach: Reach::ThisComputer,
+    };
+    let server = "gateway.invalid:443";
+    let near = Server::new("near");
+    // Nobody listens there any more.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
+    let gone = gone.unwrap().port();
+    let at = |port| format!("localhost:{port}");
+    stage.servers = [
+        (server.into(), Reach::Outside),
+        (at(near.port), Reach::ThisComputer),
+        (at(gone), Reach::ThisComputer),
+    ]
+    .into();
+    stage.by = Some(by(port));
+    let program = format!(
+        r#"
+print(json.dumps([says("{server}"), says("{}"), ask("{}"), ask("localhost:{port}"), ask("127.0.0.1:{port}"),
+    ask("elsewhere.example:443"), direct(("127.0.0.1", {port}))]))"#,
+        at(near.port),
+        at(gone),
+    );
+    let (_run, events) = play(&stage, &program);
+    let (said, log) = told(&events);
+    let expected = json!([
+        "200 behind it got hello",
+        "200 near got hello",
+        "502",
+        "403",
+        "403",
+        "403",
+        "closed"
+    ]);
+    assert_eq!(said, expected, "{log:?}");
+    let passed = format!("Connected to {server} through your proxy localhost:{port} for ");
+    assert!(log.iter().any(|line| line.starts_with(&passed)), "{log:?}");
+    // Only for its own, also after the direct way to another one failed.
+    let question = format!("CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\n");
+    assert_eq!(asked.try_iter().collect::<Vec<_>>(), [question]);
+
+    // Without the proxy there is no direct way.
+    let mut stage = Stage::new();
+    stage.servers = [(server.into(), Reach::Outside)].into();
+    stage.by = Some(by(gone));
+    let (_run, events) = play(&stage, &format!(r#"print(json.dumps([ask("{server}")]))"#));
+    let (said, log) = told(&events);
+    assert_eq!(said, json!(["502"]));
+    let line = format!("Your proxy localhost:{gone} did not answer.");
+    assert!(log.contains(&line), "{log:?}");
+
+    // What is near never counts as on the internet, and the proxy is no server at all.
+    let far = Reach::Outside;
+    for (other, reach, why) in [
+        (at(near.port), far, "is not on the internet"),
+        ("10.1.2.3:443".into(), far, "is not on the internet"),
+        (
+            format!("0x7f000001:{}", near.port),
+            far,
+            "in its usual form",
+        ),
+        (
+            format!("2130706433:{}", near.port),
+            far,
+            "in its usual form",
+        ),
+        (at(port), far, "is your proxy itself"),
+        // The number of the Host, see `Stage::new`.
+        (
+            "elsewhere.example:4567".into(),
+            far,
+            "the number of Orchard itself",
+        ),
+        (at(port), Reach::ThisComputer, "is your proxy itself"),
+    ] {
+        let mut stage = Stage::new();
+        stage.servers = [(server.into(), far), (other, reach)].into();
+        stage.by = Some(by(port));
+        fs::write(stage.path("tool/program.py"), "").unwrap();
+        let error = stage.start(&stage.plan()).err().unwrap().to_string();
+        assert!(error.contains(why), "{error}");
+        assert!(stage.nothing_is_left());
+    }
+    assert_eq!((near.came(), asked.try_iter().count()), (1, 0));
+}
+
+/// Two names that the check before the start cannot tell from others, as if they had moved since.
+#[test]
+fn a_name_that_leads_to_the_proxy_during_the_run_is_not_connected() {
+    let proxy = Server::new("proxy");
+    let near = Server::new("near");
+    let mut stage = Stage::new();
+    // Nothing goes through it here.
+    stage.proxy = Some(format!("localhost:{}", proxy.port));
+    let moved = format!("127.1:{}", proxy.port);
+    let good = format!("127.1:{}", near.port);
+    stage.servers = [&moved, &good]
+        .map(|one| (one.clone(), Reach::ThisComputer))
+        .into();
+    let program = format!(r#"print(json.dumps([ask("{moved}"), says("{good}")]))"#);
+    let (_run, events) = play(&stage, &program);
+    let (said, log) = told(&events);
+    assert_eq!(said, json!(["403", "200 near got hello"]), "{log:?}");
+    let line = format!(
+        "{moved} leads to your proxy localhost:{} now, so Orchard did not connect.",
+        proxy.port
+    );
+    assert!(log.contains(&line), "{log:?}");
+    assert_eq!(proxy.came(), 0);
+
+    // If nobody finds the proxy, nobody can tell. Another number is another program all the same.
+    let mut stage = Stage::new();
+    stage.proxy = Some(format!("proxy.invalid:{}", proxy.port));
+    stage.servers = [&moved, &good]
+        .map(|one| (one.clone(), Reach::ThisComputer))
+        .into();
+    let (_run, events) = play(&stage, &program);
+    let (said, log) = told(&events);
+    assert_eq!(said, json!(["502", "200 near got hello"]), "{log:?}");
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("Orchard could not find your proxy proxy.invalid:")),
+        "{log:?}"
+    );
+    assert_eq!(proxy.came(), 0);
+
+    // By its own name it is refused before the start.
+    let mut stage = Stage::new();
+    let own = format!("localhost:{}", proxy.port);
+    stage.proxy = Some(own.clone());
+    stage.servers = [(own, Reach::ThisComputer)].into();
+    fs::write(stage.path("tool/program.py"), "").unwrap();
+    let error = stage.start(&stage.plan()).err().unwrap().to_string();
+    assert!(error.contains("is your proxy itself"), "{error}");
+}
+
 /// The address that this computer has in its own network, if it is in one.
 fn own_address() -> Option<String> {
     let asks = UdpSocket::bind("0.0.0.0:0").ok()?;

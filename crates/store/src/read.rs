@@ -28,6 +28,7 @@ use crate::{
     reviews::{ReviewView, review},
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
+    threads::{CameFrom, came_from},
     values::{FACTS, PhaseFacts, from_json, is_for},
     workers::{Asks, Worker},
 };
@@ -330,6 +331,8 @@ pub struct TaskView {
     pub outcome: String,
     /// The connected tool whose draft the owner made this task of, by the owner's name for it.
     pub drafted_by: Option<String>,
+    /// The thread that the owner made this task of.
+    pub came_from: Option<CameFrom>,
     /// The workflow as it was when the task was created.
     pub snapshot: String,
     pub revisions: Vec<Revision>,
@@ -830,6 +833,7 @@ impl Store {
         .await?;
         Ok(Some(TaskView {
             drafted_by,
+            came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,
             rest: rest(&mut tx, space, task).await?,

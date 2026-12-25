@@ -478,6 +478,7 @@ impl WorkerDesk for Desk {
             conversation: vec![],
             conversation_left_out: 0,
             conversation_more: 0,
+            threads: vec![],
         })
     }
 

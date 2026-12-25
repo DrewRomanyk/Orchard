@@ -29,10 +29,16 @@
 //! | `finish` | Ends its turn properly |
 //!
 //! A heading `== run 2` starts the steps for the second and later workers of a phase.
+//!
+//! **One call is not in the script.** Orchard's prompt tells every agent to get its brief first, and
+//! no phase ends without it. So if the steps of a run call other tools and never `get_brief`, the
+//! stand-in gets the first part of it before its first call, and says nothing about it. A test of
+//! that rule needs an agent that hangs, and calls the tools itself.
 
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
+    mem::take,
     process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio},
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -70,8 +76,11 @@ fn follow(args: &[String]) -> Fallible<u8> {
         session: after("--session"),
         connection: None,
         answer: Value::Null,
+        skips_brief: false,
     };
-    for step in steps(&script, run) {
+    let steps = steps(&script, run);
+    actor.skips_brief = !steps.iter().any(|step| step.starts_with("call get_brief"));
+    for step in steps {
         if let Some(code) = actor.act(step)? {
             return Ok(code);
         }
@@ -82,14 +91,14 @@ fn follow(args: &[String]) -> Fallible<u8> {
 /// The steps under the last heading that is not for a later run.
 fn steps(script: &str, run: u64) -> Vec<&str> {
     let mut chosen = Vec::new();
-    let mut take = true;
+    let mut is_for_it = true;
     for line in script.lines().map(str::trim) {
         if let Some(from) = line.strip_prefix("== run ") {
-            take = from.trim().parse().is_ok_and(|from: u64| from <= run);
-            if take {
+            is_for_it = from.trim().parse().is_ok_and(|from: u64| from <= run);
+            if is_for_it {
                 chosen.clear();
             }
-        } else if take && !line.is_empty() && !line.starts_with('#') {
+        } else if is_for_it && !line.is_empty() && !line.starts_with('#') {
             chosen.push(line);
         }
     }
@@ -101,6 +110,8 @@ struct Actor<'a> {
     session: Option<&'a String>,
     connection: Option<Connection>,
     answer: Value,
+    /// The script never gets the brief, and nobody did it for it yet.
+    skips_brief: bool,
 }
 
 impl Actor<'_> {
@@ -180,12 +191,11 @@ impl Actor<'_> {
         if self.connection.is_none() {
             self.connection = Some(Connection::open(self.mcp)?);
         }
-        let connection = self.connection.as_mut().ok_or("no connection")?;
-        let mut params = json!({ "name": tool, "arguments": input });
-        if let Some(session) = self.session {
-            params["_meta"] = json!({ "sessionId": session });
+        if take(&mut self.skips_brief) {
+            // Whatever goes wrong with it, the call of the script meets it too and says so.
+            let _ = self.ask("get_brief", &json!({}));
         }
-        let result = connection.ask("tools/call", &params)?;
+        let result = self.ask(tool, &input)?;
         let text = result["content"][0]["text"].as_str().unwrap_or("");
         self.answer = match &result["structuredContent"] {
             // Orchard adds a sentence for the model after the answer.
@@ -200,6 +210,15 @@ impl Actor<'_> {
             false => "orchard",
         };
         Ok(tell(kind, &format!("orchard {tool}: {text}"))?)
+    }
+
+    fn ask(&mut self, tool: &str, input: &Value) -> Fallible<Value> {
+        let connection = self.connection.as_mut().ok_or("no connection")?;
+        let mut params = json!({ "name": tool, "arguments": input });
+        if let Some(session) = self.session {
+            params["_meta"] = json!({ "sessionId": session });
+        }
+        connection.ask("tools/call", &params)
     }
 }
 

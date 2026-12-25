@@ -17,6 +17,7 @@ use orchard_host::{
     own_name, own_parts,
     types::Refusal,
 };
+use orchard_runner::OnlyGateway;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// The files that `orchard serve` may have open, if the system allows that. The usual limit is often
@@ -30,7 +31,7 @@ const LAST_WORK: Duration = Duration::from_secs(20);
 const USAGE: &str = "\
 Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
-                [--bundle <folder>] [--runner <folder>] [--print-link]
+                [--bundle <folder>] [--runner <folder>] [--room-proxy <address>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
       --demo         shows a sample project with work in every state. Stand-ins do the work, no
                      model is asked, and everything is gone afterwards.
@@ -41,6 +42,9 @@ Usage:
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
       --runner       attaches this plugin that starts agents. Can be repeated. It starts none
                      before you confirm an account of it on the page.
+      --room-proxy   leads a plugin's closed room to the internet through this proxy, such as
+                     http://proxy.example:3128. You confirm it with the room. Only on Linux, as
+                     closed rooms are.
       --print-link   shows the link even if the output is not a terminal
 
   orchard link [--data <folder>] [--print-link]
@@ -155,6 +159,7 @@ struct Serve {
     packs: Vec<PathBuf>,
     bundles: Vec<PathBuf>,
     runners: Vec<PathBuf>,
+    room_proxy: Option<String>,
     demo: bool,
     /// Scripts for a stand-in, for tests.
     stand_in: Option<PathBuf>,
@@ -176,6 +181,7 @@ impl Serve {
             packs: vec![],
             bundles: vec![],
             runners: vec![],
+            room_proxy: None,
             demo: false,
             stand_in: None,
         };
@@ -194,11 +200,15 @@ impl Serve {
                 "--packs" => serve.packs.push(value()?.into()),
                 "--bundle" => serve.bundles.push(value()?.into()),
                 "--runner" => serve.runners.push(value()?.into()),
+                "--room-proxy" => {
+                    let proxy = by_use::Proxy::server_in(&value()?);
+                    serve.room_proxy = Some(proxy.map_err(|why| Stop::Usage(why.into()))?);
+                }
                 "--demo" => serve.demo = true,
                 "--stand-in" => serve.stand_in = Some(value()?.into()),
                 "--web" => serve.web = Some(value()?.into()),
                 "--print-link" => serve.print_link = true,
-                _ => return Err(Stop::Usage(format!("Orchard does not know {flag}."))),
+                _ => return Err(unknown(&flag)),
             }
         }
         if serve.demo && (keeps || serve.stand_in.is_some()) {
@@ -211,6 +221,21 @@ impl Serve {
         }
         Ok(serve)
     }
+}
+
+/// Only its name is repeated. What stands behind that can be a password, and a service writes this
+/// into a log.
+fn unknown(flag: &str) -> Stop {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let name = flag.split(|c| !is_name(c)).next().unwrap_or_default();
+    let hint = match flag.contains('=') {
+        true => " A value follows its flag after a space, without `=`.",
+        false => "",
+    };
+    Stop::Usage(match name.starts_with('-') {
+        true => format!("Orchard does not know {name}.{hint}"),
+        false => format!("There is a word too much.{hint}"),
+    })
 }
 
 /// Browsers leave port 80 out of the address, and the Host compares the address exactly. The others
@@ -289,6 +314,7 @@ async fn host(
         packs,
         bundles: serve.bundles.clone(),
         runners: serve.runners.clone(),
+        room_proxy: serve.room_proxy.clone(),
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
         path,
@@ -315,6 +341,12 @@ async fn host(
     }
     if let Some(told) = from_elsewhere {
         println!("{told}");
+    }
+    if serve.room_proxy.is_some() && !OnlyGateway::EXISTS {
+        eprintln!(
+            "--room-proxy does nothing here. It is for the closed rooms of plugins, and those exist \
+             only on Linux."
+        );
     }
     let by_command = data.accept_links(&host.door(), host.port());
     if let Err(error) = &by_command {
@@ -433,7 +465,7 @@ fn another_link(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
                 data = Some(args.next().ok_or_else(missing)?.into());
             }
             "--print-link" => may_show = true,
-            _ => return Err(Stop::Usage(format!("Orchard does not know {flag}."))),
+            _ => return Err(unknown(&flag)),
         }
     }
     let data = data.ok_or_else(|| Stop::Usage("There is no home folder, so say --data.".into()))?;
