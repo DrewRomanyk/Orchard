@@ -56,7 +56,7 @@ const LONGEST_HEAD: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// For that and for all addresses together.
 const NO_ANSWER: Duration = Duration::from_secs(20);
-/// From one room at the same time.
+/// From one room at the same time, however many files the Host may open. See [`share`].
 const MOST: usize = 100;
 /// The connections to the Host's tools, which the Host counts itself.
 pub const MOST_TO_TOOLS: usize = 8;
@@ -74,13 +74,24 @@ const LONGEST_NAME: usize = 100;
 /// The open files that all rooms together hold or may need at once. The other half is the Host's.
 static FILES: AtomicUsize = AtomicUsize::new(0);
 
+/// The most that [`FILES`] may be.
+fn for_all() -> usize {
+    let half = getrlimit(Resource::Nofile).current.unwrap_or(4096) / 2;
+    usize::try_from(half).unwrap_or(usize::MAX)
+}
+
+/// How many connections one room may have at the same time, of these files for all rooms. Each takes
+/// two, so a full room leaves most of them to the others.
+fn share(for_all: usize) -> usize {
+    (for_all / 16).clamp(1, MOST)
+}
+
 /// So many of them. Dropping this gives them back.
 pub(crate) struct Files(usize);
 
 impl Files {
     fn take(count: usize) -> Option<Self> {
-        let most = getrlimit(Resource::Nofile).current.unwrap_or(4096) / 2;
-        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        let most = for_all();
         let add = |now: usize| now.checked_add(count).filter(|now| *now <= most);
         let taken = FILES.fetch_update(Ordering::SeqCst, Ordering::SeqCst, add);
         // Only made if they were taken, because dropping it gives them back.
@@ -427,10 +438,6 @@ impl Shared {
             }
             let from = Arc::new(from);
             let Some(place) = self.enter(&from) else {
-                self.say_once(format!(
-                    "The room had more than {MOST} connections at once, or all rooms together had too \
-                     many. Orchard closed the new ones."
-                ));
                 drop(from);
                 // Or a room that opens one after another would keep this busy.
                 thread::sleep(Duration::from_millis(10));
@@ -444,12 +451,30 @@ impl Shared {
         }
     }
 
+    /// `None` if there is no place for it, and then the log says why.
     fn enter(self: &Arc<Self>, from: &Arc<TcpStream>) -> Option<Placed> {
+        let most = share(for_all());
         let mut state = self.state();
-        if state.is_closed || state.open.len() >= MOST {
+        if state.is_closed {
             return None;
         }
-        let files = Files::take(2)?;
+        if state.open.len() >= most {
+            drop(state);
+            self.say_once(format!(
+                "This run already had {most} connections at once, the most that one run may have. \
+                 Orchard closed the new ones. It can open others once it closes some."
+            ));
+            return None;
+        }
+        let Some(files) = Files::take(2) else {
+            drop(state);
+            self.say_once(
+                "All runs together had too many connections at once, so Orchard closed the new ones \
+                 of this run."
+                    .into(),
+            );
+            return None;
+        };
         let number = state.next;
         state.next += 1;
         state.open.insert(number, vec![Arc::clone(from)]);
@@ -887,6 +912,17 @@ fn pass(mut from: &TcpStream, mut to: &TcpStream) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_rooms_leave_enough_for_another_one() {
+        for (for_all, most) in [(8, 1), (120, 7), (512, 32), (2048, 100), (usize::MAX, 100)] {
+            assert_eq!(share(for_all), most);
+        }
+        // With the usual 1024 files. What a room with one server has from its start, its
+        // connections, and the names that the system looks for.
+        let full = 2 + 2 + MOST_TO_TOOLS + 2 * share(512) + MOST_LOOKUPS;
+        assert!(6 * full <= 512, "{full}");
+    }
 
     #[test]
     fn only_a_plain_question_for_a_connection_names_a_server() {
