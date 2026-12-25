@@ -6,7 +6,6 @@ mod sending;
 
 use std::{
     collections::BTreeSet,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
