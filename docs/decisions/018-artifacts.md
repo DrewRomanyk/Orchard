@@ -34,7 +34,9 @@ The owner chooses for each project and action: only me, the Lead, the worker of 
 - **A rule compares closed fields only.** A text could be written by anybody.
 - **A rule rests on the fields that it names and not on the version.** Two switches in one file share a version. If each new version were a reason, somebody who edits one switch would move the other. A kind cannot repair that, because its version has to protect the whole file.
 - **A rule counts only for links that the owner made or confirmed.** Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
-- **Ten in a row without the owner** is the end, so two programs cannot answer each other for ever.
+- **What happens by itself goes on after the result is accepted.** “Merge when it is ready” is most useful exactly then. The Lead and the worker are through with the task, so their right ends there. Nobody acts for a dropped task, a complete initiative or an ended link.
+- **The same thing is done twice only on purpose.** Two yeses to one screen, or a tap and a rule, would write a comment twice, and no version of the source protects from that. So what was done is a reading too, and a yes names the one that it saw.
+- **Ten in a row without the owner** is the end, counted and not looked up by time, because a clock can go back, so two programs cannot answer each other for ever.
 - **Orchard is no wall.** An agent with a sign-in of its own can act past it. The page says so.
 
 ## Waiting

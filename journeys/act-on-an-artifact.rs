@@ -470,6 +470,10 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
             let settled = host.tap(&settle, &json!({"happened": true}));
             assert_eq!(settled["state"], "did");
             assert_eq!(asks(&host), 0);
+            // That was not known on the screen that this tap comes from.
+            let (status, why) = host.refused(&at(&artifact, "/act"), &more);
+            assert!(status == 409 && why.contains("done meanwhile"), "{why}");
+            let more = to(&host, &look(&host, &artifact), 40);
             assert_eq!(host.tap(&at(&artifact, "/act"), &more)["state"], "did");
         }
         host.stop();
