@@ -112,7 +112,8 @@ pub enum State {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopped {
-    /// No process of the group, or seen below it, is left.
+    /// On Linux: nothing of it is left. On a Mac: Orchard found nothing more of it, and a program can
+    /// hide there, see [`crate::hidden`].
     pub confirmed: bool,
     /// Process IDs still there. One that is not in `known` only may belong to the worker, and
     /// nothing ends it.
@@ -352,7 +353,6 @@ impl Table {
     }
 
     /// Everything that descends from a process.
-    #[cfg(target_os = "linux")]
     pub fn below(&self, pid: u32) -> Vec<Seen> {
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         for (id, process) in &self.0 {
@@ -422,6 +422,45 @@ impl Table {
         orphans
     }
 
+    /// The owner's processes that began with this guard or later. Not this process and what it
+    /// started, such as git or another run.
+    #[cfg(not(target_os = "linux"))]
+    pub fn may_be_of(&self, guard: &Recorded) -> Vec<Seen> {
+        let Some(since) = moment(&guard.started) else {
+            return vec![];
+        };
+        let own = std::process::id();
+        let below = self.below(own);
+        let may = self.0.iter().filter(|(id, p)| {
+            p.tasks > 0
+                && **id != own
+                && moment(&p.started).is_some_and(|began| began >= since)
+                && !below.iter().any(|one| one.id == **id)
+        });
+        let seen = may.map(|(id, p)| Seen {
+            id: *id,
+            started: p.started.clone(),
+        });
+        seen.collect()
+    }
+
+    /// The members of a session, which is called after its first process. They keep that number from
+    /// others as long as one of them is left, also in groups of their own and without a parent.
+    #[cfg(not(target_os = "linux"))]
+    fn session(&self, first: u32) -> Vec<Seen> {
+        let is_in = |id: u32| {
+            let id = Pid::from_raw(id.cast_signed());
+            let session = rustix::process::getsid(id).ok();
+            session.is_some_and(|one| one.as_raw_pid().cast_unsigned() == first)
+        };
+        let members = self.0.iter().filter(|(id, _)| is_in(**id));
+        let seen = members.map(|(id, p)| Seen {
+            id: *id,
+            started: p.started.clone(),
+        });
+        seen.collect()
+    }
+
     pub fn group_of(&self, pid: u32) -> Option<u32> {
         self.0.get(&pid).map(|p| p.group)
     }
@@ -457,6 +496,18 @@ impl Table {
         members.sort_unstable();
         members
     }
+}
+
+/// A start as `ps` writes it, such as `Thu Dec 24 20:26:00 2026`, to compare with others.
+#[cfg(not(target_os = "linux"))]
+fn moment(started: &str) -> Option<(u32, usize, u32, &str)> {
+    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    let words: Vec<_> = started.split_whitespace().collect();
+    let [_, month, day, time, year] = words[..] else {
+        return None;
+    };
+    let month = MONTHS.find(month)?;
+    Some((year.parse().ok()?, month, day.parse().ok()?, time))
 }
 
 /// A start as [`parse_stat`] writes it: when, and in which start of the computer.
@@ -587,7 +638,26 @@ impl Tree {
     /// What is there now. Look again right before a signal, because the group's number can belong to
     /// something else by then.
     pub fn look(&mut self) -> io::Result<Vec<Seen>> {
-        Ok(self.look_in(&Table::read()?))
+        let table = Table::read()?;
+        let seen = self.look_in(&table);
+        #[cfg(not(target_os = "linux"))]
+        if let Some(group) = self.group {
+            // A guard leads its session too. What left the group and lost its parent is still there.
+            let session = table.session(group).into_iter();
+            let more: Vec<_> = session.filter(|one| !seen.contains(one)).collect();
+            if !more.is_empty() {
+                self.add(more);
+                return Ok(self.look_in(&table));
+            }
+        }
+        Ok(seen)
+    }
+
+    /// These surely belong to it, wherever they are.
+    #[cfg(not(target_os = "linux"))]
+    pub fn add(&mut self, seen: Vec<Seen>) {
+        self.outside
+            .extend(seen.into_iter().map(|one| (one.id, one.started)));
     }
 
     fn look_in(&mut self, table: &Table) -> Vec<Seen> {
@@ -722,6 +792,17 @@ impl Tree {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+#[test]
+fn starts_are_compared_by_the_calendar() {
+    let earlier = moment("Thu Dec 31 23:59:59 2026").unwrap();
+    assert!(earlier < moment("Fri Jan  1 00:00:00 2027").unwrap());
+    assert!(moment("Fri Jan  9 08:00:00 2027") < moment("Sun Jan 10 07:00:00 2027"));
+    assert_eq!(moment("something else"), None);
+    let table = Table::read().unwrap();
+    assert!(moment(table.boot()).is_some());
 }
 
 #[cfg(test)]

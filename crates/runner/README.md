@@ -33,7 +33,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 `Waiting::start` starts a guard, which leads a new session and process group. So an agent has no terminal: in the one that Orchard was started in, it could type a command that then runs as the owner. Record `Waiting::recorded`, then call `go`. The guard starts nothing without it. When the Host dies, the guard stops everything. When the agent ends, the guard first stops what it left running, so nothing outlasts its guard. After a restart, `stop_guarded` stops a run only if its guard still has the recorded start time, and the processes named in `known`, which an earlier try returned.
 
-`Stopped::confirmed` means that nothing of the run is left. How sure that is depends on the system.
+`Stopped::confirmed` means on Linux that nothing of the run is left, and on a Mac that Orchard found nothing more of it.
 
 **On Linux** the guard becomes the new parent of whatever detaches below it, before the agent starts (`set_child_subreaper`). It ends only when the system says that it has no child left, so a process that hides is not missed.
 
@@ -43,7 +43,11 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - **A guard that somebody killed:** what it had taken in goes to the next process above that does the same, usually the first one, where the owner's own programs also are. A file, `RunFolder::guard_record`, exists for as long as something may run below the guard, so the Host knows that the guard did not finish. It ends what it surely knows, also a program outside the group if one of its looks every two seconds saw where it came from. Processes of this account that began after the guard, and now have a parent that stood above it, are named in `left` but not in `known`. Nothing ends them, and the stop is not confirmed until they are gone or the computer started again. On a desktop these can be the owner's own programs. A system can hide details of processes (`hidepid`), even of the owner's own. Then nobody can tell after a killed guard, and only a new start of the computer settles it. In a container the Host may be the first process itself. Start such a container with `--init`, so that something collects what has ended. Without that the Host remembers which guards it started, and names any other child, such as a check of another phase while it runs.
 - **Not covered:** programs that a run asks another service to start, such as `systemd-run`, a container service or `cron`. They were never below the guard. A program of another account, such as one started with `sudo`, cannot be ended. With a living guard the stop then stays unconfirmed. After a killed guard it is not seen. An agent that can write to Orchard's private folder could remove the file. The tools' sandboxes keep its commands out.
 
-**On a Mac** there is nothing like it. `confirmed` covers the group and any process seen below it that moved to a group of its own, checked every two seconds and at the stop. A process that detaches itself in between is not found.
+**On a Mac** there is nothing like it. Every two seconds and at the stop, Orchard looks for the group, for what it saw below that, and for everything in the guard's session, also in another group and without a parent. A program that starts a session of its own and loses its parent between two looks hides from that. So at the end there is one more look at the owner's programs that began during the run and are not Orchard's own:
+
+- **With the run's `TMPDIR` in its environment, it is ended.** No other run has the same one. `ps` tells the environment, but macOS hides that of its own programs, such as `sleep`. Right before the signal, the number still has to belong to a program with the same start.
+- **If it only works in the run's folders, the log names it, and it goes on.** It can be a terminal or an editor of the owner.
+- **Not found:** a program with a session of its own, no parent, another folder and no such environment. The tests have one. The same goes for what a run has another service start, such as `launchctl` or Docker.
 
 The process around a check does not do this yet.
 
