@@ -10,11 +10,12 @@ import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket 
 import { Inert } from "../text/Text.tsx";
 import { allowedBy, howWord, valueSaid } from "../ui/kinds.ts";
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useStatus } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, first, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
+import { Note, takesNotes } from "./Note.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
@@ -99,6 +100,13 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(({ state }) => state === "unsure");
   const of = (name: string) => kind?.actions.find((one) => one.name === name);
+  const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
+  const beginTask = () => {
+    const key = `new-task ${task.projectId}`;
+    // What the owner began to write there stays.
+    if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About “${title}”${artifact.link ? `, ${artifact.link}` : ""}:\n` });
+    go(href(["projects", task.projectId, "new"]));
+  };
   const Heading = page ? Title : null;
   const name = <Inert text={title} />;
   return (
@@ -154,9 +162,12 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
               </li>
             ))}
           </ul>
-          <p className="text-sm"><a className="text-primary" href={href(["projects", task.projectId, "new"], { about: artifact.id })}>Begin a task about this</a></p>
         </Part>
       )}
+      <div className="grid justify-items-start gap-1">
+        {notes && <More title={<>Leave a note for the worker of <Inert text={notes.name} /></>}>{() => <Note phase={notes} task={task} />}</More>}
+        <Button variant="link" className="px-0" onClick={beginTask}>Begin another task about this</Button>
+      </div>
 
       <Happened artifact={artifact} newest={newest} of={of} />
       {artifact.entries.length > 0 && (

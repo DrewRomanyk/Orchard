@@ -23,6 +23,7 @@ export interface Need extends Notice {
 
 /** Where one can decide about an item. */
 export function placeOf(item: InboxItem): string {
+  if (item.artifactId !== undefined) return href(["tasks", item.taskId], { artifact: item.artifactId });
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
@@ -35,9 +36,9 @@ export function placeOf(item: InboxItem): string {
  * of the first while this page hears nothing, so their time counts too, or the text that names the revision. The ID of
  * a pull request has the try in it.
  */
-function thingOf({ id, kind, taskId, phaseId, requestId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : "";
-  return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? "", which]);
+function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
+  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" ? id : kind === "news" ? at : "";
+  return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
 }
 
 /** Systems show a few lines, and a text without an end should not fill the screen. */
@@ -49,7 +50,7 @@ const line = (text: string) => {
 };
 
 /** Everything that needs the owner now. */
-export function needsOf({ items, leads, proposals, drafts, asks, threads }: Pick<Inbox, "items" | "leads" | "proposals" | "drafts" | "asks" | "threads">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
+export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds }: Pick<Inbox, "items" | "leads" | "proposals" | "drafts" | "asks" | "threads" | "kinds">, initiatives: InitiativeSummary[], projects: Project[]): Need[] {
   const inProject = (what: string, id: string) => [what, ...projects.filter((one) => one.id === id).map((one) => line(one.name))].join(" · ");
   return [
     ...items.filter(({ section }) => section === "needs_you").map((item) => ({
@@ -83,6 +84,12 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads }: Pick
       title: "Thread",
       body: "Your message waits until you start an agent",
       to: href(["threads", id]),
+    })),
+    ...kinds.map((id) => ({
+      thing: JSON.stringify(["kind", id]),
+      title: "Kind of artifacts",
+      body: "Its files changed, so its program waits for your yes",
+      to: href(["kinds"]),
     })),
     ...initiatives.filter(({ id }) => asks.includes(id)).map(({ id, name, projectId }) => ({
       thing: JSON.stringify(["initiative", id]),

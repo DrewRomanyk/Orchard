@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ActOnArtifact, Artifact, ArtifactAction, DeclineAction, InputValue, Kind, KindAction, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -61,6 +61,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
     { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already" },
   );
   const off = wrong(action.input, sent) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const early = useEarly(from === "panel");
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
     <>
@@ -84,7 +85,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
         </ul>],
       ]} />
       <div className="flex flex-wrap items-start gap-2.5">
-        <Act change={change} shown={shown} off={off} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
+        <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
           }, {
@@ -94,10 +95,21 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
               close();
             }, focus: "happened",
           })}><Inert text={action.title} /></Act>
-        {draft && <Dismiss draft={draft} done={close} />}
+        {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
       </div>
     </>
   );
+}
+
+/** A panel chooses when its question comes. A tap that was meant for what stood there before must not be the yes. */
+function useEarly(panel: boolean): string | undefined {
+  const [early, setEarly] = useState(panel);
+  useEffect(() => {
+    if (!early) return undefined;
+    const timer = setTimeout(() => setEarly(false), 700);
+    return () => clearTimeout(timer);
+  }, [early]);
+  return early ? "Read it first." : undefined;
 }
 
 const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The kind itself" : by === "agent" ? "The worker" : "Somebody");

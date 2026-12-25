@@ -5,6 +5,7 @@ import { AccountsPage } from "./screens/Accounts.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
+import { KindsPage } from "./screens/Kinds.tsx";
 import { LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
@@ -55,6 +56,7 @@ const ROUTES = [
   route("accounts", () => <AccountsPage />),
   route("connected-tools", () => <ConnectedToolsPage />),
   route("packs", (_, query) => <PacksPage params={query} />),
+  route("kinds", () => <KindsPage />),
   route("settings", () => <SettingsPage />),
 ];
 

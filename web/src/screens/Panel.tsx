@@ -125,7 +125,7 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
         case "link": {
           if (!knowsLink(of, asked.url) || !tap.fresh()) return send(refuse(asked.id, "Orchard only opens an address that stands in the artifact, and only after a tap in the panel."));
           tap.use();
-          tap.no();
+          tap.over();
           return send(ask.open(asked.url) ? answer(asked.id) : refuse(asked.id, "Orchard is asking something already."));
         }
         case "suggest": {
@@ -133,7 +133,7 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
           if (!tap.fresh()) return send(refuse(id, "Only after a tap in the panel."));
           tap.use();
           const no = ask.suggest(asked.action, asked.input, asked.proposal, (how) => {
-            if (how.state === "declined") tap.no();
+            tap.over();
             send(answer(id, how));
           });
           return no === undefined ? undefined : send(refuse(id, no));
@@ -180,24 +180,27 @@ function Frame({ which, name, artifact, asks, large, close }: { which: string; n
 const COUNTS = 5000;
 
 /**
- * Whether the owner tapped in the panel a moment ago. The browser only says that they tapped somewhere on the page, so
- * the keyboard has to have gone into the frame since their last tap outside of it. Each tap is good for one question, and
- * after a no the taps of that answer have to be over. So no panel puts one question after the other before the owner.
+ * Whether the owner tapped in the panel a moment ago. The browser only says that they tapped somewhere on the page, and a
+ * panel can take the keyboard after a tap that was meant for something else. So the keyboard has to have gone into the frame
+ * since their last tap outside of it, and with the mouse on it or with the Tab key. A touch screen has no such trace, so there
+ * the last tap outside has to be over. Each tap is good for one question, and no other one comes right after an answer.
  */
 function useTap(frame: RefObject<HTMLIFrameElement | null>) {
   const [tap] = useState(() => {
-    const now = { inside: false, outside: -Infinity, refused: false };
+    const now = { inside: false, outside: -Infinity, tabbed: false, answered: false };
+    const over = () => performance.now() - now.outside > COUNTS;
+    const came = () => now.tabbed || (matchMedia("(hover: hover)").matches ? frame.current?.matches(":hover") === true : over());
     return {
       now,
-      fresh: () => now.inside && document.activeElement === frame.current && (navigator.userActivation?.isActive ?? false) && (!now.refused || performance.now() - now.outside > COUNTS),
+      fresh: () => now.inside && document.activeElement === frame.current && (navigator.userActivation?.isActive ?? false) && came() && (!now.answered || now.tabbed || over()),
       // The question gives the keyboard back to where it was. That must not look like a tap in the panel.
-      use: () => { now.inside = now.refused = false; frame.current?.closest("section")?.focus({ preventScroll: true }); },
-      no: () => { now.refused = true; now.outside = performance.now(); },
+      use: () => { now.inside = now.answered = false; frame.current?.closest("section")?.focus({ preventScroll: true }); },
+      over: () => { now.answered = true; },
     };
   });
   useEffect(() => {
     const { now } = tap;
-    const outside = () => Object.assign(now, { inside: false, outside: performance.now() });
+    const outside = (e: Event) => Object.assign(now, { inside: false, outside: performance.now(), tabbed: e instanceof KeyboardEvent && e.key === "Tab" });
     const left = () => { now.inside = document.activeElement === frame.current; };
     addEventListener("blur", left);
     document.addEventListener("pointerdown", outside, true);
