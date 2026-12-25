@@ -25,7 +25,6 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   const how = structuredClone(project(orchard).howToTry!);
   const { result } = mock.phase("t-late-build")[0];
   await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It proves nothing and is no check.");
-  await expect(part(page)).toContainText("So far this works only if Orchard runs on a Mac.");
   await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
   await audit(page);
   await go(page).click();
@@ -41,6 +40,7 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   mock.previewIs("open");
   await expect(link(page)).toHaveAttribute("href", "http://try-1.localhost:21800/needs#code=orchard-demo");
   await expect(part(page)).toContainText(how.note!);
+  await expect(part(page)).toContainText("first forward port 21800 to it through ssh, with the same number on both sides. Close the tabs of earlier tries");
   await audit(page);
   await context.route("http://try-1.localhost:21800/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>None</title><script>if (opener) document.title = 'opener'</script>" }));
   const opened = context.waitForEvent("page");
@@ -124,9 +124,9 @@ test("what the program prints stands there while it is open, and follows its end
 test("why a try ended, and why none begins, stand there word for word", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-late");
-  mock.previews.cannot = "Trying a result works only on a Mac so far.";
+  mock.previews.cannot = "This result does not wait for you any more.";
   await go(page).click();
-  await expect(part(page).getByRole("alert")).toContainText("Trying a result works only on a Mac so far.");
+  await expect(part(page).getByRole("alert")).toContainText("This result does not wait for you any more.");
   mock.previews.cannot = undefined;
   await go(page).click();
   await expect(stop(page)).toBeVisible();

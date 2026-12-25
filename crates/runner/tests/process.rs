@@ -28,6 +28,9 @@ use tempfile::TempDir;
 #[cfg(target_os = "linux")]
 #[path = "process/below.rs"]
 mod below;
+#[cfg(target_os = "macos")]
+#[path = "process/hidden.rs"]
+mod hidden;
 
 const SECOND: Duration = Duration::from_secs(1);
 

@@ -18,7 +18,7 @@ const waits = (task: Task, phase: Phase | undefined, result: string, commit: str
 /** The result that the owner tries, with the rules and the words of `previews.rs`. There is one at most. */
 export class Previews {
   one: Preview | undefined;
-  /** What the Host says to every tap where it cannot try anything, as on Linux. */
+  /** What the Host says to every tap where it cannot try anything. */
   cannot: string | undefined;
   /** Whether the Host has not looked yet, so it says for a moment what is not true any more. */
   late = false;

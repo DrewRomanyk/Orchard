@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). Steps 1 to 5 are built. The way in on Linux is not. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
+Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165). Three questions are [decided](#decided-by-the-project-lead). All steps are built. One other model read this record. It did not look for ways around the sign-in, the question who listens, or the sandbox, so those three are not reviewed. The two dangerous questions were tried on a Mac, with Chrome 159 and with the WebKit of macOS 27.2.
 
 A result can change a page, and today the owner needs a terminal to see it. With "Try it", Orchard starts the project's own program from exactly that commit and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
@@ -110,7 +110,30 @@ An `orchard serve --demo` from a result would need two more things. It answers o
 
 ## Linux
 
-There a check has a network of its own, which no browser reaches. That proves whose program it is without asking, but it needs a way in: Orchard listens itself and passes the bytes through a socket in the folder of the try. This is a step of its own. Until then the page says that "Try it" works only on a Mac so far.
+There a check has a network of its own, which no browser reaches. That proves whose program it is without asking, but it needs a way in.
+
+1. **The room stays closed.** The program runs in the room of a check, with `PORT` as on a Mac.
+2. **Orchard itself listens** on the same number, at `127.0.0.1` and `::1`, before the program starts. If somebody has one of them, it takes the next number. From then on Linux gives neither to anybody else, also not to a program that asks for all addresses.
+3. **The first process of the room is Orchard's own.** It makes a new socket for each connection and hands it out. A socket belongs to the network where it was made, so it reaches the program there and nothing outside. Orchard connects it and passes the bytes.
+4. **Orchard never hands one in.** Tried: a connection from outside that is handed into the room does reach a server outside.
+5. **The program gets nothing of this,** and cannot answer in the name of the first process. The Host looks at what comes out all the same: one new TCP socket for each question and nothing else.
+6. **Listening on all addresses is allowed here,** because nobody else is in that network.
+7. **Limits** for the number of connections and for every wait, so that no program holds up Orchard or another run.
+8. **A check has no way in,** and its room is built exactly as before.
+
+It always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on. **The name of a try separates only what the browser keeps for it,** such as cookies. A tab of an earlier try goes on using the number, and after a reload it shows the program that has it now, under the old name. The page says beside the link to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
+
+Orchard gives the number back only after it has taken the link away, also when the program ends by itself. Until then, whoever opens the link gets no answer from anybody else.
+
+**A case that has to fail.** The command listens on 5173, whatever `PORT` says, and another program of the owner answers there outside. No link appears, that program is asked nothing, and the try ends after two minutes with the reason.
+
+**Orchard passes every connection on** and does not look at `Host` or `Origin`. So another page that is open in the owner's browser can reach the program as well, on a Mac too, and the page of the try can use the browser's own network. There is no check of `Host`, because a real page may well use a name of its own.
+
+**Known limits:** a program that closes only its sending side, which browsers do not do, is cut off if the server then pauses for more than 10 seconds. In WSL with a browser in Windows, Orchard cannot see a program of Windows on the same number. And if a program on the owner's laptop has the number at one of the two addresses, the browser can meet it in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses and end if one is taken.
+
+**Tried with Orchard's own page:** on 2026-12-24, on Ubuntu under WSL with Chromium 161 on the same computer. The link opened "Needs you" from a result in 0.6 seconds, with 170 requests and the live connection of Vite. Fifteen reloads lost nothing. A browser on another computer was not tried.
+
+First planned was a socket with a name in the folder of the try. The program could have found that one, and would have had to be kept from answering there. A pair of sockets that the first process inherits has no name.
 
 ## Steps
 
@@ -121,7 +144,7 @@ Each is one small or medium pull request.
 3. **Store, and the project's settings:** the command.
 4. **Host:** start, look, stop, clean up. The range of ports. Orchard's own `vite` reads `PORT`. **Done when** one journey on a Mac has everything together: the real sandbox with its closed files, the prepared downloads, the leash and one port. It shows Orchard's own page.
 5. **Page:** the tap, the link, the log. The owner gets it only after that journey passes.
-6. **Linux:** the way in.
+6. **Linux:** the way in. First the runner, then the Host with its journey, the page and the guide.
 
 **Done** when a change to Orchard's own page can be seen from its result without a terminal.
 
@@ -148,4 +171,4 @@ The present sessions end with the restart that brings step 1, as with every rest
 
 ## Not tried
 
-Safari itself: the WebKit of macOS ran in a small window without the owner's data. Firefox: the one here is from 2021. Linux. The sandbox for the tries closed the network like the one for checks but left files open, so Orchard's page in the full sandbox belongs to step 4.
+Safari itself: the WebKit of macOS ran in a small window without the owner's data. Firefox: the one here is from 2021. On Linux, a browser on another computer and one in Windows beside WSL. The sandbox for the tries closed the network like the one for checks but left files open, so Orchard's page in the full sandbox belongs to step 4.

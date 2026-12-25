@@ -1,0 +1,334 @@
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+use super::Traces;
+use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
+
+/// What it gets to end by itself.
+const GRACE: Duration = Duration::from_secs(2);
+const LIMIT: Duration = Duration::from_secs(10);
+/// One that is ended can have started another one just before.
+const ROUNDS: usize = 5;
+
+/// How often it asks about a program that became another one meanwhile.
+const TRIES: usize = 3;
+/// Only these tell a program where its temporary files go. Others can have the same folder by chance:
+/// a shell of the owner's that was there keeps it in `PWD` and `OLDPWD`.
+const MARKS: [&str; 2] = [" TMPDIR=", " CLAUDE_CODE_TMPDIR="];
+/// With another one, `ps` and `lsof` write a letter such as `é` in signs of their own.
+const LETTERS: &str = "en_US.UTF-8";
+
+type Told = HashMap<u32, String>;
+
+impl Traces {
+    /// After the group has ended. `tree` gets what surely belongs to the run.
+    pub(crate) fn stop(
+        &self,
+        tree: &mut Tree,
+        guard: &Recorded,
+        meanwhile: &mut dyn FnMut(),
+    ) -> io::Result<(Stopped, Option<String>)> {
+        for _ in 0..ROUNDS {
+            let table = Table::read()?;
+            let may = table.may_be_of(guard)?;
+            let ours = self.marked(&may, told)?;
+            if ours.is_empty() {
+                let mut session = table.session_after(guard);
+                session.retain(|id| may.iter().any(|one| one.id == *id));
+                let said = working(&may)?;
+                return Ok((Stopped::left(vec![]), self.near(said.as_deref(), &session)));
+            }
+            // This looks again shortly before each signal, and leaves a number alone that began at
+            // another time than the program whose environment was read.
+            tree.add(ours);
+            let stopped = tree.stop(GRACE, meanwhile)?;
+            if !stopped.confirmed {
+                return Ok((stopped, None));
+            }
+        }
+        let nobody_knows = Stopped {
+            confirmed: false,
+            ..Stopped::left(vec![])
+        };
+        Ok((nobody_knows, None))
+    }
+
+    /// Those with the run's own folder for temporary files in their environment. An error if there
+    /// is none, but one that still runs was left out.
+    fn marked(
+        &self,
+        may: &[Seen],
+        told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
+    ) -> io::Result<Vec<Seen>> {
+        let Some(scratch) = self.scratch.as_deref().and_then(Path::to_str) else {
+            return Ok(vec![]);
+        };
+        let (mut ask, mut ours) = (may.to_vec(), vec![]);
+        for _ in 0..TRIES {
+            if ask.is_empty() {
+                break;
+            }
+            let (commands, more) = (told(&ask, &[])?, told(&ask, &["-E"])?);
+            let mut left_out = vec![];
+            for one in ask {
+                let command = commands.get(&one.id);
+                let both = command.and_then(|c| more.get(&one.id)?.strip_prefix(c.as_str()));
+                match both {
+                    Some(variables) if has(variables, scratch) => ours.push(one),
+                    Some(_) => {}
+                    None => left_out.push(one),
+                }
+            }
+            ask = match left_out.is_empty() {
+                true => left_out,
+                false => Table::read()?.still(left_out),
+            };
+        }
+        match ours.is_empty() && !ask.is_empty() {
+            true => Err(io::Error::other("ps left out a program that runs")),
+            false => Ok(ours),
+        }
+    }
+
+    /// What the log says about those that only may be the run's: they work in its folders, or are in
+    /// this `session`. `said` is the list of `lsof`, if there is one.
+    fn near(&self, said: Option<&str>, session: &[u32]) -> Option<String> {
+        let folders = [Some(&self.folder), self.scratch.as_ref()];
+        // The system tells where a folder really is, without the links that lead to it.
+        let folders: Vec<PathBuf> = folders
+            .into_iter()
+            .flatten()
+            .map(|folder| fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
+            .collect();
+        let mut near = working_in(said.unwrap_or_default(), |id, place| {
+            session.contains(&id) || folders.iter().any(|folder| place.starts_with(folder))
+        });
+        for id in session {
+            if !near.iter().any(|(one, _)| one == id) {
+                near.push((*id, "a program".into()));
+            }
+        }
+        let mut lines = vec![];
+        if !near.is_empty() {
+            let near: Vec<_> = near
+                .iter()
+                .map(|(id, name)| format!("{name} ({id})"))
+                .collect();
+            lines.push(format!(
+                "These programs may be left from this run: {}. They began after it started, and \
+                 work in its folder or belong to its session. They can be yours, so Orchard did not \
+                 end them.",
+                near.join(", ")
+            ));
+        }
+        if said.is_none() {
+            lines.push("Orchard could not look which programs work in this run's folder.".into());
+        }
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+}
+
+/// The folder that each of them works in, as `lsof` lists it. `None` if it could not look.
+fn working(may: &[Seen]) -> io::Result<Option<String>> {
+    if may.is_empty() {
+        return Ok(Some(String::new()));
+    }
+    let output = listed(
+        Command::new("/usr/sbin/lsof")
+            // With its whole name, one fact in a line.
+            .args(["-w", "-a", "-d", "cwd", "+c", "0", "-F", "cn"])
+            .args(["-p", &ids(may)])
+            .env_clear()
+            .env("LC_ALL", LETTERS),
+        LIMIT,
+    );
+    // It also fails if only one of them has ended meanwhile, and says the rest all the same.
+    let said = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    match said {
+        Ok(said) if !said.is_empty() => Ok(Some(said)),
+        Ok(said) => {
+            let still = Table::read()?.still(may.to_vec());
+            Ok(still.is_empty().then_some(said))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+fn ids(of: &[Seen]) -> String {
+    let ids: Vec<_> = of.iter().map(|one| one.id.to_string()).collect();
+    ids.join(",")
+}
+
+/// The command of each, and with `-E` its environment after that.
+fn told(of: &[Seen], more: &[&str]) -> io::Result<Told> {
+    let output = listed(
+        Command::new("/bin/ps")
+            .args(more)
+            .args(["-ww", "-o", "pid=,command=", "-p", &ids(of)])
+            .env_clear()
+            .env("LC_ALL", LETTERS),
+        LIMIT,
+    )?;
+    // It leaves out who has ended. A line break in a variable is written as `\012`.
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines = text.lines().filter_map(|line| {
+        let (id, rest) = line.trim_start().split_once(' ')?;
+        Some((id.parse().ok()?, rest.to_owned()))
+    });
+    Ok(lines.collect())
+}
+
+/// Whether one of the marks is exactly this folder.
+///
+/// Known limit: `ps` puts only a space between two variables. So another one whose value itself has
+/// a space and then such a mark looks the same.
+fn has(variables: &str, folder: &str) -> bool {
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with(' ');
+    MARKS.iter().any(|mark| {
+        let mut found = variables.match_indices(mark);
+        found.any(|(at, _)| {
+            let value = &variables[at + mark.len()..];
+            value.strip_prefix(folder).is_some_and(ends)
+        })
+    })
+}
+
+/// Number and name of each program in a list of `lsof` that is one of these.
+fn working_in(said: &str, is_one: impl Fn(u32, &Path) -> bool) -> Vec<(u32, String)> {
+    let (mut id, mut name, mut found) = (0, "", vec![]);
+    for line in said.lines() {
+        match (line.get(..1), line.get(1..)) {
+            (Some("p"), Some(rest)) => id = rest.parse().unwrap_or(0),
+            (Some("c"), Some(rest)) => name = rest,
+            (Some("n"), Some(rest)) if is_one(id, Path::new(rest)) => {
+                found.push((id, name.to_owned()));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCRATCH: &str = "/data/scratch/p1-1";
+
+    fn traces() -> Traces {
+        Traces {
+            folder: "/data/work/p1-1".into(),
+            scratch: Some(SCRATCH.into()),
+        }
+    }
+
+    /// This process, as `ps` lists it.
+    fn own() -> Seen {
+        let id = std::process::id();
+        let started = Table::read().unwrap().started(id).unwrap().to_owned();
+        Seen { id, started }
+    }
+
+    #[test]
+    fn only_the_folder_for_temporary_files_is_a_mark() {
+        for ours in [
+            " A=1 TMPDIR=/data/scratch/p1-1 B=2",
+            " TMPDIR=/data/scratch/p1-1",
+            " CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
+            " TMPDIR=/tmp CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
+        ] {
+            assert!(has(ours, SCRATCH), "{ours}");
+        }
+        for other in [
+            "",
+            " PWD=/data/scratch/p1-1",
+            " OLDPWD=/data/scratch/p1-1 TMPDIR=/tmp",
+            " OTHER=/data/scratch/p1-1",
+            " MY_TMPDIR=/data/scratch/p1-1",
+            " TMPDIR=/data/scratch/p1-10",
+            " TMPDIR=/data/scratch/p1-1/mise",
+            " TMPDIR=/tmp:/data/scratch/p1-1",
+        ] {
+            assert!(!has(other, SCRATCH), "{other}");
+        }
+    }
+
+    #[test]
+    fn what_ps_leaves_out_is_not_taken_for_nothing() {
+        let own = own();
+        let with = |command: &'static str, more: &'static str| {
+            let id = own.id;
+            let look = move |_: &[Seen], with: &[&str]| {
+                let said = if with.is_empty() { command } else { more };
+                let line = (!said.is_empty()).then(|| (id, said.to_owned()));
+                Ok(line.into_iter().collect())
+            };
+            traces().marked(std::slice::from_ref(&own), look)
+        };
+        let mark = "sh TMPDIR=/data/scratch/p1-1";
+        assert_eq!(with("sh", mark).unwrap(), std::slice::from_ref(&own));
+        assert_eq!(with("sh", "sh A=1").unwrap(), []);
+        // The owner looks for it in a terminal.
+        assert_eq!(with(mark, mark).unwrap(), []);
+        // Nothing about it, only half, or another program at each look.
+        for (command, more) in [("", ""), ("sh", ""), ("", mark), ("node", mark)] {
+            assert!(with(command, more).is_err(), "{command} {more}");
+        }
+        // One that has ended may be left out, also if something else has its number now.
+        let ended = Seen {
+            started: "Thu Jan  1 00:00:00 2026".into(),
+            ..own.clone()
+        };
+        let nothing = |_: &[Seen], _: &[&str]| Ok(Told::new());
+        assert_eq!(
+            traces()
+                .marked(std::slice::from_ref(&ended), nothing)
+                .unwrap(),
+            []
+        );
+        // What was found is ended first. The next look then says that one is missing.
+        let one = |_: &[Seen], more: &[&str]| {
+            let said = if more.is_empty() { "sh" } else { mark };
+            Ok(Told::from([(ended.id + 1, said.to_owned())]))
+        };
+        let found = Seen {
+            id: ended.id + 1,
+            ..ended.clone()
+        };
+        let marked = traces().marked(&[found.clone(), own.clone()], one);
+        assert_eq!(marked.unwrap(), [found]);
+    }
+
+    #[test]
+    fn without_the_guards_start_nobody_knows() {
+        let guard = Recorded {
+            group: 1,
+            started: "some time".into(),
+        };
+        let mut tree = Tree::with(&guard, &[]);
+        assert!(traces().stop(&mut tree, &guard, &mut || {}).is_err());
+    }
+
+    #[test]
+    fn whoever_works_in_the_folder_or_is_in_the_session_is_named() {
+        let said = "p12\ncnode\nfcwd\nn/data/work/p1-1/web\np13\ncTerm inal\nfcwd\nn/\n\
+                    p14\nczsh\nfcwd\nn/data/work/p1-10\n";
+        let near = |said, session: &[u32]| traces().near(said, session);
+        let first = near(Some(said), &[]).unwrap();
+        assert!(first.contains("from this run: node (12). They"), "{first}");
+        let both = near(Some(said), &[13, 15]).unwrap();
+        let names = ": node (12), Term inal (13), a program (15). They";
+        assert!(both.contains(names), "{both}");
+        assert_eq!(near(Some(""), &[]), None);
+        // It says so if it could not look, and still names the others.
+        let blind = "Orchard could not look which programs work in this run's folder.";
+        assert_eq!(near(None, &[]).unwrap(), blind);
+        let some = near(None, &[15]).unwrap();
+        assert!(some.contains(": a program (15). They") && some.ends_with(blind));
+    }
+}

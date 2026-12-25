@@ -1880,10 +1880,6 @@ fn say_yes(taps: &mut Taps, place: &Place) -> String {
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.
 fn try_a_result(taps: &mut Taps, project: &str, of: &Value) {
-    if cfg!(target_os = "linux") {
-        taps.left.retain(|tap| !tap.route.contains("/preview"));
-        return;
-    }
     let orchard = taps.orchard;
     let how = json!({ "command": ["sleep", "600"], "opens": "/" });
     let set = format!("{project}/how-to-try");
@@ -2458,21 +2454,28 @@ finish
         let list = plan[list].as_array().unwrap().iter();
         list.map(|one| text(&one["id"])).collect::<Vec<_>>()
     };
-    assert_eq!(ids("tasks"), [&bells, &asks]);
+    // Whichever changed last comes first, and the worker that asks can end late.
+    let mut open = ids("tasks");
+    open.sort_by_key(|id| *id != bells);
+    assert_eq!(open, [&bells, &asks]);
+    let task = |id: &str| {
+        let mut all = plan["tasks"].as_array().unwrap().iter();
+        all.find(|task| task["id"] == id).unwrap()
+    };
     assert_eq!(ids("finished"), [&alarms]);
     assert_eq!(plan["finished"][0]["stage"], "dropped");
     assert_eq!(ids("initiatives"), [text(&made["id"])]);
-    let bells = &plan["tasks"][0];
+    let (bells, asks) = (task(&bells), task(&asks));
     assert_eq!(bells["initiative"], made["id"]);
     assert_eq!(bells["waits"][0]["on"], alarms.as_str());
     assert_eq!(bells["flag"], "bells");
-    assert!(plan["tasks"][1].get("flag").is_none(), "{plan:#}");
+    assert!(asks.get("flag").is_none(), "{plan:#}");
     let first = &bells["phases"][0];
     assert_eq!(
         (&first["name"], &first["status"]),
         (&json!(BUILD), &json!("blocked"))
     );
-    assert_eq!(plan["tasks"][1]["phases"][0]["status"], "asks");
+    assert_eq!(asks["phases"][0]["status"], "asks");
     let workflows = ids("workflows");
     assert!(
         workflows.contains(&"engineering/build-a-change"),
