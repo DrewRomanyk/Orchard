@@ -456,6 +456,28 @@ test("after a lost answer the page says which commit goes out again, and what is
   expect(orchard.mock.threads.all).toHaveLength(3);
 });
 
+test("if the Host refuses what goes out again, a newer commit is read before the next tap", async ({ page, orchard }) => {
+  await orchard.open("threads/new");
+  await givesFolder(page, "/Users/drew/bells");
+  const send = page.getByRole("button", { name: "Send and start" });
+  await expect(send).toBeEnabled();
+  const posts = (then: "abort" | "refuse") => page.route("**/api/threads", (route) => (route.request().method() !== "POST" ? route.continue()
+    : then === "abort" ? route.abort() : route.fulfill({ status: 422, json: { error: "blocked", message: "Not now." } })));
+  await posts("abort");
+  await send.click();
+  await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
+  orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
+  orchard.mock.changed();
+  await expect(page.locator("#folder-says")).toContainText("That is not sent with this tap.");
+  await page.unroute("**/api/threads");
+  await posts("refuse");
+  await send.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not now." })).toBeVisible();
+  await expect(page.getByText(/the last commit of the folder, which is bbbbbbb now/)).toBeVisible();
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  expect(sentTo(orchard, "/threads")).toEqual([]);
+});
+
 test("while a large folder is copied the page says so", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");

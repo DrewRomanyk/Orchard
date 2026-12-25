@@ -6,6 +6,9 @@ export const LONGEST_TITLE = 200;
 export const LONGEST_DESIGN = 100000;
 export const LONGEST_MESSAGE = 4000;
 
+/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
+export const LONGEST_FOR_LEAD = 60000;
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,

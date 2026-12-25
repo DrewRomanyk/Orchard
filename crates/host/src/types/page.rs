@@ -150,9 +150,14 @@ fn the_page_has_the_types_of_the_host() {
     let limits = limits.map(|(name, most)| format!("export const {name} = {most};\n"));
     let note =
         "/** What the Host refuses is longer than this, by `length`. Say it before the tap. */";
+    let for_lead = format!(
+        "/** A Lead gets no more characters of all threads together. The oldest messages are missing then. */\n\
+         export const LONGEST_FOR_LEAD = {};\n",
+        orchard_store::LONGEST_FOR_LEAD
+    );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!("{TOP}\n{note}\n{limits}\n{all}\n{known}");
+    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{all}\n{known}");
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }
