@@ -133,6 +133,10 @@ class Bench(Base):
     def secret(self):
         return json.loads((self.data / "sign-in.json").read_text())["token"]
 
+    def write(self, text):
+        (thread,) = self.threads()
+        self.second.call("t3_thread_send", threadId=thread["threadId"], message=text)
+
     # What the cases do to the runner and to T3 Code.
 
     def sign_out(self):
