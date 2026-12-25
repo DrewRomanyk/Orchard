@@ -1195,7 +1195,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
         (
             "StartThread",
-            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks()}),
+            json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
+            "folder": "/Users/drew/bells", "git": "/Users/drew/bells/.git", "commit": read_at().commit}),
         ),
         (
             "WriteInThread",

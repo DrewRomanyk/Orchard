@@ -679,6 +679,11 @@ impl Orchard {
             let mut read = tools.readable;
             if let Some((copy, commit)) = reads {
                 copy.copy(&commit, &readable)?;
+                if role == Role::Thread {
+                    // The owner read that one commit goes out. What they deleted before it would
+                    // still be in the history.
+                    orchard_runner::remove(&readable.join(".git"))?;
+                }
                 read.push(readable);
             }
             Ok(Assignment {
