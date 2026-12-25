@@ -39,7 +39,8 @@ use crate::{
     RunFile, Tool,
     by_use::Token,
     desk::{ResultPiece, Role},
-    hash, secret,
+    hash,
+    secret::{self, Deadline},
     types::{Changed, Problem, Refusal},
 };
 
@@ -70,8 +71,9 @@ pub const LEAD: &str = "You are the Lead of one Orchard project. The MCP server 
 pub const THREAD: &str = "You talk with the owner of this computer in a thread of Orchard. It \
     belongs to no project. The MCP server `orchard` offers Orchard's tools. Call get_brief first, \
     and then take_messages, which holds what you both wrote. Answer with reply_to_owner: nothing \
-    else that you write reaches the owner. This folder is empty, and nothing in it is kept. End \
-    with finish, and then end your turn.";
+    else that you write reaches the owner. This folder is empty, and nothing in it is kept. If the \
+    brief has `projectFiles`, the owner gave you those files to read. End with finish, and then end \
+    your turn.";
 
 /// Why a run ends before the agent ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,8 +144,8 @@ struct Watched {
     called: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
-    /// When the pages last heard of it.
-    told: Option<Instant>,
+    /// Until then the pages need not hear of it again.
+    told_until: Option<Deadline>,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
     /// How many bytes its agent gets whole in one answer.
@@ -201,7 +203,7 @@ impl Live {
             knows_tools: false,
             called: false,
             last_sign: None,
-            told: None,
+            told_until: None,
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
@@ -240,9 +242,9 @@ impl Live {
             return false;
         };
         one.last_sign = Some(now);
-        let is_due = one.told.is_none_or(|at| at.elapsed() >= TELL_SIGNS);
+        let is_due = one.told_until.as_ref().is_none_or(Deadline::passed);
         if with_line || is_due {
-            one.told = Some(Instant::now());
+            one.told_until = Some(Deadline::after(TELL_SIGNS));
         }
         is_due && !with_line
     }
@@ -635,7 +637,7 @@ impl Orchard {
     ) -> Reply<Assignment> {
         let copy = self.copy_for(standing).await?;
         let start = standing.clone();
-        let (role, task, project) = match &standing.is_for {
+        let (role, task, reads) = match &standing.is_for {
             RunFor::Task { .. } => (Role::Worker, WORKER, None),
             RunFor::Lead { project } => {
                 let project = self.project_view(project).await?;
@@ -643,7 +645,18 @@ impl Orchard {
                 let project = (self.copy_of(&project.id).await?, head);
                 (Role::Lead, LEAD, Some(project))
             }
-            RunFor::Thread => (Role::Thread, THREAD, None),
+            RunFor::Thread => {
+                let reads = standing.reads.as_ref();
+                let reads = reads.map(async |reads| {
+                    let copy = self.copy_to_read(&reads.folder.git).await?;
+                    Ok::<_, Refusal>((copy, Commit::parse(&reads.at.commit)?))
+                });
+                let reads = match reads {
+                    Some(reads) => Some(reads.await?),
+                    None => None,
+                };
+                (Role::Thread, THREAD, reads)
+            }
         };
         let (folder, scratch) = (self.places.work(worker), self.places.scratch(worker));
         let (readable, private) = (self.places.readable(worker), self.places.private());
@@ -673,8 +686,13 @@ impl Orchard {
                 strange,
             );
             let mut read = tools.readable;
-            if let Some((project, head)) = project {
-                project.copy(&head, &readable)?;
+            if let Some((copy, commit)) = reads {
+                copy.copy(&commit, &readable)?;
+                if role == Role::Thread {
+                    // The owner read that one commit goes out. What they deleted before it would
+                    // still be in the history.
+                    orchard_runner::remove(&readable.join(".git"))?;
+                }
                 read.push(readable);
             }
             Ok(Assignment {
@@ -1306,9 +1324,13 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
         "they heard a moment ago"
     );
     assert_eq!(live.last_signs()[&key(&worker)], 3);
-    lock(&live.0).get_mut(&key(&worker)).unwrap().told = Instant::now().checked_sub(TELL_SIGNS);
-    assert!(live.gave_sign(&worker, 4, false));
-    assert!(!live.gave_sign(&worker, 5, false));
+    let mut now = 4;
+    for until in [Deadline::after(Duration::ZERO), Deadline::slept_through()] {
+        lock(&live.0).get_mut(&key(&worker)).unwrap().told_until = Some(until);
+        assert!(live.gave_sign(&worker, now, false));
+        assert!(!live.gave_sign(&worker, now + 1, false));
+        now += 2;
+    }
 }
 
 #[cfg(test)]

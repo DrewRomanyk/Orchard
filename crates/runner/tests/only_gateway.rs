@@ -21,6 +21,7 @@ use std::{
 };
 
 use common::{
+    alone::{is_alone, may_open},
     comes_first::{LATE, NOT_THE_ROOM, comes_first},
     own_program::own,
 };
@@ -271,6 +272,71 @@ fn has_virtual_machines() -> bool {
         .args(["-c", "import socket; socket.socket(40, socket.SOCK_STREAM)"])
         .output();
     said.unwrap().status.success()
+}
+
+/// It takes whatever it can get. Another run still starts and gets as much.
+#[test]
+fn a_full_run_has_only_its_own_share_and_keeps_its_tools() {
+    if !is_alone("a_full_run_has_only_its_own_share_and_keeps_its_tools") {
+        return;
+    }
+    // Half of it is for all runs, and a sixteenth of that is 7 connections for one.
+    may_open(240);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gateway = listener.local_addr().unwrap().port();
+    // It ends a connection once the other side does, as servers do.
+    thread::spawn(move || {
+        for mut one in listener.incoming().flatten() {
+            let _ = one.write_all(b"hello");
+            thread::spawn(move || one.read(&mut [0; 9]));
+        }
+    });
+    let program = format!(
+        r#"{TOOLS}
+import time
+def opened():
+    one = socket.create_connection(("127.0.0.1", {gateway}), 5); one.settimeout(5)
+    try: return one if one.recv(5) == b"hello" else None
+    except OSError: return None
+def fill(): return [one for one in [opened() for _ in range(60)] if one]
+held = fill()
+print("has", len(held))
+print("tools", direct({HOST}))
+print("full", flush=True)
+while not os.path.exists("go"): time.sleep(0.01)
+for one in held[:3]: one.close()
+again, end = [], time.time() + 10
+while len(again) < 3 and time.time() < end: again += [one for one in [opened()] if one]
+print("again", len(again), "and then", opened())
+"#
+    );
+    let runs: Vec<_> = (0..2)
+        .map(|_| {
+            let stage = Stage::new();
+            let server = format!("127.0.0.1:{gateway}");
+            let (run, events) = stage.start(&server, &program).unwrap();
+            let mut said = vec![];
+            while said.last().is_none_or(|line| line != "full") {
+                match events.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    Event::Line(line) => said.push(line.text),
+                    Event::Sign | Event::Answered(_) => {}
+                    Event::Ended(ended) => panic!("{said:?} {ended:?}"),
+                }
+            }
+            (stage, run, events, said)
+        })
+        .collect();
+    for (stage, _run, events, mut said) in runs {
+        fs::write(stage.root.join("work/go"), "").unwrap();
+        said.extend(ended(&events).0);
+        for line in ["has 7", "tools tools", "again 3 and then None"] {
+            assert!(said.iter().any(|one| one == line), "{line:?} in {said:?}");
+        }
+        let told = said.iter().filter(|line| {
+            line.contains("This run already had 7 connections at once, the most that one run may")
+        });
+        assert_eq!(told.count(), 1, "{said:?}");
+    }
 }
 
 /// These look up a name for whoever asks, and are files.

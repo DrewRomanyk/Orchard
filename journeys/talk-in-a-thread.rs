@@ -8,13 +8,20 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Asks, Ending, Handed, LeadSaid, LeadStatus, NO_RESET, Order, Progress, Reach, Refusal,
-    Reported, Role, Saving, TalkShown, TalkState, Tapped, ThreadView, Worker,
+    Asks, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET, NewFolder,
+    Order, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, Tapped,
+    ThreadView, Worker,
 };
 use sqlx::Result;
 
 const OLD: Tapped<Option<Handed>> = Tapped::Refused(Refusal::Outdated);
 const NOT_REVIEWED: Refusal = Refusal::Handoff(Blocked::NotReviewed);
+
+/// A thread that reads no folder.
+const EMPTY: Finds<'_> = Finds {
+    base: "empty",
+    reads: None,
+};
 
 /// An account whose tool has the owner's own logins.
 fn free() -> Order<'static> {
@@ -49,7 +56,11 @@ trait Threads {
 
 impl Threads for Desk {
     async fn begin(&self, says: &str, order: Order<'_>) -> Result<(String, Worker)> {
-        let (id, handed) = done(self.store.start_thread(tap(), says, "empty", order).await?);
+        let (id, handed) = done(
+            self.store
+                .start_thread(tap(), says, None, "empty", order)
+                .await?,
+        );
         Ok((id, handed.worker))
     }
 
@@ -59,7 +70,7 @@ impl Threads for Desk {
 
     async fn write(&self, id: &str, says: Option<&str>) -> Result<Tapped<Option<Handed>>> {
         let shown = shown(&self.thread(id).await?);
-        let wrote = (self.store).write_in_thread(tap(), id, says, shown, "empty", order());
+        let wrote = (self.store).write_in_thread(tap(), id, says, shown, EMPTY, order());
         wrote.await
     }
 
@@ -199,14 +210,14 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     let once = named("once");
     let shown = shown(&view);
     let wrote = async || {
-        let wrote = (desk.store).write_in_thread(once, &id, None, shown, "empty", order());
+        let wrote = (desk.store).write_in_thread(once, &id, None, shown, EMPTY, order());
         wrote.await
     };
     assert_eq!(done(wrote().await?).unwrap().worker.generation, 2);
     assert_eq!(wrote().await?, Tapped::Repeat(id.clone()));
     assert_eq!(desk.thread(&id).await?.run.generation, 2);
     // Another page still shows the run before.
-    let old = (desk.store).write_in_thread(tap(), &id, Some("Three"), shown, "empty", order());
+    let old = (desk.store).write_in_thread(tap(), &id, Some("Three"), shown, EMPTY, order());
     assert_eq!(old.await?, OLD);
     assert_eq!(desk.says(&id).await?.len(), 3);
     Ok(())
@@ -321,7 +332,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
         ..order()
     };
     let write = async |shown| {
-        let wrote = store.write_in_thread(tap(), &id, None, shown, "empty", other);
+        let wrote = store.write_in_thread(tap(), &id, None, shown, EMPTY, other);
         wrote.await
     };
     assert_eq!(write(shown(&view)).await?, NOT_REVIEWED.into());
@@ -338,7 +349,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
     // Whoever writes to the agent at work names the account that gets the words.
     let says = Some("A word for the first one only.");
     let write = async |order| {
-        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), "empty", order);
+        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), EMPTY, order);
         wrote.await
     };
     assert_eq!(write(order()).await?, OLD);
@@ -351,7 +362,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
 async fn a_start_needs_words_and_an_account_that_may_and_comes_once() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
-    let start = async |tap, says, order| store.start_thread(tap, says, "empty", order).await;
+    let start = async |tap, says, order| store.start_thread(tap, says, None, "empty", order).await;
     let nothing = start(tap(), " \n", order()).await?;
     assert_eq!(nothing, Refusal::NoteNeeded.into());
     let unknown = Order {
@@ -489,5 +500,74 @@ async fn data_from_before_threads_names_the_thread_too() -> Result<()> {
     let changes = store.changes("home", Some(cursor)).await?;
     assert!(!changes.everything && changes.projects.is_empty());
     assert!(changes.threads.contains(&id) && !changes.threads.contains(&kept));
+    Ok(())
+}
+
+/// The folder stays the one from the start. Each run has the commit that it got, and so has its answer.
+#[tokio::test]
+async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let at = |commit: &str| ReadAt {
+        branch: "main".into(),
+        commit: commit.into(),
+    };
+    let bells = |commit| FolderRead {
+        folder: Folder {
+            path: "/bells".into(),
+            git: "/bells/.git".into(),
+        },
+        at: at(commit),
+    };
+    let once = tap();
+    let start = async |sent, reads: &FolderRead| {
+        let folder = Some(NewFolder { sent, reads });
+        let begun = store.start_thread(once, "What is this?", folder, "empty", order());
+        begun.await
+    };
+    let (id, handed) = done(start("/link", &bells("one")).await?);
+    // The same tap again, when nobody can look at the folder: still that thread, as it began.
+    let mut again = bells("one");
+    again.folder.path = "/gone".into();
+    again.at.branch.clear();
+    assert_eq!(start("/link", &again).await?, Tapped::Repeat(id.clone()));
+    // Another folder can be of the same repository, and at the same commit.
+    for (sent, commit) in [("/link", "two"), ("/bells", "one")] {
+        let other = start(sent, &bells(commit)).await?;
+        assert_eq!(other, Tapped::Refused(Refusal::Conflict), "{sent} {commit}");
+    }
+    assert_eq!(desk.thread(&id).await?.reads, Some(bells("one")));
+    let standing = store.standing(&handed.worker).await?.unwrap();
+    assert_eq!(standing.reads, Some(bells("one")));
+    desk.answers(&handed.worker, "A bell").await?;
+    desk.finishes(&handed.worker).await?;
+    desk.is_gone(&handed.worker).await?;
+
+    // Without the folder it would answer as if it had read it.
+    let view = desk.thread(&id).await?;
+    let says = Some("And now?");
+    let write = async |finds| {
+        let wrote = store.write_in_thread(tap(), &id, says, shown(&view), finds, order());
+        wrote.await
+    };
+    assert_eq!(write(EMPTY).await?, OLD);
+    let two = at("two");
+    let reads = Some(&two);
+    let finds = Finds { reads, ..EMPTY };
+    let next = done(write(finds).await?).unwrap();
+    desk.answers(&next.worker, "Two bells").await?;
+    assert_eq!(desk.thread(&id).await?.reads, Some(bells("two")));
+    let talk = store.thread_before("home", &id, None, 50).await?;
+    let read: Vec<_> = talk.into_iter().map(|one| one.read).collect();
+    assert_eq!(read, [None, Some(at("one")), None, Some(at("two"))]);
+
+    // Nor does a folder come to a thread that began without one.
+    let (other, worker) = desk.begin("Two", order()).await?;
+    desk.answers(&worker, "Yes").await?;
+    desk.finishes(&worker).await?;
+    desk.is_gone(&worker).await?;
+    let view = desk.thread(&other).await?;
+    let wrote = store.write_in_thread(tap(), &other, says, shown(&view), finds, order());
+    assert_eq!(wrote.await?, OLD);
     Ok(())
 }

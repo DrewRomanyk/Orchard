@@ -1,5 +1,6 @@
 import { eventReader } from "./events.ts";
 import { inMemory, type Keep } from "./key.ts";
+import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
@@ -42,7 +43,10 @@ export interface Status {
   heardAt?: Date;
   /** When the page last found that it cannot reach the Host. */
   failedAt?: Date;
-  /** This page is older than its session, and waits with loading again because the owner is writing something. */
+  /**
+   * This page is older than its session, and waits with loading again because the owner is writing something. Or the
+   * Host said something that this page does not know, and then the owner loads it, because loading may not help.
+   */
   old?: boolean;
 }
 
@@ -68,6 +72,8 @@ interface Options {
   silence?: number;
   /** The same for a change that makes the Host ask GitHub several things first. The event stream says whether the Host is there. */
   patience?: number;
+  /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
+  copying?: number;
   /** Reaches the other tabs. It carries only that a session began or ended. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
@@ -112,6 +118,7 @@ export class Host {
   #now: () => Date;
   #silence: number;
   #patience: number;
+  #copying: number;
   #tabs: Options["tabs"];
   #renew: Options["renew"];
   #keep: Keep;
@@ -153,6 +160,7 @@ export class Host {
     this.#now = options.now ?? (() => new Date());
     this.#silence = options.silence ?? 40_000;
     this.#patience = options.patience ?? 300_000;
+    this.#copying = options.copying ?? 660_000;
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
@@ -208,7 +216,7 @@ export class Host {
   renew<T>(path: Read<T>, next: (was: T) => T): void {
     const entry = this.#entries.get(path);
     if (entry?.loaded.value === undefined) return;
-    entry.loaded = { ...entry.loaded, value: next(entry.loaded.value as T) };
+    entry.loaded = { ...entry.loaded, ...this.#understood(path, next(entry.loaded.value as T)) };
     this.#tell();
   }
 
@@ -337,13 +345,15 @@ export class Host {
   /**
    * Sends one change. A second tap while the first is on its way is ignored. `shows` is the read
    * that has the same shape as the answer, so the screen can use the answer at once. `at` is what a
-   * repeat is known by. Where several forms send to one address, each has its own.
+   * repeat is known by. Where several forms send to one address, each has its own. `copies` says that
+   * the Host copies a repository first.
    */
   async change<T, B extends Command>(
     path: string,
     body: Omit<B, "requestId">,
     shows?: Read<T>,
     at: string = path,
+    copies = false,
   ): Promise<Outcome<T>> {
     if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
@@ -353,8 +363,8 @@ export class Host {
     this.#busy.add(at);
     this.#tell();
     const patience = new AbortController();
-    const outside = asksOutside(path);
-    const timer = setTimeout(() => patience.abort(), outside ? this.#patience : this.#silence);
+    const slow = copies || asksOutside(path);
+    const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
     try {
       const answer = await this.#ask("POST", path, { ...body, requestId }, AbortSignal.any([life.signal, patience.signal]));
       if (!answer.ok) {
@@ -369,13 +379,13 @@ export class Host {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
-      if (shows !== undefined) this.#entry(shows).loaded = { value };
+      if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
       this.#unsure.set(at, { body: text, requestId });
-      // It can be GitHub that took so long, and that says nothing about the Host.
-      if (outside && patience.signal.aborted) void this.#changed();
+      // It can be GitHub or the copy that took so long, and that says nothing about the Host.
+      if (slow && patience.signal.aborted) void this.#changed();
       else {
         this.#changes += 1;
         this.#lost();
@@ -565,7 +575,17 @@ export class Host {
       const refusal = await refusalOf(answer);
       return refusal.error === "signed_out" ? "signed_out" : { refusal };
     }
-    return { value: (await answer.json()) as unknown };
+    return this.#understood(path, await answer.json());
+  }
+
+  /**
+   * Every answer passes here before it is on screen. One with a state that this page does not know counts as none, so
+   * no button can rest on it, wherever it is.
+   */
+  #understood(path: string, value: unknown): Loaded<unknown> {
+    if (knowsAll(typeAt(path), value)) return { value };
+    if (!this.#status.old) this.#set({ ...this.#status, old: true });
+    return { refusal: { error: "failed", message: "This page is out of date. Orchard says something here that the page does not know, so nothing is shown and nothing can be decided here until you load the page again." } };
   }
 
   /**

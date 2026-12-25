@@ -276,10 +276,11 @@ export function story(now = Date.now()): World {
     { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
   ]]]);
   const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
+  const read = { branch: "main", commit: "a41f09c2be70a41f09c2be70a41f09c2be70a41f" };
   const threads: KeptThread[] = [
-    { id: "h1", status: "idle", seen: 2, run: talked("acc-codex", 3000), talk: [
+    { id: "h1", status: "idle", seen: 2, run: talked("acc-codex", 3000), reads: { folder: "/Users/drew/orchard", at: read }, talk: [
       { n: 1, from: "owner", by: "Drew", at: ago(3000), text: "Should a finished task still show its log?", state: "answered" },
-      { n: 2, from: "agent", by: "acc-codex", at: ago(2998), text: "Yes, but folded. Whoever comes back to it looks for the result first." },
+      { n: 2, from: "agent", by: "acc-codex", at: ago(2998), text: "Yes, but folded. Whoever comes back to it looks for the result first.", read },
     ] },
     { id: "h2", status: "idle", seen: 3, run: talked("acc-claude", 40), talk: [
       { n: 3, from: "owner", by: "Drew", at: ago(40), text: "Why do people leave the first run?\nI see it in the numbers, but not where.", state: "answered" },

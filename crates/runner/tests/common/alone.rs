@@ -51,6 +51,18 @@ pub fn is_alone_in_a_network(test: &str, own: &str, hosts: &Path) -> bool {
     false
 }
 
+/// This process, so that all rooms together may have half as many.
+#[cfg(target_os = "linux")]
+#[allow(dead_code, reason = "each test is a crate of its own")]
+pub fn may_open(files: u64) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = Rlimit {
+        current: Some(files),
+        ..getrlimit(Resource::Nofile)
+    };
+    setrlimit(Resource::Nofile, limit).unwrap();
+}
+
 /// Gives the loopback more addresses, each with the size of its network, and then starts the rest.
 #[cfg(target_os = "linux")]
 const GIVE_ADDRESSES: &str = r#"

@@ -662,6 +662,13 @@ export type FinishPullRequest = {
 
 export type FolderKind = "bundle" | "pack" | "runner";
 
+/** A folder of the owner's, and the commit of it that the newest run got a copy of. */
+export type FolderRead = {
+  /** Absolute real path. */
+  folder: string,
+  at: ReadAt,
+};
+
 export type FoundAt = {
   file: string,
   /** Of the whole file, from 1. */
@@ -1742,6 +1749,12 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
+export type ReadAt = {
+  /** The one that the folder stood on when the run started. */
+  branch: string,
+  commit: string,
+};
+
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
  * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
@@ -1820,6 +1833,8 @@ export type Repository = {
   inside: boolean,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
   branch?: string,
+  /** The newest commit of that branch. Absent if it has none yet, or if that cannot be told. */
+  commit?: string,
 };
 
 /**
@@ -2423,6 +2438,18 @@ export type StartThread = {
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   asks?: Asks,
+  /**
+   * The full path of a git repository that every run in this thread reads. It gets a copy of the
+   * last commit there, and nothing changes the folder. With it, `git` and `commit` are needed.
+   */
+  folder?: string,
+  /**
+   * `Repository.git` of it as it was on screen. Refused as outdated if the folder leads
+   * elsewhere now.
+   */
+  git?: string,
+  /** `Repository.commit` of it as it was on screen. Refused as outdated if there is a newer one. */
+  commit?: string,
 };
 
 export type Starts = "ask" | "balanced";
@@ -2702,6 +2729,8 @@ export type Thread = {
    * for it. This is when the owner wrote the oldest of them.
    */
   waits?: string,
+  /** The folder that it reads for good. Absent if it reads none. */
+  reads?: FolderRead,
 };
 
 export type ThreadMessage = {
@@ -2713,6 +2742,8 @@ export type ThreadMessage = {
   text: string,
   /** Only for the owner's. `with_lead` means that the agent at work has read it. */
   state?: TalkState,
+  /** Only for an agent's, in a thread that reads a folder: what it had of it. */
+  read?: ReadAt,
 };
 
 export type ThrowAwayDraft = {
@@ -2994,4 +3025,170 @@ export type WriteToLead = {
   reviewed: boolean,
   /** As in `AskLead`. */
   pause?: number,
+};
+
+/** The words of each state, and what holds one. For `known.ts`. */
+export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
+  AcceptNeed: ["checks_passed", "independent_review"],
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart" },
+  AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
+  AcceptWho: ["owner", "lead_when_sure"],
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
+  AccountKind: ["stand_in", "codex", "antigravity", "claude"],
+  AnswerKind: ["decision", "interpretation"],
+  Answered: { kind: "AnswerKind" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  Budget: ["not_set", "no_limit", "left", "spent"],
+  BudgetChoice: ["not_set", "no_limit"],
+  Bundle: { later: "BundlePart" },
+  BundlePart: { part: "PartKind" },
+  Bundles: { refused: "Refused", attached: "Bundle" },
+  ByItself: { before: "StartsShown", asks: "Asks" },
+  ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangedName: { becomes: "FileKind" },
+  Changes: { files: "FileChange", more: "ChangedName" },
+  Check: { state: "CheckState" },
+  CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
+  CheckThen: { state: "CheckState" },
+  ChosenBefore: { asks: "Asks" },
+  ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
+  Complete: { open: "SeenTask", unchecked: "SeenTask" },
+  CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
+  Continue: { asks: "Asks" },
+  Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
+  Delivery: { state: "DeliveryState" },
+  DeliveryState: ["waiting", "delivered", "failed"],
+  Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit" },
+  Downloads: { preparing: "Preparing" },
+  Draft: { mentions: "Mentions" },
+  DropTask: { stops: "SeenWorker" },
+  Ending: ["finished", "asked", "stopped", "failed", "lost"],
+  FileChange: { becomes: "FileKind" },
+  FileHolds: ["ordinary", "program", "link", "submodule"],
+  FileKind: ["program", "ordinary", "link"],
+  FileWas: ["added", "changed", "removed"],
+  Finding: { weight: "Weight", place: "FoundAt" },
+  FinishPullRequest: { shown: "SendingShown" },
+  FolderKind: ["bundle", "pack", "runner"],
+  FolderRead: { at: "ReadAt" },
+  GoOn: { starts: "SeenStart" },
+  HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],
+  HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
+  HelpState: ["open", "answered", "closed"],
+  Inbox: { items: "InboxItem", paused: "WaitsThere" },
+  InboxItem: { section: "Section", kind: "InboxKind" },
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request"],
+  Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
+  Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
+  InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
+  InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
+  Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
+  LeadMessage: { from: "With", state: "TalkState" },
+  LeadOffer: { with: "With" },
+  LeadShown: { asks: "Asks" },
+  LeadStatus: ["idle", "working", "stopped"],
+  LeaveOut: { rest: "Rest" },
+  LeavePullRequest: { shown: "SendingShown" },
+  LineStart: { kind: "AccountKind", asks: "Asks" },
+  LogKind: ["said", "ran", "edited", "orchard", "problem"],
+  LogLine: { kind: "LogKind" },
+  Message: { kind: "MessageKind" },
+  MessageKind: ["decision", "interpretation", "note", "check", "design", "question"],
+  Models: { models: "OfferedModel" },
+  NewProject: { checks: "CheckCommand" },
+  NewWait: { step: "StepKind", until: "Point" },
+  NotPassed: { state: "CheckState" },
+  OlderChecks: { checks: "CheckCommand" },
+  OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
+  Original: { options: "HelpOption" },
+  Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
+  PackFrom: ["orchard", "bundle", "folder"],
+  PartKind: ["extension", "kind", "connector", "runner"],
+  PauseProject: { stops: "SeenWorker" },
+  Pausing: { running: "RunsNow", starts: "StartsThen" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery" },
+  PhaseLine: { status: "PhaseStatus" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding" },
+  PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out"],
+  Plugin: { accounts: "PluginAccount" },
+  PluginAccount: { room: "ClosedRoom" },
+  Plugins: { refused: "Refused", missing: "MissingPlugin", attached: "Plugin" },
+  Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
+  PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
+  Preview: { howToTry: "HowToTry", state: "PreviewState" },
+  PreviewState: ["starting", "open", "stopping", "ended"],
+  Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
+  Project: { checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", decision: "ProposalDecision" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", starts: "ProposalStarts" },
+  ProposalState: ["open", "accepted", "declined"],
+  ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
+  PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", instead: "SendingShown" },
+  Refusal: { error: "Problem" },
+  Refused: { what: "FolderKind" },
+  RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
+  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
+  ResultDecision: { checks: "SeenCheck", decision: "Verdict" },
+  ResultVerdict: ["accepted", "sent_back"],
+  Review: { id: "VersionOf", whose: "Whose" },
+  ReviewText: { parts: "ReviewPart" },
+  ReviewThen: { word: "ReviewWord" },
+  ReviewWord: ["clear", "findings"],
+  Reviewed: { word: "ReviewWord" },
+  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", models: "Model" },
+  RunChecks: { checks: "SeenCheck" },
+  SaidBy: ["repository", "connector", "owner"],
+  SayPoint: { point: "Point" },
+  Section: ["needs_you", "working", "waiting", "settled", "paused"],
+  SeenCheck: { state: "CheckState" },
+  SendPullRequest: { sends: "Sends", instead: "SendingShown" },
+  SendingState: ["sending", "half", "opened"],
+  Sends: { notPassed: "NotPassed" },
+  SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", stands: "Stands" },
+  SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget" },
+  SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
+  SetLead: { was: "LeadShown", asks: "Asks" },
+  SetPlan: { waits: "NewWait" },
+  SetStarts: { starts: "Starts", byUse: "PaidByUse" },
+  SetUpstream: { upstream: "UpstreamAt", was: "UpstreamAt" },
+  SettingsShown: { checks: "CheckCommand" },
+  SinceSet: ["same", "changed", "gone"],
+  Speaker: ["owner", "agent"],
+  Stands: ["open", "closed", "merged"],
+  Start: { asks: "Asks" },
+  StartByItself: { before: "StartsShown", asks: "Asks" },
+  StartPreview: { howToTry: "HowToTry" },
+  StartReview: { id: "VersionOf", asks: "Asks" },
+  StartThread: { asks: "Asks" },
+  Starts: ["ask", "balanced"],
+  StartsItself: { asks: "Asks" },
+  StepKind: ["designing", "phase", "merging"],
+  SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
+  SuggestedWho: ["lead_when_sure", "lead"],
+  TakeBackYes: { stops: "SeenWorker" },
+  TakeUpTask: { opens: "SeenInitiative" },
+  TalkState: ["waits", "with_lead", "answered"],
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", review: "Review", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
+  TaskStage: ["open", "on_its_way", "done", "dropped"],
+  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine" },
+  TheirFile: { was: "FileWas", holds: "FileHolds" },
+  Thread: { status: "LeadStatus", run: "Run", reads: "FolderRead" },
+  ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ToolAnswer: { account: "Account" },
+  Trial: { check: "CheckCommand", state: "CheckState" },
+  TryCheck: { check: "CheckCommand" },
+  Verdict: ["accept", "send_back"],
+  Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
+  WaitLine: { until: "Point" },
+  Weight: ["blocks", "matters", "small"],
+  WhoAccepts: { settings: "AcceptSetting", onlyByTap: "OnlyByTap" },
+  Whose: ["place", "own_copy", "others_copy"],
+  With: ["lead", "owner"],
+  Word: { by: "SaidBy", point: "Point" },
+  Workflow: { phases: "WorkflowPhase" },
+  WorkflowPhase: { accept: "SuggestedAccept" },
+  WriteInThread: { asks: "Asks" },
 };
