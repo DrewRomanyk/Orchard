@@ -817,6 +817,8 @@ taken! {
         gaps: Vec<String>,
         review: Option<ReviewWord>,
         #[serde(default)]
+        findings: Vec<Finding>,
+        #[serde(default)]
         handled: Vec<Id>,
     }
 

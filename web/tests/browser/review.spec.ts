@@ -245,7 +245,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
   mock.finish(phase, task);
   mock.changed([task.id], [task.projectId]);
-  await expect(page.getByText("Every acceptance case passes.")).toBeVisible();
+  await expect(page.getByText("It rings, and once too late.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Try it yourself" })).toHaveCount(0);
 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
@@ -254,4 +254,45 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   const files = page.getByRole("tabpanel", { name: "Changes" });
   await expect(files).toContainText("ring.txtbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
   await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
+});
+
+test("what a review found stands in the order of its weight, each at its place, and decides nothing unread", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
+  await start(page).click();
+  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  const task = mock.world.tasks.at(-1)!;
+  const phase = task.phaseDetails[0]!;
+  mock.finish(phase, task);
+  mock.changed([task.id], [task.projectId]);
+  const result = page.getByRole("article", { name: "Result of Review" });
+  const found = result.getByRole("group", { name: "What the review found" });
+  const all = found.getByRole("list");
+  await expect(all).toHaveCount(3);
+  for (const [at, name, count] of [[0, "Blocks: it must not be taken like this", 1], [1, "Matters: it should be repaired", 2], [2, "Small: it can stay", 1]] as const) {
+    await expect(all.nth(at)).toHaveAccessibleName(name);
+    await expect(all.nth(at).getByRole("listitem")).toHaveCount(count);
+  }
+  await expect(all.first()).toContainText("ring.sh, line 4The timer rings a minute late");
+  await expect(all.first()).toContainText("How it knows: Line 4 adds up what it slept");
+  await expect(result).toContainText("The review names nothing that it could not check.");
+  await expect(result).not.toContainText("The worker names no gaps.");
+  await audit(page);
+
+  // Another list is another result to the owner, also when nothing else changed. Its words are only words.
+  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  await expect(accept).toHaveAttribute("aria-disabled", "false");
+  phase.result!.findings = [{ weight: "small", place: { file: `a\n${"long/".repeat(60)}<b>b</b>` }, text: "<img src=x> [here](https://example.com)", evidence: "Read it." }];
+  mock.changed([task.id], [task.projectId]);
+  await expect(accept).toHaveAttribute("aria-disabled", "true");
+  await expect(result).toContainText("the words of the result");
+  await expect(found).toContainText("a␊long/");
+  await expect(found).toContainText("<b>b</b>");
+  await expect(found.locator("img, a, b")).toHaveCount(0);
+  phase.result!.gaps = ["Not the sounds."];
+  mock.changed([task.id], [task.projectId]);
+  await expect(result.getByRole("group", { name: "What the review could not check" })).toContainText("Not the sounds.");
+  await audit(page);
 });

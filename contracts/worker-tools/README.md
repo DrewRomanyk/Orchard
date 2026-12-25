@@ -25,6 +25,8 @@ The listed schema is simpler than the contract, because model providers refuse r
 
 A phase that its workflow marks as the [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review) needs `review` in `finish_phase`, and its brief says so. `clear` means that nothing has to be repaired before going on, and goes only with empty `gaps`. Something small can stand in `summary`. `findings` needs at least one gap. For every other phase `review` is refused. A schema cannot see which phase it is, so these are [rules of the Host](../../crates/core/src/review.rs). Whatever does not fit proposes nothing, and the run goes on.
 
+**The review of a pull request** can also have `findings`, a list with a weight, a text, the evidence and the place of each. One that weighs more than `small` counts like a gap. So `findings` can stand without gaps there, and `clear` beside small ones. A place has to be in the reviewed commit: the file by its real path, without git's quotes and escapes, and the line in the whole file. In a file above 2 MB no line can be named. Otherwise the answer names the first one that is not, and nothing is proposed. Every other phase is refused such a list.
+
 ## The Lead and a result
 
 If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`: its ID, the task, the phase and in how many `parts` it comes. The Lead reads every part with `read_result` and then answers with `answer_result`, once for each.

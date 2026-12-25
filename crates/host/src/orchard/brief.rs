@@ -349,6 +349,12 @@ const REVIEW: &str = "This phase is the independent review. Its result ends with
     something small that can stay stands in `summary` then. The word is yours, and Orchard does \
     not test it.";
 
+const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you found in \
+    `findings` of finish_phase, each with its place in the reviewed commit, and in `gaps` only what \
+    you should have looked at and could not. End with one word in `review`: `clear` if `gaps` is \
+    empty and every finding is `small`, otherwise `findings`. The word is yours, and Orchard does \
+    not test it.";
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and Settings says why.
@@ -460,7 +466,10 @@ impl Orchard {
             purpose: phase.purpose.clone(),
             proof: phase.proof.clone(),
             read_only: phase.read_only,
-            review: phase.review.then(|| REVIEW.into()),
+            review: phase.review.then(|| match view.review {
+                Some(_) => REVIEW_OF_OTHERS.into(),
+                None => REVIEW.into(),
+            }),
             design: self.design_of(&view).await?,
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),

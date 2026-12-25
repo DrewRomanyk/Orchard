@@ -221,6 +221,20 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             },
             generation: 1,
         }),
+        findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            let found = |weight, place| Finding {
+                weight,
+                text: s("It rings late."),
+                evidence: s("Ran it."),
+                place,
+            };
+            let (file, line) = (s("ring.txt"), Some(3));
+            vec![
+                found(Weight::Blocks, Some(FoundAt { file, line })),
+                found(Weight::Matters, None),
+                found(Weight::Small, None),
+            ]
+        }),
     }
 }
 

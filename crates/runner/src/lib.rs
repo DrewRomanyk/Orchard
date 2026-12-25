@@ -40,9 +40,9 @@ pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
     Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange, Found, Got,
-    Half, Joined, Kept, Known, LeftOut, Looked, Name, Named, Newer, OneCommit, Onto, Opened, Place,
-    Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack, Upstream,
-    Words, WouldJoin, Written, author, incoming, park, remove,
+    Half, Joined, Kept, Known, LeftOut, Looked, Misplaced, Name, Named, Newer, OneCommit, Onto,
+    Opened, Place, Programs, Project, Reason, Repository, Request, Sent, SignIn, Stood, TakenBack,
+    Upstream, Words, WouldJoin, Written, author, incoming, park, remove,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;

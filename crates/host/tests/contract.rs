@@ -441,6 +441,8 @@ const PARTS: &[&str] = &[
     "CompletionWarning",
     "Corrected",
     "Decided",
+    "Finding",
+    "FoundAt",
     "HelpOption",
     "LeadOffer",
     "LeadShown",

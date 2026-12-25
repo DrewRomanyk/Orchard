@@ -43,7 +43,7 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 
 **Accepted is the end.** Nothing of the task is sent, given to a branch or merged. So it is done then, whatever becomes of the pull request, and whoever waits for it goes on. A merge of the pull request says nothing about this task.
 
-**The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. It marks a place that is not in the commit. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
+**The result** is the normal result of a phase, with the word `clear` or `findings` from [decision 012](012-who-decides.md#conditions). Beside it is a list. Each finding has a place (file and line), what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` findings and nothing heavier, and the Host refuses the rest. A place that is not in the commit is refused, so the reviewer corrects it and each place on the page leads somewhere. What the pull request removed has no place, and the text names it. Only such a review has the list. Its gaps say what the reviewer could not look at. An older review keeps its findings there. There is no field for a recommendation: the page makes that sentence from the word, the heaviest weight and the gaps. Accepting means "I have read it". It adds no branch and sends nothing.
 
 **One tap starts it.** Orchard writes a short design with the link, the commit and what to look for. What the author says is quoted at its end, and marked as somebody else's words. The tap sends back the whole text, the commit and the names of the checks, and approves exactly that. The task, the approval, the choice of checks and the first worker are stored together or not at all. Each look starts one review. The workflow is in Orchard's own pack, so nobody can choose it for a task without a pull request. Beside it stands which account pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
 
@@ -141,6 +141,6 @@ Approving or refusing a pull request at GitHub. Changing or answering a comment 
 
 1. Read a pull request: the route, its commit in Orchard's copy, and what it changes. Tested against a folder and a stand-in for `gh`.
 2. The task that starts from its commit, the workflow, the files from before, and the tap. Then its page.
-3. The list of findings, once the word of decision 012 is there.
+3. The list of findings, in the Host and on the page.
 4. The line about a newer commit.
 5. [The text to copy](#1-copy), if Drew accepts it. Sending it is another step, and only if copying is not enough.

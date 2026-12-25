@@ -1,15 +1,15 @@
 import { useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Check, Phase, PhaseResult, Project, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
+import type { Account, Check, Finding, Phase, PhaseResult, Project, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
+import { Doc, Inert, OneName, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
-import { accountName, checkWord, count, list, modelWord, short, toolWord } from "../ui/words.ts";
+import { accountName, checkWord, count, list, modelWord, short, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, isHeld } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
@@ -75,6 +75,8 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
+  const found = result.findings ?? [];
+  const heavy = found.some((one) => one.weight !== "small");
   return (
     <article className={cardVariants({ tone: open && current && !overtaken && !withLead && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
@@ -102,15 +104,16 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         )}
       </div>
       {/* Right below the checks, because a green one says nothing about these. */}
+      {found.length > 0 && <div className={waits && heavy ? "note" : ""}><Findings found={found} /></div>}
       {result.gaps.length ? (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           {waits && !result.review && <p><b>The worker did not show everything.</b> A check above may cover this, or nothing does.</p>}
-          <Said by={result.review ? "What the review found or could not check" : "Gaps the worker names"}><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
+          <Said by={found.length ? "What the review could not check" : result.review ? "What the review found or could not check" : "Gaps the worker names"}><ul>{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></Said>
           {waits && result.testIt && (
             <p><Button variant="link" className="h-auto px-0" onClick={() => { setTesting(true); focusOn(`test-${phase.id}`); }}>See how to test it yourself</Button></p>
           )}
         </div>
-      ) : <p className="text-muted-foreground">The worker names no gaps.</p>}
+      ) : <p className="text-muted-foreground">{found.length ? "The review names nothing that it could not check." : "The worker names no gaps."}</p>}
       <p className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => view.show("changes", { of: result.commit })}>See changed files</Button>
         <Button variant="outline" onClick={() => view.show("checks")}>
@@ -128,6 +131,30 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       <TryIt result={result} phase={phase} view={view} waits={waits} />
       {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </article>
+  );
+}
+
+/** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
+function Findings({ found }: { found: Finding[] }) {
+  const id = useId();
+  const weights = [...new Set(found.map((one) => one.weight))];
+  return (
+    <Said by="What the review found">
+      {weights.map((weight) => (
+        <div key={weight} className="grid grid-cols-[minmax(0,1fr)] gap-1">
+          <p id={`${id}-${weight}`} className="font-semibold">{weightWord[weight]}</p>
+          <ul aria-labelledby={`${id}-${weight}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
+            {found.filter((one) => one.weight === weight).map(({ place, text, evidence }, i) => (
+              <li key={i}>
+                {place && <p className="wrap-anywhere"><code><OneName text={place.file} /></code>{place.line !== undefined && `, line ${place.line}`}</p>}
+                <p><Prose text={text} /></p>
+                <p className="text-sm text-muted-foreground">How it knows: <Prose text={evidence} /></p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </Said>
   );
 }
 
@@ -244,7 +271,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const [tells, setTells] = useState(false);
   const change = useChange(`phase ${phase.id}`);
   const shown = useShown(commands && {
-    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps },
+    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),

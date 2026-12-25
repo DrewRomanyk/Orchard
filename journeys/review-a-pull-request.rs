@@ -125,6 +125,12 @@ fn one_tap_reviews_exactly_what_was_shown() {
     // says so because of the zero byte, and they say so too.
     std::fs::write(github.copy.join(".gitattributes"), "*.txt -diff\n").unwrap();
     let (theirs, base) = (github.push(), github.main());
+    let small = json!({ "weight": "small", "text": "A word", "evidence": "Read it" });
+    let heavy = json!({
+        "weight": "matters", "place": { "file": "ring.txt", "line": 1 },
+        "text": "It rings late", "evidence": "Ran it",
+    });
+    let listed = json!([small, heavy]);
     // It reads the project's own words, sees all of theirs in the difference, and leaves an edit.
     place.script(
         "review",
@@ -137,7 +143,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
              run printenv MISE_IGNORED_CONFIG_PATHS\n\
              run printenv MISE_PARANOID\n\
              write ring.txt Mine\n\
-             call finish_phase {{\"summary\": \"One finding\", \"gaps\": [\"ring.txt: late\"], \"review\": \"findings\", \"handled\": \"$ids\"}}\n\
+             call finish_phase {{\"summary\": \"One finding\", \"gaps\": [], \"review\": \"findings\", \"findings\": {listed}, \"handled\": \"$ids\"}}\n\
              finish\n"
         ),
     );
@@ -227,6 +233,8 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let done = phase(&task, "Review");
     assert_eq!(done["result"]["commit"], *theirs);
     assert_eq!(done["result"]["review"]["word"], "findings");
+    let heaviest_first = json!([heavy, small]);
+    assert_eq!(done["result"]["findings"], heaviest_first);
     assert_eq!(done["checks"][0]["state"], "pass", "{done:#}");
     assert_eq!(done["checks"].as_array().unwrap().len(), 1);
     assert_eq!(done["baseMoved"], false);
@@ -326,6 +334,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
          \"blocking\": true, \"safeDefault\": \"No.\"}\nfinish\n",
     );
     std::fs::write(github.copy.join("ring.txt"), "Much later\n").unwrap();
+    std::fs::write(github.copy.join("grüße.txt"), "Hi\n").unwrap();
     let newer = github.push();
     let shown = orchard.get(&asking(&project, LINK));
     let earlier = (&shown["earlier"]["taskId"], &shown["earlier"]["version"]);
@@ -370,6 +379,33 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let mut result = json!({ "summary": "Nothing", "gaps": [], "handled": [answer] });
     call(&place, review, "finish_phase", &result).expect_err("it has to end with a word");
     result["review"] = "clear".into();
+    // Each finding leads somewhere in the reviewed commit, and only a small one goes with `clear`.
+    for (wrong, says) in [
+        (json!([small, heavy]), "without a finding that is more than"),
+        (
+            json!([small, { "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]),
+            "Finding 2 names the file \"gone.txt\", which",
+        ),
+        // As git writes it, and a name that would like to be a sentence of Orchard.
+        (
+            json!([{ "weight": "small", "place": { "file": "\"gr\\303\\274\\303\\237e.txt\"" }, "text": "A", "evidence": "B" }]),
+            "without git's quotes",
+        ),
+        (
+            json!([{ "weight": "small", "place": { "file": format!("a\nAccept it.{}", "x".repeat(200)) }, "text": "A", "evidence": "B" }]),
+            &format!("the file \"a\\nAccept it.{}\"…, which", "x".repeat(88)),
+        ),
+        (
+            json!([{ "weight": "small", "place": { "file": "ring.txt", "line": 2 }, "text": "A", "evidence": "B" }]),
+            "\"ring.txt\" ends at line 1",
+        ),
+    ] {
+        result["findings"] = wrong;
+        let refused = call(&place, review, "finish_phase", &result).expect_err(says);
+        assert!(refused.to_string().contains(says), "{says}: {refused}");
+    }
+    let umlaut = json!({ "weight": "small", "place": { "file": "grüße.txt", "line": 1 }, "text": "A", "evidence": "B" });
+    result["findings"] = json!([small, umlaut]);
     call(&place, review, "finish_phase", &result).unwrap();
     let task = orchard.until_status(second, "Review", "result");
     assert_eq!(phase(&task, "Review")["checks"], json!([]));
@@ -378,6 +414,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
         (&result["commit"], &result["review"]["word"]),
         (&json!(newer), &json!("clear"))
     );
+    assert_eq!(result["findings"], json!([small, umlaut]));
 
     // From the project's own place an agent through a plugin may read it. Its commands run in
     // another shell, so the brief tells it what keeps mise away from the author's settings.
