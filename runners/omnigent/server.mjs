@@ -5,6 +5,8 @@ import { label } from "./text.mjs";
 
 /** It gave no answer that says anything. */
 export class Away extends Error {}
+/** Neither it nor the room can be reached now. What runs there can go on. */
+export class Lost extends Away {}
 /** It answered, and does not take this sign-in. */
 export class SignedOut extends Error {}
 /** It takes the lasting sign-in, but not this access that came from it. */
@@ -77,7 +79,7 @@ export async function ask(server, path, {
     text = await read(answer.body, most);
   } catch {
     if (answer) throw strange(server, answer.status);
-    throw new Away(`${place(server)} does not answer.`);
+    throw new Lost(`${place(server)} does not answer.`);
   }
   let said = null;
   try {
@@ -171,6 +173,10 @@ function archive(name, text) {
 const OPENS_WITHIN = 15_000, STARTS_WITHIN = 22_000;
 // The most that it lists at once.
 const MANY = 1000;
+// How much of a history is read at once, and how often. What a command printed can be long.
+const PAGE = 50, PAGES = 40;
+
+export const isMessage = ({ type }) => type === "message";
 
 /** Codex runs a message that starts with `!` as a command beside its sandbox. That was tried. One that
  * starts with `/` is an order to its window. What nobody can see before that sign does not count. */
@@ -248,20 +254,28 @@ export class Omnigent {
   }
 
   async items(session, which) {
-    const { data } = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY }) ?? {};
-    if (!Array.isArray(data)) throw strange(this.server, 200);
-    return data;
+    const said = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY }) ?? {};
+    if (!Array.isArray(said.data)) throw strange(this.server, 200);
+    return said;
   }
 
   /** Which turn answers the first message, which is Orchard's. Undefined until Codex began with it. */
   async turn(session) {
-    const [first] = await this.items(session, "type=message&order=asc&limit=1");
+    const { data: [first] } = await this.items(session, "type=message&order=asc&limit=1");
     return label(first?.response_id) ?? undefined;
   }
 
-  /** The newest first. */
-  async newest(session) {
-    return this.items(session, "order=desc&limit=50");
+  /** The newest first, back to the last message of this turn, or all if it has none. */
+  async backTo(session, turn) {
+    const all = [];
+    for (let page = 0, after = ""; page < PAGES; page += 1) {
+      const { data, has_more: more, last_id: last } = await this.items(session, `order=desc&limit=${PAGE}${after}`);
+      all.push(...data);
+      if (more === false || data.some((one) => isMessage(one) && one.response_id === turn)) return all;
+      if (!isText(last)) throw strange(this.server, 200);
+      after = `&after=${encodeURIComponent(last)}`;
+    }
+    throw new Away("So much came after the agent's last words that this plugin does not find them. Look in Omnigent.");
   }
 
   /** The one that this room was asked for, if the answer to that never came. Null if there is none. */

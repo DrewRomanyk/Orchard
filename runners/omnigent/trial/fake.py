@@ -29,7 +29,7 @@ class Server(ThreadingHTTPServer):
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
         self.asked, self.polls, self.late, self.is_admin = [], 0, None, False
         self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
-        self.takes = 0
+        self.takes, self.away, self.restless = 0, set(), set()
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -38,15 +38,21 @@ class Server(ThreadingHTTPServer):
         self.server_close()
 
     def restart(self):
-        """What it stored is still there. The rooms come back a moment after it."""
+        """What it stored is still there. The rooms come back a moment after somebody saw them away, and
+        the program that works in one after that, because it connects by itself."""
         self.end()
-        came, self.hosts = self.hosts, set()
+        self.away, self.hosts = self.hosts, set()
         time.sleep(0.3)
         self.socket = socket.socket(self.address_family, self.socket_type)
         self.server_bind()
         self.server_activate()
         threading.Thread(target=self.serve_forever, daemon=True).start()
-        threading.Timer(0.5, lambda: self.hosts.update(came - self.gone)).start()
+
+    def come_back(self, later=0.5):
+        came, self.away = self.away, set()
+        self.restless = came - self.gone
+        threading.Timer(later, lambda: self.hosts.update(came - self.gone)).start()
+        threading.Timer(2 * later, self.restless.clear).start()
 
     def leave(self, host):
         """Its room has ended, and with it everything in there."""
@@ -54,7 +60,7 @@ class Server(ThreadingHTTPServer):
         self.hosts.discard(host)
 
     def running(self):
-        return sum(len(one["alive"]) for one in self.sessions.values() if one["host"] in self.hosts)
+        return sum(len(one["alive"]) for one in self.sessions.values() if one["host"] not in self.gone)
 
     def begin(self, session, text):
         if session["host"] not in self.hosts:
@@ -80,7 +86,8 @@ class Server(ThreadingHTTPServer):
         self.does(session, "message", role=role, content=[], **more)
 
     def does(self, session, kind, **more):
-        session["items"].append({"type": kind, "response_id": f"codex_{session['turn']}", **more})
+        items = session["items"]
+        items.append({"id": f"i-{len(items)}", "type": kind, "response_id": f"codex_{session['turn']}", **more})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -90,10 +97,13 @@ class Handler(BaseHTTPRequestHandler):
     def show(self, session):
         error = session["error"] and {"code": "codex_turn_error", "message": session["error"]}
         wishes = [{"elicitation_id": "e-1", "params": {"message": "Run: cargo fetch"}}]
+        if session["host"] in self.server.away:
+            self.server.come_back()
         return self.tell(200, {
             "id": session["id"], "status": session["status"], "host_id": session["host"],
             "host_online": session["host"] in self.server.hosts,
-            "runner_online": session["host"] in self.server.hosts and not session["halted"], "last_task_error": error or None,
+            "runner_online": session["host"] in self.server.hosts - self.server.restless and not session["halted"],
+            "last_task_error": error or None,
             "pending_elicitations": wishes if session["status"] == "waiting" else [],
             "background_task_count": session["alive"].count("its child"),
             "terminal_launch_args": session["args"], "model_override": session["model"],
@@ -118,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
                     "items": [], "halted": False, "said": [], "args": None, "error": None,
                     "archived": False, "asked": said,
                     "model": said.get("model_override")}
-            all_.does(made, "resource_event")
+            all_.does(made, "resource_event", response_id="its own")
             all_.sessions[made["id"]] = made
             if all_.loses:
                 return self.connection.close()
@@ -131,8 +141,14 @@ class Handler(BaseHTTPRequestHandler):
         elif way[2:] == ["items"]:
             items = [one for one in session["items"] if one["type"] in asked.get("type", [one["type"]])]
             items = items if asked["order"] == ["asc"] else items[::-1]
-            return self.tell(200, {"data": items[:int(asked["limit"][0])]})
+            most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
+            at = next((at + 1 for at, one in enumerate(items) if one["id"] == after), 0)
+            some = items[at:at + most]
+            return self.tell(200, {"data": some, "last_id": some[-1]["id"] if some else None,
+                                   "has_more": len(items) > at + most})
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
+            if session["host"] not in all_.hosts:
+                return refuses(503, "Couldn't confirm the session's runner stopped.")
             if not all_.ignores:
                 session.update(halted=True, alive=[], status="idle")
             return self.tell(202, {})

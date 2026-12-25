@@ -85,9 +85,9 @@ function guarded(folder, codex) {
 codex=${word(join(codex, "bin/codex"))}
 case "$#:$*" in
   "1:--version" | "2:debug models") exec "$codex" "$@" ;;
-  # The first program in the room tries the sandbox with it.
-  *":sandbox -- "*) shift; exec "$codex" sandbox${own} "$@" ;;
 esac
+# The first program in the room tries the sandbox with it.
+if [ "$1" = sandbox ] && [ "$2" = -- ]; then shift; exec "$codex" sandbox${own} "$@"; fi
 no() { echo "Orchard does not let Codex start with $1." >&2; exit 1; }
 next=
 for word; do
@@ -129,6 +129,7 @@ export const renew = (home, access) => put(home, ACCESS, access);
  * name that nobody can guess before it takes its place. */
 export function put(home, path, text) {
   const folders = path.split("/"), name = folders.pop(), open = [];
+  let fresh;
   try {
     let at = home;
     for (const folder of [null, ...folders]) {
@@ -136,10 +137,12 @@ export function put(home, path, text) {
       open.push(openSync(next, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
       at = `/proc/self/fd/${open.at(-1)}`;
     }
-    const fresh = `${at}/${randomUUID()}`;
+    fresh = `${at}/${randomUUID()}`;
     writeFileSync(fresh, text, { flag: O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: 0o600 });
     renameSync(fresh, `${at}/${name}`);
   } catch {
+    // It can hold an access that still works.
+    if (fresh) rmSync(fresh, { force: true });
     throw new Unfit("The home folder in the room is not as it was.");
   } finally {
     for (const one of open) closeSync(one);

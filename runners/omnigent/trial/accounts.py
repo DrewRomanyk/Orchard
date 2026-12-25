@@ -58,6 +58,8 @@ class Accounts(Case):
         self.assertEqual(account["name"], f"Codex in Omnigent at 127.0.0.1:{self.server.server_port}")
         self.assertEqual((account["version"], account["pays"]), ("0.180.0", "chatgpt_plan"))
         self.assertEqual(account["ready"], {"is": "yes"})
+        self.allow(server=f"https://{'.'.join(['a' * 60] * 4)}.example.com")
+        self.assertEqual(len(self.account()["name"]), 200)
 
     def test_another_person_payer_or_server_is_another_account(self):
         ids = [self.account()["id"]]
@@ -296,6 +298,9 @@ class Accounts(Case):
             self.assertEqual(codex(*words), (0, [*words, *own]))
         for words in (["--version"], ["debug", "models"]):
             self.assertEqual(codex(*words), (0, words))
+        # What a model is called makes no other command of it.
+        named = ["-c", "model=a:sandbox -- b", *server[len(sets):]]
+        self.assertEqual(codex(*named), (0, [*named, *own]))
         self.assertEqual(codex("sandbox", "--", "x", "-s"), (0, ["sandbox", *own, "--", "x", "-s"]))
         for words in (
             ["--yolo"], ["--dangerously-bypass-approvals-and-sandbox"], ["-s", "x"], ["--sandbox=x"], ["--add-dir", "/"], ["-pmine"],
@@ -347,11 +352,60 @@ class Accounts(Case):
             self.assertEqual((self.session["halted"], self.server.running()), (True, 0))
             self.assertEqual(self.look(run)["state"]["is"], "over")
 
+    def test_a_lost_connection_ends_no_agent(self):
+        run = self.begin()
+        self.server.says(self.session, "assistant", phase="final_answer")
+        self.session["status"] = "idle"
+        self.server.ignores = True
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.restart()
+        self.assertEqual((self.look(run)["is"], self.server.running()), ("unseen", 1))
+        self.server.ignores = False
+        # Its room is back, and the program in it not yet. That is no end either.
+        self.server.restless, self.server.hosts = {self.host}, {self.host}
+        self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+        self.assertEqual((self.session["halted"], self.server.running()), (True, 0))
+
+        # Orchard itself ends the room, and nothing confirmed an end before.
+        self.server.sessions.clear()
+        run = self.begin()
+        self.server.says(self.session, "assistant", phase="final_answer")
+        self.session["status"] = "idle"
+        self.server.leave(self.host)
+        self.assertEqual(self.look(run)["is"], "unseen")
+        for is_away, left in ((True, "unknown"), (False, "nothing")):
+            self.server.is_away = is_away
+            self.assertEqual(self.ask("stop", **run)["left"], left)
+            self.server.is_away = False
+            self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+
+    def test_a_session_that_somebody_deleted_does_not_say_that_its_agent_ended(self):
+        run = self.begin()
+        self.server.sessions.clear()
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.leave(self.host)
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+        self.assertEqual(self.look(run)["state"]["is"], "over")
+
+    def test_each_lost_connection_is_one_new_line(self):
+        run = self.begin()
+        said = self.look(run)
+        for _ in range(2):
+            self.server.is_away = True
+            for _ in range(2):
+                self.assertEqual(self.look(run)["is"], "unseen")
+            self.server.is_away = False
+            for lines in (1, 0):
+                said = self.ask("look", **run, after=said["next"], wait=0)
+                self.assertEqual([line["text"][:27] for line in said["lines"]], ["Omnigent had lost the room "] * lines)
+
     def test_only_the_turn_of_orchard_s_message_says_how_it_ended(self):
         says = lambda *all_, **more: lambda one: self.server.says(one, *all_, **more)  # noqa: E731
         does = lambda *all_, **more: lambda one: self.server.does(one, *all_, **more)  # noqa: E731
         fails = lambda one: one.update(status="failed", error="stream disconnected")  # noqa: E731
+        silent = lambda one: one.update(status="failed")  # noqa: E731
         done, half = says("assistant", phase="final_answer"), says("assistant", interrupted=True)
+        works_on, steers = does("function_call", name="shell", response_id="codex_9"), does("message", role="user")
         for what, steps, end in (
             ("nobody answered", [], None),
             ("it was cut off", [half], "interrupted"),
@@ -363,6 +417,9 @@ class Accounts(Case):
             ("it failed", [fails], "failed"),
             ("a later turn failed", [done, says("user"), fails], "completed"),
             ("nobody answered, and a later turn failed", [says("user"), fails], None),
+            ("a turn failed that began with no message", [works_on, fails], None),
+            ("a turn failed, and an older error is of another", [does("error", message="usage limit", response_id="x"), silent], "failed"),
+            ("somebody wrote into the turn, and nobody answered", [says("assistant"), steers], None),
             ("a message waits", [done, lambda one: one.update(said=[{}])], "works"),
             ("something works on", [done, lambda one: one.update(alive=["its child"])], "works"),
         ):
@@ -375,16 +432,36 @@ class Accounts(Case):
                 now = self.look(run)
                 state = now.get("state", {})
                 self.assertEqual(state.get("end", {}).get("is"), None if end == "works" else end)
+                self.assertNotEqual(state.get("end", {}).get("because"), "usage_limit")
                 self.assertEqual(now["is"], "seen" if end else "unseen")
                 self.assertEqual(self.session["halted"], end not in (None, "works"))
 
+    def test_a_failure_before_any_turn_is_nobody_s(self):
+        run = self.prepare()
+        self.server.hosts.add(self.host)
+        self.server.begin = lambda session, _: session.update(status="failed", error="You\u2019ve hit your usage limit.")
+        self.assertEqual(self.ask("go", **run)["is"], "started")
+        said = self.look(run)
+        self.assertEqual(said["is"], "unseen")
+        self.assertIn("does not say if it was this run", said["why"])
+
     def test_a_long_history_is_no_trouble(self):
         run = self.begin()
-        for _ in range(60):
-            self.server.does(self.session, "function_call_output", output="x" * 100_000)
         self.server.says(self.session, "assistant", phase="final_answer")
+        for _ in range(120):
+            self.server.does(self.session, "function_call_output", output="x" * 100_000)
         self.session["status"] = "idle"
         self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
+
+    def test_a_history_that_is_too_long_says_nothing(self):
+        run = self.begin()
+        self.server.says(self.session, "assistant", phase="final_answer")
+        for _ in range(2000):
+            self.server.does(self.session, "function_call_output")
+        self.session["status"] = "idle"
+        said = self.look(run)
+        self.assertEqual(said["is"], "unseen")
+        self.assertIn("So much came after", said["why"])
 
     def test_a_session_whose_number_got_lost_is_closed_too(self):
         run = self.prepare()
@@ -445,7 +522,15 @@ class Accounts(Case):
             (new,) = json.loads(file.read_text()).values()
             self.assertNotEqual(new["token"], entry["token"])
             entry = new
+        # Where the access belongs stands something that nothing can take the place of.
         soon()
+        file.unlink()
+        (file / "x").mkdir(parents=True)
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.assertEqual([one.name for one in file.parent.iterdir()], [file.name])
+        (file / "x").rmdir()
+        file.rmdir()
+        file.write_text("{}")
         elsewhere = self.root / "elsewhere"
         file.parent.rename(elsewhere)
         file.parent.symlink_to(elsewhere)

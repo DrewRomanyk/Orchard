@@ -552,11 +552,14 @@ class RunnerCases(unittest.TestCase):
         for agent in ("works", "limited"):
             with self.subTest(agent=agent):
                 world = self.world(agent).begin()
+                before = world.look()
                 world.bench.restart_product()
                 now = world.until("working", "over")
                 if now["state"]["is"] == "working":
                     self.assertNotEqual(world.can["goesOn"], "no", "The owner was told that it never does")
-                    self.assertIn("problem", [line["kind"] for line in now["lines"]])
+                    # Something can have stood there before, and that says nothing about this.
+                    new = world.look(after=before.get("next"))["lines"]
+                    self.assertIn("problem", [line["kind"] for line in new])
                     self.assertTrue(world.bench.agent_has_tools())
                     self.assertFalse(world.bench.another_session_has_tools())
                 alive = int(now["state"]["is"] == "working")
