@@ -68,7 +68,8 @@ pub struct ArtifactView {
     pub link: Option<String>,
     /// The account under which an action appears there.
     pub acts_as: Option<String>,
-    /// Goes up when something in it is different. 0 if nobody read it yet.
+    /// Goes up when something in it is different, and when an action was done here. 0 if nobody read
+    /// it yet.
     pub reading: i64,
     pub version: String,
     /// What the last reading knew.
@@ -130,7 +131,7 @@ pub struct ArtifactNewsView {
     pub closed: bool,
     pub was: Option<Value>,
     pub is: Option<Value>,
-    /// As it is now. It can have been edited since.
+    /// As it was in that reading.
     pub entry: Option<EntryView>,
 }
 
@@ -225,11 +226,12 @@ impl Store {
     }
 
     /// Call this before the program is asked. Its number says which of two looks began later. `None`
-    /// if there is no such artifact.
+    /// if there is no such artifact, or if its source wants to be left alone for now.
     pub async fn begin_look(&self, space: &str, id: &str, now: i64) -> Result<Option<i64>> {
         let mut tx = self.write().await?;
         let look = sqlx::query_scalar(
-            "UPDATE artifacts SET looks=looks+1, asked_at=? WHERE space=? AND id=? RETURNING looks",
+            "UPDATE artifacts SET looks=looks+1, asked_at=?1 WHERE space=?2 AND id=?3
+            AND (not_before IS NULL OR not_before<=?1) RETURNING looks",
         )
         .bind(now)
         .bind(space)
@@ -505,6 +507,7 @@ async fn tell(
         (None, _) => ("Its source says that it is gone", How::Wake),
     };
     let entry = one.entry.as_ref();
+    let entry_id = entry.map(|entry| &entry.id);
     // The connection keeps it apart from what Orchard itself says.
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events(space,connection,delivery,artifact,kind,revision,key,value,required,
@@ -518,7 +521,7 @@ async fn tell(
     .bind(format!("{id} {reading} {n}"))
     .bind(NEWS)
     .bind(&one.event)
-    .bind(entry.map(|entry| &entry.id))
+    .bind(entry_id)
     .bind(space)
     .bind(id)
     .fetch_one(&mut *tx)
@@ -526,9 +529,12 @@ async fn tell(
     let older = entry.is_some_and(|entry| entry.older);
     sqlx::query(
         "INSERT INTO artifact_news(space,seq,artifact,event,says,reading,version,at,closed,was,
-            is_now,entry,edited,older)
-        SELECT space, ?, id, ?, ?, ?, version, ?, ?, ?, ?, ?, ?, ? FROM artifacts
-        WHERE space=? AND id=?",
+            is_now,edited,older,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)
+        SELECT a.space, ?, a.id, ?, ?, ?, a.version, ?, ?, ?, ?, ?, ?, e.id, e.sort, e.text, e.about,
+            e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to
+        FROM artifacts a
+        LEFT JOIN artifact_entries e ON e.space=a.space AND e.artifact=a.id AND e.id=?
+        WHERE a.space=? AND a.id=?",
     )
     .bind(seq)
     .bind(&one.event)
@@ -538,9 +544,9 @@ async fn tell(
     .bind(one.closed)
     .bind(one.was.as_ref().map(value_json))
     .bind(one.is.as_ref().map(value_json))
-    .bind(entry.map(|entry| &entry.id))
     .bind(entry.is_some_and(|entry| entry.edited))
     .bind(older)
+    .bind(entry_id)
     .bind(space)
     .bind(id)
     .execute(&mut *tx)
@@ -551,7 +557,7 @@ async fn tell(
     )
     .bind(space)
     .bind(id)
-    .bind(entry.map(|entry| &entry.id))
+    .bind(entry_id)
     .bind(entry.is_some_and(|entry| entry.edited))
     .fetch_optional(&mut *tx)
     .await?;
@@ -626,13 +632,11 @@ async fn views(
 /// `?1` is the space. What selects them comes after it.
 pub(crate) const NEWS_ROWS: &str =
     "SELECT n.seq, n.artifact, n.event, n.says, n.reading, n.version,
-    n.at AS came, n.closed, n.was, n.is_now, n.entry IS NOT NULL AS has_entry,
-    e.id, e.sort, e.text, e.about, e.by_id, e.by_name, e.at, e.link, e.place, e.reply_to, n.edited,
+    n.at AS came, n.closed, n.was, n.is_now, n.entry AS id, n.sort, n.text, n.about, n.by_id,
+    n.by_name, n.written_at AS at, n.link, n.place, n.reply_to, n.edited,
     EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space AND x.artifact=n.artifact
         AND x.entry=n.entry) AS ours
-    FROM artifact_news n LEFT JOIN artifact_entries e
-        ON e.space=n.space AND e.artifact=n.artifact AND e.id=n.entry
-    WHERE n.space=?1 AND";
+    FROM artifact_news n WHERE n.space=?1 AND";
 
 pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
     let value = |name: &str| {
@@ -651,8 +655,8 @@ pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
         was: value("was")?,
         is: value("is_now")?,
         entry: row
-            .try_get::<bool, _>("has_entry")?
-            .then(|| entry(row))
+            .try_get::<Option<&str>, _>("id")?
+            .map(|_| entry(row))
             .transpose()?,
     })
 }

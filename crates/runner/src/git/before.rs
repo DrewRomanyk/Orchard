@@ -1,5 +1,5 @@
-//! The folder for a review of somebody else's commit. A coding tool follows some files by itself, so
-//! the reviewer gets those as they were before that commit, and never its author's.
+//! For a review of somebody else's commit. A coding tool follows some files by itself, so the
+//! reviewer gets those as they were before that commit, and never its author's.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -18,12 +18,12 @@ const MOST_LINKS: usize = 40;
 type Entries = HashMap<Vec<u8>, Entry>;
 
 impl Project {
-    /// The commit with every file that steers a tool as `base` has it, and none where that has none.
-    /// It is a commit of its own on top of the reviewed one, always the same for the same two, and
-    /// nothing may be saved from it. The reviewed one itself if nothing had to change.
+    /// Every file that steers a tool is as `base` has it, and gone where that has none. It is a
+    /// commit of its own on top of the reviewed one, always the same for the same two, and nothing
+    /// may be saved from it. The reviewed one itself if nothing had to change.
     ///
-    /// Call it only for a commit that [`Project::read_pull_request`] looked at, because it lists all
-    /// files.
+    /// Call it only for a commit that [`Project::read_pull_request`] looked at, because it lists
+    /// all files.
     pub fn as_before(&self, commit: &Commit, base: &Commit) -> Result<Commit> {
         let (now, then) = (self.entries(commit)?, self.entries(base)?);
         let steering = |path: &&Vec<u8>| steers(&shown(path));
@@ -77,17 +77,15 @@ impl Project {
     }
 }
 
-/// All files before the reviewed commit.
 struct Old<'a> {
     project: &'a Project,
     entries: &'a Entries,
-    /// What each link says that was read so far.
     links: HashMap<String, Vec<u8>>,
 }
 
 impl<'a> Old<'a> {
-    /// Puts what is at this path into `placed`. A link would lead to what the reviewed commit made
-    /// of its target, so the old content of the target takes its place.
+    /// A link would lead to what the reviewed commit made of its target, so the old content of the
+    /// target takes its place.
     fn place(&mut self, path: &[u8], placed: &mut BTreeMap<Vec<u8>, &'a Entry>) -> Result<()> {
         let entries = self.entries;
         let Some(entry) = entries.get(path) else {
@@ -127,8 +125,8 @@ impl<'a> Old<'a> {
         Ok(())
     }
 
-    /// Where a path leads without any link on the way. `None` if that is outside of the project, all
-    /// of the project, or goes round in circles.
+    /// Without any link on the way. `None` if that is outside of the project, all of the project,
+    /// or goes round in circles.
     fn follow(&mut self, path: &[u8]) -> Result<Option<Vec<u8>>> {
         let parts = |path: &[u8]| -> Vec<Vec<u8>> {
             path.split(|b| *b == b'/').map(<[u8]>::to_vec).collect()

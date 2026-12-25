@@ -31,7 +31,7 @@ pub enum Subscription {
 }
 
 impl Subscription {
-    /// Whether a local tool may start work on this plan by itself. See decision 003 for the terms.
+    /// See decision 003 for the terms.
     fn may_start_itself(self) -> bool {
         match self {
             Self::Claude => false,
@@ -46,15 +46,14 @@ pub enum ExecutionRoute {
     Managed {
         allow_automatic: bool,
     },
-    /// A program of others starts the agent and may not be able to prove that nothing is left. So
-    /// each run needs its own tap, also where the owner approved others beforehand.
+    /// It may not be able to prove that nothing is left. So each run needs its own tap, also where
+    /// the owner approved others beforehand.
     Plugin,
 }
 
-/// The tools Orchard can run work with, each with its own sign-in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountKind {
-    /// A script for tests and the demo. Nobody pays for it.
+    /// For tests and the demo. Nobody pays for it.
     StandIn,
     Codex,
     Antigravity,
@@ -73,8 +72,8 @@ impl AccountKind {
         }
     }
 
-    /// The same tool on an account that is paid by use. It follows the terms for keys and not those
-    /// for plans, see decision 003. The others know no such account.
+    /// Follows the terms for keys and not those for plans, see decision 003. The others know no
+    /// such account.
     pub fn route_by_use(self) -> ExecutionRoute {
         match self {
             Self::Codex | Self::Claude => ExecutionRoute::Managed {
@@ -84,8 +83,7 @@ impl AccountKind {
         }
     }
 
-    /// Whether the tool can say who is signed in. An approval beforehand then needs that, see
-    /// decision 003.
+    /// An approval beforehand then needs that, see decision 003.
     pub fn says_who(self) -> bool {
         match self {
             Self::Claude => true,
@@ -100,19 +98,17 @@ pub enum Trigger {
     SharedJob,
     ExternalMessage,
     FollowUp,
-    /// The Host wants to replace a worker that failed.
     Replacement,
-    /// Someone the owner chose wrote a comment or review.
+    /// By someone the owner chose.
     ChosenComment,
-    /// A worker asked its project's Lead something.
     LeadQuestion,
     /// The news came that an agent ended its run to wait for. See [`artifact`].
     Awaited,
-    /// The owner approved this start beforehand, with the account. See [`beforehand`].
+    /// See [`beforehand`].
     ApprovedStart,
 }
 
-/// Whether the owner paused what a start is for. See decision 003.
+/// See decision 003.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pace {
     /// Nobody paused the project, or the owner chose this task to go on meanwhile.
@@ -128,12 +124,10 @@ pub enum Disposition {
     EligibleForDispatch,
 }
 
-/// What the owner decided this account may spend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Budget {
-    /// Not decided yet. The owner can still start work, but nothing starts by itself.
+    /// The owner can still start work, but nothing starts by itself.
     NotSet,
-    /// The owner chose to have no limit.
     NoLimit,
     Left,
     Spent,
@@ -147,13 +141,12 @@ pub struct RoutePolicy {
     pub data_allowed: bool,
     pub grant_active: bool,
     pub budget: Budget,
-    /// The owner's setting for this account. False means Ask me.
+    /// False means Ask me.
     pub balanced: bool,
 }
 
 impl RoutePolicy {
-    /// The one answer to "may this start now". Whoever asks has to say how it stands with a pause.
-    /// Then only the owner's own request starts anything, and the rest waits for them.
+    /// The one answer to "may this start now".
     pub fn evaluate(self, trigger: Trigger, pace: Pace) -> Disposition {
         let answer = self.unless_paused(trigger);
         match pace {
@@ -188,6 +181,14 @@ impl RoutePolicy {
             (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
                 Disposition::Inbox
             }
+            // Money for each word, and the page of such an account does not say yet that this can
+            // happen. See decision 003.
+            (
+                ExecutionRoute::Managed {
+                    allow_automatic: false,
+                },
+                Trigger::Awaited,
+            ) => Disposition::Inbox,
             // Ask me means ask, even where other automatic work is allowed.
             (
                 _,
@@ -251,10 +252,13 @@ mod tests {
                 Trigger::Replacement,
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
-                Trigger::Awaited,
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
-            assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
+            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
+            if on_a_plan {
+                assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
+            }
             answers[0] == Disposition::Inbox
         };
         for plan in PLANS {
@@ -305,7 +309,6 @@ mod tests {
             ExecutionRoute::Managed {
                 allow_automatic: true,
             },
-            // The owner lets it start by itself, and a pause holds all the same.
             AccountKind::Claude.route_by_use(),
             ExecutionRoute::Plugin,
         ];
@@ -365,7 +368,7 @@ mod tests {
                 assert_eq!(starts(Budget::NoLimit, false), Disposition::Inbox);
                 assert_eq!(starts(Budget::NotSet, true), Disposition::Inbox);
             }
-            for trigger in [SharedJob, ExternalMessage, FollowUp] {
+            for trigger in [SharedJob, ExternalMessage, FollowUp, Awaited] {
                 let answer = on(Budget::NoLimit, true, trigger);
                 assert_eq!(answer, Disposition::Inbox, "{trigger:?}");
             }

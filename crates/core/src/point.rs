@@ -1,10 +1,10 @@
-//! Which points a task has reached, and who said so. See decision 009.
+//! See decision 009.
 
 /// In the order in which a task reaches them. Each needs every one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Point {
     DesignApproved,
-    /// Every phase has an accepted result, or the owner went on without it.
+    /// Also if the owner went on without some phases.
     Accepted,
     Merged,
     FlagSome,
@@ -24,13 +24,12 @@ const TOLD: [Point; 5] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source<'a> {
-    /// The base branch of the project. It says no only if it had the commit before.
+    /// It says no only if it had the commit before.
     Repository,
     Connector(&'a str),
     Owner,
 }
 
-/// What a source said about one point.
 #[derive(Clone, Copy, Debug)]
 pub struct Word<'a> {
     pub source: Source<'a>,
@@ -40,22 +39,20 @@ pub struct Word<'a> {
     pub result: &'a str,
     /// The flag it is about. Only for the points of a flag.
     pub flag: Option<&'a str>,
-    /// Its place in the order in which everything was said. See [`number`].
+    /// See [`number`].
     pub at: i64,
-    /// The source can still be read. Always true for the owner.
+    /// Always true for the owner.
     pub fresh: bool,
     /// It was last read before the task got the flag that it has now. Until it is read again, it
     /// says nothing about this flag, also if the name is the same.
     pub old: bool,
 }
 
-/// What is known about a task that others wait for.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Task<'a> {
     pub approved: bool,
-    /// The accepted result of its last phase that was not left out, if that stands.
+    /// Of its last phase that was not left out, if that stands.
     pub result: Option<&'a str>,
-    /// The flag its change ships behind.
     pub flag: Option<&'a str>,
     /// This very change added, renamed or removed the flag. What was announced about a flag, and
     /// since when the task is done, were about the old one.
@@ -73,13 +70,12 @@ pub enum Reading {
     NotYet,
     /// Nobody who can be read says so. The owner can.
     Unknown,
-    /// It will not happen, because the task was dropped before.
+    /// It was dropped before it got there.
     Dropped,
-    /// The task has no flag, so it never has this point.
+    /// So it never has this point.
     NoFlag,
 }
 
-/// One piece of news about a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct News {
     pub point: Point,
@@ -88,8 +84,8 @@ pub struct News {
 }
 
 impl News {
-    /// What there is to say of a task that is dropped now, if somebody waits for what it will not
-    /// bring any more, see [`crate::wait::in_vain`], and [`Task::news`] has nothing.
+    /// What there is to say of a dropped task if [`Task::news`] has nothing and somebody waits
+    /// [`crate::wait::in_vain`].
     pub const DROPPED: Self = Self {
         point: Point::DesignApproved,
         reads: Reading::Dropped,
@@ -116,7 +112,6 @@ pub fn number(words: &[Word<'_>], word: &Word<'_>) -> i64 {
 /// An initiative is complete only if each of its tasks is [`Stage::Done`] or [`Stage::Dropped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// Not accepted yet.
     Open,
     /// Accepted, but not merged or not on for everyone, as far as anybody said.
     OnItsWay,
@@ -127,7 +122,7 @@ pub enum Stage {
 impl<'a> Task<'a> {
     pub fn reads(&self, point: Point) -> Reading {
         let now = self.without_dropping(point);
-        // What was merged stays merged. Nothing will come of the rest.
+        // What was merged stays merged.
         if self.dropped && now != Reading::NoFlag && !self.stands(point) {
             Reading::Dropped
         } else {
@@ -152,9 +147,9 @@ impl<'a> Task<'a> {
         reached(point) && (!self.dropped || reached(Point::Merged))
     }
 
-    /// What there is to say, if `said` is the furthest point that was announced, and which point
-    /// that is from now on. A source that cannot be read makes no news, and neither does one that
-    /// says the same again or a flag that is not the task's any more. Asked once for each change.
+    /// `said` is the furthest point that was announced, and the point given back is that from now
+    /// on. A source that cannot be read makes no news, and neither does one that says the same
+    /// again or a flag that is not the task's any more. Asked once for each change.
     pub fn news(&self, said: Option<Point>) -> (Option<Point>, Option<News>) {
         let most = if self.only_reads {
             // Its end lets others go on, but nobody merged anything.
@@ -183,8 +178,8 @@ impl<'a> Task<'a> {
         (said, point.map(reads))
     }
 
-    /// Since when it is done, if that was `since` before. It gets done only when that is read, and
-    /// a dropped task never is.
+    /// `since` is what it was before. A task gets done only when that is read, and a dropped one
+    /// never is.
     pub fn done(&self, since: Option<i64>, now: i64) -> Option<i64> {
         let reached = self.reads(Point::Done) == Reading::Reached;
         let still = since.filter(|_| !self.new_flag && self.stands(Point::Done));
@@ -205,7 +200,6 @@ impl<'a> Task<'a> {
         missing.unwrap_or(Reading::Reached)
     }
 
-    /// The points outside Orchard that `point` needs, itself included, in order.
     fn outside(&self, point: Point) -> impl Iterator<Item = Point> + use<> {
         let flag = self.flag.is_some();
         let any = !self.only_reads;
@@ -321,26 +315,23 @@ impl<'a> Task<'a> {
 /// What one tap of the owner about a point does.
 #[derive(Clone, Debug)]
 pub struct Tap<'a> {
-    /// The points that get the owner's word.
     pub sets: Vec<Point>,
     /// Each no that holds until then.
     pub overrules: Vec<&'a Word<'a>>,
 }
 
-/// Why the owner cannot say this by hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotTheirs {
     /// Approve the design or accept the result instead.
     OrchardKnows,
     /// There is no accepted result that it could be about.
     NotAccepted,
-    /// It only read what somebody else wrote.
     NothingToMerge,
     NoFlag,
 }
 
-/// Whether a design has to be read again because another one changed. `read` is the revision of
-/// the other design that it was written against, and `approved` the one approved there now.
+/// `read` is the revision of the other design that it was written against, and `approved` the one
+/// approved there now.
 pub fn read_again(read: i64, approved: Option<i64>) -> bool {
     approved.is_some_and(|approved| approved != read)
 }
@@ -374,7 +365,6 @@ mod tests {
         Overruled,
     }
 
-    /// The same answer as [`Task::said`], found by going through everything in order.
     fn replay(task: &Task, point: Point) -> Reading {
         let mut words = task.words.to_vec();
         // Of two words with one number the no counts, so it comes last.
@@ -432,7 +422,6 @@ mod tests {
             let mut words: Vec<Word> = Vec::new();
             let mut task = Task::default();
             let (mut accepted, mut at) = (0, 0);
-            // What the store keeps.
             let (mut said, mut since) = (None, None);
             for _ in 0..40 {
                 let mut failing = false;
@@ -561,7 +550,6 @@ mod tests {
             accepted.stage(accepted.done(None, 7).is_some()),
             Stage::Done
         );
-        // It is told once, and not as a merge.
         let (said, news) = accepted.news(Some(Point::DesignApproved));
         let told = News {
             point: Point::Accepted,
@@ -571,7 +559,6 @@ mod tests {
         assert_eq!(accepted.news(said), (said, None));
         let by_hand = accepted.owner_says(Point::Merged, true);
         assert_eq!(by_hand.unwrap_err(), NotTheirs::NothingToMerge);
-        // Reopened, it is open again.
         assert_eq!(open.done(Some(7), 9), None);
         let (said, news) = open.news(said);
         let undone = News {
@@ -594,7 +581,7 @@ mod tests {
         .reads(point)
     }
 
-    /// Says all the news there is and checks each. Gives back what the store keeps.
+    /// Gives back what the store keeps.
     fn remembers(
         task: &Task,
         mut said: Option<Point>,
@@ -621,7 +608,6 @@ mod tests {
             }
         }
         said = now;
-        // Once for each change is enough.
         let after = Task {
             new_flag: false,
             ..*task

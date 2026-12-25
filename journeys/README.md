@@ -19,6 +19,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Bring in a kind of artifact by its folder, update it and take it out again | [`bring-in-a-kind`](bring-in-a-kind.rs), with the example kind |
 | Answer what somebody wrote outside, and only what is still there | [`name-an-entry`](name-an-entry.rs), with the example kind |
 | Let something happen outside without a tap, because the owner allowed it beforehand | [`act-without-asking`](act-without-asking.rs), with the example kind |
+| Link a pull request or a flag in a file, see its news and change it with a tap | [`kinds-that-come-along`](kinds-that-come-along.rs), with recorded answers of GitHub |
 | Ask a conversation of mine what needs me, and let it write down a new task | [`connected-tool`](connected-tool.rs) |
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
@@ -46,6 +47,8 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
 | Let an agent go on when something outside changes, and hear it once | [`follow-an-artifact`](follow-an-artifact.rs) |
+| Let what is outside hear that a result is accepted, and propose the next step | [`hear-of-a-task`](hear-of-a-task.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
+| Have something done outside once for what I saw, and never by itself where I have to look again | [`act-only-once`](act-only-once.rs), and with programs in [`act-without-asking`](act-without-asking.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
 | Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
@@ -54,6 +57,6 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
-**In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts) and [a thread](../web/tests/host/thread.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.
+**In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.
 
 A test starts a program of this workspace through [`own`](../crates/runner/tests/common/own_program.rs), because Cargo can replace the one in `target/debug` at any moment. Add a line here when a new journey can run.

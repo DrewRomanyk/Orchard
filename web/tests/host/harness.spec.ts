@@ -1,0 +1,90 @@
+import type { Page } from "@playwright/test";
+import { sidebar } from "../browser/orchard.ts";
+import { expect, type Orchard, test } from "./orchard.ts";
+
+const add = (page: Page) => page.getByRole("button", { name: "Add project" });
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+
+/** The sidebar has every project that the Host names. On a phone it lies over the page, so this closes it again. */
+async function hasOneProject(page: Page): Promise<void> {
+  await expect((await sidebar(page)).locator('a[href^="#/projects/"]').filter({ hasText: "Bells" })).toHaveCount(1);
+  if (test.info().project.name === "phone") await page.keyboard.press("Escape");
+}
+
+/** Everything about a new project, up to the tap. */
+async function fillIn(page: Page, orchard: Orchard): Promise<void> {
+  await orchard.open("projects/new");
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+}
+
+test("a lost answer stays lost, and the Host did once what the page asked twice", async ({ page, orchard }) => {
+  await fillIn(page, orchard);
+  orchard.loseAnswers = true;
+  await add(page).click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  expect(orchard.sent()).toMatchObject([{ path: "/api/projects", body: { name: "Bells", repo: orchard.repo, base: "main" } }]);
+  // The Host did it, and its news still arrives.
+  await hasOneProject(page);
+  expect(page.url()).toBe(`${orchard.url}#/projects/new`);
+
+  orchard.loseAnswers = false;
+  await add(page).click();
+  await expect(title(page)).toHaveText("Bells");
+  await hasOneProject(page);
+  const [first, again, ...more] = orchard.sent();
+  expect(again).toEqual(first);
+  expect(more).toEqual([]);
+});
+
+test("a slow change is under way on the page until the Host has it", async ({ page, orchard }) => {
+  await fillIn(page, orchard);
+  orchard.slow = 1000;
+  const from = Date.now();
+  await add(page).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Bells");
+  expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("the Host ends the session, and a new link opens the page again", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await expect(title(page)).toHaveText("Settings");
+  await orchard.endSessions();
+  await expect(title(page)).toHaveText("Sign in with your one-time code");
+  await orchard.open("settings");
+  await expect(title(page)).toHaveText("Settings");
+});
+
+test("without the Host the page says so, and it comes back by itself", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await expect(title(page)).toHaveText("Settings");
+  orchard.stop();
+  await page.reload();
+  await expect(title(page)).toHaveText("Orchard is not answering");
+  orchard.up = true;
+  await expect(title(page)).toHaveText("Settings");
+});
+
+test("news arrives through the proxy as it happens, also after the stream broke", async ({ page, orchard, context }) => {
+  await orchard.open("threads");
+  const other = await context.newPage();
+  await other.goto(await orchard.link());
+  await expect(other.locator("#main")).toBeVisible();
+  await other.goto(`${orchard.url}#/threads/new`);
+  await other.getByLabel("What do you want to think over?").fill("Why is it slow?");
+  await other.getByRole("radio", { name: /Stand-in/ }).check();
+  await other.getByRole("button", { name: "Send and start" }).click();
+  const row = page.getByRole("main").getByRole("link", { name: "Why is it slow?" });
+  await expect(row).toBeVisible({ timeout: 5_000 });
+  await expect(other.getByText("Not at work. Last on Stand-in.")).toBeVisible();
+
+  const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
+  orchard.dropStreams();
+  await again;
+  await other.getByRole("button", { name: "Put away" }).click();
+  await expect(row).toHaveCount(0, { timeout: 5_000 });
+});

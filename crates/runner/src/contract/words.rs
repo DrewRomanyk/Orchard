@@ -1,12 +1,9 @@
-//! Words, numbers and lists that fit the contract as soon as they exist.
-
 use std::{collections::BTreeSet, ops::Deref, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::is_a_model;
 
-/// A text that can only be made if it fits.
 macro_rules! word {
     ($(#[$about:meta])* $name:ident, $fits:expr) => {
         $(#[$about])*
@@ -55,7 +52,7 @@ fn control(c: char) -> bool {
     c < ' '
 }
 
-/// Nobody can see it. The schemas name the same ones, because languages differ about them.
+/// The schemas name the same ones, because languages differ about them.
 fn blank(c: char) -> bool {
     c <= ' ' || c == '\u{feff}' || c.is_whitespace()
 }

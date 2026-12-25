@@ -38,6 +38,14 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
 - In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides the settings, nothing else is kept in the browser.
 
+## Tests against the real Host
+
+- New behavior between page and Host gets its browser test in `tests/host`. The mock stays for what it has, and for states that the Host reaches only by luck or after hours. We do not move the old tests, because each one would cost 0.56 s more CPU against the real Host.
+- [`tests/host`](tests/host/orchard.ts) puts [a proxy](tests/host/proxy.ts) between page and Host. A test breaks the connection there, with `loseAnswers`, `slow`, `stop`, `dropStreams` and `endSessions`.
+- The proxy closes each connection after its answer. Chrome sends a change again by itself when a connection breaks that it used before, and `sent` would show taps that nobody made.
+- `test.use({ prepared: true })` begins with the demo as its stand-ins left it: a result, a question, a task to continue and a design to approve. [`prepare.rs`](../crates/host/examples/prepare.rs) plays it once per worker (about 6 s) at that worker's own place, because the data names the project's folder and works nowhere else. Find its tasks by title. Their IDs can differ, because the stand-ins work side by side.
+- Take `start` in place of `orchard` only if the test is about the port, the cookie or who may ask.
+
 ## Packages
 
 - A test wants a permissive license for every installed package. So Vite stays on 7, because 8 brings in `lightningcss` (MPL-2.0), and [`tailwind.ts`](scripts/tailwind.ts) stands in for Tailwind's plugin for the same reason. The accessibility check in [`orchard.ts`](tests/browser/orchard.ts) is our own.

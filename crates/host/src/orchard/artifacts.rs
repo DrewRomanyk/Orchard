@@ -16,10 +16,10 @@ use orchard_store::{
     self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
     NewsWaitView, ToLook,
 };
-use tokio::sync::OwnedMutexGuard;
+use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
 use super::{
-    Orchard, Reply, SPACE, blocking,
+    Orchard, Reply, SPACE, blocking, fault,
     kinds::{AllKinds, Known, field_type, how, how_of, scalar},
     lock, nothing_here,
     owner::{Did, did, fits, needs_words, tap},
@@ -75,12 +75,17 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
 
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
-    /// the same, because the kind knows best what works without it, such as another server.
+    /// the same, because the kind knows best what works without it, such as another server. Nothing of
+    /// it runs without a yes that counts now, and nobody asks for a token for it.
     pub(super) async fn ask_kind<T: Send + 'static>(
         &self,
-        kind: &Arc<OfPacks>,
+        known: &Arc<Known>,
         ask: impl FnOnce(&OfPacks, Ask<'_>) -> T + Send + 'static,
     ) -> Result<T, String> {
+        fault::point("kind asked");
+        let agreed = self.still_agreed(known).await;
+        agreed.map_err(|why| format!("It could not start: {why}."))?;
+        let kind = known.kind.clone();
         let token = match &kind.token {
             None => None,
             Some(command) => match self.tokens.fresh(command).await {
@@ -92,31 +97,49 @@ impl Orchard {
             },
         };
         let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
-        let (kind, stop) = (kind.clone(), self.artifacts.stop.clone());
+        let stop = self.artifacts.stop.clone();
+        let (orchard, known, host) = (self.clone(), known.clone(), Handle::current());
         let asked = blocking(move || {
-            let (env, stop) = (&*env, &*stop);
-            ask(&kind, Ask { env, stop })
+            let may_start = || host.block_on(orchard.still_agreed(&known));
+            let hide = |text: &str| orchard.tokens.hide(text);
+            let ask_it = Ask {
+                env: &env,
+                stop: &stop,
+                may_start: &may_start,
+                hide: &hide,
+            };
+            ask(&kind, ask_it)
         });
         asked.await.map_err(|refusal| refusal.message)
     }
 
     /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
-    /// one question can be about.
-    async fn look_at(&self, known: &Known, mut all: Vec<ToLook>) -> Reply<()> {
+    /// one question can be about. The numbers of the looks are for those that it looked at, because a
+    /// source can have asked for a pause while this one stood in line.
+    async fn look_at(&self, known: &Arc<Known>, mut all: Vec<ToLook>) -> Reply<Vec<i64>> {
         // In one order, so that two looks never wait for each other.
         all.sort_by(|a, b| a.id.cmp(&b.id));
         let mut turns = Vec::new();
         for one in &all {
             turns.push(self.artifacts.turn(&one.id).await);
         }
+        self.look_in_turn(known, all).await
+    }
+
+    /// The same for whoever has the turn of each.
+    async fn look_in_turn(&self, known: &Arc<Known>, all: Vec<ToLook>) -> Reply<Vec<i64>> {
         let mut begun = Vec::new();
         for one in all {
             if let Some(look) = self.store.begin_look(SPACE, &one.id, now()).await? {
                 begun.push((one, look));
             }
         }
+        if begun.is_empty() {
+            return Ok(vec![]);
+        }
+        let looks: Vec<_> = begun.iter().map(|(_, look)| *look).collect();
         let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
-        let asked = self.ask_kind(&known.kind, move |kind, ask| {
+        let asked = self.ask_kind(known, move |kind, ask| {
             let together = kind.look(ask, &theirs);
             let Err(problem) = together else {
                 return (together.unwrap_or_default(), None);
@@ -151,14 +174,14 @@ impl Orchard {
             Ok(asked) => asked,
             Err(why) => (BTreeMap::new(), Some(why)),
         };
-        let why = why.map(|why| self.tokens.hide(&why));
         match &why {
             Some(why) => lock(&self.artifacts.why).insert(known.kind.name.clone(), why.clone()),
             None => lock(&self.artifacts.why).remove(&known.kind.name),
         };
-        // Whoever stops Orchard says nothing about what is outside.
+        // Whoever stops Orchard says nothing about what is outside, and what is known is an old look.
         if self.is_closing() {
-            return Ok(());
+            let why = "Orchard is stopping, so nobody looked.";
+            return Err(Refusal::new(Problem::Blocked, why));
         }
         let of_kind = known.of_kind();
         for (one, look) in begun {
@@ -178,24 +201,27 @@ impl Orchard {
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             kept.await?;
         }
-        drop(turns);
         self.changed();
-        Ok(())
+        Ok(looks)
     }
 
     /// Looks at one now, and answers once that is kept.
     pub(super) async fn look_now(&self, all: &AllKinds, id: &str) -> Reply<()> {
+        let turn = self.artifacts.turn(id).await;
+        self.look_with(&turn, all, id).await?;
+        Ok(())
+    }
+
+    /// The same for whoever goes on with the turn of this one, and which look it was.
+    pub(super) async fn look_with(
+        &self,
+        _turn: &OwnedMutexGuard<()>,
+        all: &AllKinds,
+        id: &str,
+    ) -> Reply<i64> {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
-        if let Some(until) = there.not_before.filter(|until| *until > now()) {
-            let why = format!(
-                "Its source asked to be left alone until {}. {}",
-                moment(until),
-                there.why.unwrap_or_default()
-            );
-            return Err(Refusal::new(Problem::Blocked, why.trim_end()));
-        }
         let one = ToLook {
             id: there.id,
             kind: there.kind,
@@ -203,7 +229,17 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        self.look_at(known, vec![one]).await
+        if let Some(look) = self.look_in_turn(known, vec![one]).await?.pop() {
+            return Ok(look);
+        }
+        let there = self.store.artifact(SPACE, id).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let why = format!(
+            "Its source asked to be left alone until {}. Its program said: “{}”",
+            moment(there.not_before.unwrap_or_else(now)),
+            there.why.unwrap_or_default()
+        );
+        Err(Refusal::new(Problem::Blocked, why))
     }
 
     /// Looks at everything that is due, and ends the waits that are over.
@@ -225,8 +261,9 @@ impl Orchard {
             let known = all.named(&one.kind).filter(|known| known.may_run());
             let is_due = known.is_some_and(|known| {
                 let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
+                // One in the future is from before the clock was set back.
                 one.asked_at
-                    .is_none_or(|at| at.saturating_add(every) <= now)
+                    .is_none_or(|at| at.saturating_add(every) <= now || at > now)
                     && one.not_before.is_none_or(|until| until <= now)
             });
             if is_due {
@@ -243,20 +280,26 @@ impl Orchard {
                 continue;
             }
             self.spawn(|orchard| async move {
-                for some in due.chunks(MOST_ASKED) {
-                    if orchard.is_closing() {
-                        break;
-                    }
-                    if let Err(refusal) = orchard.look_at(&known, some.to_vec()).await {
-                        eprintln!("A look at {name} was not kept: {}", refusal.message);
-                    }
-                    let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
-                    orchard.act_by_rules(&ids).await;
-                }
+                orchard.look_and_act(&known, &due).await;
                 lock(&orchard.artifacts.busy).remove(&name);
             });
         }
         Ok(())
+    }
+
+    /// Looks at these of one kind, and does what the owner's rules want by themselves then.
+    pub(super) async fn look_and_act(&self, known: &Arc<Known>, due: &[ToLook]) {
+        for some in due.chunks(MOST_ASKED) {
+            if self.is_closing() {
+                return;
+            }
+            if let Err(refusal) = self.look_at(known, some.to_vec()).await {
+                let name = &known.kind.name;
+                eprintln!("A look at {name} was not kept: {}", refusal.message);
+            }
+            let ids: Vec<_> = some.iter().map(|one| one.id.clone()).collect();
+            self.act_by_rules(&ids).await;
+        }
     }
 
     /// Asks every kind that may know this text. The others are said with their reason.
@@ -276,11 +319,8 @@ impl Orchard {
                 continue;
             }
             let asked = text.to_owned();
-            let said = self.ask_kind(&known.kind, move |kind, ask| kind.find(ask, &asked));
-            let failed = |why: &str| {
-                let why = self.tokens.hide(why);
-                format!("{} could not find it. {why}", known.kind.title)
-            };
+            let said = self.ask_kind(known, move |kind, ask| kind.find(ask, &asked));
+            let failed = |why: &str| format!("{} could not find it. {why}", known.kind.title);
             match said.await {
                 Ok(Ok(Find::Found(named))) => {
                     let there = self.store.artifacts(SPACE).await?.into_iter();
@@ -335,7 +375,7 @@ impl Orchard {
         };
         self.changed();
         self.read_first(&all, &artifact).await?;
-        self.rules_soon(Some(&artifact));
+        self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
     }
 
@@ -377,7 +417,7 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         self.changed();
-        self.rules_soon(Some(&artifact));
+        self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
     }
 
@@ -654,7 +694,7 @@ fn link(view: &LinkView) -> ArtifactLink {
 }
 
 /// `version` is the present one of the artifact.
-pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> ArtifactEntry {
+pub(super) fn entry(known: Option<&Arc<Known>>, version: &str, view: &EntryView) -> ArtifactEntry {
     let sorts = known.into_iter().flat_map(|known| &known.kind.entries);
     let mut sorts = sorts.filter(|(name, _)| *name == view.sort);
     ArtifactEntry {
@@ -675,8 +715,13 @@ pub(super) fn entry(known: Option<&Known>, version: &str, view: &EntryView) -> A
     }
 }
 
-pub(super) fn news(known: Option<&Known>, version: &str, view: &ArtifactNewsView) -> ArtifactNews {
-    let titles = known.and_then(|known| known.kind.titles_of_event(&view.event));
+pub(super) fn news(
+    known: Option<&Arc<Known>>,
+    version: &str,
+    view: &ArtifactNewsView,
+) -> ArtifactNews {
+    let field = known.and_then(|known| known.kind.field_of_event(&view.event));
+    let titles = field.map(|field| &field.value_titles);
     let said = |value: &Value| match (value, titles) {
         (Value::Text(_), Some(titles)) => Scalar::Text(shown(value, titles)),
         _ => scalar(value),

@@ -1,9 +1,9 @@
-//! Names at the top of a worker's folder that mean something to Claude Code or its sandbox.
+//! At the top of a worker's folder.
 
 /// What steers the next run.
 pub const STEERS: [&str; 2] = [".claude", ".mcp.json"];
 
-/// What Claude Code's sandbox forbids there by itself, as of its package 0.0.84.
+/// What Claude Code's sandbox forbids by itself, as of its package 0.0.84.
 pub const FORBIDDEN: [&str; 10] = [
     ".bash_profile",
     ".bashrc",
@@ -37,8 +37,8 @@ pub fn is_another_spelling(name: &[u8]) -> bool {
     (one_of_them && !itself) || short("claude~", "", &read) || short("mcp~", ".jso", &read)
 }
 
-/// The name as a disk reads it that ignores letter case, and signs that nobody sees, as older Macs
-/// do. Git guards `.git` against the same.
+/// For a disk that ignores letter case, and signs that nobody sees, as older Macs do. Git guards
+/// `.git` against the same.
 pub fn as_read(name: &[u8]) -> String {
     let name = String::from_utf8_lossy(name);
     let seen = name.chars().filter(|c| {

@@ -57,6 +57,35 @@ pub(crate) async fn phases(tx: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
+/// No Host ever wrote these rows, only the tests of that time did, so nothing knows what one of them
+/// would mean today. Should there be one after all, it is not thrown away without a word.
+pub(crate) async fn is_empty(tx: &mut SqliteConnection) -> Result<()> {
+    for old in [
+        "heads",
+        "subscriptions",
+        "automatic_batches",
+        "grants",
+        "actions",
+        "chosen_people",
+        "events",
+    ] {
+        if columns(tx, old).await?.is_empty() {
+            continue;
+        }
+        let which = match old {
+            "events" => "WHERE connection IS NOT NULL",
+            _ => "",
+        };
+        let some = format!("SELECT EXISTS (SELECT 1 FROM {old} {which})");
+        if sqlx::query_scalar(&some).fetch_one(&mut *tx).await? {
+            return Err(not_moved(&format!(
+                "`{old}` has something in it that this version does not know"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn not_moved(why: &str) -> Error {
     let why =
         format!("Orchard could not bring its data up to this version: {why}. Nothing was changed.");

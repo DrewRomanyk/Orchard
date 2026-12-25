@@ -17,7 +17,7 @@ use crate::{
     text::plain,
 };
 
-/// The tree with nothing in it. Attributes are read from here, so no file can name a filter.
+/// Attributes are read from here, so no file can name a filter.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Settings that could start a program, reach the network or change bytes.
@@ -55,7 +55,6 @@ const SETTINGS: &[(&str, &str)] = &[
 /// then change what is saved. Orchard is tested with 2.43 and newer.
 const OLDEST: (u32, u32) = (2, 43);
 
-/// Refuses a git that is too old, by what `git version` prints.
 fn new_enough(version: &str) -> Result<()> {
     let number = version.split_whitespace().nth(2).unwrap_or_default();
     let mut parts = number.split('.').map(|part| part.parse().unwrap_or(0));
@@ -76,7 +75,7 @@ pub(super) const NO_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the last words of a program that ended may take to arrive.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
-/// Reads on a thread of its own, which can be left alone if something never closes its end.
+/// On a thread of its own, which can be left alone if something never closes its end.
 fn read(from: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     let (done, all) = mpsc::channel();
     thread::spawn(move || {
@@ -90,8 +89,7 @@ fn read(from: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     all
 }
 
-/// What a program said about its failure, for people. `gh` can warn at length first, and the reason
-/// comes last.
+/// For people. `gh` can warn at length first, and the reason comes last.
 pub(super) fn said(stderr: &[u8], limit: usize) -> String {
     let all = String::from_utf8_lossy(stderr);
     let lines = all.lines().filter(|line| !line.starts_with("WARNING: gh"));
@@ -103,8 +101,8 @@ pub(super) fn said(stderr: &[u8], limit: usize) -> String {
     format!("{cut}{}", plain(kept.as_bytes(), limit))
 }
 
-/// Runs a program of the owner's in a group of its own. Nothing of the group is left afterwards,
-/// and nothing that left the group can hold this up. `name` is for people.
+/// In a group of its own. Nothing of the group is left afterwards, and nothing that left the group
+/// can hold this up. `name` is for people.
 pub fn output_within(
     name: &str,
     command: Command,
@@ -114,10 +112,9 @@ pub fn output_within(
     output_while(name, command, limit, input, &|| Ok(()))
 }
 
-/// How often to look whether something may go on.
 const LOOK: Duration = Duration::from_millis(50);
 
-/// The same, and it also ends as soon as `may_go_on` says no. Its reason is then the error.
+/// Also ends as soon as `may_go_on` says no. Its reason is then the error.
 fn output_while(
     name: &str,
     mut command: Command,
@@ -252,7 +249,7 @@ impl Git {
         self
     }
 
-    /// Ready to start, for a caller that bounds the output itself.
+    /// For a caller that bounds the output itself.
     pub fn command(mut self) -> Command {
         self.command
             .env("GIT_CONFIG_COUNT", self.settings.len().to_string());
@@ -273,7 +270,7 @@ impl Git {
         output_within("Git", self.command(), limit, input)
     }
 
-    /// The same, and it also ends as soon as `may_go_on` says no.
+    /// Also ends as soon as `may_go_on` says no.
     pub fn output_while(
         self,
         limit: Duration,
@@ -294,7 +291,6 @@ impl Git {
         failed(format!("git: {}", said(&output.stderr, 500)))
     }
 
-    /// The one word most plumbing commands print.
     pub fn word(self, input: &[u8]) -> Result<String> {
         Ok(String::from_utf8_lossy(&self.run(input)?).trim().into())
     }

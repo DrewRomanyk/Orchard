@@ -122,7 +122,8 @@ pub fn look(host: &Orchard, artifact: &Value) -> Value {
 
 pub fn to(host: &Orchard, artifact: &Value, percent: u32) -> Value {
     json!({"action": "set_percent", "input": [{"name": "percent", "value": percent}],
-        "version": artifact["version"], "shown": shown(host)["shown"]})
+        "version": artifact["version"], "reading": artifact["reading"],
+        "shown": shown(host)["shown"]})
 }
 
 pub fn field<'a>(artifact: &'a Value, name: &str) -> &'a Value {

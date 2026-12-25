@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 36 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test kinds-that-come-along --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -83,6 +83,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 |---|---|---|
 | A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
+| Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. A Mac and a Linux computer each run `check` once for the joint commit. |
 | `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
 

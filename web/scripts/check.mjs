@@ -12,6 +12,11 @@ const run = (command, ...args) => execFileSync(command, args, { cwd: web, stdio:
 const NO_PORT = `data:text/javascript,import { Server } from "node:net";
   Server.prototype.listen = () => { throw new Error("A unit test opens no port, because the sandbox of a check allows none."); };`;
 
+// The dots alone do not say how many tests there were.
+const NUMBERS = `data:text/javascript,export default async function* (events) {
+  for await (const { type, data } of events) if (type === "test:diagnostic") yield data.message + "\\n";
+}`;
+
 try {
   if (!existsSync(web + "node_modules/.modules.yaml")) {
     if (!prepared()) {
@@ -22,7 +27,8 @@ try {
     install();
   }
   run(process.execPath, "scripts/typecheck.mjs");
-  run(process.execPath, "--import", NO_PORT, "--test", "--test-reporter=dot", "tests/unit/*.test.ts");
+  const reporters = ["dot", NUMBERS].flatMap(name => ["--test-reporter", name, "--test-reporter-destination", "stdout"]);
+  run(process.execPath, "--import", NO_PORT, "--test", ...reporters, "tests/unit/*.test.ts");
   run(process.execPath, "node_modules/vite/bin/vite.js", "build", "--logLevel", "warn");
 } catch (error) {
   console.error(error.message);

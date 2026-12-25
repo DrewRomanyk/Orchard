@@ -189,6 +189,7 @@ function NeedsRow({ item, task }: { item: InboxItem; task: TaskSummary | undefin
       {item.kind === "branch" ? <BranchMissing item={item} />
         : item.kind === "result" ? <p className="line-clamp-3 text-sm text-muted-foreground">The worker says: <Quote text={item.detail} /></p>
         : item.kind !== "question" && item.detail && <p className="oneline line-clamp-3 text-sm text-muted-foreground"><Inert text={item.detail} /></p>}
+      {item.why && <p className="line-clamp-3 text-sm text-muted-foreground">The reason given: <Quote text={item.why} /></p>}
     </Row>
   );
 }

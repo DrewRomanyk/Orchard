@@ -1,7 +1,5 @@
-//! What a step of a task waits for in other tasks. See decision 009.
-//!
-//! [`crate::phase`] says when a phase starts. This says whether another task holds it back, and
-//! that holds for designing and merging too, which are no phases.
+//! See decision 009. This says whether another task holds a step back, also designing and merging,
+//! which are no phases. [`crate::phase`] says when a phase starts.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -10,9 +8,9 @@ use crate::point::{self, News, Point, Reading};
 /// In the order in which a task takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Step {
-    /// Writing the design and approving it.
+    /// Until it is approved.
     Designing,
-    /// A phase of the workflow, counted from 1.
+    /// Counted from 1.
     Phase(u32),
     Merging,
 }
@@ -21,9 +19,9 @@ pub enum Step {
 pub const FIRST: Step = Step::Phase(1);
 
 impl Step {
-    /// The step that a task is at, which is the first one that is not finished. A task that is
-    /// merged or dropped is at none. `accepted` is how many phases in a row have a result that
-    /// was accepted. One that was left out never counts, because then the task has a result.
+    /// The first step that is not finished. A task that is merged or dropped is at none. `accepted`
+    /// is how many phases in a row have a result that was accepted. One that was left out never
+    /// counts, because then the task has a result.
     pub fn of(task: &point::Task<'_>, accepted: u32) -> Option<Self> {
         if task.dropped || task.stands(Point::Merged) {
             None
@@ -36,7 +34,6 @@ impl Step {
         }
     }
 
-    /// Whether a task has to take this step before it can reach `point`.
     fn leads_to(self, point: Point) -> bool {
         match self {
             Self::Designing => true,
@@ -70,7 +67,6 @@ impl<Id: PartialEq> Wait<Id> {
     }
 }
 
-/// The waits that keep `step` from starting now, each with what is known about its point.
 /// `reads` answers [`Reading::Unknown`] for a task it cannot find.
 pub fn holding<Id>(
     waits: &[Wait<Id>],
@@ -84,27 +80,26 @@ pub fn holding<Id>(
         .collect()
 }
 
-/// A wait in a task's list, and whether the owner set it by hand.
+/// With whether the owner set it by hand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed<Id> {
     pub wait: Wait<Id>,
     pub by_owner: bool,
 }
 
-/// The flag that a task's plan names, and whether the owner set it by hand.
+/// As the task's plan names it, with whether the owner set it by hand.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flag<'a> {
     pub name: Option<&'a str>,
     pub by_owner: bool,
 }
 
-/// Whether something could start or be done earlier with `next` than with `now`.
 pub fn is_looser<Id: PartialEq>(now: &[Wait<Id>], next: &[Wait<Id>]) -> bool {
     let kept = |old: &Wait<Id>| next.iter().any(|new| new.covers(old));
     !now.iter().all(kept)
 }
 
-/// Whether the Lead's list counts at once. If not, the old one stays and the owner is asked.
+/// If not, the old one stays and the owner is asked.
 ///
 /// Until the owner approved the plan once, only what they set themselves binds the Lead. A task
 /// that loses its flag is done earlier, and what was said about one flag proves nothing about
@@ -134,12 +129,12 @@ pub enum Refused<Id> {
     NoFlag(Id),
     /// Another wait in the list holds back the same for at least as long.
     Repeated(Wait<Id>),
-    /// Each wait with the task that has it. The first one waits for the task of the second one
-    /// and so on, and the last one for the task of the first.
+    /// Each wait with the task that has it. The first one waits for the task of the second one and
+    /// so on, and the last one for the task of the first.
     Circle(Vec<(Id, Wait<Id>)>),
 }
 
-/// Whether `task` can have this list. `all` are the lists of every task, before this change.
+/// `all` are the lists of every task, before this change.
 pub fn check<Id: Ord + Clone>(
     task: &Id,
     phases: u32,
@@ -172,7 +167,7 @@ pub fn check<Id: Ord + Clone>(
     circle(&all, task).map_or(Ok(()), |circle| Err(Refused::Circle(circle)))
 }
 
-/// The shortest circle that a wait of `task` closes.
+/// The shortest one that a wait of `task` closes.
 ///
 /// One wait needs another if the point it waits for lies behind a step that itself waits. So two
 /// tasks may well wait for each other, as long as no step waits for what comes after it. What is
@@ -221,7 +216,7 @@ fn circle<Id: Ord + Clone>(
     from_each.min_by_key(Vec::len)
 }
 
-/// The tasks that wait for a point of `task` which only a flag gives. Its flag has to stay.
+/// The tasks that wait for a point of `task` which only a flag gives.
 pub fn need_flag<'a, Id: Ord>(all: &'a BTreeMap<Id, Vec<Wait<Id>>>, task: &Id) -> Vec<&'a Id> {
     let needs = |wait: &Wait<Id>| {
         wait.on == *task && matches!(wait.until, Point::FlagSome | Point::FlagEveryone)
@@ -323,21 +318,18 @@ pub fn starts<'a, Id: PartialEq>(
     format!("{step} starts by itself with {account}{once}.{then}")
 }
 
-/// What the next worker of a step starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartsFrom<'a> {
-    /// The newest commit of the base branch, by its name.
+    /// By its name.
     Branch(&'a str),
-    /// The accepted work of the phase before it, by its name.
+    /// Of the phase before it, by its name.
     Phase(&'a str),
-    /// The last save of its own.
     Save,
     /// Where the base branch was when its first worker began, because nothing was saved since.
     Beginning,
 }
 
-/// Which merges that a step waited for are not where it starts, by the titles of their tasks. A
-/// merge brings its code only to the base branch.
+/// By the titles of their tasks. A merge brings its code only to the base branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Without<'a> {
     /// The base branch has the merge, and the start does not.
@@ -378,8 +370,7 @@ impl Without<'_> {
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
-    /// Whether the owner has to decide about the first worker. Waiting for a merge means that its
-    /// code is needed, wherever the step starts.
+    /// Waiting for a merge means that its code is needed, wherever the step starts.
     pub fn needs_owner(&self) -> bool {
         !self.missing.is_empty() || !self.unknown.is_empty()
     }
@@ -434,23 +425,21 @@ fn in_words(point: Point, titles: &[&str]) -> (String, &'static str, &'static st
     (who, are, reached)
 }
 
-/// A step of another task that [`turned`] named, for [`news`].
+/// As [`turned`] named it, for [`news`].
 #[derive(Clone, Copy, Debug)]
 pub struct Affected<'a> {
     pub step: &'a str,
     pub title: &'a str,
-    /// What [`turned`] said: nothing holds it any more, or it waits again.
+    /// False if it waits again.
     pub free: bool,
     /// It runs or left something to decide, so it goes on. See [`crate::phase::went_ahead`].
     pub begun: bool,
 }
 
-/// News about one task, for [`news`].
 #[derive(Clone, Copy, Debug)]
 pub struct About<'a> {
     pub title: &'a str,
     pub news: News,
-    /// The phases that the owner left out.
     pub without: &'a [&'a str],
 }
 
@@ -521,7 +510,7 @@ pub fn accepted(without: &[&str]) -> String {
     format!("accepted, without {}", and(&names))
 }
 
-fn and(parts: &[String]) -> String {
+pub(crate) fn and(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),
@@ -736,8 +725,6 @@ mod tests {
         );
     }
 
-    /// Both directions: a list that is not looser never lets a step start earlier, and one that is
-    /// looser does so in at least one situation.
     #[test]
     fn looser_means_that_some_step_could_start_earlier() {
         const TASKS: usize = 3;
@@ -760,7 +747,6 @@ mod tests {
                     _ => {}
                 }
             }
-            // Every state that the three tasks can be in.
             let mut earlier = false;
             for state in 0..7 * 7 * 7 {
                 let reached = [state % 7, state / 7 % 7, state / 49];
@@ -802,7 +788,6 @@ mod tests {
         let ask = |next: &[Wait<usize>]| check(&0, 3, next, &BTreeMap::new(), find);
         assert_eq!(ask(&[Wait::on(1), Wait::on(2)]), Ok(()));
         assert_eq!(ask(&[Wait::on(0)]), Err(Refused::Itself));
-        // Its own earlier step is no reason to wait either.
         let own = wait(Step::Merging, 0, Point::DesignApproved);
         assert_eq!(ask(&[own]), Err(Refused::Itself));
         assert_eq!(ask(&[Wait::on(3)]), Err(Refused::NoSuchTask(3)));
@@ -1084,7 +1069,6 @@ mod tests {
         assert!(says.starts_with("Merging waits until “A” is done. “A” has no flag"));
     }
 
-    /// The whole way: what is known about a task decides whether another one starts.
     #[test]
     fn nothing_starts_on_what_nobody_knows() {
         let task = Task {

@@ -19,20 +19,19 @@ const SENT_TOO_MUCH: &str = "It sent out more than the log can hold. The rest is
 pub struct Room {
     taken: usize,
     sent_out: usize,
-    /// The log says so already.
     is_full: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fits {
     Yes,
-    /// This line and the later ones are left out, and the log says this instead.
+    /// The later ones are left out too, and the log says this instead.
     Last(LogLine),
     No,
 }
 
 impl Room {
-    /// For a run that has `lines` with `bytes` of text in the log already.
+    /// `lines` and `bytes` are in the log already.
     pub fn with(lines: usize, bytes: usize, is_full: bool) -> Self {
         Self {
             taken: bytes + lines * LINE,

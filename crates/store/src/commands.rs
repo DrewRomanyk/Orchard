@@ -31,6 +31,9 @@ pub enum Refusal {
     /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
     /// it again knowing that.
     StillUnsure,
+    /// The same action was done here since the reading that was on screen. The owner can look again and
+    /// do it once more on purpose.
+    DoneMeanwhile,
     /// Reopen the phase first. Nobody would read this now.
     PhaseDone,
     PhaseBlocked(Blocker),

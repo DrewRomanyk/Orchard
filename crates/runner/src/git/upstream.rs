@@ -1,4 +1,4 @@
-//! The branch outside of this computer that a project's work goes to. Orchard only reads it here.
+//! Orchard only reads the branch here.
 
 use std::{
     fmt,
@@ -15,7 +15,6 @@ use crate::error::{Result, refused};
 /// Orchard's copy has nearly everything already, so this is for a slow network.
 const READING: Duration = Duration::from_secs(60);
 
-/// A branch of a repository elsewhere.
 #[derive(Debug, Clone)]
 pub struct Upstream {
     pub(super) host: String,
@@ -26,7 +25,7 @@ pub struct Upstream {
     pub(super) name: String,
 }
 
-/// The program that gives git the owner's sign-in for one call. Orchard never sees it.
+/// It gives git the owner's sign-in for one call. Orchard never sees it.
 #[derive(Clone)]
 pub struct SignIn {
     /// Such as `gh`, which has to understand `auth git-credential`.
@@ -82,7 +81,7 @@ impl Upstream {
         })
     }
 
-    /// The same branch, read from a folder instead. For tests.
+    /// For tests.
     pub fn stand_in(self, repositories: &Path) -> Self {
         let place = self.address.trim_start_matches("https://");
         let address = repositories.join(place).to_string_lossy().into_owned();
@@ -118,7 +117,7 @@ impl Project {
         read.map_or_else(|| refused("The branch was not read"), Ok)
     }
 
-    /// Git that may reach this one address, with the owner's sign-in for this one call.
+    /// With the owner's sign-in for this one call. Git may reach this one address.
     pub(super) fn toward(&self, to: &Upstream, sign_in: Option<&SignIn>) -> Git {
         let git = self.git();
         if !to.address.starts_with("https://") {

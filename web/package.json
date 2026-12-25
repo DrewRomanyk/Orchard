@@ -12,7 +12,7 @@
     "build": "vite build",
     "test:browser": "vite build && vite build --mode components && playwright test",
     "test:panel": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install webkit && vite build && playwright test --config playwright.panel.config.ts",
-    "test:host": "cargo build --locked -p orchard-host && vite build && vite build --mode components && playwright test --config playwright.host.config.ts"
+    "test:host": "cargo build --locked -p orchard-host --bins --examples && vite build && vite build --mode components && playwright test --config playwright.host.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.10.0",

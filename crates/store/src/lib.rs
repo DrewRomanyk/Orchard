@@ -1,6 +1,7 @@
 mod action_rules;
 mod artifact_actions;
 mod artifact_links;
+mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod board;
@@ -38,7 +39,9 @@ mod who_accepts;
 mod words;
 mod workers;
 
-pub use action_rules::{Allowed, ByRule, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor};
+pub use action_rules::{
+    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
+};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     Wanted, WantedAction,
@@ -47,6 +50,7 @@ pub use artifact_links::{
     About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
     TaskNews, ToContinue, Waiting, WaitsFor,
 };
+pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, EntryView, Kept, OfEvent, OfKind, Seen, ToLook, WholeArtifact,
 };
@@ -503,6 +507,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP VIEW IF EXISTS ran_on").await?;
     }
     if version < ARTIFACTS {
+        rebuild::is_empty(&mut tx).await?;
         for old in [
             "DROP VIEW IF EXISTS phase_facts",
             "DROP VIEW IF EXISTS chosen_events",

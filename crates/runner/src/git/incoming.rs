@@ -1,6 +1,4 @@
-//! An open pull request at the project's place, brought into Orchard's copy at exactly the commit that
-//! GitHub named. All of it can be a stranger's: nothing of it runs, and all of it has an end. See
-//! decision 016.
+//! All of it can be a stranger's: nothing of it runs, and all of it has an end. See decision 016.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -69,7 +67,6 @@ pub struct Incoming {
     /// The branch it is for, which can be another one than the project's.
     pub onto: String,
     pub from: Source,
-    /// The commit that all of this is about.
     pub commit: Commit,
     /// Where it left the branch it is for. What it changes is what changed since.
     pub base: Commit,
@@ -100,7 +97,7 @@ pub struct Changed {
     pub path: String,
     pub how: How,
     pub kind: FileKind,
-    /// A coding tool would follow what it says. See [`steers`].
+    /// See [`steers`].
     pub steers: bool,
 }
 
@@ -122,7 +119,7 @@ pub enum FileKind {
 }
 
 impl Incoming {
-    /// The number of a pull request at `place`, from a link to any of its pages.
+    /// From a link to any of its pages.
     pub fn number(place: &Upstream, link: &str) -> Result<u64> {
         let Upstream {
             host, repository, ..
@@ -159,7 +156,7 @@ impl Incoming {
     }
 }
 
-/// What was fetched for one look, in a folder of its own. It goes with this.
+/// In a folder of its own. It goes with this.
 pub struct Held {
     there: Project,
     commit: Commit,
@@ -172,8 +169,8 @@ impl Drop for Held {
 }
 
 impl Project {
-    /// Reads it. If its commit is gone by then, it asks once more, because somebody may have pushed
-    /// another one in between. This copy gets nothing before [`Project::take_in`].
+    /// If its commit is gone by then, it asks once more, because somebody may have pushed another
+    /// one in between. This copy gets nothing before [`Project::take_in`].
     pub fn read_pull_request(
         &self,
         place: &Upstream,
@@ -233,7 +230,6 @@ impl Project {
         sign_in: &SignIn,
         asked: Asked,
     ) -> Result<std::result::Result<(Incoming, Held), String>> {
-        // This is gone again if anything below fails.
         let held = Held {
             there: Self {
                 dir: self.scratch("incoming"),
@@ -245,7 +241,7 @@ impl Project {
         Ok(read.map(|incoming| (incoming, held)))
     }
 
-    /// Brings the commit of a look into this copy, for good. Safe to repeat.
+    /// For good. Safe to repeat.
     pub fn take_in(&self, held: &Held) -> Result<()> {
         self.take_packs(&held.there.dir.join("objects/pack"))?;
         let name = format!("refs/orchard/incoming/{}", held.commit);
@@ -253,7 +249,7 @@ impl Project {
         Ok(())
     }
 
-    /// An empty repository that knows all that this copy has, so that only what is new arrives.
+    /// It knows all that this copy has, so that only what is new arrives.
     fn lend_to(&self, there: &Self) -> Result<()> {
         let dir = &there.dir;
         there
@@ -267,8 +263,7 @@ impl Project {
         Ok(())
     }
 
-    /// Fetches into this folder and looks at all of it, before anything reaches the copy that nobody
-    /// ever cleans up.
+    /// Looks at all of it before anything reaches the copy that nobody ever cleans up.
     fn look_into(
         &self,
         largest: u64,
@@ -422,9 +417,9 @@ impl Project {
         Ok(())
     }
 
-    /// What changed, folder by folder. Git's own list walks all of it before it says a word, and a
-    /// few folders inside of each other can stand for more than anybody has time or memory for. It
-    /// reads no file, so nothing in one can make this slow.
+    /// Folder by folder. Git's own list walks all of it before it says a word, and a few folders
+    /// inside of each other can stand for more than anybody has time or memory for. It reads no
+    /// file, so nothing in one can make this slow.
     fn changed(&self, largest: u64, base: &Commit, commit: &Commit) -> Result<Vec<Changed>> {
         let until = Instant::now() + LISTING;
         let folder = |of: &Commit| self.tree(of).map(Some);
@@ -552,7 +547,6 @@ impl Project {
     }
 }
 
-/// What GitHub said about it.
 #[derive(Clone)]
 struct Asked {
     title: String,
@@ -605,7 +599,6 @@ impl Asked {
     }
 }
 
-/// By name, as git spells it.
 type Entries = BTreeMap<Vec<u8>, Entry>;
 
 #[derive(PartialEq, Eq)]
@@ -822,7 +815,6 @@ mod tests {
             Git::at(Path::new(&self.place.address)).env("GIT_WORK_TREE", self.at("work"))
         }
 
-        /// Everything in `work`, on top of `parents`.
         fn commit(&self, parents: &[&Commit]) -> Commit {
             let add = self.git().args(["add", "--all"]);
             add.run(b"").unwrap();

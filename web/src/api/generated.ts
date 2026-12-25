@@ -138,6 +138,8 @@ export type ActOnArtifact = {
   input: Array<InputValue>,
   /** `ArtifactSummary.version` on screen. */
   version: string,
+  /** `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused. */
+  reading: number,
   /** `Kind.shown` on screen, so it is a yes to exactly these files. */
   shown: string,
   /** The proposal that it answers, with the state `asks`. The input can be another one. */
@@ -300,8 +302,8 @@ export type Artifact = {
   title: string,
   state: ArtifactState,
   /**
-   * The number of its last reading, which goes up when something in it is different. 0 if
-   * there is none.
+   * The number of its last reading, which goes up when something in it is different, and when
+   * an action was done here. 0 if there is none.
    */
   reading: number,
   fields: Array<ArtifactField>,
@@ -424,6 +426,7 @@ export type ArtifactNews = {
   /** The values of the field in the words of the kind, if it is about one. */
   was?: string | number | boolean,
   is?: string | number | boolean,
+  /** As it was in that reading. */
   entry?: ArtifactEntry,
 };
 
@@ -443,8 +446,8 @@ export type ArtifactSummary = {
   title: string,
   state: ArtifactState,
   /**
-   * The number of its last reading, which goes up when something in it is different. 0 if
-   * there is none.
+   * The number of its last reading, which goes up when something in it is different, and when
+   * an action was done here. 0 if there is none.
    */
   reading: number,
   fields: Array<ArtifactField>,
@@ -733,7 +736,7 @@ export type Condition = {
 };
 
 export type ConditionHere = {
-  /** In words of Orchard's, such as "Test is passed". */
+  /** In words of Orchard's, such as “Test” is “passed”. */
   says: string,
   /** Absent if nobody knows it now. Then it does not hold. */
   holds?: boolean,
@@ -1190,6 +1193,8 @@ export type InboxItem = {
   requestId?: string,
   artifactId?: string,
   actionId?: string,
+  /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
+  why?: string,
 };
 
 /**
@@ -2642,7 +2647,7 @@ export type Run = {
   lastSign?: string,
   endedAt?: string,
   ending?: Ending,
-  /** One line, such as "Usage limit reached until 23:08". */
+  /** One line, such as "The usage limit is reached until 23:08." */
   detail?: string,
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
   setAside?: SetAside,

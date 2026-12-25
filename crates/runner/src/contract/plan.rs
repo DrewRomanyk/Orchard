@@ -1,4 +1,4 @@
-//! What may be in a room that a plugin asks for. `scripts/runner_rules.py` has the same rules.
+//! `scripts/runner_rules.py` has the same rules.
 //!
 //! They catch a plugin that names too much. They hold back no plugin that means harm, because its
 //! program runs as the owner already.
@@ -24,12 +24,10 @@ fn ensure(fits: bool, why: &'static str) -> Fits {
     }
 }
 
-/// One is in the other, or they are the same.
 fn touches(one: &Path, other: &Path) -> bool {
     one.starts_with(other) || other.starts_with(one)
 }
 
-/// As a set, because its order means nothing.
 fn sorted<T: Ord>(all: &[T]) -> Vec<&T> {
     let mut all: Vec<_> = all.iter().collect();
     all.sort();
@@ -57,7 +55,6 @@ pub(crate) fn is_not_home(path: &Path, home: &Path) -> Fits {
     ensure(!is_or_holds(path, home), HOME)
 }
 
-/// Whether `path` is `other`, or a folder above it.
 fn is_or_holds(path: &Path, other: &Path) -> bool {
     let id = |path: &Path| {
         fs::metadata(path)

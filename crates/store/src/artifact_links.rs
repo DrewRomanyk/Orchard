@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Disposition, Pace, RoutePolicy, RunFor, Trigger,
-    artifact::{How, IN_A_ROW, ends_at},
+    artifact::{How, IN_A_ROW, ends_at, has_ended},
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -505,10 +505,19 @@ impl Store {
         now: i64,
     ) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
+        // The clock was set back, and the wait does not get longer by that.
+        sqlx::query(
+            "UPDATE news_waits SET until=until-(since-?1), since=?1
+            WHERE space=?2 AND ended IS NULL AND since>?1",
+        )
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
         let mut ended = Vec::new();
         for wait in waits(&mut tx, space, None, true).await? {
             let over = match wait.ends_at {
-                Some(at) if at <= now => Some(None),
+                Some(at) if has_ended(at, now) => Some(None),
                 // The news that came counts, whatever happened since.
                 Some(_) => None,
                 None => (why_over(&mut tx, space, &wait, usable, now).await?).map(Some),
@@ -1096,15 +1105,16 @@ async fn waits(
     let read = |row: &SqliteRow| {
         let ended: Option<i64> = row.try_get("ended")?;
         let since: i64 = row.try_get("since")?;
+        let until = row.try_get("until")?;
         let came: Option<(i64, i64)> = Option::zip(row.try_get("first")?, row.try_get("last")?);
         // What came before it began to wait counts from then.
         let came = came.filter(|_| ended.is_none());
-        let came = came.map(|(first, last)| ends_at(first.max(since), last.max(since)));
+        let came = came.map(|(first, last)| ends_at(first.max(since), last.max(since), until));
         Ok(NewsWaitView {
             phase: row.try_get("phase")?,
             on: from_json(row.try_get("for_events")?)?,
             since,
-            until: row.try_get("until")?,
+            until,
             ends_at: came,
             ended,
             why: row.try_get("why")?,

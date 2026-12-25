@@ -105,14 +105,29 @@ fn two_looks_make_the_news_that_the_contract_says() {
 
 #[test]
 fn a_wait_ends_when_it_gets_quiet_and_five_minutes_after_the_first_news_at_the_latest() {
-    for (first, last, ends) in [
-        (0, 0, 30_000),
-        (0, 20_000, 50_000),
-        (0, 269_000, 299_000),
-        (0, 299_000, 300_000),
-        (0, 3_000_000, 300_000),
+    const NEVER: i64 = i64::MAX;
+    for (first, last, until, ends) in [
+        (0, 0, NEVER, 30_000),
+        (0, 20_000, NEVER, 50_000),
+        (0, 269_000, NEVER, 299_000),
+        (0, 299_000, NEVER, 300_000),
+        (0, 3_000_000, NEVER, 300_000),
+        (0, 20_000, 40_000, 40_000),
+        (0, 20_000, 60_000, 50_000),
     ] {
-        assert_eq!(ends_at(first, last), ends, "{first} {last}");
+        assert_eq!(ends_at(first, last, until), ends, "{first} {last} {until}");
+    }
+}
+
+#[test]
+fn a_wait_whose_end_is_further_away_than_the_quiet_time_is_over() {
+    for (now, ended) in [
+        (100_000, true),
+        (99_999, false),
+        (70_000, false),
+        (69_999, true),
+    ] {
+        assert_eq!(has_ended(100_000, now), ended, "{now}");
     }
 }
 
@@ -242,6 +257,35 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
         )
         .is_ok()
     );
+}
+
+/// What it means to leave one out is up to the kind, so it can be more than the owner allowed.
+#[test]
+fn an_input_with_a_limit_has_to_be_there() {
+    let optional = Input {
+        optional: true,
+        ..percent()
+    };
+    assert_eq!(check_input(&[optional], &Values::new()), Ok(()));
+    let within = Limit::Within {
+        at_least: None,
+        at_most: Some(5.0),
+    };
+    for (limit, may) in [
+        (Limit::Is(number(5.0)), false),
+        (within, false),
+        (Limit::Open, true),
+    ] {
+        let rule = Choice {
+            conditions: vec![],
+            input: [("percent".into(), limit)].into(),
+            ..steps(Who::Worker, None)
+        };
+        let nothing = Values::new();
+        let said = rule.allows(Asker::Worker, &nothing, &nothing, GOOD);
+        let no = Err(No::Input("percent".into()));
+        assert_eq!(said, if may { Ok(nothing) } else { no });
+    }
 }
 
 #[test]
@@ -499,11 +543,51 @@ fn a_choice_that_makes_no_sense_is_not_saved() {
 
 #[test]
 fn a_choice_and_an_action_read_as_sentences() {
-    let says = |choice: &Choice| says(choice, "Change how many", &[percent()], &titled());
+    let mut fields = titled();
+    fields[0].value_titles = [("passed".to_owned(), "All passed".to_owned())].into();
+    let says = |choice: &Choice, reach| says(choice, reach, "Set the share", &[percent()], &fields);
+    let test = |field: &str, test| Condition {
+        field: field.into(),
+        test,
+    };
+    let by_itself = steps(Who::ByItself, Some(24));
     assert_eq!(
-        says(&steps(Who::ByItself, Some(24))),
-        "By itself: Change how many (Percent: 10 more than People who get it, at most 50), \
-         if Test is passed. Once in 24 hours at most."
+        says(&by_itself, Reach::Task),
+        "Orchard does “Set the share” by itself for this task, with “Percent” 10 above “People who \
+         get it”, at most 50, as soon as “Test” is “All passed”. It does it for exactly the version \
+         that it checked, and once for each version, at most every 24 hours."
+    );
+    let fixed = Choice {
+        conditions: vec![
+            test("percent", Test::AtLeast(5.0)),
+            test("percent", Test::Is(number(7.0))),
+            test("test", Test::Is(word("not_run"))),
+        ],
+        input: [("percent".to_owned(), Limit::Is(number(25.0)))].into(),
+        ..steps(Who::ByItself, Some(1))
+    };
+    assert_eq!(
+        says(&fixed, Reach::Project),
+        "Orchard does “Set the share” by itself, with “25” as “Percent”, as soon as “People who get \
+         it” is at least 5, “People who get it” is 7 and “Test” is “not run”. It does it for exactly \
+         the version that it checked, and once for each version, at most every hour."
+    );
+    assert_eq!(
+        says(&steps(Who::Owner, None), Reach::Artifact),
+        "“Set the share” waits for you each time for this one."
+    );
+    let within = Limit::Within {
+        at_least: Some(5.0),
+        at_most: Some(50.0),
+    };
+    let lead = Choice {
+        input: [("percent".to_owned(), within)].into(),
+        ..steps(Who::Lead, Some(24))
+    };
+    assert_eq!(
+        says(&lead, Reach::Project),
+        "The Lead may do “Set the share” without asking you, with “Percent” at least 5 and at most \
+         50, if “Test” is “All passed”, at most every 24 hours. Otherwise it is a draft for you."
     );
     let any = Choice {
         conditions: vec![],
@@ -511,8 +595,9 @@ fn a_choice_and_an_action_read_as_sentences() {
         ..steps(Who::Worker, None)
     };
     assert_eq!(
-        says(&any),
-        "The worker may: Change how many (Percent: open)."
+        says(&any, Reach::Project),
+        "The worker of a linked task may do “Set the share” without asking you, with any “Percent”. \
+         Otherwise it is a draft for you."
     );
     let sentence = "{percent} % get {it}, {percent} %.";
     let given = of([("percent", number(25.0))]);

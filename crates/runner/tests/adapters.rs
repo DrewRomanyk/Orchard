@@ -852,11 +852,11 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
         r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#,
-        r#"{"type":"result","subtype":"success","is_error":true,"result":"Permission denied"}"#,
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}"#,
     ] {
         reader.line(Stream::Out, line.as_bytes());
     }
-    assert_eq!(failure(reader.end(DONE)), Failure::PermissionDenied);
+    assert_eq!(failure(reader.end(DONE)), Failure::SignedOut);
     // A later short pause must not get the reset time of the old limit.
     for line in [
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":5}}"#,
@@ -1427,32 +1427,415 @@ fn antigravity_output() {
     assert_eq!(failure(ending), Failure::Unknown);
 }
 
+/// Every tool gives an error in words somewhere. Each gets the same sorting, and never says more than
+/// "it looks like".
 #[test]
 fn failures_are_sorted_by_their_text() {
+    let limit = |resets: Option<&str>| Failure::UsageLimit {
+        resets: resets.map(|when| Reset::Said(when.into())),
+    };
     let cases = [
-        ("Not logged in · Please run /login", Failure::SignedOut),
-        ("unexpected status 401 Unauthorized", Failure::SignedOut),
+        // "refused" is no refusal.
+        ("Connection refused", Failure::Connection),
+        ("Connection refused (os error 61)", Failure::Connection),
+        (
+            "Unable to connect to API (ECONNREFUSED)",
+            Failure::Connection,
+        ),
+        ("Connection reset by peer", Failure::Connection),
+        (
+            "getaddrinfo ENOTFOUND api.example.test",
+            Failure::Connection,
+        ),
+        (
+            "error sending request for url (https://api.example.test/v1/responses)",
+            Failure::Connection,
+        ),
         ("stream disconnected before completion", Failure::Connection),
+        ("API Error: 500 Internal server error", Failure::Connection),
+        (
+            "unexpected status 503 Service Unavailable",
+            Failure::Connection,
+        ),
+        (
+            "exceeded retry limit, last status: 429 Too Many Requests",
+            Failure::Connection,
+        ),
         (
             "Selected model is at capacity. Please try again.",
             Failure::Connection,
         ),
+        ("Not logged in · Please run /login", Failure::SignedOut),
+        ("unexpected status 401 Unauthorized", Failure::SignedOut),
+        (
+            "Your access token could not be refreshed. Please log out and sign in again.",
+            Failure::SignedOut,
+        ),
+        (
+            "The tool command was auto-denied",
+            Failure::PermissionDenied,
+        ),
         ("Your request was flagged", Failure::Refusal),
-        ("Something new", Failure::Unknown),
+        (
+            "This content was flagged for possible biological risk.",
+            Failure::Refusal,
+        ),
+        (
+            "This model's safeguards flagged this message.",
+            Failure::Refusal,
+        ),
+        ("This appears to violate our Usage Policy", Failure::Refusal),
         (
             "You've hit your session limit · resets 3:45pm",
-            Failure::UsageLimit {
-                resets: Some(Reset::Said("3:45pm".into())),
-            },
+            limit(Some("3:45pm")),
         ),
-        ("Quota exceeded", Failure::UsageLimit { resets: None }),
+        ("You've hit your limit", limit(None)),
+        ("You've hit your Opus limit", limit(None)),
+        ("You've hit your monthly spend limit", limit(None)),
+        ("Usage limit reached (429 Too Many Requests)", limit(None)),
+        ("individual quota reached", limit(None)),
+        (
+            "Quota exceeded. Check your plan and billing details.",
+            limit(None),
+        ),
+        // These only sound like something above.
+        ("Something new", Failure::Unknown),
+        ("No space left on device (os error 28)", Failure::Unknown),
+        ("Disk quota exceeded (os error 122)", Failure::Unknown),
+        ("Permission denied", Failure::Unknown),
+        ("Permission denied (os error 13)", Failure::Unknown),
+        ("[Errno 13] Permission denied: '/work/a'", Failure::Unknown),
+        ("/home/somebody/notes: Permission denied", Failure::Unknown),
+        (
+            "git@example.test: Permission denied (publickey).",
+            Failure::Unknown,
+        ),
+        ("EACCES: permission denied, open 'a.txt'", Failure::Unknown),
+        (
+            "Resource temporarily unavailable (os error 35)",
+            Failure::Unknown,
+        ),
+        ("The command timed out", Failure::Unknown),
+        ("Could not read the design index", Failure::Unknown),
+        ("407 Proxy Authentication Required", Failure::Unknown),
+        ("MCP server notes: 401 Unauthorized", Failure::Unknown),
+        ("MCP server notes: connection closed", Failure::Unknown),
+        (
+            "dial tcp 127.0.0.1:4100: connect: connection refused",
+            Failure::Unknown,
+        ),
+        ("Your account was flagged", Failure::Unknown),
+        (
+            "error: 3 lines were flagged by the linter",
+            Failure::Unknown,
+        ),
+        ("You hit your context window limit", Failure::Unknown),
+        // An MCP server or a plugin has a sign-in and a connection of its own.
+        (
+            "OAuth refresh token was rejected: 401 Unauthorized",
+            Failure::Unknown,
+        ),
+        (
+            "Failed to refresh token for notes: please sign in again",
+            Failure::Unknown,
+        ),
+        (
+            "Failed to refresh token for notes: connection refused",
+            Failure::Unknown,
+        ),
+        ("Failed to load plugins: 401 Unauthorized", Failure::Unknown),
+        // Two reasons fit, so nobody knows. A lost connection is one of them.
+        ("Unauthorized: usage limit reached", Failure::Unknown),
+        (
+            "Not logged in: error sending request for url (https://auth.example.test/oauth/token)",
+            Failure::Unknown,
+        ),
+        ("Usage limit reached: connection refused", Failure::Unknown),
+        (
+            "Usage limit reached: dial tcp 127.0.0.1:4100: connection refused",
+            Failure::Unknown,
+        ),
+        // Only the connection is the reason here. What it was for says nothing.
+        (
+            "Failed to refresh token: error sending request for url \
+             (https://auth.example.test/oauth/token)",
+            Failure::Connection,
+        ),
+        (
+            "Failed to refresh token: Connection refused (os error 61)",
+            Failure::Connection,
+        ),
+        (
+            "failed to fetch usage limit: connection refused",
+            Failure::Connection,
+        ),
     ];
-    for (said, expected) in cases {
-        let mut reader = Codex::installed("").reader();
-        let event = serde_json::json!({ "type": "turn.failed", "error": { "message": said } });
-        reader.line(Stream::Out, event.to_string().as_bytes());
-        assert_eq!(failure(reader.end(DONE)), expected, "{said}");
+    type Fail = fn(&str) -> (Stream, String);
+    let ways: [(&dyn Adapter, Fail); 6] = [
+        (&Codex::installed(""), |said| {
+            let event = serde_json::json!({ "type": "turn.failed", "error": { "message": said } });
+            (Stream::Out, event.to_string())
+        }),
+        (&Codex::installed(""), |said| {
+            let event = serde_json::json!({ "type": "error", "message": said });
+            (Stream::Out, event.to_string())
+        }),
+        (&Claude::installed(""), |said| {
+            let event = serde_json::json!({
+                "type": "result", "subtype": "success", "is_error": true, "result": said,
+            });
+            (Stream::Out, event.to_string())
+        }),
+        (&Claude::installed(""), |said| (Stream::Err, said.into())),
+        (&antigravity(), |said| {
+            let result = serde_json::json!({ "status": "ERROR", "error": said });
+            let event = serde_json::json!({ "event": "result", "result": result });
+            (Stream::Out, event.to_string())
+        }),
+        (&antigravity(), |said| (Stream::Err, said.into())),
+    ];
+    for (tool, way) in ways {
+        for (said, expected) in &cases {
+            let mut reader = tool.reader();
+            let (stream, line) = way(said);
+            reader.line(stream, line.as_bytes());
+            let ending = reader.end(DONE);
+            let Ending::Failed {
+                failure,
+                sure,
+                detail,
+            } = ending
+            else {
+                panic!("{ending:?}");
+            };
+            let which = format!("{:?}: {said}", tool.kind());
+            assert_eq!(&failure, expected, "{which}");
+            assert!(!sure, "{which}");
+            assert!(detail.contains(said), "{which}: {detail}");
+        }
     }
+}
+
+#[test]
+fn a_code_of_the_tool_counts_more_than_its_words() {
+    let failed = |tool: &dyn Adapter, lines: &[Value]| {
+        let mut reader = tool.reader();
+        for line in lines {
+            reader.line(Stream::Out, line.to_string().as_bytes());
+        }
+        match reader.end(DONE) {
+            Ending::Failed { failure, sure, .. } => (failure, sure),
+            other => panic!("{other:?}"),
+        }
+    };
+    let claude = Claude::installed("");
+    let limit = Failure::UsageLimit { resets: None };
+    for (code, said, expected) in [
+        (
+            "authentication_failed",
+            "Connection refused",
+            (Failure::SignedOut, true),
+        ),
+        (
+            "billing_error",
+            "Credit balance is too low",
+            (limit.clone(), true),
+        ),
+        ("overloaded", "Not logged in", (Failure::Connection, true)),
+        ("server_error", "Oh no", (Failure::Connection, true)),
+        // Whether that is a pause or a limit, only its words say.
+        ("rate_limit", "Slow down", (Failure::Connection, false)),
+        ("rate_limit", "You've hit your weekly limit", (limit, false)),
+        // Signing in again would not help.
+        (
+            "oauth_org_not_allowed",
+            "Please run /login",
+            (Failure::Unknown, true),
+        ),
+        (
+            "account_on_hold",
+            "Please sign in",
+            (Failure::Unknown, true),
+        ),
+        (
+            "a_new_one",
+            "Connection refused",
+            (Failure::Connection, false),
+        ),
+    ] {
+        let lines = [
+            serde_json::json!({ "type": "assistant", "error": code, "message": { "content": [] } }),
+            serde_json::json!({
+                "type": "result", "subtype": "success", "is_error": true, "result": said,
+            }),
+        ];
+        assert_eq!(failed(&claude, &lines), expected, "{code}");
+    }
+    // It can also mean that this account may not do it, and the tool says so itself.
+    for said in [
+        "Please run /login · API Error: 403 Forbidden",
+        "Please run /login. If your sign-in is current, ask your admin about your access.",
+    ] {
+        let lines = [
+            serde_json::json!({
+                "type": "assistant", "error": "authentication_failed", "message": { "content": [] },
+            }),
+            serde_json::json!({
+                "type": "result", "subtype": "success", "is_error": true, "result": said,
+            }),
+        ];
+        assert_eq!(
+            failed(&claude, &lines),
+            (Failure::SignedOut, false),
+            "{said}"
+        );
+    }
+    let refusal = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "stop_reason": "refusal",
+        "result": "Connection refused",
+    });
+    assert_eq!(failed(&claude, &[refusal]), (Failure::Refusal, true));
+    let no_token = "provider auth command `orchard` exited with status 1";
+    let no_token = serde_json::json!({ "type": "turn.failed", "error": { "message": no_token } });
+    let codex = Codex::installed("");
+    assert_eq!(failed(&codex, &[no_token]), (Failure::SignedOut, true));
+}
+
+/// Some results of Claude Code have no text, only a list of what went wrong.
+#[test]
+fn the_errors_in_a_result_of_claude_code_are_shown() {
+    let ending = |event: Value| {
+        let mut reader = Claude::installed("").reader();
+        reader.line(Stream::Out, event.to_string().as_bytes());
+        reader.end(DONE)
+    };
+    let result = |errors: Value| {
+        serde_json::json!({
+            "type": "result", "subtype": "error_during_execution", "is_error": true,
+            "errors": errors,
+        })
+    };
+    let unsure = |failure, detail: &str| Ending::Failed {
+        failure,
+        sure: false,
+        detail: detail.into(),
+    };
+    assert_eq!(
+        ending(result(serde_json::json!(["Not logged in"]))),
+        unsure(Failure::SignedOut, "Not logged in")
+    );
+    // Nobody knows which of them ended it.
+    assert_eq!(
+        ending(result(serde_json::json!(["Not logged in", "", "It broke"]))),
+        unsure(Failure::Unknown, "Not logged in; It broke")
+    );
+    for nothing in [Value::Null, serde_json::json!([]), serde_json::json!([""])] {
+        assert_eq!(
+            ending(result(nothing)),
+            unsure(Failure::Unknown, "error_during_execution")
+        );
+    }
+    let mut both = result(serde_json::json!(["It broke"]));
+    both["result"] = "Not logged in".into();
+    assert_eq!(ending(both), unsure(Failure::SignedOut, "Not logged in"));
+}
+
+/// An error that a tool got over, or that it only complained about, does not explain the end.
+#[test]
+fn an_error_before_other_work_or_a_signal_is_no_reason() {
+    let codex = Codex::installed("");
+    let claude = Claude::installed("");
+    let antigravity = antigravity();
+    let went_on: [(&dyn Adapter, &str); 9] = [
+        (
+            &codex,
+            r#"{"type":"item.started","item":{"type":"command_execution","command":"ls"}}"#,
+        ),
+        (
+            &codex,
+            r#"{"type":"item.updated","item":{"type":"todo_list","items":[]}}"#,
+        ),
+        (
+            &codex,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Going on"}}"#,
+        ),
+        (
+            &claude,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#,
+        ),
+        (
+            &claude,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"a.txt"}]}}"#,
+        ),
+        (
+            &antigravity,
+            r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE"}}"#,
+        ),
+        (
+            &antigravity,
+            r#"{"event":"step_update","step_update":{"step_type":"tool","state":"DONE"}}"#,
+        ),
+        (
+            &antigravity,
+            r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR"}}"#,
+        ),
+        (
+            &antigravity,
+            r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"Go"}}"#,
+        ),
+    ];
+    let unknown = |detail: &str| Ending::Failed {
+        failure: Failure::Unknown,
+        sure: false,
+        detail: detail.into(),
+    };
+    let broke = Exit {
+        code: Some(101),
+        signal: None,
+    };
+    for (tool, went_on) in went_on {
+        for early in ["unexpected status 401 Unauthorized", "Something new"] {
+            let mut reader = tool.reader();
+            reader.line(Stream::Err, early.as_bytes());
+            reader.line(Stream::Out, went_on.as_bytes());
+            assert_eq!(
+                reader.end(broke),
+                unknown(&format!(
+                    "It ended with code 101 without a result. Earlier it said: {early}"
+                )),
+                "{went_on}"
+            );
+
+            // The last word counts then.
+            reader.line(Stream::Err, b"thread 'main' panicked");
+            assert_eq!(
+                reader.end(broke),
+                unknown("It ended with code 101 without a result: thread 'main' panicked"),
+                "{went_on}"
+            );
+        }
+    }
+    for tool in &tools()[..3] {
+        for (code, signal) in [(Some(137), None), (None, Some(9))] {
+            let mut reader = tool.reader();
+            reader.line(Stream::Err, b"Connection refused");
+            assert_eq!(
+                reader.end(Exit { code, signal }),
+                unknown("It was ended by signal 9. Earlier it said: Connection refused"),
+                "{:?}",
+                tool.kind()
+            );
+        }
+    }
+    // An item of Codex can be an error itself, and then nothing went on.
+    let mut reader = codex.reader();
+    reader.line(Stream::Err, b"Not logged in");
+    for state in ["started", "completed"] {
+        let item = serde_json::json!({ "type": "error", "message": "No" });
+        let event = serde_json::json!({ "type": format!("item.{state}"), "item": item });
+        reader.line(Stream::Out, event.to_string().as_bytes());
+    }
+    assert_eq!(failure(reader.end(broke)), Failure::SignedOut);
 }
 
 #[test]

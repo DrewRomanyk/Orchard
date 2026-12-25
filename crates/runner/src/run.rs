@@ -54,7 +54,7 @@ const OVERDUE: Duration = Duration::from_secs(10);
 /// How many looks in a row may find that somebody made the guard stand still.
 const STARVED: u32 = 3;
 
-/// Everything needed to start one program. The environment is exactly what is listed.
+/// The environment is exactly what is listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Launch {
     pub program: PathBuf,
@@ -78,7 +78,6 @@ pub enum Event {
     Line(LogLine),
     /// The tool wrote something, also if none of it becomes a line or the log is full.
     Sign,
-    /// The tool named the model that works.
     Answered(Answered),
     /// Always the last event, and always sent.
     Ended(Ended),
@@ -237,8 +236,7 @@ impl Run {
         &self.recorded
     }
 
-    /// Asks the whole group to stop, forces it after `grace`, and waits for the outcome.
-    /// Only a confirmed stop means that nothing of the group is left.
+    /// Forces it after `grace`. Only a confirmed stop means that nothing of the group is left.
     pub fn stop(&self, grace: Duration) -> Stopped {
         let mut state = self.ask(grace);
         loop {
@@ -267,7 +265,7 @@ fn lock(state: &Mutex<Progress>) -> std::sync::MutexGuard<'_, Progress> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Owns the process. One thread reads, waits and stops, so these cannot get in each other's way.
+/// One thread reads, waits and stops, so these cannot get in each other's way.
 struct Watcher {
     child: Child,
     /// Held open: the guard takes its end as the end of the Host.
@@ -348,6 +346,7 @@ impl Watcher {
         let ending = match asked {
             _ if self.log.overrun => Ending::Failed {
                 failure: Failure::Unknown,
+                sure: false,
                 detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
             },
             Some(_) => Ending::Stopped,
@@ -529,7 +528,6 @@ struct Log {
     /// The worker's own.
     folder: PathBuf,
     room: Room,
-    /// It sent out more than the log can hold.
     overrun: bool,
     signed: Option<Instant>,
 }

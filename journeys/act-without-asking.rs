@@ -102,7 +102,7 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
     assert!(host.refused(&desk.at(""), &no).1.contains("Percent"));
 
     let there = desk.let_act("by_itself", if_passed(50));
-    let says = "By itself";
+    let says = "Orchard does “Change how many people get it” by itself, with";
     assert!(
         text(&there["rules"][0]["says"]).starts_with(says),
         "{there}"
@@ -114,7 +114,7 @@ fn by_itself_it_happens_once_for_what_orchard_saw_right_before() {
     // Nobody knows the result of the test, and that is no yes.
     let shown = host.get(&at(&artifact, ""));
     let test = &shown["rules"][0]["conditions"][0];
-    assert_eq!(test["says"], "Test is passed", "{shown}");
+    assert_eq!(test["says"], "“Test” is “passed”", "{shown}");
     assert_eq!(test.get("holds"), None, "{shown}");
 
     // Somebody changes it in the moment after Orchard looked.
@@ -240,7 +240,11 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
         (&one["by"], &one["decidedBy"]),
         (&json!("agent"), &json!("Drew"))
     );
-    assert!(text(&one["rule"]).starts_with("The worker may"), "{one}");
+    assert_eq!(
+        one["rule"],
+        "The worker of a linked task may do “Change how many people get it” without asking you, with \
+         “Percent” at most 30, if “State” is “on”. Otherwise it is a draft for you."
+    );
     assert_eq!(propose(id, "40")["state"], "asks", "it is too much");
 
     // One that the agent linked itself waits until the owner has seen it.
@@ -256,7 +260,7 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     // The kind says what every rule needs. Nobody chose it here, and the owner reads it.
     let there = host.get(&desk.at(""));
     let says = text(&there["rules"][0]["says"]);
-    assert!(says.contains("State is on"), "{says}");
+    assert!(says.contains("“State” is “on”"), "{says}");
     desk.outside
         .change("other", |switch| switch["on"] = false.into());
     assert_eq!(propose(&other["artifact"], "23")["state"], "asks");
@@ -265,11 +269,182 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     assert_eq!(own["state"], "did", "the owner's own tap needs none of it");
 
     // An exception for one artifact counts more than the choice for the project.
-    desk.let_act("owner", json!({"artifactId": id}));
+    let there = desk.let_act("owner", json!({"artifactId": id}));
+    let mut rules = there["rules"].as_array().unwrap().iter();
+    let here = rules.find(|rule| rule["artifactId"] == *id).unwrap();
+    let says = "“Change how many people get it” waits for you each time for this one.";
+    assert_eq!(here["says"], says);
     assert_eq!(propose(id, "22")["state"], "asks");
     assert_eq!(desk.outside.says("new-menu")["percent"], 20);
     assert_eq!(desk.acts(), 3);
     desk.host.stop();
+}
+
+/// What a rule waits for can be there since the last look, and the next one by itself is a minute away.
+#[test]
+fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let run = host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let passes = |version: &Value| {
+        desk.outside.change("new-menu", |switch| {
+            switch["test"] = json!({"about": version, "says": "passed"});
+        });
+    };
+    passes(&artifact["version"]);
+    desk.let_act("by_itself", if_passed(50));
+    let shown = desk.until_acted(&artifact, 1);
+    assert_eq!(shown["actions"][0]["state"], "did", "{shown}");
+
+    // It has another version now, for which no test ran.
+    desk.outside
+        .change("new-menu", |switch| switch["owner"] = "Lee".into());
+    let there = look(host, &artifact);
+    passes(&there["version"]);
+    let read = json!({"artifact": artifact["id"], "look": true});
+    call(&desk.outside.place, run, "read_artifact", &read).unwrap();
+    desk.until_acted(&artifact, 2);
+}
+
+/// The look before an action takes a while, and everything can end meanwhile.
+#[test]
+fn nothing_runs_for_a_right_that_ended_during_the_look() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write a.txt One\nhang\n");
+    let mut hold = None;
+    let desk = Desk::open(outside, |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let run = host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    desk.let_act("worker", json!({}));
+    let ask = |tool: &str, given: Value| call(&desk.outside.place, run, tool, &given);
+    let read = json!({"artifact": artifact["id"], "look": true});
+    let there = ask("read_artifact", read).unwrap();
+    let wanted = json!({"artifact": artifact["id"], "action": "set_percent",
+        "input": [{"name": "percent", "value": "20"}], "reading": there["reading"], "why": "It is time."});
+    hold.on();
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| ask("propose_action", wanted));
+        hold.until_there();
+        let stop = json!({"generation": run["run"]["generation"]});
+        host.tap(&format!("/api/phases/{}/stop", text(&run["id"])), &stop);
+        host.until(&desk.task, "Implement", |phase| {
+            phase["status"] != "working"
+        });
+        hold.go_on();
+        let _ = asked.join().unwrap();
+    });
+    let shown = host.get(&at(&artifact, ""));
+    assert_eq!(shown["actions"][0]["state"], "asks", "{shown}");
+
+    // The owner takes the yes to the files back.
+    desk.passes(&artifact);
+    hold.on();
+    desk.let_act("by_itself", if_passed(50));
+    hold.until_there();
+    let yes_at = switch::shown(host)["yesAt"].clone();
+    host.tap(&format!("{KIND}/take-back"), &json!({ "at": yes_at }));
+    hold.go_on();
+    let one = until("refused", || {
+        let shown = host.get(&at(&artifact, ""));
+        let ended = |one: &&Value| one["by"] == "rule" && one["state"] != "running";
+        let mut actions = shown["actions"].as_array().unwrap().iter();
+        actions.find(ended).cloned()
+    });
+    assert_eq!(one["state"], "refused", "{one}");
+    assert!(text(&one["says"]).contains("You did not agree"), "{one}");
+    assert_eq!(desk.acts(), 0);
+    assert_eq!(desk.outside.says("new-menu")["percent"], 10);
+}
+
+#[test]
+fn nobody_else_acts_between_the_look_and_the_action() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let shown = desk.passes(&artifact);
+    hold.on();
+    desk.let_act("by_itself", if_passed(50));
+    hold.until_there();
+    std::thread::scope(|scope| {
+        let taps = scope.spawn(|| host.refused(&at(&artifact, "/act"), &to(host, &shown, 20)));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(desk.acts(), 0, "the tap came in between");
+        hold.go_on();
+        assert_eq!(taps.join().unwrap().0, 409);
+    });
+    let shown = desk.until_acted(&artifact, 1);
+    assert_eq!(shown["actions"][0]["by"], "rule", "{shown}");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+}
+
+/// The look that the rule itself makes is cut off, so nobody knows whether it is still right. The one
+/// before that is the look at a new rule.
+#[test]
+fn nothing_begins_while_orchard_stops() {
+    let outside = Outside::new();
+    let [slow, first, here] =
+        ["slow", "slow.first", "slow.here"].map(|name| outside.place.path(name));
+    outside.rewrite("main.mjs", |text| {
+        let waits = format!(
+            "const {{ existsSync }} = await import(\"node:fs\");\n\
+             if (asked.question === \"look\" && existsSync({slow})) {{\n\
+             if (existsSync({first})) {{\nwriteFileSync({here}, \"\");\n\
+             await new Promise((go) => setTimeout(go, 20000));\n}}\n\
+             writeFileSync({first}, \"\");\n}}\nswitch (asked.question) {{",
+            slow = json!(slow),
+            first = json!(first),
+            here = json!(here)
+        );
+        text.replace("switch (asked.question) {", &waits)
+    });
+    let desk = Desk::open(outside, Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.passes(&artifact);
+    fs::write(&slow, "").unwrap();
+    desk.let_act("by_itself", if_passed(50));
+    until("looks", || here.exists().then_some(()));
+    let Desk { host, outside, .. } = desk;
+    host.stop();
+    let rows = outside.place.rows("SELECT state FROM artifact_actions");
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
+/// A program can repeat its token wherever it says something.
+#[test]
+fn no_word_of_a_program_shows_its_token() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        let token = "\"token\": [\"printf\", \"made-up-secret-12345\"], \"icon\"";
+        text.replacen("\"icon\"", token, 1)
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "switch (asked.question) {",
+            "if (asked.question === \"look\") {\n\
+             const why = `The server refused ${process.env.ORCHARD_TOKEN}`;\n\
+             for (const { id } of asked.artifacts) console.log(JSON.stringify({ id, unknown: why }));\n\
+             console.log(JSON.stringify({ done: true }));\nprocess.exit();\n}\n\
+             switch (asked.question) {",
+        )
+    });
+    let desk = Desk::open(outside, Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    assert_eq!(artifact["why"], "The server refused (a token)");
 }
 
 #[test]

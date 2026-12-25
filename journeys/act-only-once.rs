@@ -1,0 +1,866 @@
+//! What is done outside is done once for what somebody saw, and rules stop where the owner has to look
+//! again. The kind, its program and the workers are stand-ins.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use desk::*;
+use orchard_core::artifact::{
+    Asker, Choice, Condition, IN_A_ROW, Limit, No, Test, Value, Values, Who,
+};
+use orchard_store::{
+    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Draft, Ending,
+    LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal, RulePlace,
+    Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
+};
+use outside::{Letter, link, see};
+use sqlx::Result;
+
+const SEND: &str = "send";
+
+fn words() -> ActionWords {
+    ActionWords {
+        title: "Send it".into(),
+        changes: "It is on its way.".into(),
+        protects: "The letter is the one that you saw.".into(),
+        risk: None,
+        acts_as: None,
+        seen_by_others: true,
+        can_be_undone: false,
+    }
+}
+
+fn pages(pages: i64) -> Values {
+    Values::from([("pages".into(), Value::Number(pages as f64))])
+}
+
+/// Everybody who may, may send one that is signed.
+fn if_signed(who: Who) -> Choice {
+    let input = match who {
+        Who::ByItself => Limit::Is(Value::Number(1.0)),
+        _ => Limit::Open,
+    };
+    Choice {
+        who,
+        conditions: vec![Condition {
+            field: "signed".into(),
+            test: Test::Is(Value::YesNo(true)),
+        }],
+        input: BTreeMap::from([("pages".into(), input)]),
+        every_hours: None,
+    }
+}
+
+fn signed(draft: i64) -> Letter {
+    Letter {
+        draft,
+        signed: true,
+        ..Letter::default()
+    }
+}
+
+/// A letter that is signed, and the task that it belongs to.
+struct Post {
+    desk: Desk,
+    kind: OfKind,
+    task: String,
+    ids: LinkIds,
+}
+
+impl Post {
+    async fn open() -> Result<Self> {
+        let desk = Desk::open().await?;
+        let task = desk.ready("Write to the baker").await?;
+        let ids = link(&desk.store, "home", outside::letter("one", &task)).await?;
+        let post = Self {
+            desk,
+            kind: outside::letters("files"),
+            task,
+            ids,
+        };
+        post.see(&signed(1)).await?;
+        Ok(post)
+    }
+
+    async fn see(&self, letter: &Letter) -> Result<()> {
+        see(&self.desk.store, "home", &self.ids.artifact, 1, letter).await?;
+        Ok(())
+    }
+
+    async fn reading(&self) -> Result<i64> {
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        Ok(there.unwrap().artifact.reading)
+    }
+
+    async fn let_act(&self, who: Who) -> Result<()> {
+        let project = &self.desk.project;
+        let rules = self.desk.store.rules("home", project).await?;
+        let new = NewRule {
+            kind: "letter",
+            action: SEND,
+            place: RulePlace::Project,
+            choice: Some(&if_signed(who)),
+            says: "If it is signed",
+            digest: &self.kind.digest,
+            was: rules.first().map_or(0, |rule| rule.number),
+        };
+        done(self.desk.store.set_rule(tap(), project, new, 1).await?);
+        Ok(())
+    }
+
+    /// The owner taps at what was on screen at this reading.
+    async fn taps(&self, reading: i64, draft: Option<&str>) -> Result<Tapped<String>> {
+        self.taps_for(SEND, reading, draft).await
+    }
+
+    async fn taps_for(
+        &self,
+        action: &str,
+        reading: i64,
+        draft: Option<&str>,
+    ) -> Result<Tapped<String>> {
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        let new = NewAction {
+            artifact: &self.ids.artifact,
+            action,
+            input: &pages(1),
+            version: &there.unwrap().artifact.version,
+            reading,
+            digest: &self.kind.digest,
+            fields: &self.kind.fields,
+            words: &words(),
+            operation: &outside::request(),
+            proposal: draft,
+            again_of: None,
+        };
+        self.desk.store.begin_action(tap(), new, 1).await
+    }
+
+    async fn ends(&self, id: &str, state: ActionState) -> Result<()> {
+        let end = ActionEnd {
+            state,
+            says: "",
+            version: None,
+            entry: None,
+            made: None,
+        };
+        assert!(self.desk.store.end_action("home", id, end, 1).await?);
+        Ok(())
+    }
+
+    async fn wants(&self, worker: &Worker) -> Result<String> {
+        let call = outside::request();
+        let wanted = WantedAction {
+            artifact: &self.ids.artifact,
+            action: SEND,
+            input: &pages(1),
+            reading: self.reading().await?,
+            digest: &self.kind.digest,
+            words: &words(),
+            why: "It is ready.",
+            call: &call,
+        };
+        match self.desk.store.propose_action(worker, wanted, 1).await? {
+            Wanted::There(id) => Ok(id),
+            other => panic!("no draft: {other:?}"),
+        }
+    }
+
+    /// Without a draft it happens by itself.
+    async fn by_rule(&self, draft: Option<Draft<'_>>, now: i64) -> Result<Allowed> {
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
+        let look = look.bind(&self.ids.artifact);
+        let look = look.fetch_one(&self.desk.raw).await?;
+        self.by_rule_after(look, draft, now).await
+    }
+
+    async fn by_rule_after(
+        &self,
+        look: i64,
+        draft: Option<Draft<'_>>,
+        now: i64,
+    ) -> Result<Allowed> {
+        let wanted = ByRule {
+            look,
+            what: ToActFor {
+                artifact: &self.ids.artifact,
+                action: SEND,
+                task: &self.task,
+                draft,
+            },
+            kind: &self.kind,
+            operation: &outside::request(),
+            words: &|_| Ok(words()),
+        };
+        self.desk.store.begin_by_rule("home", wanted, now).await
+    }
+
+    async fn lead(&self) -> Result<Worker> {
+        let (desk, store, order) = (&self.desk, &self.desk.store, order());
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+        done(lead.await?);
+        // It starts for a question.
+        desk.ask(&desk.ready("Elsewhere").await?).await?;
+        let lead = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
+        match lead.await? {
+            LeadStarted::New(lead) => Ok(lead.worker),
+            other => panic!("no Lead: {other:?}"),
+        }
+    }
+}
+
+fn of<'a>(id: &'a str, worker: &'a Worker) -> Draft<'a> {
+    Draft {
+        id,
+        asker: Asker::Worker,
+        worker,
+    }
+}
+
+fn began(allowed: Allowed) -> String {
+    match allowed {
+        Allowed::Now { id, .. } => id,
+        other => panic!("not allowed: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
+    let post = Post::open().await?;
+    let done_meanwhile = Tapped::Refused(Refusal::DoneMeanwhile);
+    let screen = post.reading().await?;
+    let first = done(post.taps(screen, None).await?);
+    post.ends(&first, ActionState::Did).await?;
+    assert_eq!(post.taps(screen, None).await?, done_meanwhile);
+    // Nobody saw a reading that does not exist yet.
+    let ahead = post.taps(post.reading().await? + 1, None).await?;
+    assert_eq!(ahead, Tapped::Refused(Refusal::Outdated));
+    let other = post.taps_for("print", screen, None).await?;
+    post.ends(&done(other), ActionState::Did).await?;
+
+    // Who looked again does it a second time on purpose. One that did nothing is no reason to look.
+    let screen = post.reading().await?;
+    let second = done(post.taps(screen, None).await?);
+    post.ends(&second, ActionState::Refused).await?;
+    let third = done(post.taps(screen, None).await?);
+    post.ends(&third, ActionState::Unsure).await?;
+    let unsure = Tapped::Refused(Refusal::StillUnsure);
+    assert_eq!(post.taps(screen, None).await?, unsure);
+    let settled = post.desk.store.settle_action(tap(), &third, true);
+    done(settled.await?);
+    assert_eq!(post.taps(screen, None).await?, done_meanwhile);
+    done(post.taps(post.reading().await?, None).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_and_a_tap_do_it_once() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let (draft, screen) = (post.wants(&worker).await?, post.reading().await?);
+    let tapped = done(post.taps(screen, None).await?);
+    post.ends(&tapped, ActionState::Did).await?;
+    let ask = Some(of(&draft, &worker));
+    let no = Allowed::No(NotNow::DoneMeanwhile);
+    assert_eq!(post.by_rule(ask, 1).await?, no);
+    let done_meanwhile = Tapped::Refused(Refusal::DoneMeanwhile);
+    assert_eq!(post.taps(screen, Some(&draft)).await?, done_meanwhile);
+    // The draft is still there for the owner, who sees now what was done.
+    let screen = post.reading().await?;
+    let again = done(post.taps(screen, Some(&draft)).await?);
+    assert_eq!(again, draft);
+    post.ends(&again, ActionState::Did).await?;
+
+    let screen = post.reading().await?;
+    let draft = post.wants(&worker).await?;
+    let ruled = began(post.by_rule(Some(of(&draft, &worker)), 1).await?);
+    post.ends(&ruled, ActionState::Did).await?;
+    assert_eq!(post.taps(screen, None).await?, done_meanwhile);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_owner_did_does_not_happen_by_itself_once_more() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let tapped = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&tapped, ActionState::Did).await?;
+    post.see(&signed(1)).await?;
+    // Another draft that is signed as before is no new reason.
+    post.see(&signed(2)).await?;
+    let already = Allowed::No(NotNow::Rule(No::Already));
+    assert_eq!(post.by_rule(None, 1).await?, already);
+    let unsigned = Letter {
+        signed: false,
+        ..signed(3)
+    };
+    post.see(&unsigned).await?;
+    post.see(&signed(4)).await?;
+    began(post.by_rule(None, 1).await?);
+    Ok(())
+}
+
+/// Another action or another look came between, so nobody knows whether it is still right.
+#[tokio::test]
+async fn only_the_look_that_was_made_for_it_counts() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    let look = store.begin_look("home", &post.ids.artifact, 1).await?;
+    let not_looked = Allowed::No(NotNow::NotLooked);
+    let look = look.unwrap();
+    assert_eq!(post.by_rule_after(look, None, 1).await?, not_looked);
+    let letter = signed(1).look();
+    let seen = Seen::Reading(&letter);
+    let kept = store.keep_look("home", &post.ids.artifact, look, &post.kind, seen, 1);
+    kept.await?;
+    post.see(&signed(1)).await?;
+    assert_eq!(post.by_rule_after(look, None, 1).await?, not_looked);
+    began(post.by_rule_after(look + 1, None, 1).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_right_of_a_worker_ends_with_its_run() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    post.desk.store.fence(&worker).await?;
+    let said = post.by_rule(Some(of(&draft, &worker)), 1).await?;
+    assert_eq!(said, Allowed::No(NotNow::Fenced));
+    Ok(())
+}
+
+/// The owner answers for a task, and a rule can be for one only.
+#[tokio::test]
+async fn the_same_wish_of_two_tasks_is_two_drafts() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let other = post.desk.ready("Write to the miller").await?;
+    let same = link(store, "home", outside::letter("one", &other)).await?;
+    assert_eq!(same.artifact, post.ids.artifact);
+    let one = done(post.desk.start(&post.task, 0).await?).worker;
+    let two = done(post.desk.start(&other, 0).await?).worker;
+    let first = post.wants(&one).await?;
+    assert_eq!(post.wants(&one).await?, first);
+    let second = post.wants(&two).await?;
+    assert_ne!(second, first);
+    let task = store.action("home", &second).await?.unwrap().task;
+    assert_eq!(task, Some(other));
+    Ok(())
+}
+
+/// Each makes the next one, so no single letter ever has ten.
+#[tokio::test]
+async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    for n in 0..IN_A_ROW {
+        let id = began(post.by_rule(None, 1).await?);
+        let theirs = format!("next {n}");
+        let end = ActionEnd {
+            state: ActionState::Did,
+            says: "",
+            version: None,
+            entry: None,
+            made: Some(MadeArtifact {
+                theirs: &theirs,
+                title: "The next one",
+                link: None,
+            }),
+        };
+        assert!(post.desk.store.end_action("home", &id, end, 1).await?);
+        let made = post.desk.store.action("home", &id).await?.unwrap().made;
+        post.ids.artifact = made.unwrap();
+        post.see(&signed(1)).await?;
+    }
+    let too_often = Allowed::No(NotNow::Rule(No::TooOften));
+    assert_eq!(post.by_rule(None, 1).await?, too_often);
+    Ok(())
+}
+
+/// A tap that comes late again, after the owner took the right away, gives it to nobody.
+#[tokio::test]
+async fn a_right_that_was_taken_away_does_not_come_back_with_an_old_tap() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let project = &post.desk.project;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let choice = if_signed(Who::Worker);
+    let new = NewRule {
+        kind: "letter",
+        action: SEND,
+        place: RulePlace::Project,
+        choice: Some(&choice),
+        says: "If it is signed",
+        digest: "files",
+        was: 0,
+    };
+    let given = outside::request();
+    done(store.set_rule(named(&given), project, new, 1).await?);
+    done(store.end_rules(tap(), project, 2).await?);
+    let again = store.set_rule(named(&given), project, new, 3).await?;
+    assert_eq!(again, Tapped::Repeat(project.clone()));
+    assert_eq!(store.rules("home", project).await?, []);
+    let ask = Some(of(&draft, &worker));
+    let not_theirs = Allowed::No(NotNow::Rule(No::NotTheirs));
+    assert_eq!(post.by_rule(ask, 4).await?, not_theirs);
+    Ok(())
+}
+
+/// What the program says late belongs to the try that it came from, and never frees another one.
+#[tokio::test]
+async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    let end = |state| ActionEnd {
+        state,
+        says: "Late",
+        version: None,
+        entry: None,
+        made: None,
+    };
+    // The owner looked, and said so before the program did.
+    post.ends(&first, ActionState::Unsure).await?;
+    done(store.settle_action(tap(), &first, false).await?);
+    let second = done(post.taps(post.reading().await?, None).await?);
+    let late = store.end_action("home", &first, end(ActionState::Did), 2);
+    assert!(!late.await?);
+    let unsure = Tapped::Refused(Refusal::StillUnsure);
+    assert_eq!(post.taps(post.reading().await?, None).await?, unsure);
+    post.ends(&second, ActionState::Did).await?;
+    let twice = store.end_action("home", &second, end(ActionState::Refused), 3);
+    assert!(!twice.await?);
+    let states = store.actions_of("home", &post.ids.artifact).await?;
+    let states: Vec<_> = states.into_iter().map(|one| one.state).collect();
+    assert_eq!(states, [ActionState::Did, ActionState::DidNot]);
+    // What runs already is no draft any more, so nobody can decline it.
+    let third = done(post.taps(post.reading().await?, None).await?);
+    let declined = store.decline_action(tap(), &third, 4).await?;
+    assert_eq!(declined, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
+/// A handover does not wait for it. The next worker just cannot do the same.
+#[tokio::test]
+async fn the_next_worker_repeats_nothing_that_nobody_is_sure_about() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    post.let_act(Who::Worker).await?;
+    let first = done(desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&first).await?;
+    let ran = began(post.by_rule(Some(of(&draft, &first)), 1).await?);
+    store.fence(&first).await?;
+    let ended = store.end_run(&first, Ending::Stopped, "", None);
+    ended.await?;
+    store.confirm_stopped(&first).await?;
+    assert_eq!(store.cut_off_actions("home", "It ended.", 2).await?, 1);
+    let next = done(desk.start(&post.task, 0).await?).worker;
+    let again = post.wants(&next).await?;
+    let ask = Some(of(&again, &next));
+    assert_eq!(post.by_rule(ask, 3).await?, Allowed::No(NotNow::Unsure));
+    done(store.settle_action(tap(), &ran, false).await?);
+    began(post.by_rule(ask, 4).await?);
+    Ok(())
+}
+
+/// The first reading after it says what the owner did it for.
+#[tokio::test]
+async fn what_the_owner_did_while_nobody_could_read_it_is_not_repeated_either() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let (store, id) = (&post.desk.store, &post.ids.artifact);
+    let look = store.begin_look("home", id, 1).await?.unwrap();
+    let seen = Seen::Unknown("Nobody answers.", None);
+    let kept = store.keep_look("home", id, look, &post.kind, seen, 1);
+    kept.await?;
+    let tapped = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&tapped, ActionState::Did).await?;
+    post.see(&signed(1)).await?;
+    post.see(&signed(2)).await?;
+    let already = Allowed::No(NotNow::Rule(No::Already));
+    assert_eq!(post.by_rule(None, 1).await?, already);
+    Ok(())
+}
+
+/// The clock goes back all the time, so only a count can know.
+#[tokio::test]
+async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let store = &post.desk.store;
+    let mut now = 1_000_000;
+    let too_often = Allowed::No(NotNow::Rule(No::TooOften));
+    for how in ["tap", "decline", "settle", "rule"] {
+        let mut last = String::new();
+        for n in 1..=IN_A_ROW {
+            // Two of them at one time.
+            now -= n % 2;
+            let draft = post.wants(&worker).await?;
+            last = began(post.by_rule(Some(of(&draft, &worker)), now).await?);
+            let settles = how == "settle" && n == IN_A_ROW;
+            let end = if settles {
+                ActionState::Unsure
+            } else {
+                ActionState::Did
+            };
+            post.ends(&last, end).await?;
+        }
+        if how == "settle" {
+            done(store.settle_action(tap(), &last, true).await?);
+        } else {
+            let more = post.wants(&worker).await?;
+            let ask = Some(of(&more, &worker));
+            assert_eq!(post.by_rule(ask, now).await?, too_often, "{how}");
+            match how {
+                "tap" => {
+                    let own = done(post.taps(post.reading().await?, Some(&more)).await?);
+                    post.ends(&own, ActionState::Did).await?;
+                }
+                "decline" => {
+                    done(store.decline_action(tap(), &more, now).await?);
+                }
+                _ => {
+                    post.let_act(Who::Worker).await?;
+                    began(post.by_rule(ask, now).await?);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    Accepted,
+    Merged,
+    Complete,
+    Dropped,
+    Unlinked,
+}
+
+/// A merge often can only happen once the result is accepted, so what happens by itself goes on then.
+/// The agents of the task are through with it.
+#[tokio::test]
+async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
+    let over = NotNow::TaskIsOver;
+    for (end, by_itself, by_agents) in [
+        (End::Accepted, None, over.clone()),
+        (End::Merged, None, over.clone()),
+        (End::Complete, Some(over.clone()), over.clone()),
+        (End::Dropped, Some(over.clone()), over),
+        (
+            End::Unlinked,
+            Some(NotNow::Rule(No::NotConfirmed)),
+            NotNow::Outdated,
+        ),
+    ] {
+        for who in [Who::ByItself, Who::Lead, Who::Worker] {
+            let post = Post::open().await?;
+            let Post { desk, task, .. } = &post;
+            let lead = post.lead().await?;
+            post.let_act(who).await?;
+            let aim = Aim {
+                name: "Bread",
+                goal: "There is bread",
+                reached_when: "Somebody eats it",
+                wanted_by: None,
+            };
+            let made = desk.store.create_initiative(tap(), &desk.project, aim);
+            let initiative = done(made.await?);
+            let moved = desk.store.move_task(tap(), task, None, Some(&initiative));
+            done(moved.await?);
+            let handed = done(desk.start(task, 0).await?);
+            let draft = match who {
+                Who::Lead => Some((post.wants(&lead).await?, Asker::Lead, &lead)),
+                Who::Worker => {
+                    let worker = &handed.worker;
+                    Some((post.wants(worker).await?, Asker::Worker, worker))
+                }
+                _ => None,
+            };
+            match end {
+                End::Dropped => {
+                    desk.drop(task).await?;
+                }
+                End::Unlinked => {
+                    done(desk.store.unlink(tap(), &post.ids.link, 1, 1).await?);
+                }
+                _ => {
+                    desk.finish(&handed).await?;
+                    desk.accept_all(task).await?;
+                }
+            }
+            if matches!(end, End::Merged | End::Complete) {
+                desk.merged(task, true).await?;
+            }
+            if end == End::Complete {
+                let shown = desk.store.initiative("home", &initiative).await?.unwrap();
+                let all = shown.warning.unwrap();
+                let none = BTreeMap::new();
+                let complete = Completing {
+                    version: shown.version,
+                    results: &all.results,
+                    open: &none,
+                    unchecked: &none,
+                    waited_for_by: &all.waited_for_by,
+                };
+                let complete = desk.store.complete(tap(), &initiative, complete);
+                done(complete.await?);
+            }
+            let ask = draft.as_ref().map(|(id, asker, worker)| Draft {
+                id,
+                asker: *asker,
+                worker,
+            });
+            let rules = desk
+                .store
+                .rules_here("home", &post.ids.artifact, &post.kind, 1);
+            let here: BTreeSet<_> = rules.await?.into_iter().map(|one| one.task).collect();
+            let no = match who {
+                Who::ByItself => by_itself.clone(),
+                // Each of these ends its run before, and its right with it.
+                Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
+                _ => Some(by_agents.clone()),
+            };
+            let is_there = no.is_none();
+            assert_eq!(here.contains(task), is_there, "{end:?} {who:?}");
+            match (post.by_rule(ask, 1).await?, no) {
+                (Allowed::Now { .. }, None) => {}
+                (Allowed::No(why), Some(no)) => assert_eq!(why, no, "{end:?} {who:?}"),
+                (said, _) => panic!("{end:?} {who:?}: {said:?}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A small fixed generator (xorshift), so a seed always gives the same order.
+struct Pick(u64);
+
+impl Pick {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// How often the runs reached the interesting cases. Random orders that never do prove nothing.
+#[derive(Default, Debug)]
+struct Reached {
+    crashed: usize,
+    meanwhile: usize,
+    too_often: usize,
+    late: usize,
+    settled: usize,
+    again: usize,
+}
+
+/// What must be true, tracked apart from the store.
+#[derive(Default)]
+struct Expected {
+    /// The one that runs or that nobody is sure about, and whether it runs.
+    open: Option<(String, bool)>,
+    ended: Vec<String>,
+    /// The reading that the last one made.
+    done: i64,
+    times: i64,
+    in_a_row: i64,
+}
+
+async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let (store, id) = (&post.desk.store, &*post.ids.artifact);
+    let mut pick = Pick(seed + 1);
+    let mut world = Expected::default();
+    let mut draft = 1;
+    for _ in 0..150 {
+        let crash = pick.below(3) == 0;
+        let pauses = if crash { pick.below(12) } else { usize::MAX };
+        let reading = post.reading().await?;
+        let chosen = pick.below(20);
+        match (&world.open, chosen) {
+            (_, 0) => {
+                draft += 1;
+                post.see(&signed(draft)).await?;
+            }
+            (_, 1) => {
+                // Orchard ends, and another one starts.
+                store.cut_off_actions("home", "It ended.", 1).await?;
+                if let Some((_, runs)) = &mut world.open {
+                    *runs = false;
+                }
+            }
+            (_, 2) if !world.ended.is_empty() => {
+                let old = &world.ended[pick.below(world.ended.len())];
+                let end = ActionEnd {
+                    state: ActionState::Did,
+                    says: "Late",
+                    version: None,
+                    entry: None,
+                    made: None,
+                };
+                assert!(!store.end_action("home", old, end, 1).await?);
+                reached.late += 1;
+            }
+            (Some((open, runs)), 3 | 4) => {
+                let (open, runs) = (open.clone(), *runs);
+                let happened = pick.below(2) == 0;
+                let said = store.settle_action(tap(), &open, happened).await?;
+                if runs {
+                    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+                    continue;
+                }
+                done(said);
+                reached.settled += 1;
+                world.in_a_row = 0;
+                if happened {
+                    world.times += 1;
+                    world.done = reading + 1;
+                }
+                world.ended.push(open);
+                world.open = None;
+            }
+            (Some((open, runs)), 6..=18) if *runs || chosen > 11 => {
+                let open = open.clone();
+                let state = match pick.below(5) {
+                    0 => ActionState::Unsure,
+                    1 => ActionState::Refused,
+                    _ => ActionState::Did,
+                };
+                post.ends(&open, state).await?;
+                if state == ActionState::Unsure {
+                    world.open = Some((open, false));
+                    continue;
+                }
+                if state == ActionState::Did {
+                    world.times += 1;
+                    world.done = reading + 1;
+                }
+                world.ended.push(open);
+                world.open = None;
+            }
+            (Some(_), 5..=11) | (None, 3..=5) => {
+                // The owner taps at a screen that can be old, and taps again if no answer came.
+                let screen = (reading - pick.below(3) as i64).max(1);
+                let request = outside::request();
+                let there = store.artifact("home", id).await?.unwrap();
+                let open = world.open.clone();
+                let unsure = open.as_ref().filter(|(_, runs)| !runs);
+                let again_of = unsure.map(|(id, _)| &**id).filter(|_| pick.below(2) == 0);
+                let (operation, input, words) = (outside::request(), pages(1), words());
+                let taps = || {
+                    let new = NewAction {
+                        artifact: id,
+                        action: SEND,
+                        input: &input,
+                        version: &there.artifact.version,
+                        reading: screen,
+                        digest: &post.kind.digest,
+                        fields: &post.kind.fields,
+                        words: &words,
+                        operation: &operation,
+                        proposal: None,
+                        again_of,
+                    };
+                    store.begin_action(named(&request), new, 1)
+                };
+                let first = cut_short(pauses, taps()).await.transpose()?;
+                reached.crashed += usize::from(first.is_none());
+                let said = match first {
+                    Some(said) => said,
+                    None => taps().await?,
+                };
+                if open.is_some() && again_of.is_none() {
+                    assert_eq!(said, Tapped::Refused(Refusal::StillUnsure));
+                } else if world.done > screen {
+                    assert_eq!(said, Tapped::Refused(Refusal::DoneMeanwhile));
+                    reached.meanwhile += 1;
+                } else {
+                    let (Tapped::Done(new) | Tapped::Repeat(new)) = said else {
+                        panic!("{said:?}")
+                    };
+                    reached.again += usize::from(again_of.is_some());
+                    world.open = Some((new, true));
+                    world.in_a_row = 0;
+                }
+            }
+            _ => {
+                let wants = post.wants(&worker).await?;
+                let ask = Some(of(&wants, &worker));
+                let first = cut_short(pauses, post.by_rule(ask, 1)).await.transpose()?;
+                reached.crashed += usize::from(first.is_none());
+                let ran = store.action("home", &wants).await?.unwrap().state;
+                let began = ran == ActionState::Running;
+                let often = Allowed::No(NotNow::Rule(No::TooOften));
+                match first {
+                    _ if world.open.is_some() => assert!(!began),
+                    None if !began => {}
+                    None | Some(Allowed::Now { .. }) => {
+                        assert!(world.in_a_row < IN_A_ROW, "one too many");
+                        world.in_a_row += 1;
+                        world.open = Some((wants, true));
+                    }
+                    // The draft is from before the last one was done.
+                    Some(Allowed::No(NotNow::DoneMeanwhile)) => {
+                        let old = store.action("home", &wants).await?.unwrap();
+                        assert_eq!(old.state, ActionState::Asks);
+                        draft += 1;
+                        post.see(&signed(draft)).await?;
+                    }
+                    Some(no) => {
+                        assert_eq!((no, world.in_a_row), (often, IN_A_ROW));
+                        reached.too_often += 1;
+                        done(store.decline_action(tap(), &wants, 1).await?);
+                        world.in_a_row = 0;
+                    }
+                }
+            }
+        }
+        let (runs, times, in_a_row): (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM open_actions WHERE state IN ('running','unsure')),
+                (SELECT count(*) FROM artifact_actions WHERE state='did'), in_a_row FROM artifacts",
+        )
+        .fetch_one(&post.desk.raw)
+        .await?;
+        let expected = (i64::from(world.open.is_some()), world.times, world.in_a_row);
+        assert_eq!((runs, times, in_a_row), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn random_orders_do_nothing_twice() -> Result<()> {
+    let mut reached = Reached::default();
+    for seed in 0..12 {
+        println!("seed {seed}"); // The last one printed is the one that failed.
+        random_order(seed, &mut reached).await?;
+    }
+    println!("{reached:?}");
+    let Reached {
+        crashed,
+        meanwhile,
+        too_often,
+        late,
+        settled,
+        again,
+    } = reached;
+    for times in [crashed, meanwhile, too_often, late, settled, again] {
+        assert!(times >= 3, "{reached:?}");
+    }
+    Ok(())
+}

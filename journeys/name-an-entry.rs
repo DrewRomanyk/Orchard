@@ -135,3 +135,35 @@ fn an_agent_names_one_that_it_read_and_a_rule_looks_whether_it_is_still_there() 
     assert_eq!(acts(&outside), ran);
     host.stop();
 }
+
+#[test]
+fn a_kind_proposes_nothing_about_an_entry_that_is_not_there() {
+    let outside = remarked();
+    outside.rewrite("main.mjs", |text| {
+        let one = "input: { percent: 10 }";
+        let two = "input: { percent: 10, about: \"r1\" }, why: \"Kim asked.\" }, \
+                   { action: \"set_percent\", input: { percent: 5, about: \"r9\" }";
+        text.replacen(one, two, 1)
+    });
+    let place = &outside.place;
+    place.script(
+        "implement",
+        "append notes.txt x\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", true);
+    let shown = until("proposed", || {
+        let now = host.get(&at(&artifact, ""));
+        (now["actions"][0]["state"] == "asks").then_some(now)
+    });
+    let drafts: Vec<_> = (shown["actions"].as_array().unwrap().iter())
+        .map(|one| &one["input"][0]["value"])
+        .collect();
+    assert_eq!(drafts, ["r1"], "{shown}");
+    host.stop();
+}

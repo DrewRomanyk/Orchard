@@ -1,12 +1,16 @@
 //! What Orchard does to things outside. Each action is saved as running before the program of its kind
 //! starts, so after a crash everybody knows that it may have happened.
 
-use orchard_core::{RunFor, artifact::Values};
+use orchard_core::{
+    RunFor,
+    artifact::{Field, Values},
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    action_rules::rest_on,
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -16,7 +20,7 @@ use crate::{
 };
 
 const MOST_ACTIONS: i64 = 50;
-const MOST_WANTED: usize = 10;
+pub(crate) const MOST_WANTED: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {
@@ -104,8 +108,10 @@ pub struct NewAction<'a> {
     pub input: &'a Values,
     /// What was on screen.
     pub version: &'a str,
-    /// The files of its kind.
+    pub reading: i64,
+    /// The files of its kind, and its fields.
     pub digest: &'a str,
+    pub fields: &'a [Field],
     pub words: &'a ActionWords,
     /// Its source can recognize a second try of the same one by this.
     pub operation: &'a str,
@@ -198,7 +204,7 @@ pub struct ActionView {
 impl Store {
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
     /// second one of the same action while nobody knows whether the first happened, unless the owner
-    /// names that one.
+    /// names that one, and none if it was done since the reading on screen.
     pub async fn begin_action(
         &self,
         tap: Tap<'_>,
@@ -208,22 +214,23 @@ impl Store {
         let input = values_json(new.input);
         let what = json(&(
             ("act", new.artifact, new.action, &input),
-            (new.version, new.digest, new.proposal, new.again_of),
+            (new.version, new.reading, new.digest),
+            (new.proposal, new.again_of),
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, bool)> =
-            sqlx::query_as("SELECT version, gone FROM artifacts WHERE space=? AND id=?")
+        let found: Option<(String, i64, bool)> =
+            sqlx::query_as("SELECT version, reading, gone FROM artifacts WHERE space=? AND id=?")
                 .bind(tap.space)
                 .bind(new.artifact)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some((version, gone)) = found else {
+        let Some((version, reading, gone)) = found else {
             return Ok(Refusal::Missing.into());
         };
-        if gone || version != new.version {
+        if gone || version != new.version || new.reading > reading {
             return Ok(Refusal::Outdated.into());
         }
         let open: Vec<String> = sqlx::query_scalar(
@@ -240,6 +247,9 @@ impl Store {
             // Another one is unsure now than on screen, or none.
             Some(shown) if open != [shown] => return Ok(Refusal::Outdated.into()),
             _ => {}
+        }
+        if done_since(&mut tx, tap.space, new.artifact, new.action, new.reading).await? {
+            return Ok(Refusal::DoneMeanwhile.into());
         }
         let id = match new.proposal {
             Some(draft) => {
@@ -294,6 +304,8 @@ impl Store {
                 id
             }
         };
+        rest_on(&mut tx, tap.space, &id, new.fields).await?;
+        count_anew(&mut tx, tap.space, new.artifact).await?;
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -357,12 +369,13 @@ impl Store {
         }
         let input = values_json(new.input);
         let open: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT id, action=? AND input=? AND version=? FROM artifact_actions
+            "SELECT id, action=? AND input=? AND version=? AND task=? FROM artifact_actions
             WHERE space=? AND artifact=? AND state='asks'",
         )
         .bind(new.action)
         .bind(&input)
         .bind(&version)
+        .bind(&task)
         .bind(space)
         .bind(new.artifact)
         .fetch_all(&mut *tx)
@@ -376,8 +389,8 @@ impl Store {
         let id = new_id(&mut tx, "x").await?;
         sqlx::query(
             "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
-                state,by,proposed_by,task,why,at)
-            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?)",
+                state,by,proposed_by,task,why,at,reading)
+            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -392,6 +405,7 @@ impl Store {
         .bind(task)
         .bind(new.why)
         .bind(now)
+        .bind(reading)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -484,9 +498,10 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let done = sqlx::query(
+        let artifact: Option<String> = sqlx::query_scalar(
             "UPDATE artifact_actions SET state=?1, decided_by=iif(?2 IS NULL,decided_by,?3),
-            decided_at=coalesce(?2,decided_at) WHERE space=?4 AND id=?5 AND state=?6",
+            decided_at=coalesce(?2,decided_at) WHERE space=?4 AND id=?5 AND state=?6
+            RETURNING artifact",
         )
         .bind(to.name())
         .bind(decided)
@@ -494,11 +509,12 @@ impl Store {
         .bind(tap.space)
         .bind(id)
         .bind(from.name())
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if done.rows_affected() != 1 {
+        let Some(artifact) = artifact else {
             return Ok(Refusal::Outdated.into());
-        }
+        };
+        count_anew(&mut tx, tap.space, &artifact).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id.into()))
@@ -537,6 +553,36 @@ impl Store {
         .await?;
         rows.iter().map(view).collect()
     }
+}
+
+/// Whether this action was done here since a reading that somebody decided on.
+pub(crate) async fn done_since(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    action: &str,
+    reading: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM artifact_actions
+            WHERE space=? AND artifact=? AND action=? AND done>?)",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(action)
+    .bind(reading)
+    .fetch_one(tx)
+    .await
+}
+
+/// The owner did something here, so what rules allow by themselves is counted anew.
+async fn count_anew(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+    sqlx::query("UPDATE artifacts SET in_a_row=0 WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// What came of an action belongs to the task that it was for, and otherwise to each task of the
@@ -582,12 +628,18 @@ async fn keep_made(
         };
         link(&mut *tx, space, new, (LinkedBy::Owner, action), now).await?;
     }
-    sqlx::query_scalar("SELECT id FROM artifacts WHERE space=? AND kind=? AND theirs=?")
-        .bind(space)
-        .bind(kind)
-        .bind(made.theirs)
-        .fetch_optional(tx)
-        .await
+    // Or a rule that makes one after the other would never come to its limit.
+    sqlx::query_scalar(
+        "UPDATE artifacts SET in_a_row=max(in_a_row, (SELECT a.in_a_row FROM artifact_actions x
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact WHERE x.space=?1 AND x.id=?4))
+        WHERE space=?1 AND kind=?2 AND theirs=?3 RETURNING id",
+    )
+    .bind(space)
+    .bind(kind)
+    .bind(made.theirs)
+    .bind(action)
+    .fetch_optional(tx)
+    .await
 }
 
 fn view(row: &SqliteRow) -> Result<ActionView> {

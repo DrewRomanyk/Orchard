@@ -1,5 +1,3 @@
-//! Speaks the contract with a separate program.
-
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
@@ -30,10 +28,9 @@ use crate::{group::spawning, text::plain};
 const TICK: Duration = Duration::from_millis(20);
 /// Names `Bridge::data` to the program.
 const DATA: &str = "ORCHARD_PLUGIN_DATA";
-/// In that folder: what the last call that failed wrote for people. It can hold a secret, so only
-/// this file has it.
+/// Of the last call that failed, for people. It can hold a secret, so only this file has it.
 const LAST_ERROR: &str = "last-error.txt";
-/// How much of the end of standard error is kept.
+/// Of the end of standard error.
 const LOG: usize = 2000;
 
 /// A runner that is a program of its own. It is started anew for each call, so calls never wait
@@ -43,13 +40,13 @@ const LOG: usize = 2000;
 /// and the Host makes a new one of these before each call, from what the plugin's folder says then.
 #[derive(Debug, Clone)]
 pub struct Bridge {
-    /// The program with its arguments, never a shell string.
+    /// Never a shell string.
     pub command: Vec<OsString>,
     pub folder: PathBuf,
-    /// All of its environment, beside the folder below. Nothing is inherited.
+    /// Nothing is inherited. The folder below is added.
     pub env: Vec<(String, String)>,
-    /// The plugin's own folder for good. It can hold a sign-in, so nothing starts if somebody else
-    /// can open it, or if it is not really there.
+    /// It can hold a sign-in, so nothing starts if somebody else can open it, or if it is not
+    /// really there.
     pub data: PathBuf,
 }
 
@@ -94,8 +91,7 @@ impl Ask for Bridge {
 }
 
 impl Bridge {
-    /// Keeps `why` for people beside the plugin's sign-in, and says after `what` where it is.
-    /// Nothing in it steers the terminal that shows it.
+    /// Says after `what` where `why` is kept. Nothing in it steers the terminal that shows it.
     fn keeps(&self, why: &[u8], what: String) -> String {
         let place = self.data.join(LAST_ERROR);
         // Never through a link, and never into a file that others can already read.
@@ -112,7 +108,7 @@ impl Bridge {
     }
 }
 
-/// The program of one call, with everything it started in its group. Dropping it ends all of that.
+/// With everything it started in its group. Dropping it ends all of that.
 struct Call {
     child: Child,
     /// Its status was collected, so its number can belong to somebody else by now.
@@ -154,7 +150,6 @@ impl Call {
         })
     }
 
-    /// Everything it wrote until it ended, and how that was.
     fn run(
         &mut self,
         mut request: &[u8],
@@ -225,7 +220,7 @@ impl Call {
     }
 }
 
-/// A folder at its full path without links, that only the owner's account can open.
+/// At its full path without links, and only the owner's account can open it.
 fn check_data(folder: &Path) -> io::Result<()> {
     let about = fs::symlink_metadata(folder)?;
     let plain = about.is_dir() && folder.is_absolute() && folder.canonicalize()? == folder;
@@ -253,7 +248,6 @@ fn waits(error: &io::Error) -> bool {
     )
 }
 
-/// Whether something came. A pipe that ended is dropped.
 fn take(pipe: &mut Option<impl Read>, into: &mut Vec<u8>) -> bool {
     let mut buffer = [0; 64 * 1024];
     match pipe.as_mut().map(|pipe| pipe.read(&mut buffer)) {
@@ -269,7 +263,6 @@ fn take(pipe: &mut Option<impl Read>, into: &mut Vec<u8>) -> bool {
     }
 }
 
-/// Until a pipe is ready, and never long.
 fn rest<'a>(pipes: impl Iterator<Item = (BorrowedFd<'a>, PollFlags)>, limit: &Limit) {
     let mut pipes: Vec<_> = pipes
         .map(|(pipe, ready)| PollFd::from_borrowed_fd(pipe, ready))

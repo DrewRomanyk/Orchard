@@ -476,7 +476,8 @@ fn a_command_that_gives_no_token_is_said_before_and_during_the_work() {
         let log = work(&host, &place, text(&account["id"]));
         for line in [
             "The command for the token failed (code 8).",
-            &format!("This account's token was missing or refused. {said} got no token."),
+            "This account's token was missing or refused. `orchard account list` shows",
+            &format!("It said: {said} got no token."),
         ] {
             assert!(log.contains(line), "{log}");
         }

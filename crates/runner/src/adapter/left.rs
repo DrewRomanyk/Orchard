@@ -5,8 +5,8 @@ use serde_json::{Map, Value};
 use super::at;
 use crate::text::one_line;
 
-/// What a tool said about the limits of its account at the moment it was asked. Whoever asks notes
-/// the time, and drops a limit that started again since then.
+/// True for the moment it was asked. Whoever asks notes the time, and drops a limit that started
+/// again since then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhatIsLeft {
     /// In the tool's order, also those of which nothing is used. Never empty.
@@ -41,8 +41,8 @@ impl WhatIsLeft {
     }
 }
 
-/// What `agy usage --json` prints. `None` if any of it is not what Orchard knows, because then the
-/// rest is no better.
+/// From `agy usage --json`. `None` if any of it is not what Orchard knows, because then the rest is
+/// no better.
 pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
     let said: Value = serde_json::from_str(out).ok()?;
     if at(&said, "/status") != "SUCCESS" || at(&said, "/command/name") != "usage" {
@@ -91,7 +91,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
     WhatIsLeft::new(limits, more)
 }
 
-/// What the app server of Codex answers to `account/rateLimits/read`. `None` as above.
+/// From the answer of its app server to `account/rateLimits/read`. `None` as above.
 pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     let answer = answer.as_object()?;
     let known = [
@@ -199,7 +199,7 @@ fn percent(share: f64) -> Option<u8> {
         .then(|| (share + 1e-9).floor() as u8)
 }
 
-/// A time such as "2026-12-29T01:42:22Z". `None` for any other form.
+/// Such as "2026-12-29T01:42:22Z". `None` for any other form.
 fn seconds(time: &str) -> Option<i64> {
     let (date, clock) = time.strip_suffix('Z')?.split_once('T')?;
     let clock = match clock.split_once('.') {

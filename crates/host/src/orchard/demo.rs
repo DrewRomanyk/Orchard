@@ -47,16 +47,37 @@ const SCRIPTS: &[(&str, &str)] = files!("scripts":
     "sort-timers-by-their-end.implement.txt" "sort-timers-by-their-end.implement.own-words.txt"
     "lead.txt" "verify.txt" "review.txt" "default.txt");
 
-/// Where the demo lives. Dropping it removes everything.
-pub struct Demo(PathBuf);
+/// Where the demo lives. Dropping it removes everything, unless it was made to stay.
+pub struct Demo {
+    folder: PathBuf,
+    stays: bool,
+}
 
 impl Demo {
     /// Makes the folder with the sample project. `path` is where to find Git.
     pub fn new(path: &str) -> io::Result<Self> {
         let name = format!("orchard-demo-{}", &secret::random::<8>()[..8]);
-        let demo = Self(std::env::temp_dir().canonicalize()?.join(name));
+        let folder = std::env::temp_dir().canonicalize()?.join(name);
+        Self::make(folder, false, path)
+    }
+
+    /// The same in a new folder, where it stays. For tests that start from what the demo did.
+    pub fn at(folder: &Path, path: &str) -> io::Result<Self> {
+        if folder.exists() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let folder = std::path::absolute(folder)?;
+        let (parent, name) = (folder.parent(), folder.file_name());
+        let (Some(parent), Some(name)) = (parent, name) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        Self::make(parent.canonicalize()?.join(name), true, path)
+    }
+
+    fn make(folder: PathBuf, stays: bool, path: &str) -> io::Result<Self> {
+        let demo = Self { folder, stays };
         // The computer's folder for temporary files may be open to everyone.
-        crate::data::private_folder(&demo.0)?;
+        crate::data::private_folder(&demo.folder)?;
         write(&demo.repository(), PROJECT)?;
         write(&demo.scripts(), SCRIPTS)?;
         let [pull_request, flag_file] = demo.kinds();
@@ -64,7 +85,7 @@ impl Demo {
         write(&pull_request, PULL_REQUEST)?;
         write(&pull_request, GITHUB)?;
         without_sign_in(&pull_request.join("kind.json"))?;
-        write(&demo.0.join("flags"), FLAGS)?;
+        write(&demo.folder.join("flags"), FLAGS)?;
         let git = |args: &[&str]| {
             let done = Command::new("git")
                 .args(["-c", "user.name=Tide", "-c", "user.email=tide@example.com"])
@@ -88,12 +109,12 @@ impl Demo {
     }
 
     pub fn data(&self) -> PathBuf {
-        self.0.join("data")
+        self.folder.join("data")
     }
 
     /// The only kinds of artifacts in a demo.
     pub fn own_kinds(&self) -> PathBuf {
-        self.0.join("kinds")
+        self.folder.join("kinds")
     }
 
     fn kinds(&self) -> [PathBuf; 2] {
@@ -102,21 +123,26 @@ impl Demo {
 
     /// A flag that one can really change, as its kind names it.
     fn flag(&self) -> String {
-        format!("{}#long-times", self.0.join("flags/flags.json").display())
+        format!(
+            "{}#long-times",
+            self.folder.join("flags/flags.json").display()
+        )
     }
 
     pub fn repository(&self) -> PathBuf {
-        self.0.join("tide")
+        self.folder.join("tide")
     }
 
     pub fn scripts(&self) -> PathBuf {
-        self.0.join("scripts")
+        self.folder.join("scripts")
     }
 }
 
 impl Drop for Demo {
     fn drop(&mut self) {
-        let _ = orchard_runner::remove(&self.0);
+        if !self.stays {
+            let _ = orchard_runner::remove(&self.folder);
+        }
     }
 }
 
@@ -152,7 +178,14 @@ struct Visitor {
 }
 
 impl Orchard {
-    /// Does what an owner would have done before. Goes on in the background.
+    /// Does what an owner would have done before. The stand-ins still work when it returns. Without the
+    /// things outside, because whoever goes on with the data elsewhere has other files of their kinds.
+    pub async fn play(&self, repository: &Path, owner: &str) -> Reply<()> {
+        let (orchard, owner) = (self.clone(), owner.to_owned());
+        Visitor { orchard, owner }.play(repository, &[]).await
+    }
+
+    /// The same with the things outside, and in the background.
     pub fn play_demo(&self, demo: &Demo, owner: &str) {
         let repository = demo.repository();
         let things = [
@@ -266,7 +299,9 @@ impl Visitor {
             "How a duration is written, and its tests.",
         );
         let hours = hours.await?;
-        self.link(&hours, things).await?;
+        if !things.is_empty() {
+            self.link(&hours, things).await?;
+        }
         self.start(&hours).await
     }
 
@@ -451,7 +486,7 @@ mod tests {
 
         let [pull, flag] = demo.kinds();
         let node = &["node", "main.mjs"];
-        let find = json!({ "question": "find", "text": PULL_REQUEST_LINK });
+        let find = json!({ "question": "find", "text": "https://github.com/tide/timer/pull/12" });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
         let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
         let reading = ask(&pull, node, &look)["reading"].clone();

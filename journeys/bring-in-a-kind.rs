@@ -183,7 +183,7 @@ fn a_kind_goes_out_again_with_what_uses_it_on_screen() {
     assert_eq!(uses[0]["says"], "new-menu");
     assert_eq!(uses[0]["artifactId"], artifact["id"]);
     assert!(
-        text(&uses[1]["says"]).starts_with("The worker may"),
+        text(&uses[1]["says"]).starts_with("The worker of a linked task may"),
         "{uses:?}"
     );
     let path = format!("{KIND}/take-out");

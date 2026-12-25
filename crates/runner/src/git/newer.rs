@@ -1,5 +1,4 @@
-//! The newest base branch comes into a task that is not finished. Orchard does it in its own copy,
-//! and no program of the project runs.
+//! Orchard does it in its own copy, and no program of the project runs.
 
 use std::{path::Path, time::Duration};
 
@@ -11,7 +10,6 @@ use super::{
 };
 use crate::error::{Result, failed, refused};
 
-/// The work of a task and a newer commit of the base branch in one commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joined {
     /// Its first parent is the work. It is the newer one itself if there was no work yet.
@@ -25,7 +23,6 @@ pub struct Joined {
     pub taken_back: Vec<String>,
 }
 
-/// What [`Project::join`] would bring in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WouldJoin {
     /// How many commits the work does not have.
@@ -35,7 +32,6 @@ pub struct WouldJoin {
     pub taken_back: Vec<String>,
 }
 
-/// Both sides together.
 #[derive(Default)]
 struct Meets {
     /// `None` if there was no work yet. Then the newer commit has all of it.
@@ -44,7 +40,6 @@ struct Meets {
     taken_back: Names,
 }
 
-/// Work and a newer commit that did not fit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Apart {
     pub work: Commit,
@@ -55,7 +50,6 @@ pub struct Apart {
     pub settled: bool,
 }
 
-/// The files that do not fit in a merge.
 pub(super) struct Conflicts {
     /// As they are called in the tree of the merge.
     pub raw: Names,
@@ -104,7 +98,7 @@ impl Project {
         }))
     }
 
-    /// What [`Project::join`] would bring in. Nothing is written that stays.
+    /// Nothing is written that stays.
     pub fn would_join(
         &self,
         limit: Duration,

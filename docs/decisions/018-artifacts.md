@@ -24,7 +24,7 @@ The fourth row is the price. For work that waits for a state to change it is the
 
 **Orchard draws and records each approval itself.** No kind, panel, agent or text can give one. A yes is for one artifact, action, input and version, with these files of the kind, and it is stored before the program runs.
 
-**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. What the program says is text of others: only closed fields pass to an agent as facts.
+**An installed program is trusted, and what it says is not.** It runs with the owner's rights, also while it only looks. Orchard cannot see what it really does and says so where the owner allows it. That yes counts for exactly the files that were there. Orchard compares them before it fetches a token and again right before each start, so a call that waited does not run on an old look. It is a look and no lock, and it is made for a copy of Orchard’s own too: whoever can write into the folder can already run programs as the owner. What no look would notice cannot be the program: `.git` is refused, and `.DS_Store` cannot be named. The Finder writes that one whenever somebody opens the folder, so to count it would ask for a new yes for nothing. What the program says is text of others: only closed fields pass to an agent as facts.
 
 ## A panel of its own
 
@@ -44,7 +44,10 @@ The owner chooses for each project and action: only me, the Lead, the worker of 
 - **A rule compares closed fields only.** A text could be written by anybody.
 - **A rule rests on the fields that it names and not on the version.** Two switches in one file share a version. If each new version were a reason, somebody who edits one switch would move the other. A kind cannot repair that, because its version has to protect the whole file.
 - **A rule counts only for links that the owner made or confirmed.** Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
-- **Ten in a row without the owner** is the end, so two programs cannot answer each other for ever.
+- **What happens by itself goes on after the result is accepted.** “Merge when it is ready” is most useful exactly then. The Lead and the worker are through with the task, so their right ends there. Nobody acts for a dropped task, a complete initiative or an ended link.
+- **The same thing is done twice only on purpose.** Two yeses to one screen, or a tap and a rule, would write a comment twice, and no version of the source protects from that. So what was done is a reading too, and a yes names the one that it saw.
+- **Nothing changes between the look and the action through Orchard.** Both are one turn at the artifact, and the action names that look. A look that was cut off is none.
+- **Ten in a row without the owner** is the end, counted and not looked up by time, because a clock can go back, so two programs cannot answer each other for ever.
 - **Orchard is no wall.** An agent with a sign-in of its own can act past it. The page says so.
 
 ## Waiting

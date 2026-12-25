@@ -49,7 +49,7 @@ if [ -n "$writes" ]; then
   esac
   [ ${#found} -le 1000 ] || no
   steers "$found" && no
-  # Where a link on the way leads. What does not exist yet has no link in it.
+  # What does not exist yet has no link in it.
   at=$found
   until [ -d "$at/" ]; do
     [ -L "$at" ] && no

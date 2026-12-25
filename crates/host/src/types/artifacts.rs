@@ -260,8 +260,8 @@ sent! {
         kind: String,
         title: String,
         state: ArtifactState,
-        /// The number of its last reading, which goes up when something in it is different. 0 if
-        /// there is none.
+        /// The number of its last reading, which goes up when something in it is different, and when
+        /// an action was done here. 0 if there is none.
         reading: i64,
         fields: Vec<ArtifactField>,
         links: Vec<ArtifactLink>,
@@ -356,6 +356,7 @@ sent! {
         /// The values of the field in the words of the kind, if it is about one.
         was: Scalar,
         is: Scalar,
+        /// As it was in that reading.
         entry: ArtifactEntry,
     }
 
@@ -464,7 +465,7 @@ sent! {
     }
 
     struct ConditionHere {
-        /// In words of Orchard's, such as "Test is passed".
+        /// In words of Orchard's, such as “Test” is “passed”.
         says: String,
         ;
         /// Absent if nobody knows it now. Then it does not hold.
@@ -580,6 +581,8 @@ received! {
         input: Vec<InputValue>,
         /// `ArtifactSummary.version` on screen.
         version: String,
+        /// `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused.
+        reading: i64,
         /// `Kind.shown` on screen, so it is a yes to exactly these files.
         shown: String,
         /// The proposal that it answers, with the state `asks`. The input can be another one.

@@ -103,6 +103,7 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
         ),
+        No::DoneMeanwhile => return outdated("This was done meanwhile."),
         No::PhaseDone => (
             Problem::Blocked,
             "This phase is accepted. Reopen it first if something has to change.",
@@ -619,7 +620,7 @@ impl OwnerDesk for Orchard {
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;
-        self.rules_soon(Some(artifact));
+        self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await
     }
 

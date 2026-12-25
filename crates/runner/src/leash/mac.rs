@@ -44,7 +44,6 @@ pub(super) fn inside(args: &[String]) -> io::Result<u8> {
     };
     let stop = Stop::new(false)?;
     confined(Path::new(closed))?;
-    // Looking around takes a moment.
     if stop.now() {
         return Ok(code(None));
     }
@@ -99,8 +98,8 @@ fn confined(closed: &Path) -> io::Result<()> {
     }
 }
 
-/// How many other processes this one is allowed to signal. Sends the signal to each, if any. One
-/// by one, never to "all" at once: `confined` proved for one process that the system refuses.
+/// Sends the signal to each, if any. One by one, never to "all" at once: `confined` proved for one
+/// process that the system refuses.
 fn signal_all(signal: Option<Signal>, down: bool) -> usize {
     let own = getpid();
     let reach = |id: &i32| {

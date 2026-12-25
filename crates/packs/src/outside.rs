@@ -1,4 +1,5 @@
 //! Answers the requests of one step of a case, as they were recorded. Nothing goes to the outside.
+//! `check-kind` and the journeys of the Host use it.
 
 use std::{
     collections::BTreeMap,
@@ -24,7 +25,7 @@ const LARGEST: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Exchange {
+pub struct Exchange {
     #[serde(default = "get")]
     method: String,
     url: String,
@@ -42,7 +43,7 @@ fn get() -> String {
 }
 
 impl Exchange {
-    pub fn filled(mut self, folder: &str) -> Self {
+    pub(crate) fn filled(mut self, folder: &str) -> Self {
         self.url = self.url.replace("{folder}", folder);
         self.sends = self.sends.map(|sends| filled(sends, folder));
         self.body = filled(self.body, folder);
@@ -56,7 +57,7 @@ struct State {
     wrong: Vec<String>,
 }
 
-pub(crate) struct Outside {
+pub struct Outside {
     address: String,
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,

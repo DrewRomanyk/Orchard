@@ -591,6 +591,7 @@ mod tests {
             request_id: None,
             artifact_id: None,
             action_id: None,
+            why: None,
         }
     }
 

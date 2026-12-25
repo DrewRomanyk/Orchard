@@ -43,7 +43,8 @@ impl Kind {
                 "changed while Orchard copied it, so nothing was kept. Try it again once nobody works on it",
             ));
         }
-        let (copy, copied) = whole(to)?;
+        let copy = Self::load(to)?;
+        let copied = copy.files()?;
         // Two names can be one file on this disk.
         if copied != files {
             return Err(Invalid::new(from, "cannot be copied as it is"));
@@ -53,8 +54,8 @@ impl Kind {
 }
 
 fn whole(folder: &Path) -> Result<(Kind, Files), Invalid> {
-    let kind = Kind::load(folder)?;
-    let files = kind.files()?;
+    let kind = Kind::to_copy(folder)?;
+    let files = kind.files_to_copy()?;
     Ok((kind, files))
 }
 
@@ -118,7 +119,7 @@ mod tests {
         fs::write(from.join(".DS_Store"), "x").unwrap();
         let copy = Kind::copy(&from, &to).unwrap();
         assert_eq!(copy.name, "example/switch-file");
-        assert_eq!(copy.files(), Kind::load(&from).unwrap().files());
+        assert_eq!(copy.files().unwrap(), whole(&from).unwrap().1);
         assert!(!to.join(".git").exists() && !to.join(".DS_Store").exists());
         let mode = |file: &str| fs::metadata(to.join(file)).unwrap().permissions().mode() & 0o777;
         assert_eq!(

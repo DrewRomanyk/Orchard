@@ -93,6 +93,12 @@ impl Folder {
         Ok(text)
     }
 
+    /// Whether something with this name is at the top, whatever it is.
+    pub fn holds(&self, name: &str) -> Result<bool, Invalid> {
+        let names = open::names(&self.root).map_err(|error| self.invalid("", told(&error)))?;
+        Ok(names.iter().any(|one| one == name))
+    }
+
     /// Every file with its place in here, in one order, as long as they are not too many or too
     /// large. A link is refused. Only [`GIT`] at the top and files called [`FINDER`] are left out.
     pub fn all(&self, most: usize, mut bytes: usize) -> Result<Vec<(PathBuf, Vec<u8>)>, Invalid> {

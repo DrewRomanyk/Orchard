@@ -1,41 +1,35 @@
-//! When a question goes to the project's Lead, and when the Lead may run.
-//!
-//! A Lead runs once for each batch of questions, so its next run is ordinary. That makes this a
-//! different rule from [`crate::handoff`], which replaces a worker that did not finish.
+//! A Lead runs once for each batch of questions, so its next run is ordinary, unlike in
+//! [`crate::handoff`].
 
 use crate::{Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, handoff::Blocked};
 
 /// How long a question may stay with the Lead.
 pub const MINUTES: i64 = 15;
-/// How long one run of the Lead may take, however many questions it gets.
+/// However many questions it gets.
 pub const RUN_MINUTES: i64 = 30;
 
-/// How the Lead's newest run stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LastRun {
     Never,
     Working,
     Finished,
-    /// It ran into a usage limit. A reset does not bring it back, because the owner chose no
-    /// such thing. `reviewed` is as for [`LastRun::Failed`].
+    /// A reset does not bring it back, because the owner chose no such thing. `reviewed` is as for
+    /// [`LastRun::Failed`].
     Limited {
         reviewed: bool,
     },
-    /// It ended in any other way. `reviewed` is true if it had no logins of its own, or if a
-    /// person looked at what it did.
+    /// `reviewed` is true if it had no logins of its own, or if a person looked at what it did.
     Failed {
         reviewed: bool,
     },
 }
 
-/// Why the owner has a question instead of the Lead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
-    /// The owner paused the project, and the question is from no task that goes on.
+    /// The question is from no task that goes on meanwhile.
     Paused,
-    /// The owner did not allow it, on this project or this account, or the plan does not.
+    /// On this project or this account, or the plan does not allow it.
     NotAllowed,
-    /// Policy forbids any run on this account.
     Denied,
     /// Only a question or a result from a run that the owner started may start another one.
     NotTheirRun,
@@ -49,15 +43,14 @@ pub enum Skip {
     TurnedOff,
     /// The owner accepted that something of its last run could have got away. That is their risk.
     Unproven,
-    /// The tool's list no longer has the model or the effort that the owner chose.
+    /// The tool's list no longer has the chosen model or effort.
     NotOffered,
-    /// It comes from a review of what somebody wrote in their own copy. A text in there could speak
-    /// through it to a Lead that nothing holds back.
+    /// It comes from a review of somebody's own copy. A text in there could speak through it to a
+    /// Lead that nothing holds back.
     Strangers,
 }
 
 impl Skip {
-    /// Shown to the owner beside the question.
     pub fn words(self) -> &'static str {
         match self {
             Self::Paused => "The project is paused.",
@@ -88,12 +81,11 @@ impl Skip {
     }
 }
 
-/// Whether a question may go to the Lead, or start it. `policy` is dispatch policy's answer for
-/// [`crate::Trigger::LeadQuestion`]. `at_limit` is about its account. `pace` is about the task that
-/// asks.
+/// `policy` is the answer for [`crate::Trigger::LeadQuestion`], `at_limit` is about its account and
+/// `pace` about the task that asks.
 ///
-/// No number of questions ends this, and nothing can ask for ever: a question ends the run that asks
-/// it, only a run that the owner started may ask the Lead, and an answer starts no run.
+/// No number of questions ends this, and nothing can ask for ever: a question ends the run that
+/// asks it, only a run that the owner started may ask the Lead, and an answer starts no run.
 ///
 /// A busy Lead still gets the question, for its next run.
 pub fn may_take(
@@ -119,16 +111,14 @@ pub fn may_take(
     }
 }
 
-/// Why no question and no result ever reaches a Lead by itself, until the owner changes that.
+/// Why nothing ever reaches a Lead by itself, until the owner changes that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnlyByTap {
     /// The terms of its plan do not allow it. Only another account helps.
     Plan,
     /// A program of others starts its agent. Only another account helps.
     Plugin,
-    /// The account's budget is used up.
     Spent,
-    /// The owner set no budget for the account.
     NoBudget,
     /// The owner did not allow that work on this account starts by itself.
     AccountAsks,
@@ -136,8 +126,8 @@ pub enum OnlyByTap {
     LeadAsks,
 }
 
-/// `None` if one can reach it. [`may_take`] and [`RoutePolicy::evaluate`] decide that, and this only
-/// names what is in the way. A pause and a usage limit end, so they do not count.
+/// Only names what is in the way. [`may_take`] and [`RoutePolicy::evaluate`] decide. A pause and a
+/// usage limit end, so they do not count.
 pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyByTap> {
     let answer = policy.evaluate(Trigger::LeadQuestion, Pace::Runs);
     let taken = may_take(allowed_by_owner, answer, LastRun::Never, false, Pace::Runs);
@@ -152,8 +142,8 @@ pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyBy
     })
 }
 
-/// Whether the owner's tap may start the Lead. `policy` is the answer for an owner's request.
-/// `settled` is true once nothing of the last run is left and its edits are kept.
+/// `policy` is the answer for an owner's request. `settled` is true once nothing of the last run is
+/// left and its edits are kept.
 pub fn may_start_for_owner(
     policy: Disposition,
     last: LastRun,
@@ -195,7 +185,6 @@ mod tests {
             (UNREVIEWED, Err(Skip::Failed)),
         ] {
             assert_eq!(may_take(true, Allowed, last, false, Pace::Runs), expected);
-            // One that works goes on, and nothing starts one.
             let at_limit = match expected {
                 Ok(()) if last != LastRun::Working => Err(Skip::AtLimit),
                 expected => expected,

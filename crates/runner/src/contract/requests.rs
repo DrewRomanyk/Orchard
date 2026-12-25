@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use super::words::{Argument, Few, FullPath, Id, Message, Name, RunId, Set, Wait, Words};
 use crate::adapter::Effort;
 
-/// What Orchard asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum Request {

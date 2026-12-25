@@ -456,7 +456,7 @@ fn the_demo_has_things_outside_that_really_change() {
         let kind = kinds.find(|kind| kind["id"] == artifact["kindId"]).unwrap();
         let tap = json!({
             "action": action, "input": input, "proposal": proposal,
-            "version": artifact["version"], "shown": kind["shown"],
+            "version": artifact["version"], "reading": artifact["reading"], "shown": kind["shown"],
         });
         let done = orchard.tap(&format!("{at}/act"), &tap);
         assert_eq!(done["state"], "did", "{done}");

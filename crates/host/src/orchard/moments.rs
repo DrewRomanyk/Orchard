@@ -1,0 +1,136 @@
+//! Tells the kinds what happened to a task of something that they know. An answer is a draft for the
+//! owner, and nothing waits for it.
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use orchard_packs::{AtMoment, Moment};
+use orchard_store::{KindProposes, MomentView};
+
+use super::{
+    Orchard, Reply, SPACE, acting::words, kinds::Known, named_entries::names_entries, runs::now,
+    show::moment,
+};
+
+/// A program that gave no answer is asked again by nobody else.
+const AGAIN: Duration = Duration::from_secs(60);
+
+impl Orchard {
+    pub(super) async fn tell_the_kinds(self) {
+        let mut closing = self.closing.subscribe();
+        loop {
+            if let Err(refusal) = self.tell_moments().await {
+                eprintln!("The kinds could not be told: {}", refusal.message);
+            }
+            tokio::select! {
+                () = self.moments_soon.notified() => {}
+                () = tokio::time::sleep(AGAIN) => {}
+                _ = closing.wait_for(|closing| *closing) => return,
+            }
+        }
+    }
+
+    async fn tell_moments(&self) -> Reply<()> {
+        let waiting = self.store.moments(SPACE, now()).await?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let all = self.all_kinds().await?;
+        let mut of_kinds: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut unwanted = Vec::new();
+        for one in waiting {
+            // The word of a kind that is not there, or has other files, comes with the owner's yes.
+            let Some(known) = all.named(&one.kind) else {
+                continue;
+            };
+            let named = Moment::ALL.into_iter().find(|it| it.name() == one.name);
+            match named.filter(|it| known.kind.moments.contains(it)) {
+                None => unwanted.push(one.number),
+                Some(named) if known.may_run() => {
+                    let of_kind = of_kinds.entry(one.kind.clone()).or_default();
+                    of_kind.push((named, one));
+                }
+                Some(_) => {}
+            }
+        }
+        if !unwanted.is_empty() {
+            self.store.forget_moments(SPACE, &unwanted).await?;
+        }
+        // Side by side, so that one slow program holds up no other.
+        let mut told = Vec::new();
+        for known in all.known {
+            let Some(of_kind) = of_kinds.remove(&known.kind.name) else {
+                continue;
+            };
+            told.push(self.spawn(|orchard| async move {
+                for (named, one) in of_kind {
+                    if let Err(refusal) = orchard.tell_one(&known, named, &one).await {
+                        let name = &known.kind.name;
+                        eprintln!("{name} could not be told: {}", refusal.message);
+                    }
+                }
+            }));
+        }
+        for one in told {
+            let _ = one.await;
+        }
+        Ok(())
+    }
+
+    async fn tell_one(&self, known: &Arc<Known>, named: Moment, one: &MomentView) -> Reply<()> {
+        let told = one.clone();
+        let asked = self.ask_kind(known, move |kind, ask| {
+            let phase = told.phase.as_ref().map(|(id, name)| (&**id, &**name));
+            let at = AtMoment {
+                id: &format!("moment-{}", told.number),
+                moment: named,
+                at: &moment(told.at),
+                task: (&told.task, &told.task_title),
+                phase,
+                commit: told.commit.as_deref(),
+                artifact: &told.theirs,
+                version: &told.version,
+            };
+            kind.at_moment(ask, &at)
+        });
+        let said = match asked.await {
+            Ok(Ok(proposed)) => Ok(proposed),
+            Ok(Err(problem)) => Err(problem.why.to_string()),
+            Err(why) => Err(why),
+        };
+        // Whoever stops Orchard says nothing about the kind.
+        if self.is_closing() {
+            return Ok(());
+        }
+        let proposed = match said {
+            Ok(proposed) => proposed,
+            Err(why) => {
+                let name = &known.kind.name;
+                eprintln!("{name} gave no answer about {}: {why}", named.name());
+                self.store.moment_failed(SPACE, one.number, now()).await?;
+                return Ok(());
+            }
+        };
+        let there = self.store.artifact(SPACE, &one.artifact).await?;
+        let (acts_as, entries) = there
+            .map(|there| (there.artifact.acts_as, there.entries))
+            .unwrap_or_default();
+        let proposed = proposed.into_iter().filter_map(|new| {
+            let action = known.kind.action(&new.action)?;
+            if let Err(why) = names_entries(action, &new.input, &entries) {
+                eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+                return None;
+            }
+            Some(KindProposes {
+                words: words(action, &new.input, acts_as.clone()),
+                action: new.action,
+                input: new.input,
+                why: new.why,
+            })
+        });
+        let proposed: Vec<_> = proposed.collect();
+        let kept = (self.store).keep_proposals(SPACE, one, &proposed, &known.digest, now());
+        kept.await?;
+        self.changed();
+        Ok(())
+    }
+}

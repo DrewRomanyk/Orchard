@@ -8,7 +8,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { changesSaid, clean, valueSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
@@ -57,11 +57,16 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const change = useChange();
   const about = sent.flatMap(({ name, value }) => entryOf(action.input.find((one) => one.name === name), value, artifact) ?? []).map(({ id, text }) => ({ id, text }));
   const shown = useShown(
-    { version: artifact.version ?? "", state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
-    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already",
+    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && one.state === "did").map((one) => one.id), state: artifact.state, files: kind.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, done: "this was done meanwhile", state: "whether Orchard can read it", files: "the files of its kind", says: "somebody answered this draft already",
       // Another one is the owner's own choice.
       about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined) },
   );
+  // The page knows only the newest actions. So the Host gets the reading that the owner began with, and a later
+  // one only once they read what was done since.
+  const read = shown.facts?.done;
+  const [seen, see] = useState({ done: read, reading: artifact.reading });
+  if (read && !same(read, seen.done)) see({ done: read, reading: artifact.reading });
   const off = wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const afterwards = changesSaid(action.changes, named(sent, action.input, artifact), action.input);
   const early = useEarly(answered !== undefined);
@@ -90,7 +95,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
+            action: action.name, input: sent, version: was.version, reading: seen.reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
           }, {
             say: ({ state, says = "" }) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened. Look at it below."), sent: key,
             done: ({ state, says = "" }) => {

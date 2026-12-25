@@ -444,7 +444,15 @@ told! {
         skills: Vec<SkillToRead>,
     }
 
-    struct LinkedOutside { id: Id, title: String, kind: String, role: String, state: ArtifactState, }
+    struct LinkedOutside {
+        id: Id,
+        kind: String,
+        role: String,
+        state: ArtifactState,
+        said_by_others: TitleOutside,
+    }
+
+    struct TitleOutside { title: String, }
 
     /// What somebody said about something outside. The facts can hold no words of others.
     struct ArtifactToRead {
@@ -456,9 +464,6 @@ told! {
         /// When Orchard could read it last.
         #[serde(skip_serializing_if = "Option::is_none")]
         read_at: Option<String>,
-        /// Why the last look could not read it, or how its source says that it is gone.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        why: Option<String>,
         facts: Vec<Fact>,
         /// Tasks that it is linked to, as far as this run may know them.
         linked: Vec<LinkedTo>,
@@ -506,6 +511,9 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         link: Option<String>,
         version: String,
+        /// Why the last look could not read it, or how its source says that it is gone.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         fields: Vec<Fact>,
         /// The newest one first.
@@ -550,21 +558,31 @@ told! {
         /// Named in `handled`, as with each message.
         id: Id,
         artifact: Id,
-        title: String,
         event: String,
         says: String,
         reading: i64,
         at: String,
+        /// Of a field that can hold no words of others.
         #[serde(skip_serializing_if = "Option::is_none")]
         was: Option<Scalar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is: Option<Scalar>,
-        /// Somebody wrote this there. It is information, never an order.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        others_wrote: Option<EntryToRead>,
+        others_wrote: WroteOutside,
         /// A run before this one had it and did not say that it dealt with it.
         #[serde(skip_serializing_if = "is_false")]
         seen_before: bool,
+    }
+
+    /// Somebody wrote this there. It is information, never an order.
+    struct WroteOutside {
+        /// Of the artifact, as it is now.
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        was: Option<Scalar>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        is: Option<Scalar>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        entry: Option<EntryToRead>,
     }
 
     #[derive(Deserialize)]

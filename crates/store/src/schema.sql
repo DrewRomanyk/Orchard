@@ -304,7 +304,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `known` the last value of each field that anybody ever knew, which the next comparison needs.
 -- `digest` is the kind's files at that reading. `looks` counts the looks that began and `kept` is the
 -- newest one that was kept, so an older one never replaces it. `seen` is the newest news that the
--- owner had on screen. All times are Unix milliseconds.
+-- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
+-- it. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -331,6 +332,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     looks INTEGER NOT NULL DEFAULT 0,
     kept INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0,
+    in_a_row INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -359,7 +361,8 @@ CREATE TABLE IF NOT EXISTS artifact_entries (
 ) STRICT;
 
 -- What was different between two readings. Each is an event too, with its kind as the connection, so
--- it goes to an agent like every other message. `closed` means that no words of others are in it.
+-- it goes to an agent like every other message. `closed` means that no words of others are in it. What
+-- an entry said and who wrote it stays as it was in that reading, because it can be edited later.
 CREATE TABLE IF NOT EXISTS artifact_news (
     space TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -373,10 +376,20 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     was TEXT CHECK (json_valid(was)),
     is_now TEXT CHECK (json_valid(is_now)),
     entry TEXT,
+    sort TEXT,
+    text TEXT,
+    about TEXT,
+    by_id TEXT,
+    by_name TEXT,
+    written_at TEXT,
+    link TEXT,
+    place TEXT,
+    reply_to TEXT,
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
     -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
     PRIMARY KEY (space, seq),
+    CHECK ((entry IS NULL) = (sort IS NULL) AND (entry IS NULL) = (text IS NULL)),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
 ) STRICT;
@@ -415,7 +428,8 @@ CREATE INDEX IF NOT EXISTS links_by_task ON artifact_links (space, task);
 -- What Orchard does to an artifact. `input`, `version` and `digest`, which stands for the files of its
 -- kind, are what the yes was about, and `words` is how that read then. It is `running` before the
 -- program starts, so after a crash it is `unsure`. `operation` lets the source recognize it. `after`
--- is the version that came of it, `entry` what it wrote there and `made` another artifact.
+-- is the version that came of it, `entry` what it wrote there and `made` another artifact. `reading` is
+-- the one that a draft was decided on, and `done` the one that the action itself made.
 CREATE TABLE IF NOT EXISTS artifact_actions (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -429,8 +443,9 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     state TEXT NOT NULL CHECK (state IN
         ('asks', 'declined', 'outdated', 'running', 'did', 'refused', 'unsure', 'did_not')),
     by TEXT NOT NULL CHECK (by IN ('owner', 'agent', 'lead', 'kind', 'rule')),
-    -- The run or the moment that proposed it.
+    -- The call of the run that proposed it, or the moment.
     proposed_by TEXT,
+    moment INTEGER,
     task TEXT,
     why TEXT,
     at INTEGER NOT NULL,
@@ -444,6 +459,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    reading INTEGER,
+    done INTEGER,
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -456,6 +473,8 @@ CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artif
 
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
+    WHERE moment IS NOT NULL AND state = 'asks';
 
 -- A draft is for the version that it was written for, and for a task that still has the artifact.
 CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
@@ -470,6 +489,15 @@ CREATE TRIGGER IF NOT EXISTS drafts_without_link AFTER UPDATE OF ended ON artifa
 WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'It is no longer linked to this task.'
     WHERE space = new.space AND artifact = new.artifact AND task = new.task AND state = 'asks';
+END;
+
+-- What was done is a new reading, also if its source shows no difference. So whoever decided on an
+-- earlier one did not know of it.
+CREATE TRIGGER IF NOT EXISTS action_did AFTER UPDATE OF state ON artifact_actions
+WHEN new.state = 'did' AND old.state <> 'did' BEGIN
+    UPDATE artifacts SET reading = reading + 1 WHERE space = new.space AND id = new.artifact;
+    UPDATE artifact_actions SET done = (SELECT reading FROM artifacts
+        WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
 END;
 
 -- Those that are not over. An unsure one is over once it was tried again.
@@ -512,8 +540,9 @@ CREATE TABLE IF NOT EXISTS action_rules (
 CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
     (space, project, kind, action, coalesce(task, ''), coalesce(artifact, '')) WHERE ended_at IS NULL;
 
--- What the last action that happened by itself rested on, so that another version alone never repeats
--- it. `last` is that action. It is `settled` once a reading after it said what it changed itself.
+-- What the last action rested on that happened by itself, or that the owner did where a rule could do
+-- it by itself, so that another version alone never repeats it. `last` is that action. It is `settled`
+-- once a reading after it said what it changed itself.
 CREATE TABLE IF NOT EXISTS rule_grounds (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
@@ -1792,6 +1821,117 @@ CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE take
 CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
     WHERE space = new.space AND task = new.task AND state = 'asks';
+END;
+
+-- What happened to a task, once for each artifact that was linked to it then. The Host tells the kind
+-- if that wants to hear it, and then the moment stays only for the drafts that came of it. `result` is
+-- there if it is about one. `at` is in Unix milliseconds.
+CREATE TABLE IF NOT EXISTS artifact_moments (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    link TEXT NOT NULL,
+    name TEXT NOT NULL CHECK (name IN ('linked', 'unlinked', 'phase_started', 'result_ready',
+        'result_accepted', 'task_done', 'task_dropped')),
+    phase TEXT,
+    result TEXT,
+    at INTEGER NOT NULL,
+    told INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1)),
+    tries INTEGER NOT NULL DEFAULT 0,
+    not_before INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (space, link) REFERENCES artifact_links (space, id),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id),
+    FOREIGN KEY (space, result) REFERENCES results (space, id)
+) STRICT;
+
+-- `counts` is 0 once the reason is over. That a link ended or a task was dropped is a reason until
+-- somebody links it or takes the task up again.
+CREATE VIEW IF NOT EXISTS moments_now AS
+SELECT m.*, l.artifact, l.task,
+    a.gone = 0 AND CASE m.name
+        WHEN 'unlinked' THEN NOT EXISTS (SELECT 1 FROM artifact_links o WHERE o.space = l.space
+            AND o.artifact = l.artifact AND o.task = l.task AND o.ended IS NULL)
+        ELSE l.ended IS NULL AND (m.name = 'task_dropped') = EXISTS (SELECT 1 FROM drops d
+                WHERE d.space = l.space AND d.task = l.task AND d.taken_up IS NULL)
+            AND (m.name <> 'task_done' OR EXISTS (SELECT 1 FROM plans p
+                WHERE p.space = l.space AND p.task = l.task AND p.done IS NOT NULL))
+            AND (m.result IS NULL OR EXISTS (SELECT 1 FROM results r WHERE r.space = m.space
+                AND r.id = m.result AND r.superseded = 0 AND r.decision IS NOT 'sent_back'))
+    END AS counts
+FROM artifact_moments m JOIN artifact_links l ON l.space = m.space AND l.id = m.link
+JOIN artifacts a ON a.space = l.space AND a.id = l.artifact;
+
+CREATE TRIGGER IF NOT EXISTS moment_linked AFTER INSERT ON artifact_links BEGIN
+    INSERT INTO artifact_moments (space, link, name, at) VALUES (new.space, new.id, 'linked', new.at);
+END;
+
+CREATE TRIGGER IF NOT EXISTS moment_unlinked AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    INSERT INTO artifact_moments (space, link, name, at)
+    VALUES (new.space, new.id, 'unlinked', new.ended);
+END;
+
+-- Its first run, and not each one that goes on with it.
+CREATE TRIGGER IF NOT EXISTS moment_phase_started AFTER INSERT ON runs BEGIN
+    INSERT INTO artifact_moments (space, link, name, phase, result, at)
+    SELECT l.space, l.id, 'phase_started', p.id, NULL, CAST(unixepoch('subsec') * 1000 AS INTEGER)
+    FROM phases p JOIN artifact_links l ON l.space = p.space AND l.task = p.task AND l.ended IS NULL
+    WHERE p.space = new.space AND p.id = new.phase AND NOT EXISTS (SELECT 1 FROM runs r
+        WHERE r.space = p.space AND r.phase = p.id AND r.generation > p.redo_after
+        AND r.generation < new.generation);
+END;
+
+CREATE TRIGGER IF NOT EXISTS moment_result_ready AFTER INSERT ON results BEGIN
+    INSERT INTO artifact_moments (space, link, name, phase, result, at)
+    SELECT l.space, l.id, 'result_ready', p.id, new.id, CAST(unixepoch('subsec') * 1000 AS INTEGER)
+    FROM phases p JOIN artifact_links l ON l.space = p.space AND l.task = p.task AND l.ended IS NULL
+    WHERE p.space = new.space AND p.id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS moment_result_accepted AFTER UPDATE OF decision ON results
+WHEN new.decision IS 'accepted' AND old.decision IS NOT 'accepted' BEGIN
+    INSERT INTO artifact_moments (space, link, name, phase, result, at)
+    SELECT l.space, l.id, 'result_accepted', p.id, new.id, CAST(unixepoch('subsec') * 1000 AS INTEGER)
+    FROM phases p JOIN artifact_links l ON l.space = p.space AND l.task = p.task AND l.ended IS NULL
+    WHERE p.space = new.space AND p.id = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS moment_task_done AFTER UPDATE OF done ON plans
+WHEN new.done IS NOT NULL AND old.done IS NULL BEGIN
+    INSERT INTO artifact_moments (space, link, name, phase, result, at)
+    SELECT space, id, 'task_done', NULL, NULL, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM artifact_links
+    WHERE space = new.space AND task = new.task AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS moment_task_dropped AFTER INSERT ON drops BEGIN
+    INSERT INTO artifact_moments (space, link, name, phase, result, at)
+    SELECT space, id, 'task_dropped', NULL, NULL, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM artifact_links
+    WHERE space = new.space AND task = new.task AND ended IS NULL;
+END;
+
+-- A draft of a kind goes away with its reason. The other two reasons end above, with a word of their own.
+CREATE TRIGGER IF NOT EXISTS drafts_linked_again AFTER INSERT ON artifact_links BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
+    WHERE state = 'asks' AND moment IS NOT NULL
+        AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_of_result AFTER UPDATE OF decision, superseded ON results BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
+    WHERE state = 'asks' AND moment IS NOT NULL
+        AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_of_task_not_done AFTER UPDATE OF done ON plans
+WHEN new.done IS NULL AND old.done IS NOT NULL BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
+    WHERE state = 'asks' AND moment IS NOT NULL
+        AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_taken_up AFTER UPDATE OF taken_up ON drops BEGIN
+    UPDATE artifact_actions SET state = 'outdated', why = 'The reason for it is over.'
+    WHERE state = 'asks' AND moment IS NOT NULL
+        AND 0 = (SELECT counts FROM moments_now WHERE number = moment);
 END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
