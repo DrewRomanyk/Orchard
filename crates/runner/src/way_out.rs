@@ -32,7 +32,7 @@ use rustix::{
 };
 
 use crate::{
-    adapter::{LineKind, LogLine},
+    adapter::{LineKind, LogLine, WhyNot},
     error::{Result, refused},
 };
 
@@ -615,11 +615,7 @@ impl Placed {
         };
         let found = here.only(confirmed, all);
         if found.is_empty() {
-            let what = match confirmed {
-                Reach::Outside => "a server on the internet",
-                Reach::OwnNetwork => "a server in your own network",
-                Reach::ThisComputer => "a server on this computer",
-            };
+            let what = confirmed.shown();
             shared.say_once(format!(
                 "You confirmed {server} as {what}. It leads elsewhere now, so Orchard did not connect."
             ));
@@ -722,6 +718,37 @@ fn stands(to: &TcpStream, end: Instant) -> io::Result<()> {
         None => to.peer_addr()?,
     };
     to.set_nonblocking(false)
+}
+
+/// Why a room could not get to this server now. Whoever asks before a start costs no run. The room
+/// looks again at each connection.
+pub(crate) fn why_not_there(server: &str, confirmed: Reach, limit: Duration) -> Option<WhyNot> {
+    let Some(kinds) = Reach::all_within(limit, server) else {
+        let what = format!("was not found within {} seconds", limit.as_secs());
+        let needs_a_proxy = confirmed == Reach::Outside && behind_a_proxy();
+        let text = no_answer(server, &what, needs_a_proxy);
+        return Some(WhyNot {
+            text: text.trim_end_matches('.').into(),
+            passing: true,
+        });
+    };
+    elsewhere(server, confirmed, &kinds)
+}
+
+/// One address of the confirmed kind is enough, because the room uses only that one.
+fn elsewhere(server: &str, confirmed: Reach, kinds: &[Option<Reach>]) -> Option<WhyNot> {
+    if kinds.contains(&Some(confirmed)) {
+        return None;
+    }
+    let now = kinds.iter().flatten().next();
+    let now = now.map_or("nothing that a run may reach", |now| now.shown());
+    Some(WhyNot {
+        text: format!(
+            "You confirmed {server} as {}. Now it leads to {now}",
+            confirmed.shown()
+        ),
+        passing: false,
+    })
 }
 
 fn no_answer(server: &str, what: &str, needs_a_proxy: bool) -> String {
@@ -845,6 +872,24 @@ mod tests {
         ] {
             assert_eq!(name(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn of_several_addresses_one_at_the_confirmed_place_is_enough() {
+        let why = |confirmed, kinds: &[Option<Reach>]| {
+            elsewhere("a.example:443", confirmed, kinds).map(|why| (why.text, why.passing))
+        };
+        let (far, near) = (Some(Reach::Outside), Some(Reach::OwnNetwork));
+        assert_eq!(why(Reach::OwnNetwork, &[None, far, near]), None);
+        let moved = "You confirmed a.example:443 as a server in your own network. Now it leads to";
+        assert_eq!(
+            why(Reach::OwnNetwork, &[None, far]),
+            Some((format!("{moved} a server on the internet"), false))
+        );
+        assert_eq!(
+            why(Reach::OwnNetwork, &[None]),
+            Some((format!("{moved} nothing that a run may reach"), false))
+        );
     }
 
     #[test]
