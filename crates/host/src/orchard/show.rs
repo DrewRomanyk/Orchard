@@ -888,6 +888,7 @@ fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered
             store::Wrote::NotYet => SteeredWord::NotYet,
         },
         products: named(&one.plugins, products),
+        plugins: one.plugins.clone(),
     }
 }
 

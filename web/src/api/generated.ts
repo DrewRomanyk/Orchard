@@ -2564,6 +2564,11 @@ export type Steered = {
   word: SteeredWord,
   /** The names of the products that this is about. */
   products: Array<string>,
+  /**
+   * The plugins that this is about. One of them can change the name of its product, or Orchard
+   * cannot ask for it, and that is no news.
+   */
+  plugins: Array<string>,
 };
 
 /**

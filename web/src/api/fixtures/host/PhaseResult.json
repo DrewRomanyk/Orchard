@@ -12,6 +12,10 @@
     "publication": 3,
     "revision": 1,
     "steered": {
+      "plugins": [
+        "t3-code",
+        "omnigent"
+      ],
       "products": [
         "T3 Code",
         "Omnigent"
@@ -122,6 +126,10 @@
     },
     "revision": 1,
     "steered": {
+      "plugins": [
+        "t3-code",
+        "omnigent"
+      ],
       "products": [
         "T3 Code",
         "Omnigent"

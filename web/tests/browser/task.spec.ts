@@ -684,13 +684,13 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
     orchard.mock.changed([task.id], []);
     await expect(result.getByText(text, { exact: true })).toBeVisible();
   };
-  await says({ word: "not_yet", products: ["Omnigent"] }, "Orchard cannot tell yet whether somebody also wrote to this agent in Omnigent.");
-  await says({ word: "unknown", products: ["T3 Code", "Omnigent"] }, "Orchard cannot tell whether somebody also wrote to this agent in T3 Code or Omnigent.");
+  await says({ word: "not_yet", products: ["Omnigent"], plugins: ["omnigent"] }, "Orchard cannot tell yet whether somebody also wrote to this agent in Omnigent.");
+  await says({ word: "unknown", products: ["T3 Code", "Omnigent"], plugins: ["t3-code", "omnigent"] }, "Orchard cannot tell whether somebody also wrote to this agent in T3 Code or Omnigent.");
   await expect(accept).toBeEnabled();
   await expect(result.getByRole("button", { name: "See the log" })).toHaveCount(0);
   await audit(page);
 
-  await says({ word: "yes", products: ["T3 Code", "Omnigent"] }, "Somebody also wrote to this agent in T3 Code and Omnigent.");
+  await says({ word: "yes", products: ["T3 Code", "Omnigent"], plugins: ["t3-code", "omnigent"] }, "Somebody also wrote to this agent in T3 Code and Omnigent.");
   await result.getByRole("button", { name: "I read what changed" }).click();
   await audit(page);
   await result.getByRole("button", { name: "See the log" }).click();
@@ -701,6 +701,22 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
   // It stays with the decided result.
   await page.getByRole("button", { name: /Build Done/ }).click();
   await expect(result).toContainText("Somebody also wrote to this agent in T3 Code and Omnigent.");
+});
+
+test("that somebody wrote stays with the work when it is sent back", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  build.result!.steered = { word: "yes", products: ["Omnigent"], plugins: ["omnigent"] };
+  build.needsReview = false;
+  await orchard.open("tasks/t-late");
+  const result = page.getByRole("article", { name: "Result of Build" });
+  await result.getByRole("button", { name: "Send back…" }).click();
+  await result.getByRole("textbox").fill("Let an alarm ring at night, with a test.");
+  await result.getByRole("button", { name: "Send back", exact: true }).click();
+  await page.getByRole("button", { name: "Continue with Codex" }).click();
+  await expect.poll(() => build.status).toBe("working");
+  orchard.mock.finish(build, task);
+  orchard.mock.changed([task.id], []);
+  await expect(result.getByText("Somebody also wrote to this agent in Omnigent.", { exact: true })).toBeVisible();
 });
 
 test("a result that is with the Lead asks for nothing, and the owner can still have it", async ({ page, orchard }) => {

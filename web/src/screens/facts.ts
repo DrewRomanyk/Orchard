@@ -47,8 +47,14 @@ export const LEFT_OUT = "which phases you went on without";
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
 
-/** That somebody wrote is news. That Orchard cannot tell is none, or nearly every result would hold up a tap when its run closes. */
-export const steeredChanged = (_: Steered | undefined, now: Steered | undefined) => (now?.word === "yes" ? "whether somebody also wrote to this agent" : undefined);
+/**
+ * That somebody wrote is news, once for each plugin, because its product can get another name. That Orchard cannot
+ * tell is none, or nearly every result would hold up a tap when its run closes.
+ */
+export function steeredChanged(was: Steered | undefined, now: Steered | undefined): string | undefined {
+  const known = was?.word === "yes" ? was.plugins : [];
+  return now?.word === "yes" && now.plugins.some((id) => !known.includes(id)) ? "whether somebody also wrote to this agent" : undefined;
+}
 
 /** Why the owner cannot correct the Lead's answer now. The Host refuses it for the same two reasons. */
 export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {

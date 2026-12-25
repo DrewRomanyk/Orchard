@@ -14,11 +14,15 @@ test("the Lead's answer can be corrected until its phase is accepted or the desi
 });
 
 test("that somebody wrote to the agent is news, and that nobody can tell is none", () => {
-  const says = (word: "yes" | "unknown" | "not_yet") => ({ word, products: ["Omnigent"] });
+  const says = (word: "yes" | "unknown" | "not_yet") => ({ word, products: ["Omnigent"], plugins: ["omnigent"] });
   assert.equal(steeredChanged(says("not_yet"), says("unknown")), undefined);
   assert.equal(steeredChanged(says("not_yet"), undefined), undefined);
   assert.equal(steeredChanged(undefined, says("unknown")), undefined);
   for (const was of [undefined, says("not_yet"), says("unknown")]) assert.match(steeredChanged(was, says("yes"))!, /somebody also wrote/);
+  // A plugin that does not answer has no name for its product, only its ID.
+  assert.equal(steeredChanged({ ...says("yes"), products: ["omnigent"] }, says("yes")), undefined);
+  const both = { word: "yes" as const, products: ["Omnigent", "T3 Code"], plugins: ["omnigent", "t3-code"] };
+  assert.match(steeredChanged(says("yes"), both)!, /somebody also wrote/);
 });
 
 test("the first answer of a tool is no change, but everything the owner could rely on is one", () => {

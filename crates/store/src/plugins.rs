@@ -65,7 +65,8 @@ pub enum Wrote {
 }
 
 /// The same for each result of a space, of one task, or just one, by its ID. The next run of a phase
-/// goes on with the files of the one before, so they all count, up to the run that handed it in.
+/// goes on with the files of the one before, so they all count, up to the run that handed it in. A
+/// run whose agent was never told to go has none to write to.
 pub(crate) async fn steered(
     db: impl SqliteExecutor<'_>,
     space: &str,
@@ -79,7 +80,8 @@ pub(crate) async fn steered(
             AND u.generation>p.redo_after AND u.generation<=r.generation
         JOIN workers w ON w.space=u.space AND w.phase=u.phase AND w.generation=u.generation
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND (?3 IS NULL OR r.id=?3)
-            AND r.superseded=0 AND u.steered IS NOT 0 ORDER BY u.generation",
+            AND r.superseded=0 AND u.go_at IS NOT NULL
+            AND NOT (u.steered IS 0 AND w.stopped) ORDER BY u.generation",
     )
     .bind(space)
     .bind(task)
@@ -89,9 +91,10 @@ pub(crate) async fn steered(
     let mut all: BTreeMap<String, Steered> = BTreeMap::new();
     for (result, plugin, steered, stopped) in runs {
         let wrote = match (steered, stopped) {
-            (Some(_), _) => Wrote::Yes,
-            (None, true) => Wrote::Unknown,
-            (None, false) => Wrote::NotYet,
+            (Some(true), _) => Wrote::Yes,
+            // Its plugin can still say something else.
+            (_, false) => Wrote::NotYet,
+            (_, true) => Wrote::Unknown,
         };
         let new = Steered {
             wrote,

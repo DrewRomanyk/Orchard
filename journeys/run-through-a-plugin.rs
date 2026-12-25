@@ -1806,14 +1806,14 @@ fn that_nobody_wrote_to_the_agent_counts_once_it_has_ended() {
     let shop = hands_in_and_ends_soon();
     let project = shop.host.add_project(&shop.place);
     let task = hands_in(&shop, &project, &json!(false));
-    let expected = json!({ "word": "not_yet", "products": ["Workshop"] });
+    let expected = json!({ "word": "not_yet", "products": ["Workshop"], "plugins": ["workshop"] });
     assert_eq!(*steered(&shop.host.task(&task)), expected);
     assert_eq!(*steered(&until_closed(&shop, &task)), Value::Null);
 
     // One that says so while the agent works and nothing at the end has not said it.
     let task = hands_in(&shop, &project, &json!(false));
     behaves(&shop.place, &json!({ "proves": "yes" }));
-    let expected = json!({ "word": "unknown", "products": ["Workshop"] });
+    let expected = json!({ "word": "unknown", "products": ["Workshop"], "plugins": ["workshop"] });
     assert_eq!(*steered(&until_closed(&shop, &task)), expected);
 
     // An agent that Orchard runs itself has no other place where somebody could write.
@@ -1835,7 +1835,7 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
     let is_yes = |one: &Value| one["result"]["steered"]["word"] == "yes";
     shop.host.until(&task, "Implement", is_yes);
     says(&shop, &Value::Null);
-    let expected = json!({ "word": "yes", "products": ["Workshop"] });
+    let expected = json!({ "word": "yes", "products": ["Workshop"], "plugins": ["workshop"] });
     assert_eq!(*steered(&until_closed(&shop, &task)), expected);
 
     let view = shop.host.until_status(&task, "Implement", "result");

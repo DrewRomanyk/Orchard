@@ -236,6 +236,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         .map(|word| Steered {
             word,
             products: vec![s("T3 Code"), s("Omnigent")],
+            plugins: vec![s("t3-code"), s("omnigent")],
         }),
         findings: (decision == Some(ResultVerdict::SentBack)).then(|| {
             let found = |weight, place| Finding {

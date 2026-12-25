@@ -49,6 +49,8 @@ export class Mock {
   up = true;
   /** The phases whose workers it cannot see, as if a plugin ran them. `asks` once that is too long. */
   readonly unseen = new Map<string, { since: string; why: string; asks: boolean }>();
+  /** What it knows of phases where somebody wrote to an agent. It stays with the phase, whatever becomes of its result. */
+  readonly #wrote = new Map<string, T.Steered>();
   /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
@@ -2099,6 +2101,7 @@ export class Mock {
       this.#canAsk(account, b.asks);
       this.#lets(task);
       if (phase.run) phase.history.unshift(phase.run);
+      this.#keepWhoWrote(phase);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       if ("newerBase" in b && b.newerBase) {
         const { branch, conflicts, takenBack } = this.#wouldBring(phase, "tap");
@@ -2174,6 +2177,8 @@ export class Mock {
       this.#backAgain(task);
       this.#openFor(task, b.opens);
       for (const p of undone) delete p.result;
+      // They begin anew. The reopened one goes on.
+      for (const p of later) this.#wrote.delete(p.id);
       for (const p of [phase, ...undone]) delete p.delivery;
       for (const p of [phase, ...later]) withdraw(p);
       this.#deliver(task, phase.id, "note", b.note);
@@ -2315,9 +2320,13 @@ export class Mock {
     }));
   }
 
+  #keepWhoWrote({ id, result }: T.Phase): void {
+    if (result?.steered?.word === "yes") this.#wrote.set(id, result.steered);
+  }
+
   finish(phase: T.Phase, task: T.Task): void {
     const commit = randomUUID().replaceAll("-", "").slice(0, 12);
-    const wrote = phase.result?.steered?.word === "yes" ? phase.result.steered : undefined;
+    this.#keepWhoWrote(phase);
     Object.assign(phase.run!, { endedAt: iso(), ending: "finished" });
     delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
@@ -2325,7 +2334,8 @@ export class Mock {
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
     const plugin = this.world.accounts.find((one) => one.id === phase.run!.accountId)?.plugin;
     // The plugins of this story say nothing about it.
-    const steered = wrote ?? (plugin !== undefined && { word: "unknown" as const, products: [this.world.plugins.attached.find((one) => one.id === plugin)?.accounts[0]?.product ?? plugin] });
+    const steered = this.#wrote.get(phase.id)
+      ?? (plugin !== undefined && { word: "unknown" as const, products: [this.world.plugins.attached.find((one) => one.id === plugin)?.accounts[0]?.product ?? plugin], plugins: [plugin] });
     if (steered) phase.result.steered = steered;
     if (task.review) Object.assign(phase.result, { summary: "It rings, and once too late.", findings: FOUND, review: { word: "findings", generation: phase.run!.generation } });
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
