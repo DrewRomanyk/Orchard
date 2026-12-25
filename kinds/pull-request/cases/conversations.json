@@ -31,7 +31,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -40,7 +40,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -54,7 +54,7 @@
                       "body": "<!-- orchard:op-1 -->\nThank you!",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     },
                     {
                       "fullDatabaseId": "302",
@@ -62,7 +62,7 @@
                       "body": "Buy cheap soup",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-302",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "tester", "databaseId": 900 }
+                      "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                     }
                   ]
                 },
@@ -93,7 +93,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           },
                           {
                             "fullDatabaseId": "502",
@@ -105,7 +105,7 @@
                             "publishedAt": "2026-12-02T10:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
-                            "author": { "login": "kim", "databaseId": 101 }
+                            "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
                           }
                         ]
                       }
@@ -159,7 +159,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "sam", "databaseId": 103 }
+                            "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                           }
                         ]
                       }
@@ -186,7 +186,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "tester", "databaseId": 900 }
+                            "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                           }
                         ]
                       }
@@ -317,7 +317,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 2, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -354,7 +356,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -363,7 +365,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -377,7 +379,7 @@
                       "body": "<!-- orchard:op-1 -->\nThank you!",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     },
                     {
                       "fullDatabaseId": "302",
@@ -385,7 +387,7 @@
                       "body": "Buy cheap soup",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-302",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "tester", "databaseId": 900 }
+                      "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                     }
                   ]
                 },
@@ -416,7 +418,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           },
                           {
                             "fullDatabaseId": "502",
@@ -428,7 +430,7 @@
                             "publishedAt": "2026-12-02T10:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
-                            "author": { "login": "kim", "databaseId": 101 }
+                            "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
                           }
                         ]
                       }
@@ -482,7 +484,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "sam", "databaseId": 103 }
+                            "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                           }
                         ]
                       }
@@ -509,7 +511,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "tester", "databaseId": 900 }
+                            "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                           }
                         ]
                       }
@@ -640,7 +642,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 2, "resolved": 1 } },
+              "cut": []
             }
           }
         }
@@ -677,7 +681,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": null,
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -686,7 +690,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -700,7 +704,7 @@
                       "body": "<!-- orchard:op-1 -->\nThank you!",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     },
                     {
                       "fullDatabaseId": "302",
@@ -708,7 +712,7 @@
                       "body": "Buy cheap soup",
                       "url": "https://github.com/cafe/shop/pull/12#issuecomment-302",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "author": { "login": "tester", "databaseId": 900 }
+                      "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                     }
                   ]
                 },
@@ -739,7 +743,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           },
                           {
                             "fullDatabaseId": "502",
@@ -751,7 +755,7 @@
                             "publishedAt": "2026-12-02T10:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
-                            "author": { "login": "kim", "databaseId": 101 }
+                            "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
                           },
                           {
                             "fullDatabaseId": "506",
@@ -763,7 +767,7 @@
                             "publishedAt": "2026-12-02T12:00:00Z",
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
-                            "author": { "login": "lou", "databaseId": 102 }
+                            "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                           }
                         ]
                       }
@@ -817,7 +821,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "sam", "databaseId": 103 }
+                            "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                           }
                         ]
                       }
@@ -844,7 +848,7 @@
                             "publishedAt": "2026-12-02T09:00:00Z",
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
-                            "author": { "login": "tester", "databaseId": 900 }
+                            "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
                           }
                         ]
                       }
@@ -985,7 +989,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 2, "resolved": 1 } },
+              "cut": []
             }
           }
         }

@@ -52,10 +52,7 @@
         }
       ]
     },
-    {
-      "ask": { "question": "find", "text": "https://github.com/cafe/shop/issues/12" },
-      "answers": [{ "not_mine": "This is no link to a pull request." }]
-    },
+    { "ask": { "question": "find", "text": "https://github.com/cafe/shop/issues/12" }, "answers": [{ "not_mine": "This is no link to a pull request." }] },
     {
       "ask": { "question": "find", "text": "https://github.com/cafe/shop/pull/99" },
       "outside": [

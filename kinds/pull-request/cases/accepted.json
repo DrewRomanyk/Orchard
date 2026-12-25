@@ -91,17 +91,7 @@
           }
         }
       ],
-      "answers": [
-        {
-          "proposals": [
-            {
-              "action": "merge",
-              "input": { "method": "squash", "base": "main" },
-              "why": "The result is accepted, and GitHub says that nothing stands in the way of a merge into main."
-            }
-          ]
-        }
-      ]
+      "answers": [{ "proposals": [] }]
     },
     {
       "ask": {

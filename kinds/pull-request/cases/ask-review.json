@@ -90,10 +90,10 @@
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/requested_reviewers",
           "sends": { "team_reviewers": ["kitchen"] },
           "status": 201,
-          "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [{ "name": "Kitchen" }] }
+          "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [{ "name": "Kitchen", "slug": "kitchen" }] }
         }
       ],
-      "answers": [{ "did": { "says": "GitHub waits for a review of: lou, Kitchen" } }]
+      "answers": [{ "did": { "says": "GitHub waits for a review of: lou, cafe/kitchen" } }]
     },
     {
       "ask": {
@@ -217,7 +217,8 @@
                 },
                 "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "lou" } }] },
                 "comments": { "nodes": [] },
-                "reviewThreads": { "nodes": [] }
+                "reviewThreads": { "nodes": [] },
+                "timelineItems": { "nodes": [] }
               }
             }
           }
@@ -260,13 +261,141 @@
                 },
                 "reviewRequests": { "nodes": [] },
                 "comments": { "nodes": [] },
-                "reviewThreads": { "nodes": [] }
+                "reviewThreads": { "nodes": [] },
+                "timelineItems": { "nodes": [] }
               }
             }
           }
         }
       ],
       "answers": [{ "unsure": "GitHub shows no sign of it. It can still have happened, so look there before you try again." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "other/kitchen" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "refused": "other/kitchen is no team of cafe, and only its teams can be asked here." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "cafe/kitchen/cook" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [{ "refused": "cafe/kitchen/cook is no team of cafe, and only its teams can be asked here." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "ask_review",
+        "input": { "who": "cafe/kitchen" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls/12/requested_reviewers",
+          "sends": { "team_reviewers": ["kitchen"] },
+          "status": 201,
+          "body": { "requested_reviewers": [{ "login": "lou" }], "requested_teams": [] }
+        }
+      ],
+      "answers": [{ "unsure": "GitHub took the request, but does not say that it waits for cafe/kitchen." }]
     }
   ]
 }

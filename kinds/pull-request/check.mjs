@@ -1,0 +1,214 @@
+// Plays the cases against a GitHub that answers like the real one: only what a request asks for.
+// `orchard check-kind` gives each recorded answer whole, so it cannot notice a field that the program forgot to ask for.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import vm from "node:vm";
+
+const HERE = import.meta.dirname;
+const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };
+const read = (name) => JSON.parse(readFileSync(join(HERE, "cases", name), "utf8"));
+
+/** What a GraphQL request asks for, as a tree, and the variables that it declares and uses. */
+function parse(query) {
+  const words = query.match(/"(?:\\.|[^"\\])*"|\.\.\.|\$?\w+|[^\s,]/g);
+  const skip = () => { for (let deep = 1; deep;) { const word = words.shift(); deep += (word === "(") - (word === ")"); } };
+  const fields = () => {
+    const all = [];
+    while (words[0] !== "}") {
+      const name = words.shift();
+      const one = { key: name, on: name === "..." };
+      if (one.on) words.splice(0, 2);
+      else if (words[0] === ":") words.splice(0, 2);
+      if (words[0] === "(") { words.shift(); skip(); }
+      if (words[0] === "{") { words.shift(); one.inside = fields(); }
+      all.push(one);
+    }
+    words.shift();
+    return all;
+  };
+  const count = (name) => words.filter((word) => word === name).length;
+  const variables = [...new Set(words.filter((word) => word[0] === "$"))];
+  const unused = variables.filter((name) => count(name) < 2);
+  words.splice(0, words.indexOf("{") + 1);
+  return { asks: fields(), variables: variables.map((name) => name.slice(1)), unused };
+}
+
+/** Of a recorded answer only what was asked for. */
+function only(value, asks, path) {
+  if (Array.isArray(value)) return value.map((one) => only(one, asks, path));
+  if (value === null || !asks) return value;
+  const out = {};
+  for (const { key, on, inside } of asks) {
+    if (on) {
+      const known = inside.filter((field) => field.on || field.key in value);
+      Object.assign(out, only(value, known, path));
+      continue;
+    }
+    assert(key in value, `It asks for ${path}.${key}, and the case does not know that`);
+    const said = only(value[key], inside, `${path}.${key}`);
+    out[key] = said && typeof said === "object" && !Array.isArray(said) ? { ...out[key], ...said } : said;
+  }
+  return out;
+}
+
+const within = (part, all) => (part && typeof part === "object" && !Array.isArray(part)
+  ? all && typeof all === "object" && Object.entries(part).every(([name, value]) => within(value, all[name])) : JSON.stringify(part) === JSON.stringify(all));
+
+/** One question to the program in `folder`, with its answers. */
+async function play(step, folder = HERE) {
+  const waits = [...(step.outside ?? [])];
+  const wrong = [];
+  const server = createServer(async (request, response) => {
+    const sent = JSON.parse(Buffer.concat(await request.toArray()).toString() || "null");
+    try {
+      const url = request.url.slice(1);
+      const at = waits.findIndex((one) => (one.method ?? "GET") === request.method && one.url === url && (one.sends === undefined || within(one.sends, sent)));
+      assert(at >= 0, `It sent what the case does not know: ${request.method} ${url} ${JSON.stringify(sent?.variables ?? sent)}`);
+      assert.equal(request.headers.authorization, `Bearer ${TOKENS[new URL(url).host]}`, `The wrong token for ${url}`);
+      const [{ status, headers = {}, body }] = waits.splice(at, 1);
+      let answer = body;
+      if (sent?.query) {
+        const { asks, variables, unused } = parse(sent.query);
+        assert.deepEqual([unused, Object.keys(sent.variables).sort()], [[], variables.sort()], "GitHub refuses a variable that is not used or not declared");
+        if (body?.data) answer = { ...body, data: only(body.data, asks, "") };
+      }
+      response.writeHead(status, { ...headers, ...(headers.location && { location: `http://${request.headers.host}/${headers.location}` }) }).end(JSON.stringify(answer));
+    } catch (error) {
+      wrong.push(error.message);
+      response.writeHead(500).end();
+    }
+  });
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  const home = mkdtempSync(join(tmpdir(), "pull-request-"));
+  const program = spawn(process.execPath, ["main.mjs"], {
+    cwd: folder,
+    env: { PATH: `${join(folder, "cases/bin")}:/usr/bin:/bin`, HOME: home, ORCHARD_TOKEN: TOKENS["api.github.com"], ORCHARD_OUTSIDE: `http://127.0.0.1:${server.address().port}` },
+  });
+  program.stdin.end(JSON.stringify({ format: 1, ...step.ask }));
+  const [said, log] = await Promise.all([program.stdout, program.stderr].map(async (stream) => Buffer.concat(await stream.toArray()).toString()));
+  server.close();
+  rmSync(home, { recursive: true });
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(waits.map(({ url }) => url), [], "It did not send all that the case knows");
+  for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
+  const lines = said.trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(lines.pop(), { done: true }, log);
+  return lines;
+}
+
+async function playCase(name, folder) {
+  for (const [at, step] of read(name).steps.entries()) {
+    await play(step, folder).then((lines) => assert.deepEqual(lines, step.answers)).catch((error) => {
+      throw new Error(`${name}, step ${at + 1}: ${error.message}`);
+    });
+  }
+}
+
+/** Without each of these a case has to fail. The first three are those that nobody noticed once. */
+const FAULTS = [
+  ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
+  ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
+  ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
+  ["skipped.json", "look.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
+  ["whose-check.json", "look.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
+  ["whose-check.json", "look.mjs", "if (!known) return null;", ""],
+  ["apps-review.json", "look.mjs", ' && author?.__typename === "User"', ""],
+  ["ask-review.json", "act.mjs", "organization.toLowerCase() !== owner.toLowerCase() || ", ""],
+  ["ask-review.json", "act.mjs", "if (!names.some(", "if (false && !names.some("],
+  ["merge-unsure.json", "act.mjs", " || pr.timelineItems.nodes.length > 0", ""],
+  ["make-ready.json", "act.mjs", 'make_ready: (pr) => pr.state === "OPEN" && ', "make_ready: (pr) => "],
+  ["accepted.json", "act.mjs", "|| commit !== version", "|| (commit && commit !== version)"],
+  ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
+  ["token.json", "github.mjs", 'redirect: "manual",', ""],
+  ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
+];
+
+async function withFault([name, file, right, wrong]) {
+  const folder = mkdtempSync(join(tmpdir(), "pull-request-"));
+  try {
+    cpSync(HERE, folder, { recursive: true });
+    const text = readFileSync(join(folder, file), "utf8");
+    assert.equal(text.split(right).length, 2, `${file} does not have this once: ${right}`);
+    writeFileSync(join(folder, file), text.replace(right, () => wrong));
+    await assert.rejects(playCase(name, folder), `${name} does not notice ${file} without: ${right}`);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+
+/** What the panel shows of a reading, as text. An element that is made of text makes this fail. */
+function panel({ title, link, version, fields, entries, data }) {
+  class Element {
+    children = []; style = { setProperty() {} }; dataset = {}; classList = { add() {} };
+    append(...all) { this.children.push(...all); }
+    replaceChildren(...all) { this.children = all; }
+    setAttribute() {}
+    focus() {}
+    set textContent(text) { this.children = [text]; }
+    get textContent() { return this.children.map((one) => (one instanceof Element ? one.textContent : String(one))).join(" "); }
+    get firstChild() { return this.children[0]; }
+    get lastChild() { return this.children.at(-1); }
+    set innerHTML(_) { throw new Error("The panel makes elements of text"); }
+    set outerHTML(_) { throw new Error("The panel makes elements of text"); }
+  }
+  const main = new Element();
+  let hear;
+  const parent = { postMessage() {} };
+  const document = {
+    title: "", documentElement: new Element(), createElement: () => new Element(), createElementNS: () => new Element(),
+    querySelector: () => main, querySelectorAll: () => [], getElementById: () => null,
+  };
+  const [, script] = readFileSync(join(HERE, "panel.html"), "utf8").match(/<script type="module">([^]*)<\/script>/);
+  vm.runInNewContext(script, { document, parent, addEventListener: (_, listen) => { hear = listen; }, ResizeObserver: class { observe() {} } });
+  const artifact = {
+    title, link, version, state: "known", news: [], drafts: [], data,
+    fields: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)),
+    entries: entries.map(({ by, where, ...entry }) => ({ ...entry, by: by.name, place: where })),
+  };
+  hear({ source: parent, data: { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: artifact } } });
+  return main.textContent;
+}
+
+async function longLists() {
+  const [step] = read("skipped.json").steps;
+  const { node } = step.outside[0].body.data;
+  const { nodes } = node.statusCheckRollup.contexts;
+  const passed = nodes.find(({ conclusion }) => conclusion === "SUCCESS");
+  node.statusCheckRollup.contexts.nodes = [...Array.from({ length: 2000 }, (_, at) => ({ ...passed, name: `part ${at}` })), { ...passed, name: "the last one", conclusion: "FAILURE" }];
+  node.baseRef.rules.nodes = [];
+  const [{ reading }] = await play(step);
+  const shown = panel(reading);
+  assert.equal(reading.fields.checks, "failed");
+  assert.deepEqual(reading.data.cut, ["checks"]);
+  assert.equal(reading.data.checks[0].name, "the last one");
+  assert.deepEqual(reading.data.sums.checks, { failed: 1, missing: 0, running: 0, skipped: 0, passed: 2000 });
+  assert.match(shown, /Checks: 2000 of 2001 passed/);
+  assert.match(shown, /1 check failed\./);
+  assert.match(shown, new RegExp(`Only ${reading.data.checks.length} of 2001 are here`));
+}
+
+async function strangers() {
+  const [{ reading }] = read("strangers.json").steps[0].answers;
+  const shown = panel(reading);
+  for (const text of ["<img src=x onerror=alert(1)>", "</script><script>alert(2)</script>", "<svg onload=alert(3)>", "<b>src</b>/"]) assert(shown.includes(text), `The panel does not show as text: ${text}`);
+  const words = panel(read("skipped.json").steps[0].answers[0].reading);
+  assert.match(words, /was skipped, and is required/);
+  assert.doesNotMatch(words, /All \d+ checks passed/);
+}
+
+async function fourAtOnce(all, run) {
+  const left = [...all];
+  await Promise.all(Array.from({ length: 4 }, async () => { while (left.length) await run(left.shift()); }));
+}
+
+const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
+assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
+await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
+await fourAtOnce(FAULTS, withFault);
+await longLists();
+await strangers();
+console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

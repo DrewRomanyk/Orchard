@@ -31,7 +31,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "APPROVED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -40,7 +40,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -58,7 +58,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -69,7 +69,7 @@
                       "submittedAt": null,
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     },
                     {
                       "fullDatabaseId": "403",
@@ -80,7 +80,7 @@
                       "submittedAt": "2026-12-02T09:00:00Z",
                       "authorCanPushToRepository": false,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "stranger", "databaseId": 777 }
+                      "author": { "__typename": "User", "login": "stranger", "databaseId": 777 }
                     },
                     {
                       "fullDatabaseId": "404",
@@ -91,7 +91,7 @@
                       "submittedAt": "2026-12-02T09:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     }
                   ]
                 },
@@ -100,8 +100,24 @@
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
-                    { "authorCanPushToRepository": false, "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
+                    {
+                      "fullDatabaseId": "401",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "submittedAt": "2026-12-02T08:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    },
+                    {
+                      "fullDatabaseId": "403",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-403",
+                      "submittedAt": "2026-12-02T09:00:00Z",
+                      "authorCanPushToRepository": false,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "__typename": "User", "login": "stranger", "databaseId": 777 }
+                    }
                   ]
                 },
                 "files": {
@@ -181,17 +197,9 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "approved",
-                  "may_approve": true,
-                  "current": false,
-                  "at": "2026-12-02T08:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
-                },
-                {
                   "id": "review-403",
                   "by": "stranger",
+                  "app": false,
                   "state": "approved",
                   "may_approve": false,
                   "current": true,
@@ -199,13 +207,14 @@
                   "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403"
                 },
                 {
-                  "id": "review-404",
+                  "id": "review-401",
                   "by": "lou",
-                  "state": "commented",
+                  "app": false,
+                  "state": "approved",
                   "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T09:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-404"
+                  "current": false,
+                  "at": "2026-12-02T08:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
                 }
               ],
               "awaited": [],
@@ -221,7 +230,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }
@@ -258,7 +269,7 @@
                 "mergeStateStatus": "CLEAN",
                 "reviewDecision": "REVIEW_REQUIRED",
                 "isInMergeQueue": false,
-                "author": { "login": "kim", "databaseId": 101 },
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
                 "headRepositoryOwner": { "login": "cafe" },
                 "repository": {
                   "nameWithOwner": "cafe/shop",
@@ -267,7 +278,7 @@
                   "squashMergeAllowed": true,
                   "rebaseMergeAllowed": true
                 },
-                "baseRef": { "refUpdateRule": null, "rules": { "nodes": [] } },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": { "nodes": [] },
@@ -285,7 +296,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "402",
@@ -296,7 +307,7 @@
                       "submittedAt": null,
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     },
                     {
                       "fullDatabaseId": "403",
@@ -307,7 +318,7 @@
                       "submittedAt": "2026-12-02T09:00:00Z",
                       "authorCanPushToRepository": false,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "stranger", "databaseId": 777 }
+                      "author": { "__typename": "User", "login": "stranger", "databaseId": 777 }
                     },
                     {
                       "fullDatabaseId": "404",
@@ -318,7 +329,7 @@
                       "submittedAt": "2026-12-02T09:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "lou", "databaseId": 102 }
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
                     {
                       "fullDatabaseId": "405",
@@ -329,7 +340,7 @@
                       "submittedAt": "2026-12-02T10:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "login": "sam", "databaseId": 103 }
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
                     }
                   ]
                 },
@@ -338,13 +349,33 @@
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "authorCanPushToRepository": true, "state": "DISMISSED", "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" } },
                     {
-                      "authorCanPushToRepository": false,
-                      "state": "CHANGES_REQUESTED",
-                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" }
+                      "fullDatabaseId": "401",
+                      "state": "DISMISSED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-401",
+                      "submittedAt": "2026-12-02T08:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
                     },
-                    { "authorCanPushToRepository": true, "state": "APPROVED", "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }
+                    {
+                      "fullDatabaseId": "491",
+                      "state": "CHANGES_REQUESTED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-491",
+                      "submittedAt": "2026-12-01T10:00:00Z",
+                      "authorCanPushToRepository": false,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "__typename": "User", "login": "guest-1", "databaseId": 191 }
+                    },
+                    {
+                      "fullDatabaseId": "405",
+                      "state": "APPROVED",
+                      "url": "https://github.com/cafe/shop/pull/12#pullrequestreview-405",
+                      "submittedAt": "2026-12-02T10:00:00Z",
+                      "authorCanPushToRepository": true,
+                      "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+                      "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
+                    }
                   ]
                 },
                 "files": {
@@ -433,17 +464,29 @@
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
                 {
-                  "id": "review-401",
-                  "by": "lou",
-                  "state": "dismissed",
+                  "id": "review-491",
+                  "by": "guest-1",
+                  "app": false,
+                  "state": "changes_requested",
+                  "may_approve": false,
+                  "current": true,
+                  "at": "2026-12-01T10:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-491"
+                },
+                {
+                  "id": "review-405",
+                  "by": "sam",
+                  "app": false,
+                  "state": "approved",
                   "may_approve": true,
-                  "current": false,
-                  "at": "2026-12-02T08:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
+                  "current": true,
+                  "at": "2026-12-02T10:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-405"
                 },
                 {
                   "id": "review-403",
                   "by": "stranger",
+                  "app": false,
                   "state": "approved",
                   "may_approve": false,
                   "current": true,
@@ -451,22 +494,14 @@
                   "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-403"
                 },
                 {
-                  "id": "review-404",
+                  "id": "review-401",
                   "by": "lou",
-                  "state": "commented",
+                  "app": false,
+                  "state": "dismissed",
                   "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T09:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-404"
-                },
-                {
-                  "id": "review-405",
-                  "by": "sam",
-                  "state": "approved",
-                  "may_approve": true,
-                  "current": true,
-                  "at": "2026-12-02T10:00:00Z",
-                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-405"
+                  "current": false,
+                  "at": "2026-12-02T08:00:00Z",
+                  "link": "https://github.com/cafe/shop/pull/12#pullrequestreview-401"
                 }
               ],
               "awaited": [{ "name": "cafe/kitchen", "code_owner": false }],
@@ -482,7 +517,9 @@
                   "here": true
                 }
               ],
-              "queue": null
+              "queue": null,
+              "sums": { "checks": { "failed": 0, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
             }
           }
         }

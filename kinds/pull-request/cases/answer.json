@@ -226,7 +226,8 @@
                       }
                     }
                   ]
-                }
+                },
+                "timelineItems": { "nodes": [] }
               }
             }
           }
@@ -269,7 +270,8 @@
                 },
                 "reviewRequests": { "nodes": [] },
                 "comments": { "nodes": [] },
-                "reviewThreads": { "nodes": [] }
+                "reviewThreads": { "nodes": [] },
+                "timelineItems": { "nodes": [] }
               }
             }
           }

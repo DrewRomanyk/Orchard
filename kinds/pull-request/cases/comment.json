@@ -222,7 +222,8 @@
                     { "fullDatabaseId": "392", "viewerDidAuthor": true, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." }
                   ]
                 },
-                "reviewThreads": { "nodes": [] }
+                "reviewThreads": { "nodes": [] },
+                "timelineItems": { "nodes": [] }
               }
             }
           }
@@ -267,7 +268,8 @@
                 "comments": {
                   "nodes": [{ "fullDatabaseId": "391", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." }]
                 },
-                "reviewThreads": { "nodes": [] }
+                "reviewThreads": { "nodes": [] },
+                "timelineItems": { "nodes": [] }
               }
             }
           }
