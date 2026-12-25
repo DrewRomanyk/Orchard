@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -73,7 +74,8 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
     // Tests run at the same time, and a program that is being written cannot start.
     if !program.exists() {
         let text = format!(
-            "#!/bin/sh\ncase \"$*\" in\n'mcp list') echo '{servers}' ;;\n\
+            "#!/bin/sh\necho \"$*\" >> \"${{0%/*}}/asked\"\ncase \"$*\" in\n\
+             --version) echo 1.6.4 ;;\n'mcp list') echo '{servers}' ;;\n\
              'plugin list --json') echo '{plugins}' ;;\n*) exit 1 ;;\nesac\n"
         );
         let new = home.join(format!("agy-{:?}", std::thread::current().id()));
@@ -692,39 +694,70 @@ fn antigravity_looks_at_the_owners_setup_again_before_a_start() {
     assert!(hooked.prepare(&assignment).is_err());
 }
 
-/// `agy mcp disable` keeps the entry, so the list is not empty after it.
+/// It starts a disabled one as well, also when it is only asked for its models.
 #[test]
-fn antigravity_runs_beside_servers_that_the_owner_turned_off() {
+fn antigravity_is_not_ready_beside_any_server_of_the_owner() {
     let dir = tempfile::tempdir().unwrap();
     let assignment = assignment(&dir);
-    let try_with =
-        |name: &str, servers: &str| antigravity_of(name, servers, "[]", None).prepare(&assignment);
+    let none = "No MCP servers configured.";
+    let why_not = |tool: &Antigravity| tool.available().why_not.unwrap();
+    let asked = |tool: &Antigravity| fs::read_to_string(tool.home.join("asked")).unwrap();
+    let file = |tool: &Antigravity, text: &str| {
+        fs::create_dir_all(tool.home.join(".gemini/config")).unwrap();
+        fs::write(tool.home.join(".gemini/config/mcp_config.json"), text).unwrap();
+    };
     // As agy 1.6.2 prints it.
     let head = "NAME       TYPE   STATUS    COMMAND/URL";
     let off =
         "one        stdio  disabled  /usr/bin/true\nweb        http   disabled  https://a.b/c";
-    let on = "two three  stdio  enabled   /usr/bin/true disabled";
-    try_with("off", &format!("{head}\n{off}")).unwrap();
-    let refused = |name: &str, list: &str| try_with(name, list).unwrap_err().to_string();
-    let why = refused(
-        "one-on",
-        &format!("{head}\n{off}\nmail       stdio  enabled   /bin/mail"),
-    );
+    let tool = antigravity_of("disabled", &format!("{head}\n{off}"), "[]", None);
+    let why = why_not(&tool);
+    assert!(!why.passing);
     for part in [
-        "on: mail.",
-        "`agy mcp disable mail`",
-        "`agy mcp enable mail`",
+        "of its own: one, web.",
+        "a disabled one as well",
+        "`agy mcp remove one`, `agy mcp remove web`",
         "your own",
     ] {
-        assert!(why.contains(part), "{part}: {why}");
+        assert!(why.text.contains(part), "{part}: {}", why.text);
     }
-    assert!(!why.contains("disable one"), "{why}");
-    let why = refused("spaces", &format!("{head}\n{on}"));
-    assert!(
-        why.contains("`agy mcp disable` and the name two three"),
-        "{why}"
-    );
+    assert_eq!(asked(&tool), "--version\nmcp list\n");
+    let mixed = "two three  stdio  enabled   /usr/bin/true disabled";
+    let tool = antigravity_of("mixed", &format!("{head}\n{off}\n{mixed}"), "[]", None);
+    let why = why_not(&tool).text;
+    assert!(why.contains("of its own: one, two three, web."), "{why}");
+    let command = "`agy mcp remove` and the name two three";
+    assert!(why.contains(command), "{why}");
 
+    // Its own file counts too, also if it cannot be understood.
+    let tool = antigravity_of("own-file", none, "[]", None);
+    for text in ["", "{}", r#"{"mcpServers":{}}"#] {
+        file(&tool, text);
+        assert_eq!(why_not(&tool).text, "Antigravity could not list its models");
+        tool.prepare(&assignment).unwrap();
+    }
+    assert!(asked(&tool).contains("\nmodels\n"));
+    // Added after the last look, and found right before a start.
+    file(
+        &tool,
+        r#"{"mcpServers":{"late":{"command":"x","disabled":true}}}"#,
+    );
+    let refused = tool.prepare(&assignment).unwrap_err().to_string();
+    assert!(refused.contains("`agy mcp remove late`"), "{refused}");
+    fs::remove_file(tool.home.join("asked")).unwrap();
+    for text in ["{ // a comment", "[]", r#"{"mcpServers":[]}"#] {
+        file(&tool, text);
+        let why = why_not(&tool);
+        assert!(why.text.contains("cannot read ~/.gemini/config"), "{text}");
+        assert!(!why.passing);
+        assert!(tool.prepare(&assignment).is_err());
+    }
+    assert!(!asked(&tool).contains("models"));
+
+    let refused = |name: &str, list: &str| {
+        let tool = antigravity_of(name, list, "[]", None);
+        tool.prepare(&assignment).unwrap_err().to_string()
+    };
     let understood = |list: &str| format!("{head}\n{off}\n{list}");
     for (name, list) in [
         ("nothing", String::new()),
@@ -1618,7 +1651,7 @@ fn a_tool_says_what_is_left() {
         let note = format!("echo \"$*\" > '{}'", asked.display());
         bare_program(&dir, &format!("{note}\n{rest}"))
     };
-    let shown = |tool: &dyn Adapter| match tool.what_is_left() {
+    let shown = |tool: &dyn Adapter| match tool.what_is_left(&AtomicBool::new(false)) {
         Ok(found) => {
             let one = |one: LeftOf| format!("{} {} {:?}", one.name, one.left, one.resets);
             Ok(found.limits.into_iter().map(one).collect::<Vec<_>>())
@@ -1631,7 +1664,8 @@ fn a_tool_says_what_is_left() {
     };
 
     let antigravity = |rest: &str| {
-        let program = program(rest);
+        let list = "case \"$*\" in 'mcp list') echo 'No MCP servers configured.'; exit ;; esac";
+        let program = program(&format!("{list}\n{rest}"));
         let home = dir.path().into();
         shown(&Antigravity { program, home })
     };
@@ -1650,6 +1684,15 @@ fn a_tool_says_what_is_left() {
     for bad in [signed_out, &format!("{says}; exit 1")] {
         assert_eq!(antigravity(bad), unread("Antigravity"), "{bad}");
     }
+
+    // A server that is new since the last look would start with the question.
+    let own = dir.path().join(".gemini/config");
+    fs::create_dir_all(&own).unwrap();
+    let late = r#"{"mcpServers":{"late":{"command":"x","disabled":true}}}"#;
+    fs::write(own.join("mcp_config.json"), late).unwrap();
+    let (why, passing) = antigravity(&says).unwrap_err();
+    assert!(why.contains("`agy mcp remove late`") && !passing, "{why}");
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "mcp list\n");
 
     let codex = |rest: &str| {
         let program = program(rest);

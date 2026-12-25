@@ -1777,6 +1777,53 @@ fn an_agent_whose_plugin_is_missing_needs_the_owner() {
     shop.host.stop();
 }
 
+/// An older Orchard would not know the agent, and would start another one beside it.
+#[test]
+fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
+    let mut shop = Workshop::new("yes", "say Hello.\nhang");
+    shop.host.stop();
+    let number = "SELECT CAST(user_version AS TEXT) FROM pragma_user_version";
+    let newer = shop.place.rows(number);
+    let older = newer[0].parse::<i64>().unwrap() - 1;
+    shop.place.rows(&format!("PRAGMA user_version = {older}"));
+    shop.host = Orchard::start(&shop.place);
+    let task = shop.begin();
+    shop.until_said(&task, "Hello.");
+    let agent = shop.agent();
+    shop.host.signal("-KILL");
+    shop.host.died();
+
+    let go_back = |place: &Place| {
+        let mut asked = Command::new(own(env!("CARGO_BIN_EXE_orchard")));
+        asked.args(["go-back", &older.to_string(), "--data"]);
+        asked.arg(place.data()).output().unwrap()
+    };
+    let refused = go_back(&shop.place);
+    let why = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success(), "{why}");
+    assert!(
+        why.contains("Implement of \"Quiet hours\", run p3-1, through workshop"),
+        "{why}"
+    );
+    assert!(
+        why.contains("Start the newer Orchard once, so that it ends them, and stop it again."),
+        "{why}"
+    );
+    assert_eq!(shop.place.rows(number), newer);
+    let notes = shop.place.data().join("private/plugin-notes/p3-1");
+    assert!(lives(&agent) && notes.exists());
+
+    shop.host = Orchard::start(&shop.place);
+    shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    shop.host.stop();
+    assert!(!lives(&agent));
+    let done = go_back(&shop.place);
+    let why = String::from_utf8(done.stderr).unwrap();
+    assert!(done.status.success(), "{why}");
+    assert_eq!(shop.place.rows(number), [older.to_string()]);
+}
+
 fn lives(process: &str) -> bool {
     let asked = std::process::Command::new("ps")
         .args(["-p", process])

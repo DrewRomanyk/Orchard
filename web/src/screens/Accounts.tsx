@@ -22,6 +22,9 @@ export function AccountsPage() {
       <p className="quiet">
         Is your work paid by use, or does it go through a company gateway? Add an account for that in a terminal, with <code>target/release/orchard account add</code> in Orchard’s own folder, then restart Orchard. The page cannot do it, because such an account has a command that Orchard runs as you.
       </p>
+      <p className="quiet">
+        When a run ends, Orchard ends what its agent left running. If Orchard runs on a Mac, a program can hide from that. The end of a run then only means that Orchard found nothing more of it.
+      </p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>

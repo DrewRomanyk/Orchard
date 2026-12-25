@@ -8,6 +8,7 @@ mod accepts;
 mod accounts;
 mod asks;
 mod attached;
+mod before_upgrade;
 mod beforehand;
 mod brief;
 mod bundles;
@@ -19,6 +20,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+pub mod go_back;
 mod held_room;
 mod incoming;
 mod lead;
@@ -259,7 +261,19 @@ impl Orchard {
     /// data folder, so there is no other Host.
     pub async fn open(options: Options) -> Reply<Self> {
         let places = Places::open(&options.data)?;
+        if go_back::broke_off(&places) {
+            let why = format!(
+                "Going back to older data broke off. Run this again, and it ends that: {}",
+                go_back::command(&options.program, places.root())
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let copy = before_upgrade::copy(&places, &options.program).await?;
+        fault::point("data copied");
         let store = Store::open(&places.database()).await?;
+        if let Some(copy) = copy {
+            copy.drop_older().await?;
+        }
         store.forget_reads().await?;
         store.stopped_sending().await?;
         let stand_in = options.stand_in.as_deref();

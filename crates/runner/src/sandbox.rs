@@ -114,7 +114,7 @@ pub enum Network {
     /// local services. Ask the owner.
     Loopback,
     /// Only this TCP port of this computer, to listen and to connect. For a server that the owner
-    /// opens in a browser. See [`crate::Attempt::who_listens`].
+    /// opens in a browser. See [`crate::Attempt::who_listens`], and on Linux `WayIn`.
     ///
     /// macOS cannot tell a server on this computer's own address from one on all addresses. So here
     /// and with `Loopback`, other computers in the same network can reach one that listens on all.

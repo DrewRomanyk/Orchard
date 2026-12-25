@@ -27,7 +27,7 @@ pub struct LeftOf {
     pub resets: Option<i64>,
 }
 
-/// For how long a tool may take. It has one more second to end, so nobody waits longer than 20.
+/// For how long a tool may take. It has one more second to end, so nobody waits longer than 20 for the answer.
 pub const LIMIT: Duration = Duration::from_secs(19);
 
 /// More than any tool has. A page lists them all.

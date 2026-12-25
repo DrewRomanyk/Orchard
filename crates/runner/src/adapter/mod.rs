@@ -12,6 +12,7 @@ use std::{
     env, fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 pub use antigravity::{Antigravity, tool_log_says_why};
@@ -54,8 +55,8 @@ pub trait Adapter: Send + Sync {
     }
     /// Asks the tool what is left of the limits of its account. Takes up to half a minute and makes no
     /// model call. Only for an account that is ready, because one that is signed out could open a
-    /// browser.
-    fn what_is_left(&self) -> std::result::Result<WhatIsLeft, WhyNot> {
+    /// browser. Once `stop` is set, it ends the tool and gives any answer.
+    fn what_is_left(&self, _stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
         let why = "This tool does not say what is left while no run asks";
         Err(WhyNot::definite(why))
     }
