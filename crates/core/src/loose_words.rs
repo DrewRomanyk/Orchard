@@ -256,7 +256,7 @@ fn closes(rest: &str, at: usize) -> Option<Found> {
     let named = &rest[long + gap..];
     let named = &named[..named.find(char::is_whitespace).unwrap_or(named.len())];
     // As the page shows it: `GH\-12` is `GH-12` there.
-    let read = named.replace('\\', "");
+    let read = named.replace(['\\', '*', '_', '~', '`'], "");
     let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
     // `#12` or `owner/name#12`, but not `C#8`.
     let number = read.match_indices('#').any(|(i, _)| {
@@ -383,6 +383,12 @@ mod tests {
                 "Fixes < #12",
                 Closes,
                 "Fixes < issue #12 >",
+            ),
+            (
+                "Fixes GH-**12**",
+                "Fixes GH-**12**",
+                Closes,
+                "Fixes issue GH-**12**",
             ),
             ("\\@kim", "@kim", Calls, "\\@ kim"),
             ("Ask @kim-2 now", "@kim-2", Calls, "Ask @ kim-2 now"),
