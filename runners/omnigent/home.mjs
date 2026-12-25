@@ -107,7 +107,8 @@ exec "$codex" "$@"${own}
 
 /** Codex runs what a person writes behind `!` beside its sandbox, in a login shell of its own choice. The
  * agent never gets one. So a login shell ends here, before it runs anything. */
-const REFUSES = "echo 'Orchard does not let commands with ! run here.' >&2\nexit 77\n";
+export const NO_BANG = "Orchard does not let commands with ! run here.";
+const REFUSES = `echo '${NO_BANG}' >&2\nexit 77\n`;
 // The one that bash reads, the one of zsh, and the one of every other.
 const PROFILES = [".bash_profile", ".zprofile", ".profile"];
 

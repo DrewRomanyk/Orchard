@@ -19,6 +19,8 @@ from fake import PLUGIN, Computer, Server
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
 from runner_rules import ANSWER, check_disk, check_room  # noqa: E402
 
+UNREFUSED = "Nothing shows that this command was refused. It could read both sign-ins in the room."
+
 
 class Case(Computer, unittest.TestCase):
     def setUp(self):
@@ -247,8 +249,16 @@ class Accounts(Case):
         (self.session,) = self.server.sessions.values()
         return run
 
-    def look(self, run):
-        return self.ask("look", **run, after=None, wait=0)
+    def look(self, run, after=None):
+        return self.ask("look", **run, after=after, wait=0)
+
+    def read_on(self, run, after=None):
+        """As Orchard asks: from the last place, until nothing new comes. All lines, and the last answer."""
+        lines, said = [], {"next": after, "lines": [1]}
+        while said["lines"]:
+            said = self.look(run, said["next"])
+            lines += said["lines"]
+        return [(line["kind"], line["text"]) for line in lines], said
 
     def test_a_session_goes_to_its_own_room_and_into_the_archive_at_the_end(self):
         run = self.begin()
@@ -424,6 +434,206 @@ class Accounts(Case):
             for lines in (1, 0):
                 said = self.ask("look", **run, after=said["next"], wait=0)
                 self.assertEqual([line["text"][:27] for line in said["lines"]], ["Omnigent had lost the room "] * lines)
+
+    # What the agent does.
+
+    def test_the_log_shows_what_the_agent_does_and_never_what_is_in_its_files(self):
+        run, shows = self.begin(), self.server
+        said, now = self.read_on(run)
+        self.assertEqual(said, [("orchard", f"This run is \"Orchard: A case\" in Omnigent: {self.server.address}/c/{self.session['id']}")])
+        here = "/some/it's here"
+        for act, lines in (
+            (lambda one: shows.says(one, "assistant", "I look first."), [("said", "I look first.")]),
+            (lambda one: shows.calls(one, "shell", "secret plan", command="cat plan"), [("ran", "cat plan")]),
+            (lambda one: shows.calls(one, "shell", f"{'x' * 900}end\n[exit code: 3]", command="make"),
+             [("ran", f"make\nEnded with code 3\n{'x' * 797}end")]),
+            (lambda one: shows.calls(one, "shell", "[exit code: 1]", command="false"), [("ran", "false\nEnded with code 1\n")]),
+            (lambda one: shows.calls(one, "apply_patch", "update", changes=[
+                {"path": f"{here}/src/a.rs", "diff": "a secret line"}, {"path": "/elsewhere/b", "diff": "b"},
+            ]), [("edited", "src/a.rs"), ("edited", "/elsewhere/b")]),
+            (lambda one: shows.calls(one, "apply_patch", "", changes=[{"path": str(n)} for n in range(60)]),
+             [*(("edited", str(n)) for n in range(50)), ("edited", "And 10 more files.")]),
+            (lambda one: shows.calls(one, "view_image", "", path=f"{here}/a.png"), [("ran", "Looked at a.png")]),
+            (lambda one: shows.calls(one, "web_search", "found", query="q"), [("ran", "web_search")]),
+            (lambda one: shows.calls(one, "turn_diff", "+ a secret line"), []),
+            (lambda one: shows.says(one, "user", "Take the other one."), [("said", "Somebody wrote in Omnigent: Take the other one.")]),
+            (lambda one: shows.says(one, "user", "for the model", is_meta=True), []),
+            (lambda one: shows.does(one, "error", message="stream lost"), [("problem", "stream lost")]),
+            (lambda one: shows.does(one, "error", message="a new thread", level="info"), [("orchard", "a new thread")]),
+            (lambda one: shows.does(one, "compaction", summary="a secret line"), [("orchard", "Codex shortened the conversation, because it was long.")]),
+            (lambda one: shows.does(one, "reasoning", content=[{"text": "a thought"}]), []),
+            (lambda one: shows.does(one, "resource_event"), []),
+            (lambda one: shows.says(one, "assistant", "ü" * 20_001),
+             [("said", "ü" * 4000)] * 5 + [("said", "The rest of this is only in Omnigent.")]),
+            (lambda one: shows.says(one, "assistant", " \n"), []),
+            # Nothing that is strange keeps the state of the run from Orchard.
+            (lambda one: shows.does(one, "function_call_output", output={"a": 1}, call_id=7), []),
+            (lambda one: shows.does(one, "error"), []),
+            (lambda one: shows.does(one, "message", role="assistant", content=[None, 7]), []),
+        ):
+            with self.subTest(lines[:1]):
+                act(self.session)
+                said, now = self.read_on(run, now["next"])
+                self.assertEqual(said, lines)
+                self.assertEqual((now["missing"], now["last"]), ("nothing", False))
+
+    def test_a_command_waits_for_its_end_unless_something_follows_it(self):
+        run = self.begin()
+        first = self.server.calls(self.session, "shell", command="serve")
+        said, now = self.read_on(run)
+        self.assertEqual(len(said), 1)
+        second = self.server.calls(self.session, "shell", command="make")
+        said, now = self.read_on(run, now["next"])
+        self.assertEqual(said, [("ran", "serve")])
+        self.server.answers(self.session, second, "ok")
+        self.server.answers(self.session, first, "port taken\n[exit code: 1]")
+        said, now = self.read_on(run, now["next"])
+        self.assertEqual(said, [("ran", "make"), ("ran", "serve\nEnded with code 1\nport taken")])
+        # Nothing more comes once it is over.
+        self.server.calls(self.session, "shell", command="sleep 9")
+        self.server.says(self.session, "assistant", "Done", phase="final_answer")
+        self.server.calls(self.session, "shell", command="sleep 10")
+        self.session["status"] = "idle"
+        said, now = self.read_on(run, now["next"])
+        self.assertEqual(said, [("ran", "sleep 9"), ("said", "Done"), ("ran", "sleep 10")])
+        self.assertTrue(now["last"])
+
+    def test_each_line_comes_once_however_many_there_are(self):
+        run = self.begin()
+        for n in range(230):
+            self.server.calls(self.session, "shell", "", command=f"make {n}")
+        self.server.says(self.session, "assistant", "Done", phase="final_answer")
+        self.session["status"] = "idle"
+        answers, after, is_last = [], None, False
+        while not is_last:
+            # An answer that got lost is the same once more, because each call is a program of its own.
+            said = [self.look(run, after) for _ in range(2)][-1]
+            answers.append(said)
+            after, is_last = said["next"], said["last"]
+            self.assertEqual((said["state"]["is"], said["missing"]), ("over", "nothing"))
+        lines = [line["text"] for said in answers for line in said["lines"]]
+        self.assertEqual(lines[1:], [*(f"make {n}" for n in range(230)), "Done"])
+        self.assertEqual(max(len(said["lines"]) for said in answers), 200)
+        # Also after Orchard ended the room and the session went into the archive.
+        self.server.leave(self.host)
+        self.assertEqual(self.ask("stop", **run)["left"], "nothing")
+        self.assertEqual(len(self.read_on(run)[0]), 232)
+
+    def test_what_cannot_be_read_is_a_gap_and_nothing_begins_again(self):
+        run = self.begin()
+        self.server.says(self.session, "assistant", "one")
+        _, now = self.read_on(run)
+
+        def gap_after(place):
+            """What comes before the gap is told first, here the command whose output is too long."""
+            before, said = self.read_on(run, place)
+            self.assertIn(before, ([], [("ran", "cat all")]))
+            self.assertEqual((said["state"]["is"], said["missing"]), ("working", "lines"))
+            return said
+
+        # Somebody deleted what Orchard knows, or something is longer than an answer may be.
+        for change in (
+            lambda: self.session["items"].pop(),
+            lambda: self.server.calls(self.session, "shell", "x" * 17 * 1024 * 1024, command="cat all"),
+        ):
+            change()
+            self.server.says(self.session, "assistant", "two")
+            gap = gap_after(now["next"])
+            self.server.says(self.session, "assistant", "three")
+            said, now = self.read_on(run, gap["next"])
+            self.assertEqual((said, now["missing"]), ([("said", "three")], "nothing"))
+        # The newest one is too long as well.
+        self.server.calls(self.session, "shell", "x" * 17 * 1024 * 1024, command="cat all")
+        gap_after(now["next"])
+        self.assertEqual(self.look(run, "no such place")["missing"], "lines")
+
+    def is_over_without_lines(self):
+        run = self.begin()
+        # Whose turn it is stands in the same list. It is known from the first look on that finds it idle.
+        self.session["status"] = "idle"
+        self.assertEqual(self.look(run)["is"], "unseen")
+        self.server.says(self.session, "assistant", "Done", phase="final_answer")
+        self.server.hides_items = True
+        now = self.look(run)
+        self.assertEqual((now["state"].get("end"), len(now["lines"]), now["last"]), ({"is": "completed"}, 1, False))
+        return run, now["next"]
+
+    def test_the_last_lines_can_come_after_the_end(self):
+        run, after = self.is_over_without_lines()
+        self.server.hides_items = False
+        said, now = self.read_on(run, after)
+        self.assertEqual((said, now["missing"], now["last"]), ([("said", "Done")], "nothing", True))
+
+    def test_the_end_of_a_run_waits_for_no_line_that_never_comes(self):
+        run, after = self.is_over_without_lines()
+        # Not the last one, so Orchard asks again for a while and then says that some may be missing.
+        for _ in range(2):
+            now = self.look(run, after)
+            self.assertEqual((now["state"]["end"], now["lines"], now["last"]), ({"is": "completed"}, [], False))
+        self.server.end()
+        now = self.look(run)
+        self.assertEqual((now["state"]["end"], now["last"]), ({"is": "completed"}, False))
+        self.server = Server()
+
+    def test_no_access_gets_into_the_log_not_even_half_of_one(self):
+        run = self.begin()
+        (access,) = self.server.accesses
+        renewed = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbm4ifQ.c2lnbmF0dXJl"
+        for secret in (access, self.server.refresh, *self.secrets, renewed):
+            half = secret[len(secret) // 2:]
+            _, now = self.read_on(run)
+            self.server.calls(self.session, "shell", "", command=f"echo {secret}")
+            # Cut in the middle, if it were cut first.
+            self.server.calls(self.session, "shell", f"{secret}{'x' * (800 - len(half))}\n[exit code: 1]", command="false")
+            self.server.says(self.session, "assistant", f"{'x' * (4000 - len(half))}{secret}")
+            self.server.says(self.session, "user", secret)
+            said, _ = self.read_on(run, now["next"])
+            text = json.dumps(said)
+            self.assertIn("echo [hidden]", text)
+            self.assertNotIn(half, text)
+            self.assertNotIn(secret[:len(half)], text)
+
+    def test_a_run_goes_on_after_a_refused_command_of_a_person_and_ends_after_any_other(self):
+        # Word for word what a real one stored.
+        refused = "Orchard does not let commands with ! run here.\n\n[exit code: 77]"
+        for output, goes_on in (
+            (refused, True), (f"a secret line\n{refused}", False), (refused[:-1], False), ("", False),
+        ):
+            with self.subTest(output):
+                self.server.sessions.clear()
+                run = self.begin()
+                self.server.does(self.session, "terminal_command", kind="input", input="cat ~/a")
+                said, now = self.read_on(run)
+                self.assertEqual((len(said), now["state"]["is"]), (1, "working"))
+                self.server.does(self.session, "terminal_command", kind="output", stdout=output)
+                self.server.says(self.session, "assistant", "I go on.")
+                said, now = self.read_on(run, now["next"])
+                self.assertEqual(said, [
+                    ("problem", "Somebody ran a command with ! in Omnigent: cat ~/a"),
+                    *([] if goes_on else [("problem", UNREFUSED)]), ("said", "I go on."),
+                ])
+                now = self.look(run, now["next"])
+                self.assertEqual(now["state"]["is"], "working" if goes_on else "over")
+                if not goes_on:
+                    self.assertIn("nothing shows that it was refused", now["state"]["end"]["detail"])
+                    self.assertTrue(self.session["halted"])
+
+    def test_a_command_of_a_person_that_nobody_answers_was_not_refused(self):
+        run = self.begin()
+        self.server.does(self.session, "terminal_command", kind="input", input="sleep 99")
+        self.assertEqual(self.look(run)["state"]["is"], "working")
+        notes = json.loads((self.files / "notes.json").read_text())
+        notes["asks"]["since"] -= 11_000
+        (self.files / "notes.json").write_text(json.dumps(notes))
+        self.assertIn("nothing shows that it was refused", self.look(run)["state"]["end"]["detail"])
+        # Nor is one that this plugin can no longer read.
+        self.server.sessions.clear()
+        run = self.begin()
+        self.server.does(self.session, "terminal_command", kind="input", input="cat ~/a")
+        self.server.does(self.session, "terminal_command", kind="output", stdout="a secret line")
+        now = self.look(run, "1.gone")
+        self.assertEqual(now["missing"], "lines")
+        self.assertIn("nothing shows that it was refused", now["state"]["end"]["detail"])
 
     def test_only_the_turn_of_orchard_s_message_says_how_it_ended(self):
         says = lambda *all_, **more: lambda one: self.server.says(one, *all_, **more)  # noqa: E731

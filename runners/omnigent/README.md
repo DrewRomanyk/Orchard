@@ -25,7 +25,7 @@ All of it has to be in Orchard's `PATH`. What is missing stands on the Accounts 
 | `room` | Names what the closed room of a run holds |
 | `prepare` | Nothing. It fills the home folder of the room, with a host number that no other run has. It refuses a task that starts with `!` or `/`. |
 | `go` | Waits until that host is connected, opens one session on it and sends the first message |
-| `look` | Asks how the session is: at work, waiting, or over and why. Before it says `over`, it ends Codex there and waits until Omnigent confirms that, or until Orchard has ended the room. A lost connection confirms nothing, because the agent can come back with it. It does not show yet what the agent does. That stands in Omnigent, and Orchard's log says so. |
+| `look` | Asks how the session is: at work, waiting, or over and why. Before it says `over`, it ends Codex there and waits until Omnigent confirms that, or until Orchard has ended the room. A lost connection confirms nothing, because the agent can come back with it. With each look come [the lines](#what-the-log-shows) since the last one. |
 | `stop` | Orchard ends the room before. The plugin waits until the server no longer sees it, moves the session to the archive, and says `nothing`. The archive only tidies. What keeps the session from going on is that its room is gone. |
 
 - **An account is one person in one place.** Its ID comes from the server, your name there, and the person and ChatGPT account in Codex. If one of them changes, it is a new account that you confirm again.
@@ -37,6 +37,27 @@ All of it has to be in Orchard's `PATH`. What is missing stands on the Accounts 
 - **A lost connection is a line in Orchard's log,** once the plugin sees the room again. One that begins and ends between two looks leaves no trace in Omnigent, so nobody hears of it.
 - **Several runs at once are fine.** Each has a room, a host and a session of its own.
 - **Omnigent's own limits for a pause are off,** because after an hour it would end Codex while it waits for you.
+
+## What the log shows
+
+The first line links to the session in Omnigent. After it comes what Orchard's own runner shows of Codex:
+
+| In Omnigent | In Orchard's log |
+|---|---|
+| The agent's words | The words |
+| A command | The command, once it ended or something follows it. If it failed, also its code and the last 800 characters that it printed. |
+| Changed files | One path in each line, never what changed. Omnigent does not say if a change failed. |
+| An image that the agent looked at | Its path |
+| A message of a person | "Somebody wrote in Omnigent: …" |
+| A command of a person with `!` | "Somebody ran a command with ! in Omnigent: …". What it printed is not shown. |
+| An error or a notice | Its text |
+| Any other tool | Its name |
+
+- **Calls of Orchard's own tools are not in it,** because Omnigent keeps none of them. What they saved shows in Orchard anyway.
+- **A text ends after 20,000 characters,** and the log says that the rest is only in Omnigent.
+- **What cannot be read is a gap.** That is an item that is gone or longer than 16 MB. Then the log says that lines are missing, and goes on from the newest item.
+- **The end of a run waits for no line.** If the last ones cannot be read, Orchard asks for half a minute and then says that some may be missing.
+- **Both sign-ins become "[hidden]"** wherever they stand as they are written. In another form or in two parts nobody finds them. So this is no wall, and only the sandbox is one.
 
 ## Codex's sandbox
 
@@ -52,7 +73,7 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 
 | Way | Who can use it | What the plugin does |
 |---|---|---|
-| A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it |
+| A message that starts with `!`, sent through Omnigent or typed in Codex's window. Codex runs it beside its sandbox. | The account | Refuses it, and says so in the log. If nothing shows that it was refused, the run ends as failed. |
 | Codex's own menu for permissions, in its window | The account | Sees it at the next look and ends the run. Until then the agent could have got to both sign-ins. |
 | A request to Omnigent that takes a program of one's own for the start of an agent's window | The account | Nothing. It does not see it. The program runs in the room, beside the sandbox. |
 | A second session on the same host, with an agent of one's own | The account | Nothing. It does not see it. There "New shell" and commands through Omnigent's interface run in the room, beside the sandbox. |

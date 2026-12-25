@@ -7,6 +7,10 @@ import { label } from "./text.mjs";
 export class Away extends Error {}
 /** Neither it nor the room can be reached now. What runs there can go on. */
 export class Lost extends Away {}
+/** Its answer is longer than this plugin reads. */
+export class TooLong extends Away {}
+/** It no longer has this session. */
+export class Gone extends Away {}
 /** It answered, and does not take this sign-in. */
 export class SignedOut extends Error {}
 /** It takes the lasting sign-in, but not this access that came from it. */
@@ -60,7 +64,7 @@ async function read(body, most) {
   for await (const part of body ?? []) {
     parts.push(part);
     size += part.length;
-    if (size > most) throw new Error("This is too long.");
+    if (size > most) throw new TooLong("Omnigent says more than this plugin reads.");
   }
   return Buffer.concat(parts).toString("utf8");
 }
@@ -77,7 +81,8 @@ export async function ask(server, path, {
       method, headers, body, redirect: "manual", signal: AbortSignal.timeout(left),
     });
     text = await read(answer.body, most);
-  } catch {
+  } catch (error) {
+    if (error instanceof TooLong && most === HISTORY) throw error;
     if (answer) throw strange(server, answer.status);
     throw new Lost(`${place(server)} does not answer.`);
   }
@@ -209,7 +214,8 @@ export class Omnigent {
       if (status === 401) throw new Expired("Omnigent no longer accepts Orchard's sign-in. Sign in again.");
       if (status === 404) return null;
       const why = plain(said.error?.message, 500);
-      throw new Declined(why ? `Omnigent refused: ${why}` : `Omnigent refused (HTTP ${status}).`);
+      const refusal = new Declined(why ? `Omnigent refused: ${why}` : `Omnigent refused (HTTP ${status}).`);
+      throw Object.assign(refusal, { code: said.error?.code });
     }
     throw strange(this.server, status);
   }
@@ -254,7 +260,8 @@ export class Omnigent {
   }
 
   async items(session, which) {
-    const said = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY }) ?? {};
+    const said = await this.call("GET", `${path(session)}/items?${which}`, null, { most: HISTORY });
+    if (!said) throw new Gone("Omnigent no longer has this session.");
     if (!Array.isArray(said.data)) throw strange(this.server, 200);
     return said;
   }
@@ -276,6 +283,37 @@ export class Omnigent {
       after = `&after=${encodeURIComponent(last)}`;
     }
     throw new Away("So much came after the agent's last words that this plugin does not find them. Look in Omnigent.");
+  }
+
+  /** What came after one item, the oldest first. Null if that item is gone, or the next one is too long. */
+  async after(session, item) {
+    for (let limit = PAGE; limit >= 1; limit = Math.floor(limit / 7)) {
+      try {
+        return await this.items(session, `order=asc&limit=${limit}${item ? `&after=${encodeURIComponent(item)}` : ""}`);
+      } catch (error) {
+        if (error.code === "stale_cursor") return null;
+        if (!(error instanceof TooLong)) throw error;
+      }
+    }
+    return null;
+  }
+
+  /** The newest item, and whatever people ran with `!`. */
+  async newest(session) {
+    const [last] = (await this.items(session, "order=desc&limit=1")).data;
+    const { data: ran } = await this.items(session, `type=terminal_command&order=desc&limit=${PAGE}`);
+    return { last: last?.id, ran };
+  }
+
+  /** The call that an output belongs to, if it came shortly before. */
+  async callOf(session, { id, call_id: call }) {
+    const which = `type=function_call&order=desc&limit=${PAGE}&after=${encodeURIComponent(id)}`;
+    try {
+      return (await this.items(session, which)).data.find((one) => one.call_id === call);
+    } catch (error) {
+      if (error instanceof TooLong) return undefined;
+      throw error;
+    }
   }
 
   /** The one that this room was asked for, if the answer to that never came. Null if there is none. */

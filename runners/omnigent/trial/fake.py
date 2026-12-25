@@ -29,8 +29,9 @@ class Server(ThreadingHTTPServer):
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
         self.asked, self.polls, self.late, self.is_admin = [], 0, None, False
         self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
-        self.takes, self.away, self.restless = 0, set(), set()
+        self.takes, self.away, self.restless, self.counted = 0, set(), set(), 0
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
+        self.hides_items = False
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -67,7 +68,7 @@ class Server(ThreadingHTTPServer):
             return
         self.starts += 1
         what = text.split()[0]
-        self.says(session, "user")
+        self.says(session, "user", text)
         session.update({
             "works": {"status": "running", "alive": ["agent"]},
             "finishes": {"status": "idle"}, "talks": {"status": "idle"},
@@ -77,17 +78,31 @@ class Server(ThreadingHTTPServer):
             "limited": {"status": "failed", "error": "You\u2019ve hit your usage limit. Try again later."},
             "crashes": {"status": "failed", "error": "stream disconnected"},
         }[what])
+        for n in range(1, 13) if what == "talks" else ():
+            self.says(session, "assistant", f"Line {n}", phase="commentary")
         if what not in ("works", "limited", "crashes"):
             self.says(session, "assistant", phase="final_answer")
 
-    def says(self, session, role, **more):
+    def says(self, session, role, text="Hello", **more):
         """Each message of somebody begins a turn."""
         session["turn"] += role == "user"
-        self.does(session, "message", role=role, content=[], **more)
+        self.does(session, "message", role=role, content=[{"type": "text", "text": text}], **more)
 
-    def does(self, session, kind, **more):
-        items = session["items"]
-        items.append({"id": f"i-{len(items)}", "type": kind, "response_id": f"codex_{session['turn']}", **more})
+    def does(self, session, kind, /, **more):
+        self.counted += 1
+        one = {"id": f"i-{self.counted}", "type": kind, "response_id": f"codex_{session['turn']}", **more}
+        session["items"].append(one)
+        return one
+
+    def calls(self, session, name, output=None, **arguments):
+        """A call that has no output yet still runs."""
+        call = self.does(session, "function_call", name=name, arguments=json.dumps(arguments), call_id=uuid.uuid4().hex)
+        if output is not None:
+            self.answers(session, call, output)
+        return call
+
+    def answers(self, session, call, output):
+        self.does(session, "function_call_output", call_id=call["call_id"], output=output)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -114,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
     def about_a_run(self, way, body, asked):
         """The hosts and sessions of whoever signed in."""
         all_ = self.server
-        refuses = lambda status, why: self.tell(status, {"error": {"code": "refused", "message": why}})  # noqa: E731
+        refuses = lambda status, why, code="refused": self.tell(status, {"error": {"code": code, "message": why}})  # noqa: E731
         if way == ["hosts"]:
             return self.tell(200, {"hosts": [{"host_id": one, "status": "online"} for one in all_.hosts]})
         if way == ["sessions"] and self.command == "GET":
@@ -142,6 +157,15 @@ class Handler(BaseHTTPRequestHandler):
             items = [one for one in session["items"] if one["type"] in asked.get("type", [one["type"]])]
             items = items if asked["order"] == ["asc"] else items[::-1]
             most, (after,) = int(asked["limit"][0]), asked.get("after", [None])
+            if all_.hides_items and asked["order"] == ["asc"]:
+                return self.tell(500, {})
+            if after and after not in (one["id"] for one in items):
+                everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
+                at = next((at for at, one in enumerate(everything) if one["id"] == after), None)
+                if at is None:
+                    return refuses(400, "no longer exists", "stale_cursor")
+                items = [one for one in everything[at + 1:] if one in items]
+                after = None
             at = next((at + 1 for at, one in enumerate(items) if one["id"] == after), 0)
             some = items[at:at + most]
             return self.tell(200, {"data": some, "last_id": some[-1]["id"] if some else None,

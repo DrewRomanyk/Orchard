@@ -11,12 +11,13 @@ import { parseArgs } from "node:util";
 
 import * as codex from "./codex.mjs";
 import { fill, isOpen, renew } from "./home.mjs";
+import { hider, isRefused, lone, MOST_LINES, take } from "./log.mjs";
 import { alone, Busy, hash, Lasting, Notes, Unfit } from "./notes.mjs";
 import { LAUNCHER, Missing, omnigent, system } from "./programs.mjs";
 import manifest from "./runner.json" with { type: "json" };
 import {
-  access, Away, Declined, Expired, isMessage, Lost, Omnigent, place, refuseAdmin, refuseCommand, SignedOut,
-  who, within,
+  access, Away, Declined, Expired, Gone, isMessage, Lost, Omnigent, place, refuseAdmin, refuseCommand,
+  SignedOut, TooLong, who, within,
 } from "./server.mjs";
 import { cut, label } from "./text.mjs";
 
@@ -36,14 +37,20 @@ const TIMES = { describe: 29_000, room: 29_000, prepare: 59_000, go: 59_000, loo
 // How long a call waits for another one of the same run.
 const PATIENCE = 300, STOP_PATIENCE = 3000;
 const LOOK_AGAIN = 250;
+// Each time asks the shared server three things, and more once the agent did something.
+const WATCH_AGAIN = 1000;
 // Orchard gives a start a minute. Omnigent's host needs some seconds, and the session some more.
 const READY_WITHIN = 20_000;
 // How long the server may need to notice that the room has ended.
 const GONE_WITHIN = 3000;
 // So many lines about a lost connection say enough.
 const MOST_LOSSES = 50;
+// A command with `!` is refused at once. If nobody hears of that for so long, it was not.
+const ANSWERS_WITHIN = 10_000;
 // The access in the room is renewed while it still lasts this long.
 const LASTS = 20 * 60 * 1000;
+// How long one look reads what the agent did. The rest comes with the next one.
+const READS_WITHIN = 3000;
 
 class Runner {
   constructor(readyWithin) {
@@ -230,8 +237,7 @@ class Runner {
     }
     if (!await there.isThere(notes.host)) return null;
     file.add(notes, { went: true });
-    const title = `Orchard: ${cut(demands.title, 80) ?? "a run"}`;
-    const { model, effort, place: { folder }, message } = demands;
+    const { model, effort, place: { folder }, message } = demands, title = titled(demands);
     try {
       const session = await there.open({ host: notes.host, title, model, effort, folder });
       file.add(notes, { session });
@@ -255,7 +261,7 @@ class Runner {
       first ??= news;
       const isNews = news !== first || now.is !== "seen" || now.lines.length || now.last;
       if (isNews || Date.now() >= until) return now;
-      await sleep(Math.min(LOOK_AGAIN, Math.max(1, until - Date.now())));
+      await sleep(Math.min(WATCH_AGAIN, Math.max(1, until - Date.now())));
     }
   }
 
@@ -265,7 +271,7 @@ class Runner {
     if (!notes.over && (notes.nothing || !notes.went)) {
       file.add(notes, { over: notes.ending ?? { is: "interrupted" } });
     }
-    if (notes.over) return this.seen(ask, notes, this.over(notes));
+    if (notes.over) return this.seen(ask, notes, this.over(notes), await this.rest(ask, file, notes));
     if (!notes.session) throw new Away("The start can still be on its way.");
     try {
       return await this.lookThere(ask, file, notes);
@@ -283,7 +289,7 @@ class Runner {
         throw new Away("Omnigent no longer has this session, and does not say if its agent ended.");
       }
       file.add(notes, { over: notes.ending ?? { is: "unknown" } });
-      return this.seen(ask, notes, this.over(notes));
+      return this.seen(ask, notes, this.over(notes), GONE);
     }
     if (notes.isLost && now.host_online !== false) {
       file.add(notes, { isLost: false, losses: Math.min((notes.losses ?? 0) + 1, MOST_LOSSES) });
@@ -291,23 +297,28 @@ class Runner {
     // Only what Codex is set to. Omnigent never passes on which one answered.
     const model = label(now.model_override ?? Object.keys(now.usage_by_model ?? {}).at(-1));
     if (model && model !== notes.model) file.add(notes, { model });
-    const ending = notes.ending ?? forbidden(there, now);
+    const read = await this.read(ask, file, notes, there);
+    const ending = notes.ending ?? forbidden(there, now) ?? (read.isOpen ? OPENED : null);
     if (!ending) await this.keepTheAccess(ask, file, notes);
     const state = ending ? { ending } : await this.state(there, file, notes, now);
-    if (state.is) return this.seen(ask, notes, state);
+    if (state.is) return this.seen(ask, notes, state, read);
     if (!notes.ending) file.add(notes, { ending: state.ending });
     await this.close(there, notes, now);
     file.add(notes, { over: notes.ending });
-    return this.seen(ask, notes, this.over(notes));
+    // More can have come since. Orchard asks until the last line is there.
+    return this.seen(ask, notes, this.over(notes), { ...read, isAll: false });
   }
 
   /** What it does now, or how it ended. */
   async state(there, file, notes, now) {
     const wishes = now.pending_elicitations ?? [], isGone = now.host_online === false;
-    if (wishes.length && !isGone) return { is: "waiting", turn: null, on: wishes.slice(0, 50).map(wish) };
+    if (wishes.length && !isGone) {
+      return { is: "waiting", turn: null, on: wishes.slice(0, 50).map((one) => wish(one, this.hide())) };
+    }
     if (isIdle(now)) {
       if (!notes.turn) file.add(notes, { turn: await there.turn(notes.session) });
-      const { session, turn } = notes, ending = turn && endOf(now, turn, await there.backTo(session, turn));
+      const { session, turn } = notes;
+      const ending = turn && endOf(now, turn, await there.backTo(session, turn), this.hide());
       if (ending) return { ending };
     }
     // Orchard ended the room before its stop, also if that stop never got here.
@@ -349,12 +360,90 @@ class Runner {
     file.add(notes, { access });
   }
 
-  /** What the agent does stands in Omnigent. Here is only what this plugin has to say itself. */
-  seen({ after }, notes, state) {
-    const all = [HISTORY, ...Array(notes.losses ?? 0).fill(LOSS)];
-    const isKnown = after === null || Number(after) <= all.length;
-    const from = isKnown ? Number(after ?? 0) : 0, isStarted = state.is !== "prepared";
-    const lines = isStarted ? all.slice(from) : [];
+  /** The place is how many lines of its own this plugin told, and the last item of Omnigent. */
+  place({ after }, notes) {
+    const own = [this.start(notes), ...Array(notes.losses ?? 0).fill(LOSS)];
+    const [, told, item = ""] = /^(\d+)(?:\.(.*))?$/.exec(after ?? "0") ?? [];
+    const isKnown = Number(told) <= own.length;
+    return { own, told: isKnown ? Number(told) : own.length, item: isKnown ? item : null };
+  }
+
+  /** What Omnigent has after that place, as far as it fits into one answer. What does not come now comes
+   * at the next look, and the state of the run waits for none of it. */
+  async read(ask, file, notes, there) {
+    const { own, told, item } = this.place(ask, notes), { demands, session } = notes;
+    const how = {
+      isOver: Boolean(notes.over), folder: demands.place.folder, message: demands.message, hide: this.hide(),
+    };
+    const read = { lines: [], item, isGap: false, isAll: false, isOpen: false };
+    const end = Date.now() + READS_WITHIN;
+    try {
+      for (let isMore = true; isMore && Date.now() < end;) {
+        const page = item === null || this.isTooLong ? null : await there.after(session, read.item);
+        // What is gone is gone before the first line of an answer.
+        if (!page) return read.lines.length ? read : await this.skip(read, session, there);
+        for (const one of lone(page.data)) one.call = await there.callOf(session, one);
+        const room = MOST_LINES - (own.length - told) - read.lines.length;
+        const taken = take(page.data, { ...how, room, isMore: page.has_more !== false });
+        read.lines.push(...taken.lines);
+        read.item = taken.place ?? read.item;
+        read.isAll = taken.isAll;
+        read.isOpen ||= taken.isOpen || this.isLate(file, notes, taken.asks);
+        isMore = !taken.isAll && taken.place !== null && taken.place === page.data.at(-1).id;
+      }
+    } catch (error) {
+      if (!(error instanceof Away) || error instanceof Gone) throw error;
+    }
+    return read;
+  }
+
+  /** Some items cannot be read, so it goes on from the newest. Never from the beginning again. */
+  async skip(read, session, there) {
+    const gap = { ...read, item: read.item ?? "", isGap: true };
+    // Not again and again while this call waits for news.
+    if (this.isTooLong) return gap;
+    try {
+      const { last, ran } = await there.newest(session);
+      const isOpen = ran.some((one) => one.kind === "output" && !isRefused(one));
+      return { ...gap, item: last ?? "", isOpen };
+    } catch (error) {
+      if (!(error instanceof TooLong)) throw error;
+      this.isTooLong = true;
+      return gap;
+    }
+  }
+
+  isLate(file, notes, asks) {
+    if (asks && notes.asks?.id !== asks) file.add(notes, { asks: { id: asks, since: Date.now() } });
+    return asks !== null && Date.now() - notes.asks.since > ANSWERS_WITHIN;
+  }
+
+  /** The last lines. The end that is known does not wait for them, and Orchard asks again for a while. */
+  async rest(ask, file, notes) {
+    if (!notes.session) return { ...NOTHING, isAll: true };
+    try {
+      return await this.read(ask, file, notes, await this.signedIn({ notes }));
+    } catch (error) {
+      if (error instanceof Gone) return GONE;
+      if ([Away, SignedOut, Declined].some((kind) => error instanceof kind)) return NOTHING;
+      throw error;
+    }
+  }
+
+  /** Before anything is cut, or a half of one could get by. */
+  hide() {
+    const { to } = this, its = tried(() => codex.signIn()).value;
+    return hider([to.refresh, this.lasting.access(to)?.token, ...its?.secrets ?? []].filter(Boolean));
+  }
+
+  start({ session, server, demands }) {
+    const text = session ? `This run is "${titled(demands)}" in Omnigent: ${server}/c/${encodeURIComponent(session)}`
+      : "Omnigent never named a session for this run.";
+    return { kind: "orchard", sent: false, text };
+  }
+
+  seen(ask, notes, state, read = NOTHING) {
+    const { own, told, item } = this.place(ask, notes), isStarted = state.is !== "prepared";
     // Orchard takes no null here.
     const asked = notes.model ?? label(notes.demands?.model);
     return {
@@ -363,8 +452,10 @@ class Runner {
         model: null, ...isStarted && asked && { asked }, effort: null, tokens: null,
         context: null, agents: null, commands: null,
       },
-      lines, missing: isKnown && from === all.length || !isStarted ? "nothing" : "lines",
-      next: String(from + lines.length), last: state.is === "over",
+      lines: isStarted ? [...own.slice(told), ...read.lines] : [],
+      missing: read.isGap ? "lines" : "nothing",
+      next: isStarted ? `${own.length}.${read.item ?? item ?? ""}` : "0",
+      last: state.is === "over" && read.isAll,
     };
   }
 
@@ -391,10 +482,9 @@ class Runner {
   }
 }
 
-const HISTORY = {
-  kind: "problem", sent: false,
-  text: "This version of the plugin does not show what the agent does. It stands in the shared Omnigent.",
-};
+const NOTHING = { lines: [], item: null, isGap: false, isAll: false, isOpen: false };
+// Omnigent has no lines any more.
+const GONE = { ...NOTHING, isGap: true, isAll: true };
 
 const LOSS = {
   kind: "problem", sent: false,
@@ -407,9 +497,14 @@ const AS_SET = JSON.stringify([
 ].flatMap((one) => ["-c", one]));
 const isAsSet = (args) => !args?.length || JSON.stringify(args) === AS_SET;
 
+const titled = ({ title }) => `Orchard: ${cut(title, 80) ?? "a run"}`;
+
+const failed = (detail) => ({ is: "failed", because: "unknown", detail });
+const OPENED = failed("Somebody ran a command with ! in Omnigent, and nothing shows that it was refused. It ran beside "
+  + "Codex's sandbox and could read both sign-ins in the room, so this run ended.");
+
 /** What no run may go on with. */
 function forbidden(there, now) {
-  const failed = (detail) => ({ is: "failed", because: "unknown", detail });
   if (!isAsSet(now.terminal_launch_args)) {
     return failed("Somebody changed in Omnigent what Codex may do there, so this run ended.");
   }
@@ -430,34 +525,34 @@ const isOfATurn = (one) => isMessage(one) || one.response_id?.startsWith("codex_
 
 /** Of the turn that answers Orchard's message, by its own last words. Somebody can have written more in
  * Omnigent since. Null if that says nothing clear. */
-function endOf({ status, last_task_error: error }, turn, items) {
+function endOf({ status, last_task_error: error }, turn, items, hide) {
   const its = items.filter(({ response_id: one }) => one === turn);
   const at = its.findIndex(isMessage), last = its[at]?.role === "assistant" ? its[at] : null;
   // Codex marks its answer as the last one. An older model may not, and then nothing may follow it.
   if (last?.interrupted) return { is: "interrupted" };
   if (last?.phase === "final_answer") return { is: "completed" };
   // Omnigent does not say which turn failed. It was this one only if nothing of another came after it.
-  if ((error || status === "failed") && items.find(isOfATurn)?.response_id === turn) return failure(error, its);
+  if ((error || status === "failed") && items.find(isOfATurn)?.response_id === turn) return failure(error, its, hide);
   // At the end of a turn Omnigent adds what changed in the folder.
   const isDone = its.slice(0, at).every(({ type, name }) => type !== "function_call" || name === "turn_diff");
   return last && !last.phase && isDone ? { is: "completed" } : null;
 }
 
-function failure(error, its) {
+function failure(error, its, hide) {
   // It can say that something failed a moment before it says why there.
   const said = error ?? its.find(({ type }) => type === "error");
-  const detail = cut(said?.message, 1000) ?? "Omnigent names no reason.";
+  const detail = cut(hide(said?.message), 1000) ?? "Omnigent names no reason.";
   // Codex's own words. Omnigent hands on no kind, and no time.
   if (/usage limit/i.test(detail)) return { is: "failed", because: "usage_limit", resets: null, detail };
   return { is: "failed", because: "unknown", detail };
 }
 
 /** Omnigent has questions, too. As long as this plugin cannot tell them apart, the owner decides. */
-function wish(one) {
+function wish(one, hide) {
   const { elicitation_id: id = null, params } = one;
   return {
     id: hash(id), for: "permission",
-    text: cut(params?.message ?? one.message) ?? "Omnigent waits for a decision and does not say for which.",
+    text: cut(hide(params?.message ?? one.message)) ?? "Omnigent waits for a decision and does not say for which.",
   };
 }
 
