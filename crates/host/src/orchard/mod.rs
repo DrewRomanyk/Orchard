@@ -472,6 +472,7 @@ impl Orchard {
                     tasks: changes.tasks,
                     projects: changes.projects,
                     threads: changes.threads,
+                    artifacts: vec![],
                 });
             }
             // Agents can write many lines in a moment.
@@ -483,20 +484,15 @@ impl Orchard {
     fn tell_project(&self, project: &str) {
         if let Some(outside) = self.outside.get() {
             outside.feed.changed(Changed {
-                tasks: vec![],
                 projects: vec![project.into()],
-                threads: vec![],
+                ..Changed::default()
             });
         }
     }
 
     fn everything_changed(&self) {
         if let Some(outside) = self.outside.get() {
-            outside.feed.changed(Changed {
-                tasks: vec![],
-                projects: vec![],
-                threads: vec![],
-            });
+            outside.feed.changed(Changed::default());
         }
     }
 

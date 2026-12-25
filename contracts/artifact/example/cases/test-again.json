@@ -1,0 +1,92 @@
+{
+  "why": "A test that fails again for a new version is news again",
+  "steps": [
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 10,
+          "owner": "Kim",
+          "test": {
+            "about": "129e41bbf7d0",
+            "says": "failed"
+          }
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "129e41bbf7d0",
+            "fields": {
+              "state": "on",
+              "percent": 10,
+              "owner": "Kim",
+              "test": "failed"
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "files": {
+        "menu.switch.json": {
+          "title": "New menu",
+          "on": true,
+          "percent": 20,
+          "owner": "Kim",
+          "test": {
+            "about": "cd17a51de5cc",
+            "says": "failed"
+          }
+        }
+      },
+      "ask": {
+        "question": "look",
+        "artifacts": [
+          {
+            "id": "{folder}/menu.switch.json"
+          }
+        ]
+      },
+      "answers": [
+        {
+          "id": "{folder}/menu.switch.json",
+          "reading": {
+            "title": "New menu",
+            "version": "cd17a51de5cc",
+            "fields": {
+              "state": "on",
+              "percent": 20,
+              "owner": "Kim",
+              "test": "failed"
+            },
+            "entries": [],
+            "data": {
+              "history": []
+            }
+          }
+        }
+      ],
+      "events": [
+        "changed",
+        "test_failed"
+      ]
+    }
+  ]
+}

@@ -67,11 +67,7 @@ impl Feed {
 }
 
 fn everything() -> Changed {
-    Changed {
-        tasks: vec![],
-        projects: vec![],
-        threads: vec![],
-    }
+    Changed::default()
 }
 
 fn merge<'a>(changes: impl Iterator<Item = &'a Changed>) -> Changed {
@@ -83,6 +79,7 @@ fn merge<'a>(changes: impl Iterator<Item = &'a Changed>) -> Changed {
         add(&mut all.tasks, &change.tasks);
         add(&mut all.projects, &change.projects);
         add(&mut all.threads, &change.threads);
+        add(&mut all.artifacts, &change.artifacts);
     }
     all
 }
@@ -102,8 +99,7 @@ mod tests {
     fn task(id: &str) -> Changed {
         Changed {
             tasks: vec![id.into()],
-            projects: vec![],
-            threads: vec![],
+            ..Changed::default()
         }
     }
 

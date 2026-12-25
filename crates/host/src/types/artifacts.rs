@@ -1,0 +1,574 @@
+//! Artifacts and their kinds, as the page has them. `contracts/artifact` says what each word means.
+
+use super::*;
+
+/// One value of a field, of an input or in a condition: a yes or no, a number, or a text. A choice and
+/// a time are texts here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Scalar {
+    YesNo(bool),
+    Number(serde_json::Number),
+    Text(String),
+}
+
+/// One comparison of a closed field. Exactly one of the others is there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Condition {
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is: Option<Scalar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<Scalar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_most: Option<Scalar>,
+}
+
+/// What a rule lets one input be: `is` alone, or `from` with `step`, or limits. `at_least` and
+/// `at_most` can stand with `from` too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InputLimit {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is: Option<Scalar>,
+    /// The field with a number that it starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// How far from there. It can be below 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Scalar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<Scalar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_most: Option<Scalar>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct InputValue {
+    pub name: String,
+    pub value: Scalar,
+}
+
+/// How a task wants one event. `event` is one of `Kind.events`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Wanted {
+    pub event: String,
+    pub how: How,
+}
+
+words! {
+    enum FieldType { Number, Choice, Time, YesNo, Text, Link, }
+    enum Tone { Good, Warn, Bad, }
+    /// - `observe`: it is on the page and goes to nobody.
+    /// - `batch`: it goes along with the next messages of the task's agent.
+    /// - `wake`: it also ends a wait.
+    enum How { Observe, Batch, Wake, }
+    /// - `new`: nobody looked at it yet.
+    /// - `known`: the last look could read it.
+    /// - `unknown`: the last look could not. `why` says why, and the reading is an older one.
+    /// - `gone`: its source says that it is no more.
+    enum ArtifactState { New, Known, Unknown, Gone, }
+    /// - `held`: words of others. The owner has to send it, or to choose who wrote it.
+    /// - `waiting`: the next agent of the task gets it.
+    /// - `given`: an agent got it and did not say yet that it dealt with it.
+    /// - `settled`: an agent dealt with it.
+    /// - `dismissed`: the owner said that nobody needs it.
+    enum NewsState { Held, Waiting, Given, Settled, Dismissed, }
+    /// - `asks`: the owner has to answer.
+    /// - `declined`: the owner said no.
+    /// - `outdated`: it was not answered in time. `why` says what changed.
+    /// - `running`: the kind's program was asked. Nobody can take that back.
+    /// - `did`, `refused`: what the program said.
+    /// - `unsure`: nobody knows whether it happened. The owner has to settle it.
+    /// - `did_not`: it was unsure, and there is proof that it did not happen.
+    enum ActionState { Asks, Declined, Outdated, Running, Did, Refused, Unsure, DidNot, }
+    /// Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result.
+    enum ActionBy { Owner, Agent, Lead, Kind, Rule, }
+    /// Who may trigger an action without asking the owner. An agent that may not leaves a draft.
+    enum WhoMay { Owner, Lead, Worker, ByItself, }
+}
+
+sent! {
+    struct Kinds {
+        /// These come first, because something is to be done about them.
+        refused: Vec<Refused>,
+        /// Kinds that are not there any more, while artifacts of them are linked. They stay as they
+        /// were read last.
+        missing: Vec<Id>,
+        attached: Vec<Kind>,
+        /// A folder with a `kind.json` in here is attached when the page asks again. Its program does
+        /// not run before the owner agrees.
+        folder: String,
+    }
+
+    /// What Orchard knows about one sort of artifacts, from one folder. All of it is the maker's words.
+    struct Kind {
+        /// Its name, such as `example/switch-file`. In an address, escape its slash.
+        id: Id,
+        version: String,
+        title: String,
+        description: String,
+        /// Absolute real path.
+        folder: String,
+        /// It came with Orchard. Its program needs a yes all the same.
+        own: bool,
+        /// What Orchard runs for each question. It has the rights of the owner, also when it only
+        /// looks.
+        command: String,
+        reaches: Vec<String>,
+        /// Stands for all of its files. `AgreeToKind` sends it back.
+        shown: String,
+        finds: Vec<KindFinds>,
+        fields: Vec<KindField>,
+        entries: Vec<KindEntry>,
+        events: Vec<KindEvent>,
+        actions: Vec<KindAction>,
+        moments: Vec<String>,
+        has_panel: bool,
+        /// What is different from what the owner agreed to before, by its place in the folder.
+        changed: Vec<String>,
+        /// Those whose entries go to an agent without a tap.
+        people: Vec<ChosenPerson>,
+        /// The same for everybody.
+        everyone: bool,
+        ;
+        icon: String,
+        /// The command whose output it gets as a token.
+        token: String,
+        /// When the owner agreed to it as it is now.
+        agreed_at: String,
+        /// When the owner agreed to it last, also if its files have changed since and it does not run.
+        /// `TakeBackKind` sends this back.
+        yes_at: String,
+        /// Why it could not look at anything the last time.
+        why: String,
+    }
+
+    struct KindFinds { says: String, example: String, }
+
+    struct KindEntry { name: String, title: String, }
+
+    struct KindField {
+        name: String,
+        title: String,
+        #[serde(rename = "type")]
+        of: FieldType,
+        /// It can hold no words of others. Only such a field can be in a condition.
+        closed: bool,
+        values: Vec<String>,
+    }
+
+    struct KindEvent {
+        name: String,
+        says: String,
+        suggests: How,
+    }
+
+    struct KindAction {
+        name: String,
+        title: String,
+        says: String,
+        input: Vec<KindInput>,
+        /// What is different afterwards. `{percent}` stands for that input.
+        changes: String,
+        /// What cannot have changed since the version that was seen.
+        protects: String,
+        /// Conditions for a rule. They count only once the owner saved them.
+        suggests: Vec<Condition>,
+        /// Other people see what it does.
+        seen_by_others: bool,
+        can_be_undone: bool,
+        ;
+        /// What it cannot protect. Show it with each question and each rule.
+        risk: String,
+    }
+
+    struct KindInput {
+        name: String,
+        title: String,
+        #[serde(rename = "type")]
+        of: FieldType,
+        values: Vec<String>,
+        optional: bool,
+        ;
+        at_least: Scalar,
+        at_most: Scalar,
+    }
+
+    struct ChosenPerson { id: Id, name: String, }
+
+    /// What the kinds say about a text that the owner pasted.
+    struct Found {
+        found: Vec<FoundArtifact>,
+        /// What a kind said that is about this text and could not find it, one sentence each. Also if a
+        /// kind waits for the owner's yes.
+        problems: Vec<String>,
+    }
+
+    struct FoundArtifact {
+        kind_id: Id,
+        /// The kind's own ID of it.
+        theirs: Id,
+        title: String,
+        ;
+        link: String,
+        /// If Orchard has it already.
+        artifact_id: Id,
+    }
+
+    struct ArtifactSummary {
+        id: Id,
+        kind_id: Id,
+        /// The title of its kind.
+        kind: String,
+        title: String,
+        state: ArtifactState,
+        /// The number of its last reading, which goes up when something in it is different. 0 if
+        /// there is none.
+        reading: i64,
+        fields: Vec<ArtifactField>,
+        links: Vec<ArtifactLink>,
+        /// How many of its actions wait for the owner.
+        asks: i64,
+        /// How much of the news came since the owner had it open.
+        unseen: i64,
+        ;
+        icon: String,
+        link: String,
+        version: String,
+        /// The account under which an action appears there. Say it in each question.
+        acts_as: String,
+        /// When Orchard could read it last.
+        read_at: String,
+        why: String,
+        /// Since when nobody can read it.
+        why_since: String,
+    }
+
+    struct Artifact {
+        #[serde(flatten)]
+        summary: ArtifactSummary,
+        /// The newest 200, the newest one first.
+        entries: Vec<ArtifactEntry>,
+        /// There are older entries that Orchard did not read.
+        more: bool,
+        /// The newest 100, the newest one first.
+        news: Vec<ArtifactNews>,
+        /// The newest 50, the newest one first.
+        actions: Vec<ArtifactAction>,
+        /// What counts for it now, for each action where the owner did not keep the choice.
+        rules: Vec<RuleHere>,
+        /// What the kind's own panel gets besides the rest, as JSON.
+        data: String,
+        ;
+        /// Absent if the kind has none, or if its files changed.
+        panel: PanelAt,
+        /// Since when Orchard compares anew, because the files of its kind changed. What happened right
+        /// before is not in the news.
+        began_again_at: String,
+    }
+
+    /// Its value is absent if nobody knows it now.
+    struct ArtifactField {
+        name: String,
+        title: String,
+        #[serde(rename = "type")]
+        of: FieldType,
+        ;
+        value: Scalar,
+        tone: Tone,
+    }
+
+    /// What somebody wrote or did there. Never show it as words of Orchard.
+    struct ArtifactEntry {
+        id: Id,
+        /// The title of its sort, such as "Comment".
+        sort: String,
+        text: String,
+        edited: bool,
+        /// An action through Orchard wrote it.
+        ours: bool,
+        ;
+        by: String,
+        /// The account, as its source knows it. Only then the owner can choose this person.
+        by_id: Id,
+        at: String,
+        link: String,
+        /// It is about this version, which is not the present one.
+        older_version: String,
+    }
+
+    struct ArtifactNews {
+        /// Goes up. `HandleNews` sends it back.
+        id: i64,
+        /// Its name in `Kind.events`. `gone` and `gap` are Orchard's own.
+        event: String,
+        /// The kind's words, such as "A check failed".
+        says: String,
+        at: String,
+        /// The reading that it came with.
+        reading: i64,
+        ;
+        version: String,
+        /// The values of the field, if it is about one.
+        was: Scalar,
+        is: Scalar,
+        entry: ArtifactEntry,
+    }
+
+    /// An artifact at one task.
+    struct ArtifactLink {
+        id: Id,
+        task_id: Id,
+        /// What it is for the task, in the words of who linked it.
+        role: String,
+        wants: Vec<Wanted>,
+        by: ActionBy,
+        /// The owner linked it or confirmed it, or it came of an action in this task. Rules count only
+        /// then. `ChangeLink` confirms it.
+        confirmed: bool,
+        /// Goes up with each change. `ChangeLink` and `Unlink` send it back.
+        number: i64,
+        ;
+        /// The news goes only to this phase.
+        phase_id: Id,
+    }
+
+    /// The same, for the page of the task.
+    struct TaskArtifact {
+        link_id: Id,
+        artifact: ArtifactSummary,
+        /// What the owner has to look at, oldest first. After the last phase that is all news.
+        held: Vec<ArtifactNews>,
+        /// What the next agent gets.
+        waiting: Vec<ArtifactNews>,
+        /// After ten batches in a row that went by themselves, the owner is asked again.
+        asks_again: bool,
+    }
+
+    /// An agent ended its run to wait for news. Absent once another run began.
+    struct PhaseWait {
+        on: Vec<WaitsOn>,
+        since: String,
+        /// It ends then in any case.
+        until: String,
+        ;
+        /// News came, and the wait ends then if no more comes.
+        ends_at: String,
+        /// The wait has ended. One sentence of Orchard's why, such as that the artifact is gone.
+        ended: String,
+        /// Why no agent starts by itself now. Then the owner continues the phase.
+        needs_tap: String,
+    }
+
+    struct WaitsOn { artifact_id: Id, title: String, events: Vec<String>, }
+
+    struct ArtifactAction {
+        id: Id,
+        artifact_id: Id,
+        artifact: String,
+        /// Its name in `Kind.actions`.
+        action: String,
+        title: String,
+        input: Vec<InputValue>,
+        /// What is different afterwards, with the inputs in it.
+        changes: String,
+        protects: String,
+        version: String,
+        state: ActionState,
+        by: ActionBy,
+        at: String,
+        seen_by_others: bool,
+        can_be_undone: bool,
+        ;
+        acts_as: String,
+        risk: String,
+        task_id: Id,
+        /// Why somebody proposed it, or why it is not to be answered any more.
+        why: String,
+        /// Who said yes or no.
+        decided_by: String,
+        /// The words of the rule that allowed it.
+        rule: String,
+        decided_at: String,
+        ended_at: String,
+        /// The program's words about how it ended.
+        says: String,
+        /// Another artifact that came of it.
+        made: Id,
+        /// It is another try of this one, of which nobody knows whether it happened.
+        again_of: Id,
+    }
+
+    /// Where the frame of a panel gets its file. It has an origin of its own and no network.
+    struct PanelAt {
+        address: String,
+        /// Another one after its files changed.
+        version: String,
+    }
+
+    struct RuleHere {
+        project_id: Id,
+        /// `ActionRule.number`
+        number: i64,
+        action: String,
+        who: WhoMay,
+        says: String,
+        conditions: Vec<ConditionHere>,
+        ;
+        /// Why it does nothing here now, although its conditions may hold.
+        rests: String,
+    }
+
+    struct ConditionHere {
+        /// In words of Orchard's, such as "Test is passed".
+        says: String,
+        ;
+        /// Absent if nobody knows it now. Then it does not hold.
+        holds: bool,
+    }
+
+    /// Who may trigger the actions of a kind in a project. Where there is no rule, only the owner may.
+    /// It holds for what goes through Orchard. Say so beside it: an agent with a sign-in of its own can
+    /// act past it.
+    struct Rules {
+        rules: Vec<ActionRule>,
+    }
+
+    struct ActionRule {
+        kind_id: Id,
+        action: String,
+        title: String,
+        who: WhoMay,
+        conditions: Vec<Condition>,
+        input: Vec<InputLimit>,
+        /// The whole rule in words of Orchard's. Each action that it allows keeps them.
+        says: String,
+        by: String,
+        at: String,
+        /// Goes up with each change in the project. `SetRule` sends it back.
+        number: i64,
+        ;
+        /// An exception for this task or this artifact. The one for an artifact counts first, then the
+        /// one for a task, then the one for the project.
+        task_id: Id,
+        artifact_id: Id,
+        /// It acts again on what its own action made, but not before so many hours are over.
+        every_hours: i64,
+        /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
+        /// yes that it needs.
+        rests: String,
+    }
+}
+
+received! {
+    struct AgreeToKind {
+        request_id: RequestId,
+        /// `Kind.shown` on screen, so it is a yes to exactly those files.
+        shown: String,
+    }
+
+    struct TakeBackKind {
+        request_id: RequestId,
+        /// `Kind.yes_at` on screen.
+        at: String,
+    }
+
+    struct ChoosePerson {
+        request_id: RequestId,
+        /// `ArtifactEntry.by_id`. Absent for everybody.
+        person: Option<Id>,
+        name: Option<String>,
+        choose: bool,
+    }
+
+    struct LinkArtifact {
+        request_id: RequestId,
+        kind_id: Id,
+        theirs: Id,
+        task_id: Id,
+        role: String,
+        /// The events that are not here come as the kind suggests.
+        wants: Vec<Wanted>,
+        phase_id: Option<Id>,
+    }
+
+    /// Also confirms a link that an agent made.
+    struct ChangeLink {
+        request_id: RequestId,
+        number: i64,
+        role: String,
+        wants: Vec<Wanted>,
+        phase_id: Option<Id>,
+    }
+
+    struct Unlink { request_id: RequestId, number: i64, }
+
+    struct LookAgain { request_id: RequestId, }
+
+    struct HandleNews {
+        request_id: RequestId,
+        news: Vec<i64>,
+        /// The next agent gets it. False if nobody needs it.
+        send: bool,
+    }
+
+    /// The owner's yes, from Orchard's own question and never from a panel. It is for exactly this.
+    struct ActOnArtifact {
+        request_id: RequestId,
+        action: String,
+        input: Vec<InputValue>,
+        /// `ArtifactSummary.version` on screen.
+        version: String,
+        /// `Kind.shown` on screen, so it is a yes to exactly these files.
+        shown: String,
+        /// The proposal that it answers, with the state `asks`. The input can be another one.
+        proposal: Option<Id>,
+        /// An unsure one that is tried again. The question has to name the risk of doing it twice.
+        again_of: Option<Id>,
+    }
+
+    struct DeclineAction { request_id: RequestId, }
+
+    /// The page showed the news up to this one.
+    struct SeeNews { request_id: RequestId, newest: i64, }
+
+    /// The owner found out whether an unsure one happened.
+    struct SettleAction {
+        request_id: RequestId,
+        happened: bool,
+    }
+
+    struct SetRule {
+        request_id: RequestId,
+        kind_id: Id,
+        action: String,
+        /// For an exception. At most one of them.
+        task_id: Option<Id>,
+        artifact_id: Option<Id>,
+        /// Absent takes this choice away. Then the next wider one counts.
+        who: Option<WhoMay>,
+        conditions: Vec<Condition>,
+        input: Vec<InputLimit>,
+        every_hours: Option<i64>,
+        /// `Kind.shown` on screen.
+        shown: String,
+        /// `ActionRule.number` on screen, and 0 if there was none.
+        number: i64,
+    }
+
+    struct EndRules { request_id: RequestId, }
+}
+
+#[cfg(test)]
+pub(super) fn all(cfg: &ts_rs::Config) -> Vec<page::Declared> {
+    [words(cfg), sent(cfg), received(cfg)].concat()
+}
