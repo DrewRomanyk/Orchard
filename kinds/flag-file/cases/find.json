@@ -1,0 +1,22 @@
+{
+  "why": "One file has two independent flag keys",
+  "steps": [
+    {
+      "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
+      "ask": {"question": "find", "text": "{folder}/flags.json#menu"},
+      "answers": [{"found": {"id": "{folder}/flags.json#menu", "title": "menu"}}]
+    },
+    {
+      "ask": {"question": "find", "text": "{folder}/flags.json#other"},
+      "answers": [{"found": {"id": "{folder}/flags.json#other", "title": "other"}}]
+    },
+    {
+      "ask": {"question": "find", "text": "/file"},
+      "answers": [{"not_mine": "Use /absolute/path#key."}]
+    },
+    {
+      "ask": {"question": "find", "text": "{folder}/flags.json#menux"},
+      "answers": [{"failed": "Cannot find a readable flag at this path and key."}]
+    }
+  ]
+}

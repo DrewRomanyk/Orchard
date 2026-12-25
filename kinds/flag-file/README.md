@@ -1,0 +1,62 @@
+# Local flagd flag
+
+Linux, Python 3.11+ with glibc and a filesystem supporting atomic exchange.
+No packages, service or account. From this folder, try a disposable copy.
+
+```sh
+folder=$(mktemp -d)
+cp example.json "$folder/flags.json"
+printf '{"format":1,"question":"find","text":"%s/flags.json#menu"}\n' "$folder" | python3 -B main.py
+printf '{"format":1,"question":"look","artifacts":[{"id":"%s/flags.json#menu"},{"id":"%s/flags.json#banner"}]}\n' "$folder" "$folder" | python3 -B main.py
+python3 -B check.py
+```
+
+Use the absolute path followed by the last `#` and the percent-encoded key
+(`#` in a key becomes `%23`, `%` becomes `%25`). The canonical path and key
+identify a slot. A symlink resolves once. Repointing it cannot redirect an
+approved write. A symlink substituted at the canonical path is unknown.
+Hard links are refused because replacing one name would split the file.
+Moving the file removes the old slot. Link the new path explicitly. Reusing
+the old path and key reuses that slot, so unlink before repurposing it.
+
+## What the numbers mean
+
+Uses flagd's [definitions](https://flagd.dev/reference/flag-definitions/),
+[JSON schema](https://flagd.dev/schema/v0/flags.json) and
+[fractional specification](https://flagd.dev/reference/specifications/custom-operations/fractional-operation-spec/?h=targeting).
+Supports flag maps and arrays. This is a focused reader, not a schema validator.
+Use well-formed flagd files with single-line names. Flags too large for panel
+data are unknown. A disabled flag uses the caller's fallback. Even at 100%,
+a bucket weight describes the rule, not observed traffic.
+
+Only a direct fractional rule with distinct known buckets, literal nonnegative
+integer weights (omitted means one) and an implicit seed, simple var or cat
+is summarized. Other rules show as more complex. The first bucket supplies
+`variant` and `percent`. All buckets are in the panel. Setting any share keeps
+the other buckets in proportion, refusing unrepresentable weights or an
+ambiguous redistribution from 100%. Changing weights can reassign users.
+
+For the example, save an owner rule on **Increase the first bucket** with
+state on, targeting fractional, variant fixed to `new` and percent
+`{"from":"percent","step":10,"atMost":95}`. Choose the interval in Orchard.
+The action checks the name, position, state and direction again. A repeating
+decimal may need a manual share first. The version covers the entire file,
+so another flag's edit also invalidates approval and can retrigger a rule.
+Use separate files for independent automatic schedules.
+
+Task completion offers to remove a fully allocated split and make its winner
+the default. Static flags need no cleanup. Orchard deduplicates cards.
+The panel compares consecutive readings while open. No history, operation
+receipts or annotations are written to flagd. An uncertain write stays uncertain.
+
+## Concurrent edits
+
+Use an owner-controlled directory. Writers cooperating with this kind take
+an exclusive flock on the parent directory before reading through replacement.
+The writer prepares and syncs a sibling, compares the original bytes and file
+identity again and exchanges names atomically. It preserves group and mode.
+An editor ignoring the lock can still race. If the displaced file differs,
+the answer is unsure and names the recovery copy. Inspect both before continuing.
+An open descriptor can receive later writes after the old inode is unlinked.
+There is no unconditional guarantee against such writers. Crashes may leave
+a hidden sibling. Extended attributes and ACLs are not copied.
