@@ -46,7 +46,7 @@ export function omnigent() {
 function whole(bin) {
   const folder = dirname(bin);
   for (const one of [folder, dirname(folder)]) {
-    if (existsSync(one) && realpathSync(one) === one && realpathSync(folder).startsWith(one)) return one;
+    if (existsSync(one) && realpathSync(one) === one && `${realpathSync(folder)}/`.startsWith(`${one}/`)) return one;
   }
   throw new Missing("The Python that Omnigent runs with lies behind a link.");
 }

@@ -6,7 +6,7 @@ export class Away extends Error {}
 /** It answered, and does not take this sign-in. */
 export class SignedOut extends Error {}
 
-const PATIENCE = 8000;
+const PATIENCE = 8000, MOST = 1024 * 1024;
 const isText = (value) => typeof value === "string" && value !== "";
 
 /** The address as the owner wrote it, in one form. Without TLS a sign-in would be open to everybody
@@ -34,6 +34,18 @@ export function place(server) {
   return `${hostname}:${port || (protocol === "https:" ? 443 : 80)}`;
 }
 
+/** Whoever answers could go on for ever. */
+async function read(body) {
+  const parts = [];
+  let size = 0;
+  for await (const part of body ?? []) {
+    parts.push(part);
+    size += part.length;
+    if (size > MOST) throw new Error("This is too long.");
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 /** Follows nothing, because a sign-in must not go to another address. */
 export async function ask(server, path, { method = "GET", headers = {}, body } = {}) {
   let answer, text;
@@ -41,8 +53,9 @@ export async function ask(server, path, { method = "GET", headers = {}, body } =
     answer = await fetch(new URL(path, server), {
       method, headers, body, redirect: "manual", signal: AbortSignal.timeout(PATIENCE),
     });
-    text = await answer.text();
+    text = await read(answer.body);
   } catch {
+    if (answer) throw strange(server, answer.status);
     throw new Away(`${place(server)} does not answer.`);
   }
   let said = null;

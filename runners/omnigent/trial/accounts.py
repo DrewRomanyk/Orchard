@@ -249,6 +249,7 @@ class Accounts(Computer):
             ("/v1/me", (200, {"user_id": "bob"}), "no", "somebody else"),
             ("/v1/me", (200, {"user_id": None}), "unknown", strange),
             ("/v1/me", (302, {}), "unknown", strange),
+            ("/v1/me", (200, b" " * 1024 * 1024 + b'{"user_id": "ann"}'), "unknown", strange),
         ):
             self.server.gives = {path: gives}
             ready = self.why()
@@ -276,6 +277,13 @@ class Accounts(Computer):
         self.assertEqual(room["servers"], [f"127.0.0.1:{self.server.server_port}", "chatgpt.com:443"])
         self.allow(server="https://omnigent.example.com")
         self.assertEqual(self.room()["servers"][0], "omnigent.example.com:443")
+
+    def test_a_folder_that_only_begins_with_the_same_name_is_another_one(self):
+        pythons = self.root / "python"
+        pythons.rename(self.root / "python-old")
+        pythons.mkdir()
+        (pythons / "3.13").symlink_to(self.root / "python-old/3.13.12")
+        self.assertIn("lies behind a link", self.why()["why"])
 
     def test_the_system_s_own_python_is_in_every_room(self):
         (self.omnigent / "pyvenv.cfg").write_text("home = /usr/bin\n")
