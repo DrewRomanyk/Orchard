@@ -61,9 +61,9 @@
     {
       "name": "call",
       "title": "Answer and call everybody",
-      "says": "Writes an answer with @here, @channel or @everyone in it. Everybody there then gets a notice, also those who have nothing to do with the thread.",
+      "says": "Writes an answer with @here (who is active in the channel now), @channel (all of its people) or @everyone. All of them get a notice, also those who have nothing to do with the thread.",
       "input": [
-        { "name": "text", "title": "Text with @here (who is active in the channel), @channel (all of it) or @everyone", "type": "long_text" }
+        { "name": "text", "title": "Text with @here, @channel or @everyone", "type": "long_text" }
       ],
       "changes": "Everybody there gets a notice, and this answer stands in the thread: {text}",
       "protects": "The program checks right before that no message of the thread was written, edited or deleted since you looked. No rule can allow this, so an agent can only prepare it for you.",

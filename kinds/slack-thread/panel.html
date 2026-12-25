@@ -33,7 +33,6 @@ summary { min-height: 28px; cursor: pointer; font-weight: 600; }
 .verdict .quiet { font-size: 14px; font-weight: 400; }
 .talk { display: grid; gap: 4px; padding: 10px 0; }
 .words { white-space: pre-wrap; }
-.new { font-size: 12px; font-weight: 600; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--border-radius-sm); }
 .count { font-size: 12px; padding: 0 6px; border: 1px solid var(--color-border-primary); border-radius: var(--border-radius-sm); }
 </style>
 <main><p id="note" class="quiet">Reading…</p></main>
@@ -109,10 +108,10 @@ function top({ fields, drafts }) {
       open && button("call", "Answer and call everybody…", () => orchard.suggest("call"))));
 }
 
-/** One message. What Orchard told since the owner looked is new. */
-const message = ({ fields, data, news }) => ({ id, by, at, text, link, ours }) => h("li", { class: "talk" },
+/** One message. What is new since the owner looked stands on Orchard's page around this, and a panel does not hear it. */
+const message = ({ fields, data }) => ({ id, by, at, text, link, ours }) => h("li", { class: "talk" },
   h("div", { class: "row" }, h("b", {}, by ?? "Somebody"), out(`open-${id}`, day(at) || "Open there", link, { class: "link quiet" }),
-    news.some(({ entry }) => entry === id) && h("span", { class: "new" }, "new"), ours && h("span", { class: "quiet" }, "through Orchard")),
+    ours && h("span", { class: "quiet" }, "through Orchard")),
   h("p", { class: "words" }, text),
   h("div", { class: "row" },
     data.reactions.filter((one) => one.message === id).map(({ name, count: many }) => h("span", { class: "count" }, `:${name}: ${many}`)),
