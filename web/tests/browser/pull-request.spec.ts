@@ -88,7 +88,7 @@ function sends() {
   return {
     resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
-    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true, byItself: [] as string[] },
+    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true, shown: "files-of-pull-request", byItself: [] as string[] },
   };
 }
 
@@ -651,4 +651,74 @@ test("one that was open already is linked by Orchard, and the owner still says t
   await expect(asks).toContainText("Orchard linked this as “The pull request of this work”. Your rules do not count for it before you say that it belongs here.");
   await asks.getByRole("button", { name: "It belongs here" }).click();
   await expect(asks).toHaveCount(0);
+});
+
+/** What is different for the owner at how a pull request is opened, by its place. */
+function differs({ mock }: Orchard, places: Record<string, object>) {
+  const pull = mock.artifacts.kind("orchard/pull-request");
+  const text = JSON.stringify({ format: 1, kind: pull.id, places: Object.fromEntries(Object.entries(places).map(([place, create]) => [place, { actions: { create } }])) });
+  pull.override = { number: 1, text, changes: [], rests: [], unusedPlaces: [], by: "Drew", at: "2026-12-21T09:00:00Z" };
+}
+
+test("how the owner wants it opened at this repository stands before the tap, and at another one nothing does", async ({ page, orchard }) => {
+  accepted(orchard);
+  const mine = { title: "Open it for the shop", says: "Opens it with the template.", with: { draft: true }, starts: { text: "Why?" } };
+  differs(orchard, { "github.com/tide/clock": mine });
+  let part = await look(page, orchard);
+  const draft = () => part.getByRole("checkbox", { name: "As a draft" });
+  await expect(draft()).toBeEnabled();
+  await expect(draft()).not.toBeChecked();
+  await expect(part).not.toContainText("for the shop");
+  await expect(part).toContainText("Mails about it cannot be taken back.");
+  await draft().check();
+  await draft().uncheck();
+
+  differs(orchard, { "github.com/tide/timer": mine });
+  part = await look(page, orchard);
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  await expect(part).toContainText("Open it for the shop: Opens it with the template. from you, for github.com/tide/timer");
+  // The tick that the owner took away before does not count here.
+  await expect(draft()).toBeChecked();
+  await expect(draft()).toBeDisabled();
+  await expect(part).toContainText("It is always this, from you, for github.com/tide/timer.");
+  await expect(part.getByLabel("Text")).toHaveValue("Why?");
+  await expect(part.getByLabel("Text")).toBeEditable();
+  await audit(page);
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("Orchard is sending it");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Why?", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
+});
+
+test("one that begins as a draft can be sent as none, and a fixed text stays", async ({ page, orchard }) => {
+  accepted(orchard);
+  differs(orchard, { "github.com/tide/timer": { starts: { draft: true }, with: { text: "Read the ticket." } } });
+  const part = await look(page, orchard);
+  const draft = part.getByRole("checkbox", { name: "As a draft" });
+  await expect(draft).toBeChecked();
+  await draft.uncheck();
+  await expect(part.getByLabel("Text")).toHaveValue("Read the ticket.");
+  await expect(part.getByLabel("Text")).not.toBeEditable();
+  await part.getByRole("button", { name: "Send it to tide/timer" }).click();
+  await expect(part).toContainText("Orchard is sending it");
+  const { body } = orchard.sent().at(-1)!;
+  expect(body).toMatchObject({ text: "Read the ticket." });
+  expect(body).not.toHaveProperty("draft");
+});
+
+test("where opening one is hidden the page says so, and where nobody knows the place too", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  differs(orchard, { "github.com/tide/timer": { hide: true } });
+  let part = await look(page, orchard);
+  await expect(part).toContainText("You hid “Open a pull request” of the kind Pull request for github.com/tide/timer, so nobody can use it there. GitHub's program gh can open it instead");
+  await expect(part.getByRole("button")).toHaveText(["Look again", "Not now"]);
+  await audit(page);
+
+  delete mock.artifacts.kind("orchard/pull-request").override;
+  const create = mock.artifacts.opening(mock.project("prj-orchard").upstream!)!;
+  const unsure = "Nobody knows for sure where this is, and at some places you changed this action.";
+  mock.wouldSend = { create: { ...create, unsure } };
+  part = await look(page, orchard);
+  await expect(part).toContainText(unsure);
+  await audit(page);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Becomes, FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
+import type { Becomes, FinishPullRequest, KindAction, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
@@ -11,6 +11,7 @@ import { Act, Facts, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
+import { fromWord } from "../ui/kinds.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { Rows, type Opens } from "./Artifacts.tsx";
@@ -96,6 +97,18 @@ function Counts({ of: { title, byItself }, follows }: { of: Becomes; follows: st
   );
 }
 
+/** What the owner changed about how its kind opens it, and what they should know of that. */
+function Opening({ of: { from, title, says, unsure, risk }, place }: { of: KindAction; place: string }) {
+  const own = from.title ?? from.says;
+  return (
+    <>
+      {own && <p><b><Inert text={title} />:</b> <Inert text={says} /> <span className="text-sm text-muted-foreground">{fromWord(own, place)}</span></p>}
+      {unsure && <p className="note"><b><Inert text={unsure} /></b></p>}
+      {risk && <p className="text-muted-foreground"><Inert text={risk} /></p>}
+    </>
+  );
+}
+
 const readers = (sends: Sends) => (sends.public ? "Everybody can read it." : sends.internal ? "Everybody in the company that owns it can read it." : "It is private.");
 
 /** What the owner wrote for one result. What they left alone is what Orchard proposes. */
@@ -165,9 +178,14 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
   const key = `send ${task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   const written: Written = !kept || kept.about === sends.resultId ? { ...kept, about: sends.resultId }
-    : { about: sends.resultId, ...(kept.draft && { draft: true }), oldTitle: kept.title ?? kept.oldTitle ?? "", old: kept.text ?? kept.old ?? "" };
+    : { about: sends.resultId, ...(kept.draft !== undefined && { draft: kept.draft }), oldTitle: kept.title ?? kept.oldTitle ?? "", old: kept.text ?? kept.old ?? "" };
   // The text belongs to the pull request, and that is there already.
-  const [title, text] = [written.title ?? of.title, onto ? "" : written.text ?? of.text];
+  const place = `${sends.host}/${sends.repository}`;
+  // What the owner fixed for this place stands here, whatever was written before.
+  const always = (name: string) => (of.create?.fixed.some((one) => one.name === name) ? ` It is always this, ${fromWord(of.create.from[`with.${name}`], place)}.` : undefined);
+  const word = (name: "title" | "text", from: Pick<PullRequest, "title" | "text"> = of) => (always(name) ? undefined : written[name]) ?? from[name];
+  const [title, text] = [word("title"), onto ? "" : word("text")];
+  const draft = !onto && ((always("draft") ? undefined : written.draft) ?? of.draft ?? false);
   const write = (next: Partial<Written>) => keep({ ...written, ...next });
   const change = useChange();
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
@@ -184,20 +202,20 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       {instead && task.pullRequest?.state === "half" && <p className="note">It takes the place of the one that did not get to the end.</p>}
       <Branches all={leaves} now />
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
-      <Field label={onto ? "First line of the commit" : "Title"} hint={onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}>
-        {(ids) => <input {...ids} value={title} readOnly={change.busy} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
+      <Field label={onto ? "First line of the commit" : "Title"} hint={`${onto ? "It starts with what a worker wrote about its result. Say in it what changed." : "It is also the first line of the commit."}${always("title") ?? ""}`}>
+        {(ids) => <input {...ids} value={title} readOnly={change.busy || always("title") !== undefined} autoComplete="off" onChange={(e) => write({ title: e.target.value })} />}
       </Field>
       {problem && <p className="note bad"><Inert text={problem} /></p>}
       {onto && of.stays && <Stays number={onto} says={of.stays} address={addressOf(task.pullRequest)} />}
       {!onto && written.old && <OldWords words={{ about: written.about, text: written.text ?? "", old: written.old }} set={({ text, old }) => write({ ...(text !== undefined && { text }), old: old ?? "" })} />}
-      {!onto && <Field label="Text" hint={again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is."}>
-        {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy} onChange={(e) => write({ text: e.target.value })} />}
+      {!onto && <Field label="Text" hint={always("text")?.trim() ?? (again ? `It is what you sent before${of.text.startsWith("It comes after #") ? ", and the first line names the pull request that it comes after" : ""}. It is sent as it is.` : "Orchard took words apart that would do something on GitHub, such as close an issue. What you write yourself is sent as it is.")}>
+        {(ids) => <Textarea {...ids} rows={9} value={text} readOnly={change.busy || always("text") !== undefined} onChange={(e) => write({ text: e.target.value })} />}
       </Field>}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
       {!onto && (
         <div>
-          <Tick checked={written.draft === true} disabled={change.busy} onTick={(draft) => write({ draft })}>As a draft</Tick>
-          <p className="text-sm text-muted-foreground">GitHub merges no draft. You can say there later that it is ready.</p>
+          <Tick checked={draft} disabled={change.busy || always("draft") !== undefined} onTick={(is) => write({ draft: is })}>As a draft</Tick>
+          <p className="text-sm text-muted-foreground">GitHub merges no draft. You can say there later that it is ready.{always("draft")}</p>
         </div>
       )}
       <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border pt-3" aria-labelledby="one-commit">
@@ -228,9 +246,10 @@ function Proposed({ task, of, shown, again, leave }: { task: Task; of: PullReque
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
         <p><b>With this tap it leaves your computer.</b> Orchard {onto ? `adds the commit to the branch of #${onto}` : becomes?.opens ? <>sends the branch, and its kind “<Inert text={becomes.title} />” opens the pull request</> : "sends the branch and opens the pull request"}, as you on GitHub. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and it merges nothing{becomes ? " with this tap" : ""}.</p>
         {becomes && <Counts of={becomes} follows={onto ? "Orchard follows it under this task." : "From then on Orchard follows it under this task."} />}
+        {of.create && <Opening of={of.create} place={place} />}
         <div className="btns">
           <Act look="go" change={change} shown={shown} off={!title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title && "Take the signs that one cannot see out of the title first."} late="Still asking GitHub…" onAct={(was) =>
-            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: (written.title ?? was.title).trim(), text: was.sends.onto ? "" : written.text ?? was.text, ...(!was.sends.onto && written.draft && { draft: true }) }, {
+            void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", { sends: was.sends, ...(was.instead && { instead: was.instead }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }, {
               say: "Orchard is sending it", shows: paths.read.task(task.id), sent: key, next: leave,
             })}><span>Send it to <Inert text={sends.repository} /></span></Act>
           <Button variant="outline" onClick={leave}>Not now</Button>

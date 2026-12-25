@@ -77,6 +77,8 @@ function start(how, names, { file = "crates/a/src/lib.rs", limit = 20 } = {}) {
   const bin = join(root, "bin", (how ?? "none").replaceAll(" ", "-"));
   const pid = join(bin, "pid");
   mkdirSync(bin, { recursive: true });
+  // From an earlier test. Whoever waits for this one would take it for the new process.
+  rmSync(pid, { force: true });
   if (how !== undefined) {
     const given = [how, pathToFileURL(join(root, "crates/a/src/lib.rs")).href, pid].map(text => JSON.stringify(text));
     const program = join(bin, "rust-analyzer");

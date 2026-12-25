@@ -2,11 +2,8 @@
 //! has the same three phases. Everything around the store is a stand-in.
 
 use std::{
-    future::{Future, poll_fn},
     path::PathBuf,
-    pin::pin,
     sync::atomic::{AtomicU64, Ordering},
-    task::Poll,
 };
 
 use orchard_core::{
@@ -88,21 +85,6 @@ pub fn plan<'a>(version: i64, waits: &'a [NewWait<'a>]) -> Plan<'a> {
         flag: None,
         waits,
     }
-}
-
-/// Drop the work after it has paused `pauses` times, as a crash would. `None` if it was cut short.
-pub async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T> {
-    let mut work = pin!(work);
-    let mut left = pauses;
-    poll_fn(|cx| match work.as_mut().poll(cx) {
-        Poll::Ready(value) => Poll::Ready(Some(value)),
-        Poll::Pending if left == 0 => Poll::Ready(None),
-        Poll::Pending => {
-            left -= 1;
-            Poll::Pending
-        }
-    })
-    .await
 }
 
 pub struct Desk {

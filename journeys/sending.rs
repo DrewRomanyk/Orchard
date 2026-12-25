@@ -35,7 +35,7 @@ pub fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
-/// `public`, `internal`, `refuses`, `broken` and `slow` change how it answers, and `commits` has those of
+/// `public`, `internal`, `renamed`, `refuses`, `broken` and `slow` change how it answers, and `commits` has those of
 /// its pull request.
 pub const GH: &str = r#"#!/bin/sh
 cd 'HERE'
@@ -45,7 +45,8 @@ case "$*" in
     printf 'HTTP/2.0 200 OK\n\n'
     private=true; [ ! -e public ] || private=false
     who=private; [ ! -e internal ] || who=internal
-    echo "{\"full_name\":\"tide/timer\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
+    name=tide/timer; [ ! -e renamed ] || name=tide/clock
+    echo "{\"full_name\":\"$name\",\"private\":$private,\"visibility\":\"$who\",\"permissions\":{\"push\":true}}";;
 *POST*)
     cat > posted
     while [ -e slow ]; do sleep 0.05; done

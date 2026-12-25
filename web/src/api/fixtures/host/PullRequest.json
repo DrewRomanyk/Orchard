@@ -32,6 +32,73 @@
     "conflicts": [
       "src/lib.rs"
     ],
+    "create": {
+      "always": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "canAsk": true,
+      "canBeUndone": true,
+      "changes": "{percent} % of the people get it.",
+      "fixed": [
+        {
+          "name": "why",
+          "title": "Why",
+          "value": "For {version}",
+          "valueTitle": "for {version}"
+        }
+      ],
+      "from": {
+        "title": "everywhere",
+        "who": "place"
+      },
+      "input": [
+        {
+          "atLeast": 0,
+          "atMost": 100,
+          "entries": [],
+          "name": "percent",
+          "optional": false,
+          "startsWith": "percent",
+          "title": "Percent",
+          "type": "number",
+          "valueTitles": {},
+          "values": []
+        }
+      ],
+      "name": "set_percent",
+      "possibleIf": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "protects": "The switch still says what it said when you looked.",
+      "rests": "The kind has no action `set_percent`.",
+      "risk": "If another program writes the file, one change is lost.",
+      "says": "Writes the new number into the file.",
+      "seenByOthers": true,
+      "shown": "f1",
+      "standsInFor": "Turn it off",
+      "starts": [
+        {
+          "name": "percent",
+          "value": 20
+        }
+      ],
+      "suggests": [
+        {
+          "field": "test",
+          "is": "passed"
+        }
+      ],
+      "title": "Change how many people get it",
+      "unprotected": "“Turn it up” then happens with whatever is there when it runs.",
+      "unsure": "Nobody knows for sure where this is."
+    },
+    "draft": true,
     "instead": {
       "id": "s1",
       "tries": 1
@@ -54,6 +121,7 @@
         ],
         "kindId": "orchard/pull-request",
         "opens": true,
+        "shown": "k1",
         "title": "Pull request"
       },
       "branch": "orchard/t1-alarms",
@@ -128,6 +196,7 @@
         ],
         "kindId": "orchard/pull-request",
         "opens": true,
+        "shown": "k1",
         "title": "Pull request"
       },
       "branch": "orchard/t1-alarms",

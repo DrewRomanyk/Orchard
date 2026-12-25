@@ -8,9 +8,13 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use orchard_core::artifact::{Value as Plain, Values};
+use orchard_core::{
+    artifact::{Value as Plain, Values},
+    effective::{Place, resolve},
+};
 use orchard_packs::{
-    Act, Acted, Ask, Create, Find, Kind, Misfit, Seen, check_kind_of_artifact, load_kinds, value_of,
+    Act, Acted, Ask, AtMoment, Create, Find, Kind, Misfit, Moment, Seen, check_kind_of_artifact,
+    load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -108,7 +112,7 @@ fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
             );
             fs::write(folder.path().join("main.mjs"), program).unwrap();
             let kind = Kind::load(folder.path()).unwrap();
-            let seen = asked(|ask| kind.look(ask, &["a".into()]).unwrap());
+            let seen = asked(|ask| kind.look(ask, &asking(["a"])).unwrap());
             assert!(
                 matches!(&seen["a"], Seen::Unknown(why, None) if why.contains("refuses")),
                 "{one}: {seen:?}"
@@ -117,6 +121,10 @@ fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
         }
     }
     assert!(tried > 5);
+}
+
+fn asking<const N: usize>(ids: [&str; N]) -> [(String, Values); N] {
+    ids.map(|id| (id.into(), Values::new()))
 }
 
 fn asked<T>(ask: impl FnOnce(Ask<'_>) -> T) -> T {
@@ -148,10 +156,7 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
     )
     .unwrap();
     let kind = Kind::load(folder.path()).unwrap();
-    let seen = asked(|ask| {
-        kind.look(ask, &["a", "b", "c", "d"].map(Into::into))
-            .unwrap()
-    });
+    let seen = asked(|ask| kind.look(ask, &asking(["a", "b", "c", "d"])).unwrap());
     let Seen::Reading(a) = &seen["a"] else {
         panic!("{seen:?}");
     };
@@ -179,6 +184,7 @@ fn only_a_program_that_never_started_did_surely_nothing() {
         action: "set_percent",
         input: &input,
         operation: "op-1",
+        settings: &Values::new(),
     };
     fs::write(folder.path().join("main.mjs"), "process.exit(3)").unwrap();
     let kind = Kind::load(folder.path()).unwrap();
@@ -241,6 +247,7 @@ fn what_opens_a_pull_request_is_told_only_where_the_commit_is() {
             ("draft".into(), Plain::YesNo(true)),
         ]);
         let new = Create {
+            settings: &Values::new(),
             place: "github.com/cafe/shop",
             commit: "9c1d",
             branch: "orchard/new-menu",
@@ -554,7 +561,7 @@ fn no_text_of_a_program_gets_through_with_a_secret_in_it() {
     "#;
     fs::write(folder.path().join("main.mjs"), program).unwrap();
     let kind = Kind::load(folder.path()).unwrap();
-    let ids = ["a", "b"].map(Into::into);
+    let ids = asking(["a", "b"]);
     let seen = |hide: &(dyn Fn(&str) -> String + Sync)| {
         asked(|ask| format!("{:?}", kind.look(Ask { hide, ..ask }, &ids).unwrap()))
     };
@@ -571,8 +578,90 @@ fn no_text_of_a_program_gets_through_with_a_secret_in_it() {
         action: "set_percent",
         input: &input,
         operation: "op-1",
+        settings: &Values::new(),
     };
     let hide = |text: &str| text.replace("made-up-secret", "(a token)");
     let (_, log) = asked(|ask| kind.act(Ask { hide: &hide, ..ask }, &act));
     assert_eq!(log.trim(), "It sent (a token)");
+}
+
+/// Orchard asks every question once, and this is each byte that the program got.
+fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
+    let over = over.map(|text| read_override(kind, text).unwrap());
+    let here = resolve(kind.says(), over.as_ref(), Place::Everywhere);
+    let percent = Values::from([("percent".into(), Plain::Number(25.0))]);
+    let action = here.action("set_percent").unwrap();
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: &action.runs,
+        input: &action.sent(&percent, "1").unwrap(),
+        operation: "op-1",
+        settings: &here.settings,
+    };
+    let at = AtMoment {
+        id: "moment-1",
+        moment: Moment::TaskDone,
+        at: "2026-12-25T08:00:00Z",
+        task: ("t", "Task"),
+        phase: None,
+        commit: None,
+        artifact: "a",
+        version: "1",
+        settings: &here.settings,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("heard");
+    let env = [
+        ("PATH".into(), std::env::var("PATH").unwrap()),
+        ("HEARD".into(), file.display().to_string()),
+    ];
+    let asked = |asks: &dyn Fn(Ask<'_>)| {
+        asked(|ask| asks(Ask { env: &env, ..ask }));
+        let all = fs::read_to_string(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        all
+    };
+    vec![
+        asked(&|ask| drop(kind.look(ask, &[("a".into(), here.settings.clone())]))),
+        asked(&|ask| drop(kind.act(ask, &act))),
+        asked(&|ask| drop(kind.did_it(ask, &act))),
+        asked(&|ask| drop(kind.at_moment(ask, &at))),
+    ]
+}
+
+#[test]
+fn only_a_kind_that_has_settings_hears_of_them() {
+    let folder = example();
+    let keeps_it = "import { readFileSync, writeFileSync } from 'node:fs'; \
+                    writeFileSync(process.env.HEARD, readFileSync(0))";
+    fs::write(folder.path().join("main.mjs"), keeps_it).unwrap();
+    let from_before = [
+        r#"{"artifacts":[{"id":"a"}],"format":1,"question":"look"}"#,
+        r#"{"action":"set_percent","artifact":{"id":"a","version":"1"},"format":1,"input":{"percent":25},"operation":"op-1","question":"act"}"#,
+        r#"{"action":"set_percent","artifact":{"id":"a","version":"1"},"format":1,"input":{"percent":25},"operation":"op-1","question":"did_it"}"#,
+        r#"{"artifact":{"id":"a","version":"1"},"format":1,"moment":{"at":"2026-12-25T08:00:00Z","id":"moment-1","name":"task_done","task":{"id":"t","title":"Task"}},"question":"moment"}"#,
+    ]
+    .map(|line| format!("{line}\n"));
+    let kind = Kind::load(folder.path()).unwrap();
+    let over =
+        |defaults: Value| json!({"format": 1, "kind": kind.name, "defaults": defaults}).to_string();
+    assert_eq!(heard(&kind, None), from_before);
+    let titles = over(
+        json!({"actions": {"set_percent": {"title": "Reach more", "says": "Slowly."}},
+        "fields": {"percent": {"title": "Reached"}}}),
+    );
+    assert_eq!(heard(&kind, Some(&titles)), from_before);
+
+    change(&folder, "kind.json", |kind| {
+        kind["settings"] =
+            json!([{"name": "column", "title": "Column", "type": "text", "value": "Review"}]);
+    });
+    let with_settings = Kind::load(folder.path()).unwrap();
+    let column = over(json!({"settings": {"column": "QA"}}));
+    for line in heard(&with_settings, Some(&column)) {
+        let line: Value = serde_json::from_str(&line).unwrap();
+        let holds = line.get("artifacts").map_or(&line, |all| &all[0]);
+        assert_eq!(holds["settings"], json!({"column": "QA"}), "{line}");
+    }
 }

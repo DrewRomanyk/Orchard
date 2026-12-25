@@ -28,7 +28,7 @@ use tokio::{
 use super::{
     Orchard, Reply,
     attached::{NOT_AGREED, Purpose, TAKEN_BACK},
-    blocking, lock, places,
+    blocking, fault, lock, places,
     runs::log_kind,
 };
 use crate::types::{Problem, Refusal};
@@ -361,7 +361,7 @@ impl Orchard {
             ..Tail::default()
         };
         let mut reasons = Reasons::default();
-        let mut pause = FIRST_PAUSE;
+        let mut pause = fault::limit("stop again", FIRST_PAUSE);
         let mut closing = self.closing.subscribe();
         let mut news = self.plugins.news.subscribe();
         if self.is_closing() {

@@ -79,6 +79,9 @@ impl Orchard {
         if !(self.store.begin_moment(SPACE, one.number, now()).await?) {
             return Ok(());
         }
+        let there = self.store.artifact(SPACE, &one.artifact).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let settings = known.settings_in(known.place(&there));
         let told = one.clone();
         let asked = self.ask_kind(known, move |kind, ask| {
             let phase = told.phase.as_ref().map(|(id, name)| (&**id, &**name));
@@ -91,6 +94,7 @@ impl Orchard {
                 commit: told.commit.as_deref(),
                 artifact: &told.theirs,
                 version: &told.version,
+                settings: &settings,
             };
             kind.at_moment(ask, &at)
         });
@@ -117,15 +121,25 @@ impl Orchard {
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let nameable = self.nameable(&one.artifact).await?;
         let proposed = proposed.into_iter().filter_map(|new| {
+            // The kind knows nothing of what is different for the owner, such as that this is hidden or
+            // that something else stands in for it and has other inputs.
             let action = known.action_at(&there, &new.action)?;
-            if let Err(why) = nameable.check(&action, &new.input) {
-                eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+            if action.rests.is_some() {
                 return None;
             }
+            let given = action.given(&new.input);
+            let input = nameable.check(&action, &given);
+            let input = match input.and_then(|()| action.sent(&given, &one.version)) {
+                Ok(input) => input,
+                Err(why) => {
+                    eprintln!("{} proposed what cannot be: {why}", known.kind.name);
+                    return None;
+                }
+            };
             Some(KindProposes {
-                words: words(&action, &new.input, there.acts_as.clone()),
+                words: words(&action, &input, there.acts_as.clone()),
                 action: new.action,
-                input: new.input,
+                input,
                 why: new.why,
             })
         });

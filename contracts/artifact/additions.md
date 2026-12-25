@@ -1,4 +1,4 @@
-# Overrides, requests and Create for agents
+# Requests, and Create for agents
 
 **Decided on 2026-12-25 and not built.** Until it is, Orchard refuses each new field here as an unknown one. Whoever builds a part moves its text into [the contract](README.md) and takes it out of this page. The reasons are in decisions [018](../../docs/decisions/018-artifacts.md) and [014](../../docs/decisions/014-publishing.md), the steps and the cases in [the plan](../../docs/proposals/overrides-requests-create.md).
 
@@ -8,103 +8,34 @@ All of it is optional and stays in format 1. **Orchard asks a kind nothing new u
 
 | Field | Meaning |
 |---|---|
-| `place` | `{"title":"Repository","example":"github.com/acme/site"}`. The kind says for each artifact where it is, and the owner can make exceptions for one place. |
-| `settings` | Values that the program needs and only the owner knows, such as a company's names of columns. At most 16, each like an input: `name`, `title`, `type` (any but `long_text`), `values`, `atLeast`, `atMost`, and `value` for what counts if the owner says nothing. |
 | `parts` | `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a named part, such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
-| `actions[].canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Only then an override can make a [request](#an-action-whose-outcome-comes-later) of it. |
 | `actions[].later` | The action itself can be such a request, such as a merge that waits in line. It has `happened`, and perhaps `failed` and `minutes`. |
 | `actions[].choices` | [Ready-made choices](#ready-made-choices) for "by itself", 4 at most |
-
-An override can use what these fields offer. Besides, it can always name, hide, fill in and allow the actions, and name the fields. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 
 **What is new in the lines** ([question](question.schema.json), [answer](answer.schema.json)):
 
 | Where | New | Only for a kind with |
 |---|---|---|
-| `found`, `made`, `reading` | `place`, one line of 300 characters at most | `place` |
-| `look` (for each artifact), `act`, `did_it`, `moment`, `create` | `settings`, with all of them filled in for this artifact's place | `settings` |
 | `look`, for each artifact | `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most | `parts` |
 | `reading` | `parts`: what is known about exactly those in `follow` | `parts` |
 | `did` | `"asked":true` if the change itself comes later | `later` |
 
-- Two artifacts of one question can have different settings. Until the first reading names a place, the defaults count. If the place has others, Orchard looks a second time before it keeps anything.
-- **A place names a repository, a project or a file, with its server.** `acme/site` alone could be on two servers. For `creates` from a commit it is `<host>/<owner>/<name>`, as `made` says it already.
+For `creates` from a commit, a [place](README.md#kindjson) is `<host>/<owner>/<name>`.
 
-## Overrides
+## What an override can say besides
 
-An override is one JSON text for one kind, with [this schema](override.schema.json). It says what is different for this owner. It has no code. This one is whole:
-
-```json
-{
-  "format": 1,
-  "kind": "orchard/pull-request",
-  "defaults": { "actions": {
-    "create": { "starts": { "draft": true } },
-    "run_ci": { "title": "Run CI", "does": "comment", "with": { "text": "/ci run" } },
-    "close": { "hide": true }
-  } }
-}
-```
-
-[A made-up company "Acme"](overrides/acme.json) starts its CI and merges by comment, and one repository does neither. [A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist.
-
-### Layers
-
-| | Where it stands | |
-|---|---|---|
-| 1 | `kind.json` | The start |
-| 2 | `defaults` | Everywhere |
-| 3 | `places.<place>` | One repository, project or file |
-| 4 | The [choice on the page](README.md#who-may-trigger-it) for a project, a task, an artifact | Only for who may trigger what |
-
-**The narrowest that says something counts, value by value.** `with`, `starts`, `settings`, `valueTitles` and `later` go key by key. `who` counts as a whole, because half of a permission is none that somebody gave. **If a narrower layer names another `does`, that action begins anew:** nothing of `with`, `starts`, `later` and `who` comes from the wider ones.
-
-The page shows beside each value where it comes from: "from the kind", "from you, everywhere", "from you, for github.com/acme/handbook", "for this task".
-
-- If a kind has `place` and an artifact says none, the defaults still name and fill in the actions, but nothing in the override lets anybody but the owner act there. An exception for the place could forbid it.
-- If an artifact's place becomes another one, such as after a renaming, the same holds until the owner confirms the new place on the artifact.
-- If no artifact is from a place that the override names, the page says so. That finds a wrong spelling.
-
-### What an action can say
+[Overrides](README.md#what-is-different-for-the-owner) work. [Their schema](override.schema.json) has all words already, and Orchard refuses these ones until they do something. [A made-up company "Acme"](overrides/acme.json) uses them.
 
 | Key | |
 |---|---|
-| `hide` | Nobody can see or trigger it: page, panel, agent, rule or moment. `false` in a narrower layer brings it back. |
-| `title`, `says` | Other words |
-| `does` | The action of the kind that really runs |
-| `with` | Inputs that are fixed. The question shows them, and nobody can change them there. In a text, `{version}` stands for the version that the yes is about, such as `/merge {version}` for a bot that compares it. |
-| `starts` | Values that a form begins with, and that count if an agent leaves the input out |
-| `later` | It is a [request](#an-action-whose-outcome-comes-later) |
-| `who` | Who may trigger it, with the words of the [page](README.md#who-may-trigger-it): `may`, `when` for a [ready-made choice](#ready-made-choices), `conditions`, `input`, `everyHours`, `again` |
-
-An action has a name of its own, such as `run_ci`. Then it is one more. Or it has **the name of an action of the kind and another `does`. Then it stands in for that one,** and nobody can reach the real one there, also not under another name.
-
-**What stands in has to meet what both need.** For `merge` with `"does":"comment"`:
-
-- `always` and `possibleIf` of `merge` and of `comment` hold together. So a rule can only let it happen while GitHub calls it ready and nobody wants changes.
-- The question shows `protects` and `risk` of both. `seenByOthers` holds if one has it, `canBeUndone` only if both have it.
-- `suggests` and `choices` are those of `merge`.
-- **Its words are no way around it.** If an agent may write comments, it could write `/merge` itself. So whatever an agent sends for the same `does` with a line that begins with a text fixed in a stand-in, up to its `{version}`, is a draft for the owner, whatever the rule for comments says. Upper and lower case and spaces before it do not matter. A bot can know other words for the same thing, so the page says where the owner lets agents comment: "With a comment an agent can also give orders to bots that listen there."
+| `who` of `create` | Whoever else may open a new one, see [below](#create-for-others-than-the-owner). All else about `create` [works](README.md#opening-a-new-one). |
+| `later` | The action is a [request](#an-action-whose-outcome-comes-later). It goes key by key. |
+| `who.when` | A [ready-made choice](#ready-made-choices). What stands in has the `choices` of the action whose place it takes. |
+| `who.again` | How often a request is [tried again](#trying-again) |
 
 In `who`, a condition can also be about a part by its exact name: `{"part":"acme/e2e","is":"missing"}`. The states are `missing`, `running`, `passed`, `failed` and `skipped`, for the present version. `missing` holds only if the program answered about it, and otherwise nobody knows. Such a condition is not offered on the page, because the kind cannot know the names.
 
-### Where it is kept, and the owner's yes
-
-Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Kinds of artifacts, "What is different for you" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
-
-Before the yes, the page shows the whole text and in words what it changes: each action that is new, stands in, is hidden or can happen without a tap, and for which tasks something would happen at once. The yes is for exactly this text and names the override that it takes the place of, so two open pages cannot undo each other.
-
-"Everywhere" and "in this repository" under "Who may trigger it" write only `who` into the same text, with the same question. So there is one place for it, and no second list of rules.
-
-**One tap still ends all rules of a project.** For each action that the override allows somebody, it saves "Only me" for that project.
-
-**Refused, with the line and the reason:** a kind that is not there; a name that is none of the kind; `does` that names an action of the override, or one that something stands in for there; a condition in `who` on the `part` or `also` of a stand-in, because it only reports about itself; a value that the input does not take; `places` without `place`; a condition on a field that is not closed; `later` for an action without `canAsk` or `later`; a `part` without `parts`; `who.again` without `later`; by itself with an input that has no value; more than 64 KiB, more than 32 actions together, or two places that differ only in upper and lower case.
-
-### After an update of the kind
-
-The override stays. The page that asks for the yes to the new files shows it beside them, and that yes is for both. **An entry that does not fit any more rests alone, with the reason,** such as "The kind has no action `comment` any more." If it stood in for `merge`, there is no merge here until the owner repairs it. Orchard never falls back to the real one, because that one could be exactly what the company forbids.
-
-A yes to an action, and a rule for it, rests on the digest of the kind's files. **If the override says something about this action at this place, it is the digest of those files and of the resulting action together,** without `who`. So another text for "Merge" lets the rules about merging rest, and no other rule. What readings are compared with stays the digest of the files alone.
+**Refused as well:** a condition in `who` on the `part` or `also` of a stand-in, because it only reports about itself; `later` for an action without `canAsk` or `later`; a `part` without `parts`; `who.again` without `later`.
 
 ## An action whose outcome comes later
 

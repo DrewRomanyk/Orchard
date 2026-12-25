@@ -139,6 +139,8 @@ pub struct Entry {
 pub struct Look {
     pub title: String,
     pub link: Option<String>,
+    /// Where it is, such as its repository, if its kind has places.
+    pub place: Option<String>,
     pub acts_as: Option<String>,
     /// What counts for news.
     pub reading: Reading,
@@ -449,6 +451,9 @@ pub struct Standing {
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
     pub rests: bool,
+    /// Nobody knows for sure where it is, and where it could be the owner changed this action. That holds
+    /// however new the choice is.
+    pub unplaced: bool,
     /// This action ran for this version already, whatever came of it.
     pub acted_on_version: bool,
     /// It ran here before, and no field that the choice names is different since then.
@@ -466,6 +471,7 @@ pub enum No {
     NotConfirmed,
     Paused,
     Rests,
+    Unplaced,
     /// This one does not hold, or nobody knows.
     Condition(usize),
     Input(String),
@@ -502,6 +508,7 @@ impl Choice {
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
             (standing.paused, No::Paused),
+            (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),
@@ -826,7 +833,10 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
 
 /// Where a choice counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
+pub enum Reach<'a> {
+    Everywhere,
+    /// Such as a repository, as its kind says it.
+    Place(&'a str),
     Project,
     Task,
     Artifact,
@@ -836,15 +846,17 @@ pub enum Reach {
 /// owner still chooses, the page writes the same ones itself: `ruleSaid` in `web/src/ui/kinds.ts`.
 pub fn says(
     choice: &Choice,
-    reach: Reach,
+    reach: Reach<'_>,
     action: &str,
     inputs: &[Input],
     fields: &[Titled],
 ) -> String {
     let place = match reach {
-        Reach::Project => "",
-        Reach::Task => " for this task",
-        Reach::Artifact => " for this one",
+        Reach::Project => String::new(),
+        Reach::Everywhere => " everywhere".into(),
+        Reach::Place(place) => format!(" for {place}"),
+        Reach::Task => " for this task".into(),
+        Reach::Artifact => " for this one".into(),
     };
     let limits = inputs.iter().filter_map(|input| {
         let limit = choice.input.get(&input.name)?;
@@ -872,8 +884,8 @@ pub fn says(
             );
         }
         (Who::Lead, _) => "The Lead",
-        (Who::Worker, Reach::Project) => "The worker of a linked task",
-        (Who::Worker, _) => "The worker",
+        (Who::Worker, Reach::Task | Reach::Artifact) => "The worker",
+        (Who::Worker, _) => "The worker of a linked task",
     };
     let mut all = format!("{who} may do “{action}”{place} without asking you");
     if !limits.is_empty() {

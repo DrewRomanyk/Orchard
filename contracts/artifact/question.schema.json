@@ -54,6 +54,16 @@
                 "description": "The program's own ID, which never changes.",
                 "$ref": "#/$defs/text",
                 "maxLength": 500
+              },
+              "settings": {
+                "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/$defs/name"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/value"
+                }
               }
             }
           }
@@ -113,6 +123,16 @@
         "operation": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
         }
       }
     },
@@ -169,6 +189,16 @@
         "operation": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
         }
       }
     },
@@ -182,7 +212,7 @@
         "place": {
           "description": "The host and the repository, such as `github.com/acme/site`.",
           "$ref": "#/$defs/text",
-          "maxLength": 500
+          "maxLength": 300
         },
         "commit": {
           "type": "object",
@@ -207,6 +237,12 @@
         "operation": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count at the place.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/value" }
         }
       }
     },
@@ -316,6 +352,16 @@
               "$ref": "#/$defs/text",
               "maxLength": 200
             }
+          }
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
           }
         }
       }

@@ -4,8 +4,8 @@
 use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, sync::Arc, time::Duration};
 
 use orchard_core::{
-    artifact::{Value, Values, Who},
-    effective::Place as At,
+    artifact::{Value, Values, Who, shown as in_words},
+    effective::{Effective, Place as At},
     loose_words::{Does, apart, in_title, seen},
     phase::Status,
     point::Stage,
@@ -17,8 +17,7 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, GH, IN_LINE, NewSending, PhaseView, ProjectView, ResultView,
-    RuleView, SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked,
-    within,
+    SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -30,7 +29,7 @@ use super::{
     acting::operation,
     fault,
     fits::Sides,
-    kinds::{AllKinds, Known},
+    kinds::{self, AllKinds, Known},
     lock,
     merges::COMPARING,
     newer,
@@ -67,8 +66,8 @@ const ALL: Has = Has {
     request: Some(true),
 };
 
-const OR_GH: &str = "To have GitHub's program gh open it, choose that in the project's settings under \
-                     “On GitHub”, and send this anew.";
+const OR_GH: &str = "GitHub's program gh can open it instead, if you choose that in the project's settings under \
+                     “On GitHub” and look again at what would be sent.";
 
 fn place_of_kinds(host: &str, repository: &str) -> String {
     format!("{host}/{repository}")
@@ -79,30 +78,72 @@ pub(super) fn address(host: &str, repository: &str, number: i64) -> String {
     format!("https://{host}/{repository}/pull/{number}")
 }
 
-/// Whose artifact a new pull request there becomes, and whether that kind also opens it.
-fn becomes(all: &AllKinds, to: &UpstreamView) -> Option<Becomes> {
+/// Whose artifact a new pull request there becomes, and how that kind opens it, if it does.
+struct New {
+    known: Arc<Known>,
+    creates: Option<Effective>,
+}
+
+/// If the owner took it away from the only kind that could open one there, nobody else does it either.
+/// What they forbid there could be just that.
+fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
     let place = place_of_kinds(&to.host, &to.repository);
     let knows = all.that_know(&address(&to.host, &to.repository, 1));
-    let mut can = knows.clone();
-    can.retain(|one| one.creates_in(&place).is_some());
-    let alone = |all: &[&Arc<Known>]| match all {
-        [one] => Some((*one).clone()),
-        _ => None,
+    let may = |known: &Known| {
+        let chosen = to.opens.as_ref().is_none_or(|it| *it == known.kind.name);
+        chosen && known.kind.creates.is_some()
     };
-    let opener = match &to.opens {
-        Some(chosen) => can
-            .into_iter()
-            .find(|one| one.kind.name == *chosen)
-            .cloned(),
-        None => alone(&can),
+    let can: Vec<_> = knows.iter().copied().filter(|known| may(known)).collect();
+    let hides = |known: &&Arc<Known>| known.creates_in(&place).is_none();
+    let (hidden, there): (Vec<_>, Vec<_>) = can.into_iter().partition(hides);
+    let (known, creates) = match (&*there, &*hidden, &*knows) {
+        ([one], ..) => (*one, Some(opening(one, &place)?)),
+        ([], [one, ..], _) => (*one, Some(opening(one, &place)?)),
+        (.., [one]) => (*one, None),
+        _ => return Ok(None),
     };
-    let known = opener.clone().or_else(|| alone(&knows))?;
-    Some(Becomes {
-        kind_id: known.kind.name.clone(),
-        title: known.kind.title.clone(),
-        opens: opener.is_some(),
-        by_itself: vec![],
-    })
+    Ok(Some(New {
+        known: known.clone(),
+        creates,
+    }))
+}
+
+/// How this kind opens one there now, or why it does not.
+fn opening(known: &Known, place: &str) -> Reply<Effective> {
+    let kind = &known.kind.title;
+    let why = match (&known.kind.creates, known.creates_in(place)) {
+        (_, Some(one)) => match &one.rests {
+            None => return Ok(one),
+            Some(why) => format!(
+                "What is different for you at the kind {kind} does not fit, so it opens nothing at \
+                 {place}. {why}"
+            ),
+        },
+        (Some(own), None) => format!(
+            "You hid “{}” of the kind {kind} for {place}, so nobody can use it there.",
+            own.title
+        ),
+        (None, None) => format!("The kind {kind} opens nothing any more."),
+    };
+    Err(blocked(format!("{why} {OR_GH}")))
+}
+
+/// What the owner sends, as the kind gets it.
+fn input_of(what: &NewSending) -> Values {
+    Values::from([
+        ("title".into(), Value::Text(what.title.clone())),
+        ("text".into(), Value::Text(what.text.clone())),
+        ("draft".into(), Value::YesNo(what.draft)),
+    ])
+}
+
+/// What an input is there, and whether the owner fixed that.
+fn begins<'a>(creates: Option<&'a Effective>, name: &str) -> Option<(&'a Value, bool)> {
+    let creates = creates?;
+    let mut fixed = creates.fixed.iter();
+    let fixed = fixed.find(|(input, _)| input.name == name);
+    let starts = creates.starts.get(name).map(|value| (value, false));
+    fixed.map(|(_, value)| (value, true)).or(starts)
 }
 
 type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
@@ -378,6 +419,7 @@ struct Ready {
     shown: PullRequest,
     files: Commit,
     chose: Option<String>,
+    creates: Option<Effective>,
 }
 
 /// The place of a project, as it is now.
@@ -654,20 +696,29 @@ impl Orchard {
         let new = (&*upstream.host, &*upstream.repository, &*branch);
         let leaves = view.sending.as_ref().map(|old| old.leaves(new));
         let leaves = show::left(&leaves.unwrap_or_default());
-        let becomes = match &onto {
-            Some(one) => (self.counts_for(&view, one.what, one.named, one.artifact)).await?,
-            None => {
-                let all = self.all_kinds().await?;
-                let mut becomes = becomes(&all, upstream);
-                if let Some(one) = &mut becomes
-                    && let Some(known) = all.named(&one.kind_id)
-                {
-                    let place = place_of_kinds(&upstream.host, &upstream.repository);
-                    one.by_itself = self.without_a_tap(known, &place, &view, None).await?;
-                }
-                becomes
-            }
+        let new = match &onto {
+            Some(_) => None,
+            None => becomes(&self.all_kinds().await?, upstream)?,
         };
+        let becomes = match (&onto, &new) {
+            (Some(one), _) => (self.counts_for(&view, one.what, one.named, one.artifact)).await?,
+            (None, Some(New { known, creates })) => {
+                let place = place_of_kinds(&upstream.host, &upstream.repository);
+                Some(Becomes {
+                    kind_id: known.kind.name.clone(),
+                    title: known.kind.title.clone(),
+                    opens: creates.is_some(),
+                    shown: creates.as_ref().map(|one| known.shown(one)),
+                    by_itself: self.without_a_tap(known, &place, &view, None).await?,
+                })
+            }
+            (None, None) => None,
+        };
+        let create = new.as_ref().and_then(|New { known, creates }| {
+            let all = kinds::actions(known, creates.iter().cloned().collect());
+            all.into_iter().next()
+        });
+        let creates = new.and_then(|one| one.creates);
         let to = finished.files.clone();
         let changes = self.compare(
             copy,
@@ -693,6 +744,19 @@ impl Orchard {
             (None, Some(_)) => (later_line(&title, &finished, &made), String::new()),
             (None, None) => (title, finished.text(&view.outcome, &made, &credit)),
         };
+        let begins = |name| begins(creates.as_ref(), name);
+        let title = match begins("title") {
+            Some((Value::Text(own), fixed)) if fixed || before.is_none() => own.clone(),
+            _ => title,
+        };
+        let is_fixed = match begins("text") {
+            Some((Value::Text(own), fixed)) if fixed || before.is_none() => {
+                text.clone_from(own);
+                fixed
+            }
+            _ => false,
+        };
+        let over = over.filter(|_| !is_fixed);
         if let Some(one) = over.filter(|one| one.what.repository == upstream.repository) {
             let says = format!(
                 "It comes after #{}, which was {}.",
@@ -743,6 +807,8 @@ impl Orchard {
                 title: one.says.title.clone(),
                 text: one.says.text.clone(),
             }),
+            draft: matches!(begins("draft"), Some((Value::YesNo(true), _))).then_some(true),
+            create,
             title_problem: title_problem(&title),
             title,
             instead,
@@ -752,6 +818,7 @@ impl Orchard {
             shown,
             files: finished.files,
             chose,
+            creates,
         })
     }
 
@@ -782,6 +849,7 @@ impl Orchard {
             kind_id: known.kind.name.clone(),
             title: known.kind.title.clone(),
             opens: false,
+            shown: None,
             by_itself: vec![],
         };
         let place = place_of_kinds(&what.host, &what.repository);
@@ -798,31 +866,40 @@ impl Orchard {
         view: &TaskView,
         artifact: Option<&str>,
     ) -> Reply<Vec<String>> {
-        let of_kind = known.of_kind();
-        let mut rules: Vec<_> = match artifact {
-            Some(id) => {
-                let here = self.store.rules_here(SPACE, id, &of_kind, now());
-                here.await?.into_iter().map(|here| here.rule).collect()
+        let mut titles = BTreeSet::new();
+        if let Some(id) = artifact {
+            let Some(there) = self.store.artifact(SPACE, id).await? else {
+                return Ok(vec![]);
+            };
+            let of_kind = known.of_kind(&there.artifact);
+            for one in self.store.rules_here(SPACE, id, &of_kind, now()).await? {
+                let rests = one.standing.rests || one.standing.unplaced;
+                let action = known.action_at(&there.artifact, &one.rule.action);
+                if one.rule.choice.who == Who::ByItself && !rests {
+                    titles.extend(action.map(|action| action.title));
+                }
             }
-            None => {
-                let task = Some(&view.summary.id);
-                let mut rules = self.store.rules(SPACE, &view.summary.project).await?;
-                rules.retain(|rule| {
-                    let here = rule.task.is_none() || rule.task.as_ref() == task;
-                    rule.kind == known.kind.name && rule.artifact.is_none() && here
-                });
-                // One for the task counts in place of the one for its project.
-                rules.sort_by_key(|rule| rule.task.is_none());
-                let mut counted = BTreeSet::new();
-                rules.retain(|rule| counted.insert(rule.action.clone()));
-                rules
+            return Ok(titles.into_iter().collect());
+        }
+        let task = Some(&view.summary.id);
+        let mut rules = self.store.rules(SPACE, &view.summary.project).await?;
+        rules.retain(|rule| {
+            let here = rule.task.is_none() || rule.task.as_ref() == task;
+            rule.kind == known.kind.name && rule.artifact.is_none() && here
+        });
+        // One for the task counts in place of the one for its project, and that in place of an override.
+        rules.sort_by_key(|rule| rule.task.is_none());
+        let all = known.actions_in(At::At(place)).into_iter();
+        for action in all.filter(|action| action.rests.is_none()) {
+            let choice = match rules.iter().find(|rule| rule.action == action.name) {
+                Some(rule) if rule.digest == known.shown(&action) => Some(&rule.choice),
+                Some(_) => None,
+                None => action.who.as_ref(),
+            };
+            if choice.is_some_and(|choice| choice.who == Who::ByItself) {
+                titles.insert(action.title);
             }
-        };
-        rules.retain(|rule| rule.choice.who == Who::ByItself && rule.digest == known.digest);
-        let named = |rule: &RuleView| known.action_in(At::At(place), &rule.action);
-        let titles: BTreeSet<_> = (rules.iter().filter_map(named))
-            .map(|action| action.title)
-            .collect();
+        }
         Ok(titles.into_iter().collect())
     }
 
@@ -852,6 +929,7 @@ impl Orchard {
             draft: send.draft.unwrap_or_default(),
             chose: None,
             opens: (becomes.as_ref().filter(|one| one.opens)).map(|one| one.kind_id.clone()),
+            shown: becomes.as_ref().and_then(|one| one.shown.clone()),
             confirms: becomes.map(|one| one.kind_id),
             operation: operation(),
         };
@@ -898,6 +976,17 @@ impl Orchard {
             }
             Err(refusal) => return Err(refusal),
         };
+        let given = input_of(&new);
+        let fixed = ready.creates.iter().flat_map(|one| &one.fixed);
+        if let Some((input, value)) = { fixed }.find(|(input, value)| given[&input.name] != *value)
+        {
+            let value = in_words(value, &input.value_titles);
+            let why = format!(
+                "“{}” is always “{value}” there, as you chose it.",
+                input.title
+            );
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         let project = self.task_view(task).await?.summary.project;
         new.files = ready.files.as_str().into();
         new.chose = ready.chose;
@@ -1003,6 +1092,7 @@ impl Orchard {
             ));
         }
         self.may_ask_again(view, one).await?;
+        self.opener(&one.what).await?;
         if let Some(why) = self.one_before_is_open(one).await? {
             return Err(blocked(why));
         }
@@ -1290,25 +1380,28 @@ impl Orchard {
         });
     }
 
-    async fn opener(&self, kind: &str) -> Reply<Arc<Known>> {
+    /// The kind that opens it, if that is still as the owner agreed to it, and what its program needs to know.
+    async fn opener(&self, what: &NewSending) -> Reply<Option<(Arc<Known>, Values)>> {
+        let Some(kind) = &what.opens else {
+            return Ok(None);
+        };
         let known = self.all_kinds().await?.usable(kind)?.clone();
-        match known.kind.creates {
-            Some(_) => Ok(known),
-            None => Err(blocked(format!(
-                "The kind {} opens nothing any more. {OR_GH}",
+        let place = place_of_kinds(&what.host, &what.repository);
+        let now = opening(&known, &place)?;
+        if what.shown.as_ref() != Some(&known.shown(&now)) {
+            return Err(outdated(&format!(
+                "How the kind {} opens it has changed since you sent this. Send it anew.",
                 known.kind.title
-            ))),
+            )));
         }
+        let settings = known.settings_in(At::At(&place));
+        Ok(Some((known, settings)))
     }
 
     /// Orchard has pushed the commit. The kind gets no more than where it is and what the owner wrote.
-    async fn open_through(&self, known: &Arc<Known>, what: NewSending) -> Said {
+    async fn open_through(&self, known: &Arc<Known>, settings: Values, what: NewSending) -> Said {
         let ran = self.ask_kind(known, move |kind, ask| {
-            let input = Values::from([
-                ("title".into(), Value::Text(what.title)),
-                ("text".into(), Value::Text(what.text)),
-                ("draft".into(), Value::YesNo(what.draft)),
-            ]);
+            let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
                 commit: &what.commit,
@@ -1316,6 +1409,7 @@ impl Orchard {
                 base: &what.base,
                 input: &input,
                 operation: &what.operation,
+                settings: &settings,
             };
             kind.create(ask, &new).0
         });
@@ -1332,7 +1426,9 @@ impl Orchard {
         let Some(kind) = upstream.opens.as_ref().filter(|one| *one != GH) else {
             return Ok(());
         };
-        self.opener(kind).await.map(|_| ())
+        let all = self.all_kinds().await?;
+        let place = place_of_kinds(&upstream.host, &upstream.repository);
+        opening(all.usable(kind)?, &place).map(|_| ())
     }
 
     /// Makes each opened one an artifact of its task that is none yet. Only this is ever repeated for
@@ -1433,10 +1529,7 @@ impl Orchard {
             ));
         }
         let (request, copy) = (self.request(&one.what)?, self.copy_of(project).await?);
-        let opener = match &one.what.opens {
-            Some(kind) => Some(self.opener(kind).await?),
-            None => None,
-        };
+        let opener = self.opener(&one.what).await?;
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
         match runner(move || Ok(there.bring(&asked, got))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
@@ -1459,10 +1552,10 @@ impl Orchard {
         let got = before(there);
         let opening = match opener {
             None => runner(move || Ok(copy.ask_for(&request, got))).await,
-            Some(known) => {
+            Some((known, settings)) => {
                 let (orchard, what, host) = (self.clone(), one.what.clone(), Handle::current());
                 runner(move || {
-                    let open = || host.block_on(orchard.open_through(&known, what));
+                    let open = || host.block_on(orchard.open_through(&known, settings, what));
                     Ok(copy.ask_for_through(&request, got, open))
                 })
                 .await

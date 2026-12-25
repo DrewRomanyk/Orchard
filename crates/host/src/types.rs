@@ -1958,6 +1958,12 @@ sent! {
         /// What one reads now at the pull request that it goes onto. This tap does not change it, so
         /// say that the owner should look if it still fits.
         stays: StaysThere,
+        /// How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+        /// for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
+        /// change it. Absent if GitHub's program `gh` opens it, or if it is open already.
+        create: KindAction,
+        /// Begin with "As a draft".
+        draft: bool,
         /// Why this title cannot be sent as it is.
         title_problem: String,
         /// The one that was sent before: one that did not get to the end and that this one would
@@ -2064,6 +2070,9 @@ pub struct Becomes {
     pub title: String,
     /// The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already.
     pub opens: bool,
+    /// Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
     /// Actions that a rule of the owner lets happen there without another tap, by their titles.
     pub by_itself: Vec<String>,
 }
@@ -2286,7 +2295,7 @@ received! {
         instead: Option<SendingShown>,
         title: String,
         text: String,
-        /// Only for one that this opens.
+        /// Only for one that this opens. Say it as it was on screen, also if it was fixed.
         draft: Option<bool>,
     }
 

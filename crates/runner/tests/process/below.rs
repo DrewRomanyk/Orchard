@@ -161,7 +161,7 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         let start = format!("setsid -f {fast} >/dev/null 2>&1");
         let (adapter, launch) = stage.shell(&format!("{start}; {READY}; exec sleep 60"));
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
-        let _alone = COUNTED.lock();
+        let _alone = counted();
         let _crowd = Crowd::of(400);
         // The guard wants 300 to start. Other agents of this account need the rest.
         let guard = limited_guard(&more_processes(400));

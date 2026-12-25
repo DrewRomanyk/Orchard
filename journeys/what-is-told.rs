@@ -43,10 +43,13 @@ fn at(phase: &Value, rest: &str) -> String {
 /// The test calls the tools itself, so it can be faster than the Host, which still writes down the
 /// process of the worker. That changes the task too.
 fn until_noted(place: &Place) {
-    let not_noted = "SELECT phase FROM runs WHERE process_group IS NULL";
+    until_none(place, "SELECT phase FROM runs WHERE process_group IS NULL");
+}
+
+fn until_none(place: &Place, rows: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !place.rows(not_noted).is_empty() {
-        assert!(Instant::now() < deadline, "the process was never noted");
+    while !place.rows(rows).is_empty() {
+        assert!(Instant::now() < deadline, "there still are some: {rows}");
         sleep(Duration::from_millis(40));
     }
 }
@@ -325,7 +328,7 @@ fn what_may_be_left_of_a_run_is_named_and_left_alone() {
         sleep 0.5\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 600\n";
     fs::write(&hide, script).unwrap();
     place.script("implement", &format!("run /bin/sh {}\n", hide.display()));
-    let orchard = Orchard::start(&place);
+    let orchard = Orchard::start_as(&place, REAL_LIMITS);
     let project = orchard.add_project(&place);
     let task = orchard.add_task(&project, "Quiet hours");
     orchard.start_phase(&task, BUILD);
@@ -1369,6 +1372,11 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
+    // Orchard ends the first agent some time after its result, and writes that down.
+    until_none(
+        &place,
+        "SELECT phase FROM workers WHERE state = 'fenced' AND stopped = 0",
+    );
     until_noted(&place);
     // A last line of the log can still come in and change when something last happened.
     let shown = || {
@@ -1827,6 +1835,16 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
         text.replace(begins, &format!("{begins}{hangs}"))
     });
+    outside.rewrite("kind.json", |text| {
+        let place = r#""place": { "title": "Shop", "example": "cafe" }, "finds""#;
+        text.replacen("\"finds\"", place, 1)
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "title: own.title,",
+            "title: own.title, place: own.place ?? \"cafe\",",
+        )
+    });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
         json!({"artifact": "$artifact", "action": "set_percent", "reading": "$reading",
@@ -1849,18 +1867,45 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let task = orchard.add_task(&project, "New menu");
     let files = switch::shown(&orchard)["shown"].clone();
     let path = format!("{}/agree", switch::KIND);
-    taps.tap(
-        "POST /api/kinds/:kind/agree",
-        &path,
-        &json!({"shown": files}),
-    );
+    orchard.tap(&path, &json!({"shown": files}));
     let kim = json!({"person": "kim", "name": "Kim", "choose": true});
     let path = format!("{}/people", switch::KIND);
     taps.tap("POST /api/kinds/:kind/people", &path, &kim);
+    let title = json!({"actions": {"set_percent": {"title": "Turn it up"}}});
+    let mine = json!({"format": 1, "kind": "example/switch-file", "defaults": title});
+    let mine = mine.to_string();
+    let path = format!("{}/override", switch::KIND);
+    let set = json!({"text": mine, "after": 0, "files": files});
+    let look = json!({ "text": mine });
+    let changes = taps.tap(
+        "POST /api/kinds/:kind/override/look",
+        &format!("{path}/look"),
+        &look,
+    );
+    assert_eq!(changes["problems"], json!([]));
+    taps.tap("POST /api/kinds/:kind/override", &path, &set);
+    let both = json!({"shown": files, "override": 1});
+    taps.tap(
+        "POST /api/kinds/:kind/agree",
+        &format!("{}/agree", switch::KIND),
+        &both,
+    );
+    let all = taps.tap(
+        "POST /api/kinds/:kind/override/remove",
+        &format!("{path}/remove"),
+        &json!({"after": 1, "files": files}),
+    );
+    assert_eq!(all["attached"][0].get("override"), None);
     let new = switch::to_link(&outside, "other", &task);
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    outside.change("other", |switch| switch["place"] = "bakery".into());
+    let moved = switch::look(&orchard, &other);
+    assert_eq!(moved["placeBefore"], "cafe");
+    let path = switch::at(&other, "/place");
+    let there = json!({"place": "bakery"});
+    taps.tap("POST /api/artifacts/:id/place", &path, &there);
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 
@@ -1905,7 +1950,9 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     switch::look(&orchard, &menu);
     let news = orchard.task(&task)["artifacts"].clone();
     let mut news = news.as_array().unwrap().iter();
-    let news = news.find(|one| one["waiting"][0].is_object()).unwrap();
+    let news = news
+        .find(|one| one["artifact"]["id"] == menu["id"])
+        .unwrap();
     let news: Vec<_> = news["waiting"].as_array().unwrap().iter().collect();
     let news: Vec<_> = news.iter().map(|one| &one["id"]).collect();
     let news = json!({"news": news, "send": false});

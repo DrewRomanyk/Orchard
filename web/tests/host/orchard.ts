@@ -75,11 +75,12 @@ export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
 
 /**
  * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
- * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
+ * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, with `demo` it is the demo as somebody starts it, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
  */
-export const test = base.extend<{ web: string; prepared: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+export const test = base.extend<{ web: string; prepared: boolean; demo: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
   web: [DIST, { option: true }],
   prepared: [false, { option: true }],
+  demo: [false, { option: true }],
   wrong: [async ({ page }, use) => {
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(error.message));
@@ -110,14 +111,16 @@ export const test = base.extend<{ web: string; prepared: boolean; start: (port?:
     await proxy.close();
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
-  start: async ({ page, web, prepared }, use) => {
+  start: async ({ page, web, prepared, demo }, use) => {
     const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "tide") }; };
-    const { dir, repo } = prepared ? played() : empty();
+    // The demo makes its folder in there.
+    const bare = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-"))); return { dir, repo: "" }; };
+    const { dir, repo } = demo ? bare() : prepared ? played() : empty();
     const script = (name: string, text: string) => writeFileSync(join(dir, "scripts", `${name}.txt`), text);
     let stop = async () => {};
     const start = async (port = 0): Promise<Real> => {
-      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, "--data", join(dir, "data"), "--stand-in", join(dir, "scripts")], {
-        env: ENV,
+      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, ...(demo ? ["--demo"] : ["--data", join(dir, "data"), "--stand-in", join(dir, "scripts")])], {
+        env: demo ? { ...ENV, TMPDIR: dir } : ENV,
         stdio: ["pipe", "pipe", "inherit"],
       });
       const ended = new Promise((done) => orchard.once("exit", done));

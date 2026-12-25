@@ -200,7 +200,11 @@ def look(identity):
         path, key = split(identity)
         with directory(path) as fd:
             text, _ = snapshot(fd, os.path.basename(path))
-        return dict(id=identity, reading=read(text, key)[2])
+        reading = read(text, key)[2]
+        # Orchard refuses a longer one, and without it only the owner changes this flag.
+        if len(path) <= 300:
+            reading["place"] = path
+        return dict(id=identity, reading=reading)
     except Gone:
         return dict(id=identity, gone="The flag is absent.")
     except FileNotFoundError:

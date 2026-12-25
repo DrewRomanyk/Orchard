@@ -88,9 +88,11 @@ export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAll
   return [squashMergeAllowed && "squash", mergeCommitAllowed && "merge", rebaseMergeAllowed && "rebase"].filter(Boolean);
 }
 
-/** Stands before each comment. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
-export const mark = (operation) => `<!-- orchard:${operation} -->\n`;
-const unmark = (text) => text.replace(/^<!-- orchard:[\w.-]+ -->\n/, "");
+/** Stands after each comment, because a bot can want its command first. GitHub shows it to nobody, and it proves later which operation wrote the comment. */
+export const marked = (text, operation) => `${text}\n\n<!-- orchard:${operation} -->`;
+/** Until version 1.1.0 it stood before the comment. */
+export const isMarked = (body, operation) => body.startsWith(`<!-- orchard:${operation} -->\n`) || body.trimEnd().endsWith(`\n<!-- orchard:${operation} -->`);
+const unmark = (body) => body.replace(/^<!-- orchard:[\w.-]+ -->\n/, "").replace(/(?:\r?\n){2}<!-- orchard:[\w.-]+ -->\s*$/, "");
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
@@ -230,6 +232,7 @@ export async function look(host, id, room) {
   return {
     title: pr.title,
     link: pr.url,
+    place: `${host}/${pr.repository.nameWithOwner}`,
     version: pr.headRefOid,
     actsAs: viewer.login,
     fields: {

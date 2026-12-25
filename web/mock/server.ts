@@ -157,6 +157,7 @@ export class Mock {
     this.world = options.world ?? story();
     this.threads = new Threads(this.world.threads, this.world.owner);
     this.artifacts = new Artifacts((error, message) => new Refused(error, message), ({ tasks, projects, artifacts }) => this.changed(tasks, projects, [], artifacts), (task) => this.world.tasks.find((one) => one.id === task)?.projectId ?? "");
+    this.artifacts.titleOf = (task) => this.task(task).title;
   }
 
   task(id: string): T.Task {
@@ -1129,6 +1130,9 @@ export class Mock {
     const before = earlier?.resultId === last.result.id && earlier.onto === Boolean(onto) ? this.#texts.get(task.id) : undefined;
     const over = earlier?.stands && !onto ? `It comes after #${earlier.number}, which was ${earlier.stands}.\n\n` : "";
     const becomes = this.#counts(task, upstream, onto !== undefined);
+    const create = onto ? undefined : this.artifacts.opening(upstream);
+    const begins = (from: "fixed" | "starts") => Object.fromEntries((create?.[from] ?? []).map(({ name, value }) => [name, value]));
+    const { draft, ...words }: Partial<Pick<T.SendPullRequest, "title" | "text" | "draft">> = { ...begins("starts"), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...begins("fixed") };
     const parent = onto ? (earlier?.state === "half" ? this.#texts.get(task.id)?.parent : earlier?.commit) : earlier?.stands === "merged" ? earlier.commit : task.phaseDetails[0]?.baseCommit;
     return {
       sends: {
@@ -1138,7 +1142,7 @@ export class Mock {
       baseCommit: NEWEST, baseReadAt: iso(), ...(!this.gitIsSlow && { conflicts: [] }),
       changes: { of: "sent", from: found(parent), to: last.result.commit, files: this.world.changes.get(last.result.commit) ?? [], more: [] },
       title: onto ? last.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, ...(onto && { stays: this.words.get(task.id) ?? { title: task.title, text: "" } }), text: onto ? "" : `${over}${task.outcome}\n\n${last.result.summary}${last.result.decision?.note ? `\n\n**What the owner tested**\n\n${last.result.decision.note}` : ""}${task.leftOut ? `\n\n**Not done:** ${withoutOf(task.phaseDetails).slice(", without ".length)}. The owner went on without them.` : ""}\n\nChecks:\n${last.checks.map((c) => `- ${c.name}: passed`).join("\n")}\n\nMade with Orchard by Codex and Claude Code`,
-      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...(before && { title: before.title, text: before.text.includes(over) ? before.text : `${over}${before.text}` }), ...more,
+      leaves: earlier && !onto && earlier.stands !== "merged" ? [{ host, repository, branch: earlier.branch }] : [], ...(earlier && { instead: earlier.shown }), ...words, ...(create && { create }), ...(draft === true && { draft }), ...more,
     };
   }
 
@@ -1152,6 +1156,9 @@ export class Mock {
     if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
     if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
     if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
+    const given: Record<string, unknown> = { title, text, draft };
+    const other = now.create?.fixed.find(({ name, value }) => given[name] !== value);
+    if (other) throw new Refused("invalid", `“${other.title}” is always “${other.value === true ? "yes" : other.value === false ? "no" : other.value}” there, as you chose it.`);
     const { host, repository, base, branch } = sends;
     const { artifactId } = task.pullRequest ?? {};
     if (sends.becomes && !sends.onto) this.#becomes.add(task.id);
@@ -1184,11 +1191,11 @@ export class Mock {
   readonly #becomes = new Set<string>();
   /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that kind. */
   #counts(task: T.Task, upstream: T.Upstream, isThere: boolean): T.Becomes | undefined {
-    const becomes = this.artifacts.becomes(upstream, task.projectId, task.id);
+    const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.projectId, task.id);
     if (!isThere || !becomes) return becomes;
     const { artifactId } = task.pullRequest ?? {};
     const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);
-    return counts ? { ...becomes, opens: false } : undefined;
+    return counts ? becomes : undefined;
   }
 
   /** Whether the kind can read what was opened. */
@@ -1595,7 +1602,7 @@ export class Mock {
   }
 
   #decision(): NonNullable<T.Proposal["decision"]> {
-    return { by: this.world.owner, role: "owner", permission: "own_tap", at: iso() };
+    return { by: this.world.owner, role: "owner", permission: "wordstap", at: iso() };
   }
 
   #samePerson(accountId: string, shown: string | undefined): void {

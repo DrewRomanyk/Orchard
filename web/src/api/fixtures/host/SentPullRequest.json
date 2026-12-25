@@ -33,7 +33,7 @@
         "Merge"
       ],
       "kindId": "orchard/pull-request",
-      "opens": true,
+      "opens": false,
       "title": "Pull request"
     },
     "branch": "orchard/t1-alarms",

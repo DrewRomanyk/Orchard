@@ -28,6 +28,11 @@
             },
             "link": {
               "$ref": "#/$defs/link"
+            },
+            "place": {
+              "description": "Where it is, with its server. Only for a kind that has `place`.",
+              "$ref": "#/$defs/text",
+              "maxLength": 300
             }
           }
         }
@@ -188,6 +193,11 @@
               "description": "The name of the account under which an action would appear there.",
               "type": "string",
               "maxLength": 200
+            },
+            "place": {
+              "description": "Where it is, with its server. Only for a kind that has `place`.",
+              "$ref": "#/$defs/text",
+              "maxLength": 300
             }
           }
         }
@@ -280,9 +290,9 @@
                   "$ref": "#/$defs/link"
                 },
                 "place": {
-                  "description": "Only after `create`, and required there: the place that the question named.",
+                  "description": "Where it is, with its server. Only for a kind that has `place`, or after `create`. There it is required: the place that the question named.",
                   "$ref": "#/$defs/text",
-                  "maxLength": 500
+                  "maxLength": 300
                 }
               }
             },

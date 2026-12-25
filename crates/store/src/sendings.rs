@@ -47,6 +47,8 @@ pub struct NewSending {
     pub chose: Option<String>,
     /// The kind that opens it. Without one, `gh` does.
     pub opens: Option<String>,
+    /// Stands for how that kind opened a new one there when the owner agreed. It does nothing else.
+    pub shown: Option<String>,
     /// The kind that the owner saw it become an artifact of. Their yes confirms that link, if the
     /// pull request is what they agreed to. A later commit has it from the one before.
     pub confirms: Option<String>,
@@ -221,6 +223,7 @@ fn what(row: &SqliteRow) -> Result<NewSending> {
         joined: row.try_get("joined")?,
         draft: row.try_get("draft")?,
         chose: row.try_get("chose")?,
+        shown: row.try_get("shown")?,
         opens: row.try_get("opens")?,
         confirms: row.try_get("confirms")?,
         operation: row.try_get("operation")?,
@@ -503,8 +506,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,onto,joined,draft,opens,confirms,
-                operation,artifact,chose,state)
-            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                operation,artifact,chose,shown,state)
+            VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
         )
         .bind(space)
         .bind(id)
@@ -533,6 +536,7 @@ impl Store {
         .bind(&new.operation)
         .bind(&artifact)
         .bind(&new.chose)
+        .bind(&new.shown)
         .execute(&mut *tx)
         .await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
@@ -1022,6 +1026,7 @@ mod tests {
             joined: None,
             draft: false,
             chose: None,
+            shown: None,
             opens: None,
             confirms: None,
             operation: String::new(),

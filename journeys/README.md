@@ -18,6 +18,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Review what somebody else changed | [`review-a-pull-request`](review-a-pull-request.rs) |
 | Link something outside, act on it with one tap, and let its news start an agent | [`act-on-an-artifact`](act-on-an-artifact.rs), with the example kind |
 | Bring in a kind of artifact by its folder, update it and take it out again | [`bring-in-a-kind`](bring-in-a-kind.rs), with the example kind |
+| Say what is different for you at a kind, everywhere or in one place: names, fixed words, who may trigger what | [`make-a-kind-yours`](make-a-kind-yours.rs), with [the tickets](ticket) of a made-up company |
 | Answer what somebody wrote outside, and only what is still there | [`name-an-entry`](name-an-entry.rs), with the example kind |
 | Let something happen outside without a tap, because the owner allowed it beforehand | [`act-without-asking`](act-without-asking.rs), with the example kind |
 | Link a pull request or a flag in a file, see its news and change it with a tap | [`kinds-that-come-along`](kinds-that-come-along.rs), with recorded answers of GitHub |
@@ -59,5 +60,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
 **In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.
+
+The driver starts Orchard with [shorter limits](program/mod.rs) than an owner has. A test about one of them starts it with `REAL_LIMITS`.
 
 A test starts a program of this workspace through [`own`](../crates/runner/tests/common/own_program.rs), because Cargo can replace the one in `target/debug` at any moment. Add a line here when a new journey can run.

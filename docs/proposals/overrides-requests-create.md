@@ -99,7 +99,7 @@ In a file that two touch, whoever is not the owner adds and moves nothing. The n
 
 ### C also does
 
-Ca has the cases C1 to C4, C8 and C11 to C13, and Cb the others.
+Ca has the cases C1 to C4, C8, C11 to C13 and C15 to C17, and Cb the others.
 
 - Cb: `NewSending` makes the commit from `title` and `credit`. A title of its own for the pull request must not get into the commit, so it is another column.
 
@@ -134,6 +134,7 @@ CREATE TABLE action_requests (
 
 -- 44 (Ca)
 -- sendings: opens TEXT (the kind, or empty for gh), operation TEXT, draft INTEGER,
+--   shown TEXT (stands for how that kind opened one then),
 --   confirms TEXT (the kind that the yes named), artifact TEXT (empty: not linked yet)
 -- upstreams: opens TEXT (a kind, `gh`, or empty for the only kind that can)
 
@@ -232,6 +233,9 @@ CREATE TABLE create_wishes (
 | C12 | The owner unlinks one | It stays so, after a restart too |
 | C13 | **No:** the program finds something of the repository in its question | Only place, commit, branch, base, inputs and settings |
 | C14 | A merge rule for the project, and Create by itself | The new one falls under it at once, and the sentence of Create says that |
+| C15 | The owner changed how one is opened, for one repository | It counts there and nowhere else. A tap or "Finish" for how it was before opens nothing. |
+| C16 | **No:** the owner hid it for this repository, or their entry does not fit any more | Nobody opens one, also not `gh`, unless they choose it |
+| C17 | **No:** GitHub calls the repository something else now | Nothing is sent. Of one whose kind does not say where it is, nothing happens by itself. |
 
 ## Left open
 

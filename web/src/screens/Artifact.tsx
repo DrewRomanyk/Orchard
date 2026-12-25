@@ -2,18 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { Again, Build, Chart, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { allowedBy, howWord, impossible, possible, starts, valueSaid } from "../ui/kinds.ts";
+import { allowedBy, differs, howWord, impossible, possible, starts, valueSaid } from "../ui/kinds.ts";
 import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useStatus } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
 import { Note, takesNotes } from "./Note.tsx";
@@ -73,6 +73,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const [question, ask] = useState<Question>();
   const [link, open] = useState<string>();
   const [choosing, choose] = useState<KindAction>();
+  const [came, setCame] = useState<Came>();
+  const box = useRef<HTMLDivElement>(null);
+  useKeepPlace(box, () => true, () => box.current, [paths.read.artifact(artifact.id)]);
   const look = useChange("artifact");
   const { title, fields, actions } = artifact;
   const can = artifact.can.map((one) => possible(one, fields));
@@ -122,6 +125,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
               <div className="min-w-0">
                 <h4 className="font-semibold"><Inert text={action.title} /></h4>
                 {action.says !== action.title && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
+                {differs(action, artifact.place).map((one) => <p key={one} className="text-sm text-muted-foreground"><Inert text={one} /></p>)}
                 {no !== undefined && <p className="text-sm">Not possible: <Inert text={no} /></p>}
               </div>
               {no === undefined && <Button variant="outline" className="shrink-0" aria-label={`${action.title}…`} disabled={kind.agreedAt === undefined || artifact.state === "gone"} focusableWhenDisabled onClick={() => ask({ action, input: starts(action, artifact.fields), from: "you" })}>Do it…</Button>}
@@ -135,13 +139,14 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const Heading = page ? Title : null;
   const name = <Inert text={title} />;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1}>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
       <header className="flex items-start gap-3">
         <KindIcon icon={artifact.icon} large />
         <div className="grid min-w-0 flex-1 gap-0.5">
           {Heading ? <Heading name={title} className="font-sans text-xl font-bold tracking-normal">{name}</Heading> : <h3 className="text-xl font-bold">{name}</h3>}
           <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <Inert text={artifact.kind} />{artifact.version && <code>{versionSaid(artifact.version)}</code>}
+            {artifact.place && !artifact.title.includes(artifact.place) && <span className="wrap-anywhere"><Inert text={artifact.place} /></span>}
             {artifact.readAt && <span>read <When at={artifact.readAt} /></span>}
           </p>
         </div>
@@ -154,6 +159,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {page && <h2 className="sr-only">All about it</h2>}
       <Trouble of={artifact} />
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} />}
+      {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} ask={ask} />)}
       {drafts.map((one) => <Draft key={one.id} draft={one} artifact={artifact} action={of(one.action)} ask={ask} />)}
@@ -182,10 +188,65 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       </div>
       {here && <More title="Take it off this task">{() => <Leave link={here} artifact={artifact} task={task} />}</More>}
 
-      {kind && <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action: of(question.action.name) ?? question.action }} close={() => ask(undefined)} />}
-      {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
+      {kind && <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action: of(question.action.name) ?? question.action }} close={() => ask(undefined)} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} />}
+      {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: of(choosing.name) ?? choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
       <OpenLink url={link} close={() => open(undefined)} />
+      <OutOfSight came={came} asks={[
+        ...unsure.map(({ id }) => ({ key: id, at: `unsure-${id}` })),
+        ...drafts.map(({ id }) => ({ key: id, at: `draft-${id}` })),
+        ...(mine?.held ?? []).map(({ id }) => ({ key: `news ${id}`, at: `held-${mine!.linkId}` })),
+      ]} />
     </div>
+  );
+}
+
+/** Something that came while the owner was on this page. `at` is the heading where it stands. */
+interface Came { key: string; at: string; says?: string }
+
+/** Leads to what came in a part of the page that is out of sight, so the page never has to move by itself. A question goes before what became of an action. */
+function OutOfSight({ asks, came }: { asks: Came[]; came: Came | undefined }) {
+  const [seen, setSeen] = useState(() => new Set(asks.map(({ key }) => key)));
+  const [hidden, setHidden] = useState<{ key: string; title: string }>();
+  const next = [...asks, ...(came ? [came] : [])].find(({ key }) => !seen.has(key));
+  const { key, at } = next ?? {};
+  useEffect(() => {
+    const heading = at === undefined ? null : document.getElementById(at);
+    if (key === undefined || !heading) return undefined;
+    const watch = new IntersectionObserver((all) => {
+      if (all.at(-1)!.isIntersecting) setSeen((before) => new Set(before).add(key));
+      else setHidden({ key, title: heading.textContent });
+    });
+    watch.observe(heading);
+    return () => watch.disconnect();
+  }, [key, at]);
+  const now = next && hidden?.key === key ? { ...next, title: next.says ?? hidden!.title } : undefined;
+  // It can go by itself, as after an answer in another window. A finger on its way must not reach what is beneath it.
+  const [line, setLine] = useState(now);
+  if (now && !line) setLine(now);
+  const over = line !== undefined && line.key !== now?.key;
+  useEffect(() => {
+    if (!over) return undefined;
+    const timer = setTimeout(() => setLine(undefined), 700);
+    return () => clearTimeout(timer);
+  }, [over]);
+  if (!line) return null;
+  return (
+    <div role="status" className={cn(cardVariants({ tone: line.says === undefined ? "needs" : "calm" }), "sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 shadow-pop")}>
+      <p className="line-clamp-2 min-w-0 wrap-anywhere"><Inert text={line.title} /></p>
+      <Button variant="outline" disabled={over} focusableWhenDisabled onClick={() => document.getElementById(line.at)?.focus()}>{line.says === undefined ? "Show the question" : "Show what happened"}</Button>
+    </div>
+  );
+}
+
+/** What the owner lets happen at one place could be forbidden at the other one. */
+function Moved({ artifact, place, was }: { artifact: Artifact; place: string; was: string }) {
+  const change = useChange();
+  const shown = useShown({ place }, { place: "where it is" });
+  return (
+    <section className={cardVariants({ tone: "needs" })} aria-label="It is somewhere else now">
+      <p><b className="font-semibold">It was in <Inert text={was} />, and now it is in <Inert text={place} />.</b> Until you say that this is right, nobody but you can trigger anything here because of what you chose for everywhere or for a place.</p>
+      <Act change={change} shown={shown} onAct={({ place: seen }) => void change.send<Artifact, ConfirmPlace>(`${paths.artifact(artifact.id)}/place`, { place: seen }, { say: "What you chose for this place counts now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>This is right</Act>
+    </section>
   );
 }
 
@@ -231,7 +292,7 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
           <DialogDescription render={<p />}>It opens in a new tab.</DialogDescription>
         </DialogHeader>
         <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-        {url !== undefined && /^https?:\/\//.test(url) && <a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "justify-self-start no-underline")} onClick={() => setTimeout(close)}>Open it</a>}
+        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter className="justify-start"><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open it</a></DialogFooter>}
       </DialogContent>
     </Dialog>
   );
@@ -382,7 +443,7 @@ function Held({ at: { linkId, held, asksAgain }, artifact, task }: { at: TaskArt
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`held-${linkId}`}>
       <div className="grid gap-0.5">
-        <h3 id={`held-${linkId}`} className="text-lg font-semibold">{over ? "News for you" : "Should an agent read this?"}</h3>
+        <h3 id={`held-${linkId}`} tabIndex={-1} className="text-lg font-semibold">{over ? "News for you" : "Should an agent read this?"}</h3>
         <p className="text-sm text-muted-foreground">{over ? "Every phase is finished, so this comes to you." : asksAgain ? "Ten times in a row this went on by itself, so Orchard asks you again." : "Somebody else wrote it. An agent reads it as information, and only if you send it."}</p>
       </div>
       <ul className="grid list-none gap-3">{held.map((news) => <li key={news.id}>{news.entry ? <Entry entry={news.entry} /> : <p><Inert text={news.says} /></p>}</li>)}</ul>

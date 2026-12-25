@@ -177,7 +177,7 @@ export function NewProjectPage({ thread }: { thread?: string | undefined }) {
       <p className="crumb"><a href={href(["projects"])}>Projects</a></p>
       <Title name="New project">Add a project</Title>
       <p>
-        This is a demo, and it works only in its own project. To add a repository of yours, stop it and start Orchard
+        This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard
         without <code>--demo</code>.
       </p>
     </div>

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/flag-file",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "Local flagd flag",
   "icon": "flag",
   "description": "Read and edit one feature flag in a flagd file on this computer.",
@@ -9,6 +9,7 @@
   "finds": [
     { "says": "Full file path, then # and the flag name. Write %23 for a # in the name.", "example": "/home/kim/flags.json#menu", "starts": ["/", "~/"] }
   ],
+  "place": { "title": "File", "example": "/home/kim/flags.json" },
   "fields": [
     { "name": "state", "title": "Switch", "type": "choice", "values": ["on", "off"], "tones": { "on": "good" } },
     { "name": "default_variant", "title": "Default variant", "type": "text" },

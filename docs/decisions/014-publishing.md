@@ -75,6 +75,8 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 **It becomes an artifact of its task whoever opened it.** It is stored first and linked then, and only the linking is ever repeated. The link is confirmed if the owner's yes named the kind, because they then read that their choices for it count at once. So the name is stored and not only that there was one.
 
+**Whatever the owner [changed about that kind](../../contracts/artifact/README.md#opening-a-new-one) for this repository counts here too,** and the tap is a yes to exactly that: the files of the kind, its settings there, and how it opens one. Orchard stores that yes, and compares it again right before it asks the kind and before "Finish". If the owner hid it there, `gh` does not take its place by itself, because what they forbid could be just that. The place is never in doubt here: GitHub confirms the name of the repository before each question, and otherwise nothing is sent.
+
 **The yes counts only for what Orchard itself saw there:** this number, open, with exactly the commit that was sent and nothing on top, and a draft or none as sent. The store decides that once, in the step that writes the pull request down, and opening, a look after a lost answer and linking all take it from there. A kind is only asked for its own ID of that address. Otherwise a rule could merge a commit of somebody else, or another pull request.
 
 Those that were open before this was built, or before the owner allowed a kind, are linked too, and the owner has to confirm them: otherwise an older rule would merge them at once. If the owner unlinks one, it stays unlinked.

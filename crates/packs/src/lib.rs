@@ -14,6 +14,7 @@ mod group;
 mod kind;
 mod open;
 pub mod outside;
+mod r#override;
 mod pack;
 mod program;
 mod run;
@@ -23,9 +24,11 @@ pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use check::{Fits, Misfit, check_kind_of_artifact};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use kind::{
-    Act, Acted, Ask, AtMoment, Create, Find, Finds, Kind, KindAction, KindEvent, MOST_ASKED,
-    Moment, Named, Proposed, Seen, Tone, is_plain, json_of, load_kinds, to_json, value_of,
+    Act, Acted, Ask, AtMoment, CREATE, Create, Find, Finds, Kind, KindAction, KindEvent,
+    MOST_ASKED, Moment, Named, PlaceOfKind, Proposed, Seen, Tone, is_plain, json_of, load_kinds,
+    to_json, value_of,
 };
+pub use r#override::{NoFit, parse_override, read_override, rests};
 pub use pack::{
     Accept, Decides, Design, Need, Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places,
 };

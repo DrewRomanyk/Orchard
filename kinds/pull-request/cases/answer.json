@@ -47,7 +47,7 @@
         {
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/comments/501/replies",
-          "sends": { "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
+          "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
           "status": 201,
           "body": { "id": 590 }
         }
@@ -221,7 +221,7 @@
                       "comments": {
                         "nodes": [
                           { "fullDatabaseId": "589", "viewerDidAuthor": false, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." },
-                          { "fullDatabaseId": "590", "viewerDidAuthor": true, "body": "<!-- orchard:op-7 -->\nThank you!\n\nThe order is fine." }
+                          { "fullDatabaseId": "590", "viewerDidAuthor": true, "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" }
                         ]
                       }
                     }

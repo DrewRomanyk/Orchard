@@ -5,7 +5,7 @@
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "events": [],
       "ask": {"question": "look", "artifacts": [{"id": "{folder}/flags.json#menu"}]},
-      "answers": [{"id": "{folder}/flags.json#menu", "reading": {"title": "menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994", "fields": {"state": "on", "default_variant": "b", "targeting": "fractional", "variant": "a", "percent": 25, "variants": "a: true, b: false"}, "entries": [], "data": {"variants": {"a": true, "b": false}, "shares": [["a", 25], ["b", 75]], "targeting": {"fractional": [["a", 1], ["b", 3]]}}}}]
+      "answers": [{"id": "{folder}/flags.json#menu", "reading": {"place": "{folder}/flags.json", "title": "menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994", "fields": {"state": "on", "default_variant": "b", "targeting": "fractional", "variant": "a", "percent": 25, "variants": "a: true, b: false"}, "entries": [], "data": {"variants": {"a": true, "b": false}, "shares": [["a", 25], ["b", 75]], "targeting": {"fractional": [["a", 1], ["b", 3]]}}}}]
     },
     {
       "files": {"flags.json": null},

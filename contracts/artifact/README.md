@@ -10,7 +10,7 @@ switch-file/
   cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: overrides for one kind, actions whose outcome comes later, and Create for others than the owner.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: actions whose outcome comes later, and Create for others than the owner.
 
 **What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files. [How a folder comes in, and an update of it](../../kinds/README.md): Orchard runs a copy, so your program can write nothing beside itself that should last, and an update brings a new folder.
 
@@ -23,6 +23,8 @@ switch-file/
 | `format`, `name`, `version`, `title`, `icon`, `description` | `name` is `<who>/<kind>`, such as `orchard/pull-request` |
 | `command` | Program and arguments, never a shell string. `./name` is a file in the folder. No part may name `.git` or `.DS_Store`. |
 | `finds` | How the owner names one. `starts` are the beginnings of the texts that Orchard asks this kind about. |
+| `place` | Optional: `{"title":"Repository","example":"github.com/acme/site"}`. The program then says for each artifact where it is, and the owner can [make exceptions](#what-is-different-for-the-owner) for one place. |
+| `settings` | Optional: values that the program needs and only the owner knows, such as a company's names of columns. At most 16, each like an input: `name`, `title`, `type` (any but `long_text`), `values`, `valueTitles`, `atLeast`, `atMost`, and `value` for what counts if the owner says nothing. |
 | `fields` | What a reading says, see [below](#fields) |
 | `entries` | Sorts of things that people write or do there, such as a comment or a review |
 | `events` | [Rules](#events) that Orchard applies to two readings |
@@ -53,6 +55,11 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 | `did_it` | the same as `act` | `did`, `did_not`, `unsure` |
 | `moment` | `moment`, and `artifact` with `id` and `version` | `proposals`, which can be empty |
 | `create` | `place`, `commit` with `id`, `branch` and `base`, `input`, `operation` | `did` with `made`, `refused`, `unsure`. Only a kind with `creates` gets it. |
+
+**Only a kind that says so in `kind.json` gets or gives more:**
+
+- With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it.
+- With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
 
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
 
@@ -168,10 +175,11 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. |
 | `didIt` | The program answers `did_it` for it |
+| `canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Then the page says it where the owner lets an agent do it, and [what stands in for another action](#what-an-action-can-say) is guarded there too. |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |
 | `always` | Conditions that stand in every rule, whatever the owner chooses. Name what makes the action wrong without somebody looking, such as a merge that the source calls unstable. The owner's own tap does not need them. |
-| `possibleIf` | Conditions without which it cannot work, such as `{"field":"state","is":"open"}` for a merge. If one is known not to hold, the page does not offer the action and says which. They allow nothing, and your program still refuses. |
+| `possibleIf` | Conditions without which it cannot work, such as `{"field":"state","is":"open"}` for a merge. If one is known not to hold, the page does not offer the action and says which, and Orchard refuses it, whoever triggers it. They allow nothing, and your program still refuses. |
 | `sets` | The fields that the action changes itself. What is different in them right after it is [its own work](#what-orchard-did-itself), and what is different in the others can be somebody else's. |
 
 **The program has to check the version at the moment of the change, or refuse.** To look first and then write without a condition is not enough if the source can do better, such as a merge that names the head. What it cannot protect stands in `risk`. If the source compares nothing, such as for a comment, look right before and write that into `risk`. For a file that means: take a lock that your own runs respect, compare again right before, and put the new file in place of the old one in one step.
@@ -216,7 +224,7 @@ This is the same for each kind and each action. Orchard knows no path of its own
 
 **A draft waits for the owner.** They can change its input, send it or decline it. With another input it is the owner's.
 
-**An exception** for one artifact or one task counts instead of the choice for the project, and the one for the artifact counts first.
+**An exception** for one artifact or one task counts instead of the choice for the project, and the one for the artifact counts first. Where the project has no choice of its own, the owner's for [one place or everywhere](#what-is-different-for-the-owner) counts.
 
 - **Conditions** can stand with each of the last three. They compare closed fields: `{"field":"checks","is":"passed"}`, `atLeast`, `atMost`. A time is no condition in format 1. `suggests` counts only once the owner saved it. `always` of the action is in each rule, stands in its sentence, and nobody can take it away. By itself needs at least one, and `always` counts.
 - **The input is part of the rule.** Each one is fixed (`is`), or within limits (`atLeast`, `atMost`), or a step from a field: `{"from":"percent","step":10,"atMost":50}`. For the Lead and the worker it can also be open, such as the text of a comment. An optional one with a limit has to be there, because only the kind knows what it means without it. By itself, an input is fixed or a step.
@@ -261,7 +269,7 @@ An action needs something that is there. `creates` is for what is not:
 }
 ```
 
-**`from` is only `commit` for now, and then the input is exactly these three.** Something that needs no commit, such as a ticket or a message, gets another word there later. Its name is `create`, so a kind with an action of that name cannot have `creates`. It stands in no list of actions, and no rule and no agent can ask for it.
+**`from` is only `commit` for now, and then the input is exactly these three.** Something that needs no commit, such as a ticket or a message, gets another word there later. Its name is `create`, so a kind with an action of that name cannot have `creates`. It stands in no list of actions, and no rule and no agent can ask for it. [What is different for the owner](#opening-a-new-one) at one place counts for it too.
 
 **Orchard keeps the push. The kind never gets the code.** It gets one question, only after the branch is there:
 
@@ -283,7 +291,94 @@ It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refu
 
 **A later commit keeps that yes,** also if nobody has linked the first one yet. The page names before each of these taps what a rule lets happen by itself then.
 
-**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too.
+**Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too. The same goes if how the kind opens it became another one: its files, its settings there, or what the owner changed about it.
+
+## What is different for the owner
+
+A company calls a column "Shipped", merges only through its bot, or wants one repository handled in another way. **No kind has to know that.** The owner says it in an override: one JSON text for one kind, with [this schema](override.schema.json) and no code. This one is whole:
+
+```json
+{
+  "format": 1,
+  "kind": "orchard/pull-request",
+  "defaults": { "actions": {
+    "create": { "starts": { "draft": true } },
+    "run_ci": { "title": "Run CI", "does": "comment", "with": { "text": "/ci run" } },
+    "close": { "hide": true }
+  } }
+}
+```
+
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. Some words of the schema [do nothing yet](additions.md#what-an-override-can-say-besides), and Orchard refuses them.
+
+An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
+
+### Layers
+
+| | Where it stands | |
+|---|---|---|
+| 1 | `kind.json` | The start |
+| 2 | `defaults` | Everywhere |
+| 3 | `places.<place>` | One repository, project or file |
+| 4 | The [choice on the page](#who-may-trigger-it) for a project, a task, an artifact | Only for who may trigger what |
+
+**The narrowest that says something counts, value by value.** `with`, `starts`, `settings` and `valueTitles` go key by key. `who` counts as a whole, because half of a permission is none that somebody gave. **If a narrower layer names another `does`, that action begins anew:** nothing of `title`, `says`, `with`, `starts` and `who` comes from the wider ones.
+
+The page says where each value comes from, such as "from you, everywhere" or "from you, for github.com/acme/handbook".
+
+- If a kind has `place` and an artifact says none, the defaults still name and fill in the actions, but nothing in the override lets anybody but the owner act there. An exception for the place could forbid it. **An action that is another one at some place, or that is hidden there, then happens by no rule at all,** also by one of the project and also if the owner saved it just now. The owner can still do it, and the question says that nobody knows for sure where this is.
+- If an artifact's place becomes another one, such as after a renaming, the same holds until the owner confirms the new place on the artifact.
+- If no artifact is from a place that the override names, the page says so. That finds a wrong spelling.
+
+### What an action can say
+
+| Key | |
+|---|---|
+| `hide` | Nobody can see or trigger it: page, panel, agent, rule or moment. `false` in a narrower layer brings it back. |
+| `title`, `says` | Other words |
+| `does` | The action of the kind that really runs |
+| `with` | Inputs that are fixed. The question shows them, and nobody can change them there. In a text, `{version}` stands for the version that the yes is about, such as `/merge {version}` for a bot that compares it. |
+| `starts` | Values that a form begins with, and that count if an agent leaves the input out |
+| `who` | Who may trigger it, with the words of the [page](#who-may-trigger-it): `may`, `conditions`, `input`, `everyHours` |
+
+An action has a name of its own, such as `run_ci`. Then it is one more. Or it has **the name of an action of the kind and another `does`. Then it stands in for that one,** and nobody can reach the real one there, also not under another name.
+
+**What stands in has to meet what both need.** For `merge` with `"does":"comment"`:
+
+- `always` and `possibleIf` of `merge` and of `comment` hold together. So a rule can only let it happen while GitHub calls it ready and nobody wants changes.
+- The question shows the `risk` of both, and `protects` of the one that runs. `seenByOthers` holds if one has it, `canBeUndone` only if both have it.
+- `suggests` is the one of `merge`.
+- The question also names each of `always` that is not so now, or that nobody knows, such as "“Can it be merged” is “not yet” now." The owner can act all the same.
+- **No program can compare the content for a bot.** So the question and the rule say: "“Merge” then happens with whatever is there when it runs." With `{version}` in a fixed text they say that only the bot can compare it.
+- **Its words are no way around it.** If an agent may write comments, it could write `/merge` itself. So whatever an agent sends with the same order in it is a draft for the owner, whatever the rule for comments says, and the draft says: "The worker wrote words that do the same as “Merge”." That holds for the same `does` and for every other action with `canAsk`, such as an answer. Whose action the words belong to makes no difference: one that stands in, one of the kind whose text the owner filled in, or one with a name of its own, such as `run_ci`, also if the agent may trigger that one: then it triggers `run_ci`, where `everyHours` and the conditions count. **An order is known by its command, such as `/merge`, by whom it mentions, such as `@acme-bot`, and by the first word of its line, such as `bors`.** Whatever else stands in it does not matter, nor where in the text it is, such as in a quote or a comment of HTML, nor upper and lower case or signs that nobody sees. That makes some drafts too many, and misses no order. A bot can know other words for the same thing, so the page says where the owner lets agents comment: "With “Write a comment” an agent can also give orders to bots that listen there."
+
+### Opening a new one
+
+[`creates`](#create) is an action with the name `create`, with `title`, `says`, `with`, `starts` and `hide`, everywhere or for one place, and its program gets the `settings` of that place. The place is the repository that the project's work goes to, and GitHub itself confirms its name before each question. If it is called something else there now, nothing is sent.
+
+- **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. The owner can still choose `gh` in the project's settings.
+- `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. `{version}` is refused, because nothing is there yet.
+- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md#create-for-others-than-the-owner).
+
+### Where it is kept, and the owner's yes
+
+Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Kinds of artifacts, "What is different for you" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
+
+Before the yes, the page shows the whole text and in words what it changes: each action that is new, stands in, is hidden or can happen without a tap, and for which tasks something would happen at once. The yes is for exactly this text and names the override that it takes the place of, so two open pages cannot undo each other.
+
+"Everywhere" and "In github.com/acme/site" under "Who may trigger it" write only `who` into the same text, with the same question. So there is one place for it, and no second list of rules.
+
+**One tap still ends all rules of a project.** For each action that the override allows somebody, it saves "Only me" for that project.
+
+Taking all of it away has the same look first and is a yes to the files of the kind too, because older rules can act again.
+
+**Refused, with the line and the reason, also at a hidden action:** a kind that is not there; a name that is none of the kind; `does` that names an action of the override, or one that something stands in for there; a value that the input or setting does not take; `places` without `place`; a condition on a field that is not closed; by itself with an input that has no value, or without a condition; more than 64 KiB, more than 32 actions, or two places that differ only in upper and lower case.
+
+### After an update of the kind
+
+The override stays. The page that asks for the yes to the new files shows it beside them, and that yes is for both. **An entry that does not fit any more rests alone, with the reason,** such as "The kind has no action `comment`." or a condition on a field that is gone. If it stood in for `merge`, there is no merge here until the owner repairs it. Orchard never falls back to the real one, because that one could be exactly what the company forbids. If nobody can read the text at all any more, every action of the kind rests.
+
+A yes to an action, and a rule for it, rests on the digest of the kind's files. **If the override says something about this action at this place, it is the digest of those files and of the resulting action together,** without `who`. The settings that are other ones there belong to each action, because its program gets them. So another text for "Merge" lets the rules about merging rest, and no other rule. What readings are compared with stays the digest of the files alone.
 
 ## Moments
 

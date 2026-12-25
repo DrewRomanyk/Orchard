@@ -98,6 +98,10 @@ words! {
     enum ActionBy { Owner, Agent, Lead, Kind, Rule, }
     /// Who may trigger an action without asking the owner. An agent that may not leaves a draft.
     enum WhoMay { Owner, Lead, Worker, ByItself, }
+
+    /// Where something that the owner changed about a kind stands: for everywhere, or for this place.
+    /// What is in neither is the kind's.
+    enum FromYou { Everywhere, Place, }
 }
 
 sent! {
@@ -148,7 +152,14 @@ sent! {
         /// What stands still without it. Only for a kind that can be taken out, which is one with
         /// `copiedFrom`.
         uses: Vec<KindUse>,
+        /// What only the owner knows, with the value that counts everywhere.
+        settings: Vec<KindSetting>,
         ;
+        /// What is different for the owner. It is already in `fields`, `actions` and `settings`.
+        #[serde(rename = "override")]
+        over: KindOverride,
+        /// The kind says of each artifact where it is, and something can be different there.
+        place: KindPlace,
         /// The folder that the owner named. Orchard runs a copy of its own, in `folder`.
         copied_from: String,
         /// A newer copy, which runs only once the owner agrees to it. Until then this one stays in
@@ -165,6 +176,49 @@ sent! {
         /// Why it could not look at anything the last time.
         why: String,
     }
+
+    struct KindPlace { title: String, example: String, }
+
+    struct KindSetting {
+        name: String,
+        title: String,
+        value: Scalar,
+        ;
+        from: FromYou,
+    }
+
+    struct KindOverride {
+        /// Another one after each change. `SetOverride` sends it back.
+        number: i64,
+        /// As the owner wrote it.
+        text: String,
+        /// What it changes, a sentence for each.
+        changes: Vec<String>,
+        /// What does not fit the kind any more. Only that counts for nothing, and nothing else takes its
+        /// place.
+        rests: Vec<OverrideProblem>,
+        /// No artifact is from there, so the name can be wrong.
+        unused_places: Vec<String>,
+        by: String,
+        at: String,
+    }
+
+    struct OverrideProblem {
+        /// Such as “Line 6, defaults, actions, merge”.
+        at: String,
+        why: String,
+    }
+
+    /// What a text would do. Nothing of it is kept.
+    struct OverrideLook {
+        /// Without problems the owner can say yes to it.
+        problems: Vec<OverrideProblem>,
+        changes: Vec<String>,
+        /// Tasks for which something would happen at once, without a tap.
+        at_once: Vec<TaskAtOnce>,
+    }
+
+    struct TaskAtOnce { task_id: Id, title: String, }
 
     /// An artifact that is linked, or a rule of the owner.
     struct KindUse {
@@ -214,9 +268,39 @@ sent! {
         /// Other people see what it does.
         seen_by_others: bool,
         can_be_undone: bool,
+        /// Stands for this action as it is here: the files of its kind, and what the owner changed about
+        /// it. `ActOnArtifact` and `SetRule` send it back, so a yes is one to these words.
+        shown: String,
+        /// Inputs with a value that nobody can change. The question shows them.
+        fixed: Vec<FixedInput>,
+        /// What a form begins with, before `startsWith`.
+        starts: Vec<InputValue>,
+        /// What of it is the owner's, by `title`, `says`, `does`, `who`, `with.<input>`, `starts.<input>`.
+        from: BTreeMap<String, FromYou>,
+        /// Somebody else can do something because of it, such as a bot that reads a comment.
+        can_ask: bool,
         ;
+        /// The title of the action whose place it took. Nobody can reach that one here.
+        stands_in_for: String,
+        /// What nobody can compare once this one was sent. Show it with each question and each rule.
+        unprotected: String,
+        /// Nobody knows for sure where the artifact is, and somewhere the owner changed this action. Show it
+        /// with each question and each rule. Until that is known, only the owner's own tap does it.
+        unsure: String,
+        /// Why nobody can do it, such as that the kind lost what it needs.
+        rests: String,
         /// What it cannot protect. Show it with each question and each rule.
         risk: String,
+    }
+
+    struct FixedInput {
+        name: String,
+        title: String,
+        /// `{version}` in it stands for the version on screen.
+        value: Scalar,
+        ;
+        /// What the kind calls this value.
+        value_title: String,
     }
 
     struct KindInput {
@@ -306,6 +390,8 @@ sent! {
         actions: Vec<ArtifactAction>,
         /// What counts for it now, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
+        /// The fields of its kind with the owner's words for this place.
+        kind_fields: Vec<KindField>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
         ;
@@ -314,6 +400,11 @@ sent! {
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
         /// before is not in the news.
         began_again_at: String,
+        /// Where it is, as its kind says it.
+        place: String,
+        /// It was here before. What is different for the owner at `place` lets nobody act until they
+        /// confirm it with `ConfirmPlace`.
+        place_before: String,
     }
 
     /// Its value is absent if nobody knows it now.
@@ -455,6 +546,8 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// A draft with words that do the same as this other action, which the owner gave the same ones.
+        same_as: String,
     }
 
     /// Where the frame of a panel gets its file. It has an origin of its own and no network.
@@ -466,13 +559,15 @@ sent! {
 
     struct RuleHere {
         project_id: Id,
-        /// `ActionRule.number`
+        /// `ActionRule.number`, and 0 for one that stands in what is different for the owner.
         number: i64,
         action: String,
         who: WhoMay,
         says: String,
         conditions: Vec<ConditionHere>,
         ;
+        /// Absent for a rule of the project.
+        from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
     }
@@ -490,6 +585,19 @@ sent! {
     /// act past it.
     struct Rules {
         rules: Vec<ActionRule>,
+        /// What the owner lets somebody do everywhere or at a place, where the project has no choice of
+        /// its own. It stands in `Kind.override`.
+        everywhere: Vec<RuleEverywhere>,
+    }
+
+    struct RuleEverywhere {
+        kind_id: Id,
+        action: String,
+        title: String,
+        who: WhoMay,
+        says: String,
+        ;
+        place: String,
     }
 
     struct ActionRule {
@@ -531,6 +639,37 @@ received! {
         request_id: RequestId,
         /// `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`.
         shown: String,
+        /// `KindOverride.number` beside them. The yes is for both.
+        #[serde(rename = "override")]
+        over: Option<i64>,
+    }
+
+    /// Without `text` it is what taking all of it away would change.
+    struct LookAtOverride { request_id: RequestId, text: Option<String>, }
+
+    /// The owner's yes to exactly this text.
+    struct SetOverride {
+        request_id: RequestId,
+        text: String,
+        /// `KindOverride.number` on screen, and 0 if there was none.
+        after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
+    }
+
+    /// The kind is as its maker made it again.
+    struct RemoveOverride {
+        request_id: RequestId,
+        /// `KindOverride.number` on screen.
+        after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
+    }
+
+    struct ConfirmPlace {
+        request_id: RequestId,
+        /// `Artifact.place` on screen.
+        place: String,
     }
 
     /// It also takes back the yes.
@@ -596,7 +735,7 @@ received! {
         version: String,
         /// `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused.
         reading: i64,
-        /// `Kind.shown` on screen, so it is a yes to exactly these files.
+        /// `KindAction.shown` on screen, so it is a yes to exactly these words and files.
         shown: String,
         /// The proposal that it answers, with the state `asks`. The input can be another one.
         proposal: Option<Id>,
@@ -627,7 +766,7 @@ received! {
         conditions: Vec<Condition>,
         input: Vec<InputLimit>,
         every_hours: Option<i64>,
-        /// `Kind.shown` on screen.
+        /// `KindAction.shown` on screen.
         shown: String,
         /// `ActionRule.number` on screen, and 0 if there was none.
         number: i64,

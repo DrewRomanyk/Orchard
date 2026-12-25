@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    artifact::{Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
+    artifact::{Choice, Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
     delivery::NEWS,
+    effective::Where,
     own_work::{Own, gave, whose},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -15,6 +16,7 @@ use crate::{
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionWords},
     artifact_links::{self, Link, LinkView},
+    overrides::BY_ITSELF,
     values::{from_json, json},
 };
 
@@ -25,15 +27,45 @@ const STAYS: i64 = 7 * 24 * 60 * 60_000;
 const MOST_SHOWN: i64 = 200;
 const MOST_NEWS: i64 = 100;
 
-/// What the store has to know of a kind to compare two readings.
+/// What the store has to know of a kind, as it is for one artifact.
 #[derive(Clone, Debug)]
 pub struct OfKind {
     /// All of its files, see [`crate::KindYes::digest`].
     pub digest: String,
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
-    /// The fields that each action says it changes itself.
+    /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
+    /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
+    pub acts: BTreeMap<String, CanAct>,
+    /// What its program is told besides an input.
+    pub settings: Values,
+    /// The number of the override that is in all of this, and 0 without one.
+    pub over: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanAct {
+    /// Stands for the files of the kind and everything that the owner changed about this action. A yes
+    /// to it is one to exactly that.
+    pub digest: String,
+    /// The action of the kind that its program gets.
+    pub runs: String,
+    /// The inputs that nobody says, because the owner fixed them.
+    pub fixed: Vec<String>,
+    /// What the owner chose for everywhere or for this place, in an override.
+    pub who: Option<ChosenOver>,
+    /// Nobody knows for sure where the artifact is, and somewhere this is another action. So only the
+    /// owner can do it, whenever a rule for it was saved.
+    pub may_differ: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChosenOver {
+    pub choice: Choice,
+    pub says: String,
+    pub by: String,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +129,8 @@ pub struct ArtifactView {
     pub began_again: Option<i64>,
     /// News since the owner had it on screen.
     pub unseen: i64,
+    /// Where it is, and whether that counts.
+    pub place: Where,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -215,7 +249,7 @@ impl Store {
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT id, kind, theirs, asked_at, not_before FROM artifacts a
             WHERE space=?1 AND EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
@@ -224,11 +258,12 @@ impl Store {
                 AND (p.done IS NULL OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL
-                    AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id)))
+                    AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
+                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF}))
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL))
-            ORDER BY coalesce(asked_at,0), id",
-        )
+            ORDER BY coalesce(asked_at,0), id"
+        ))
         .bind(space)
         .bind(now - STAYS)
         .fetch_all(&self.0)
@@ -430,6 +465,8 @@ async fn keep_reading(
     let reading = &look.reading;
     let (next, news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
     let entries = keep_entries(tx, space, id, look).await?;
+    let before_this = place_of(row)?;
+    let place = before_this.after(look.place.as_deref());
     let fields = values_json(&reading.fields);
     let same = *number > 0
         && !before.gone
@@ -441,14 +478,16 @@ async fn keep_reading(
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
-        && row.try_get::<&str, _>("data")? == look.data;
+        && row.try_get::<&str, _>("data")? == look.data
+        && before_this == place;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let number = number + i64::from(!same);
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
-        began_again=iif(?12,?11,began_again), none_of_more=?13 WHERE space=?14 AND id=?15",
+        began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17
+        WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
     .bind(&look.link)
@@ -465,6 +504,8 @@ async fn keep_reading(
     .bind(next.none_of_more)
     .bind(space)
     .bind(id)
+    .bind(place.place)
+    .bind(place.before)
     .execute(&mut *tx)
     .await?;
     let own = new_actions(tx, space, id, kind).await?;
@@ -479,7 +520,7 @@ async fn new_actions(
     kind: &OfKind,
 ) -> Result<Vec<Own>> {
     let rows = sqlx::query(
-        "SELECT id, action, version, after, input FROM artifact_actions
+        "SELECT id, coalesce(runs,action) AS runs, version, after, input FROM artifact_actions
         WHERE space=? AND artifact=? AND read=0 AND state='did' ORDER BY done",
     )
     .bind(space)
@@ -495,13 +536,13 @@ async fn new_actions(
     .execute(tx)
     .await?;
     let own = |row: &SqliteRow| {
-        let action: &str = row.try_get("action")?;
+        let runs: &str = row.try_get("runs")?;
         Ok(Own {
             id: row.try_get("id")?,
             version: row.try_get("version")?,
             after: row.try_get("after")?,
             input: values(row.try_get("input")?)?,
-            sets: kind.sets.get(action).cloned().unwrap_or_default(),
+            sets: kind.sets.get(runs).cloned().unwrap_or_default(),
         })
     };
     rows.iter().map(own).collect()
@@ -760,9 +801,17 @@ async fn views(
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
             asks: row.try_get("asks")?,
+            place: place_of(row)?,
         })
     };
     rows.iter().map(view).collect()
+}
+
+fn place_of(row: &SqliteRow) -> Result<Where> {
+    Ok(Where {
+        place: row.try_get("place")?,
+        before: row.try_get("place_before")?,
+    })
 }
 
 /// `?1` is the space. What selects them comes after it.
