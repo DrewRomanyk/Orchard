@@ -14,6 +14,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 ## A tap means what was on screen
 
 - Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`.
+- When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
 - What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
