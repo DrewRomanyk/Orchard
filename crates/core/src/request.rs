@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    artifact::{Condition, Field, Of, Reading, Test, Value, Values},
+    artifact::{Choice, Condition, Field, No, Of, Reading, Test, Value, Values},
     effective::{Again, Later, Part, PartState},
 };
 
@@ -296,6 +296,15 @@ pub enum Unmet {
     Passes,
     /// Something else is in the way, such as a failed test.
     Real,
+}
+
+/// What is in the way of a next try. `None` if this rule is not about it, because another one may ask.
+pub fn in_the_way(choice: &Choice, no: &No, now: &Values) -> Option<Unmet> {
+    match no {
+        No::NotTheirs => None,
+        No::Condition(which) => Some(unmet(&choice.conditions[*which], now)),
+        _ => Some(Unmet::Passes),
+    }
 }
 
 pub fn unmet(condition: &Condition, now: &Values) -> Unmet {

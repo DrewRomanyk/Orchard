@@ -153,7 +153,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **No check reaches the next one.** Every try gets folders of its own, so a check builds from nothing each time. The code in it comes from an agent, and one that can leave something for the next check can decide its result. If nobody can say that everything a check started has ended, it has no result.
 - **A stopped check is cancelled,** also if it passed at that very moment. The end of its output says how far it came and never makes a result. Accepting without it needs the same extra word as after a failure.
 
-**The demo is the real thing with another agent.** `--demo` uses a temporary project and stand-ins that follow [scripts](../../crates/host/demo/scripts).
+**The demo is the real thing with another agent.** `--demo` uses temporary projects, a [stand-in for GitHub](../../crates/host/demo/github/github.mjs) and stand-ins that follow [scripts](../../crates/host/demo/scripts).
 
 ## Left open
 

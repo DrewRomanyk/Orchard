@@ -20,7 +20,7 @@ use orchard_core::{
         Reading, Test, Type, Value, Values, Who,
     },
     effective::{Again, Later, Part, PartState},
-    request::{State, Why},
+    request::{State, Why, in_the_way},
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionView, ActionWords, Allowed, ArtifactNewsView, AskedView, ByRule,
@@ -305,7 +305,9 @@ impl World {
                 && here.rule.action == action
                 && here.standing.is_next_try()
             {
-                store.next_try_waits("home", &here, id, &no, now).await?;
+                if let Some(unmet) = in_the_way(&here.rule.choice, &no, &here.fields) {
+                    store.next_try_waits("home", &here, id, unmet, now).await?;
+                }
                 return Ok(Allowed::No(NotNow::Rule(no)));
             }
         }

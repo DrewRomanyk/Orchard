@@ -186,7 +186,7 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
 fn a_thread_does_not_end_without_its_brief() {
     let place = Place::new();
     place.script("thread", "hang\n");
-    let orchard = Orchard::start(&place);
+    let orchard = Orchard::start_as(&place, REAL_LIMITS);
     orchard.allow_spending();
     let thread = started(&orchard, "Why is it slow?");
     let run = run_of(&place, 1);
@@ -194,7 +194,12 @@ fn a_thread_does_not_end_without_its_brief() {
     let answer = json!({ "answers": 1, "text": "The cache is missing." });
     call(&place, &run, "reply_to_owner", &answer).unwrap();
     ends_only_with_its_brief(&place, &run, "finish", &json!({ "note": "Said why" }));
+    let handed_in = Instant::now();
     until(&orchard, &thread, "idle");
+    assert!(
+        handed_in.elapsed().as_secs() >= 28,
+        "no time for last words"
+    );
     assert!(orchard.stop().success());
 }
 

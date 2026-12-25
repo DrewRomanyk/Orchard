@@ -689,7 +689,7 @@ print(json.dumps({
 #[test]
 fn a_room_dies_with_bubblewrap() {
     let (stage, nap) = (Stage::new(), nap("outer"));
-    let (run, _events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    let (run, events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
     until("it lives", || {
         stage.path("private/notes/home/lives").exists()
     });
@@ -707,6 +707,8 @@ fn a_room_dies_with_bubblewrap() {
         assert!(Instant::now() < end, "it goes on");
         thread::sleep(Duration::from_millis(5));
     }
+    // Without this test nobody would let the guard go on, and it would stand there for ever.
+    ended(&events);
 }
 
 /// The program has the time that it was given, although everything in the room is told at once.

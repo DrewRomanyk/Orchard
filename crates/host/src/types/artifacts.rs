@@ -618,6 +618,8 @@ sent! {
         again_of: Id,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
+        /// A draft with words that do the same as this other action, which the owner gave the same ones.
+        same_as: String,
     }
 
     struct AskedOutside {
@@ -761,7 +763,8 @@ received! {
         over: Option<i64>,
     }
 
-    struct LookAtOverride { request_id: RequestId, text: String, }
+    /// Without `text` it is what taking all of it away would change.
+    struct LookAtOverride { request_id: RequestId, text: Option<String>, }
 
     /// The owner's yes to exactly this text.
     struct SetOverride {
@@ -778,6 +781,8 @@ received! {
         request_id: RequestId,
         /// `KindOverride.number` on screen.
         after: i64,
+        /// `Kind.shown` on screen.
+        files: String,
     }
 
     struct ConfirmPlace {

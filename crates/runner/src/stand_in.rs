@@ -16,7 +16,8 @@
 //! | Step | Does |
 //! |---|---|
 //! | `say TEXT` | Prints what an agent would say |
-//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. |
+//! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`. |
+//! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
@@ -120,6 +121,11 @@ impl Actor<'_> {
         let (word, rest) = step.split_once(' ').unwrap_or((step, ""));
         let (first, text) = rest.split_once(' ').unwrap_or((rest, ""));
         match word {
+            "if" | "unless" => {
+                if has(&self.answer, first) == (word == "if") {
+                    return self.act(text);
+                }
+            }
             "say" => tell("said", rest)?,
             "call" => self.call(first, text)?,
             "write" => {
@@ -246,6 +252,19 @@ fn collect(name: &str, value: &Value, found: &mut Vec<Value>) {
     }
 }
 
+/// An empty list is nothing.
+fn has(value: &Value, word: &str) -> bool {
+    match value {
+        Value::Object(map) => {
+            let there = |value: &Value| value.as_array().is_none_or(|list| !list.is_empty());
+            (map.iter()).any(|(name, value)| (name == word && there(value)) || has(value, word))
+        }
+        Value::Array(list) => list.iter().any(|value| has(value, word)),
+        Value::String(text) => text == word,
+        _ => false,
+    }
+}
+
 fn fill_in(value: &mut Value, answer: &Value) {
     match value {
         Value::String(text) => {
@@ -256,6 +275,9 @@ fn fill_in(value: &mut Value, answer: &Value) {
             if name == "ids" {
                 collect("id", answer, &mut found);
                 *value = Value::Array(found);
+            } else if let Some(name) = name.strip_prefix("last:") {
+                collect(name, answer, &mut found);
+                *value = found.pop().unwrap_or_default();
             } else {
                 collect(name, answer, &mut found);
                 *value = found.into_iter().next().unwrap_or_default();
@@ -331,5 +353,27 @@ impl Connection {
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_is_a_name_with_something_in_it_or_a_text() {
+        let answer =
+            json!({ "questions": [], "news": [{ "n": 3, "kind": "decision" }, { "n": 5 }] });
+        for (word, there) in [
+            ("news", true),
+            ("decision", true),
+            ("questions", false),
+            ("lead", false),
+        ] {
+            assert_eq!(has(&answer, word), there, "{word}");
+        }
+        let mut given = json!({ "answers": "$last:n", "first": "$n", "none": "$last:lead" });
+        fill_in(&mut given, &answer);
+        assert_eq!(given, json!({ "answers": 5, "first": 3, "none": null }));
     }
 }

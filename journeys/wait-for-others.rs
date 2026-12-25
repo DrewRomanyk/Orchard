@@ -1,11 +1,13 @@
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 
+mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
 use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, path::Path};
 
+use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
     AccountKind, Budget, RunFor,
@@ -1406,7 +1408,9 @@ async fn cuts(
     work: impl AsyncFn(&Desk, &Store, &str) -> Result<()>,
     news: &str,
 ) -> Result<()> {
-    for pauses in 0..600 {
+    let mut cuts = Cuts::default();
+    for _ in 0..Cuts::TRIES {
+        let pauses = cuts.pauses;
         let desk = Desk::open().await?;
         let other = Store::open(&desk.file).await?;
         let about = prepare(&desk).await?;
@@ -1418,12 +1422,11 @@ async fn cuts(
         work(&desk, &other, &about).await?;
         let said = desk.news(&mut seen).await?;
         assert_eq!(said, [news], "cut after {pauses} pauses");
-        if finished.is_some() {
-            assert!(pauses >= 5, "only {pauses} cuts");
+        if cuts.enough(finished.is_some()) {
             return Ok(());
         }
     }
-    panic!("never finished")
+    panic!("only {} of {} were cut short", cuts.made, Cuts::TRIES)
 }
 
 /// B waits until A reaches this point.

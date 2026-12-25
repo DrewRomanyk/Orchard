@@ -9,7 +9,7 @@ use orchard_core::{
         Values, Who,
     },
     effective::Again,
-    request::{Unmet, unmet},
+    request::Unmet,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -715,15 +715,9 @@ impl Store {
         space: &str,
         here: &RuleHere,
         artifact: &str,
-        no: &No,
+        unmet: Unmet,
         now: i64,
     ) -> Result<bool> {
-        let unmet = match no {
-            // Another rule may still ask.
-            No::NotTheirs => return Ok(false),
-            No::Condition(which) => unmet(&here.rule.choice.conditions[*which], &here.fields),
-            _ => Unmet::Passes,
-        };
         let mut tx = self.write().await?;
         let there = known(&mut tx, space, artifact).await?;
         // Whatever is different since then, the next look sees it.

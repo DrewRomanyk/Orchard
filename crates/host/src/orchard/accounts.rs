@@ -17,7 +17,7 @@ use orchard_runner::{
 };
 use orchard_store::{AccountView, Reach};
 
-use super::{Reply, fault, sentence, show};
+use super::{Reply, fault, runs::now, sentence, show};
 use crate::{
     by_use::{All, BY_USE, ByUse, CAN_READ, CAN_STILL, Is, NOT_HELD, Program, Proxy},
     data::temporary_around,
@@ -53,6 +53,8 @@ const AGAIN: [Duration; 4] = [
 const LOOKS: Duration = Duration::from_secs(5);
 
 pub const STAND_IN: &str = "stand-in";
+/// The demo has this one too. Little is left of it, as with a real plan. A page knows it by this ID.
+pub const LIMITED_STAND_IN: &str = "stand-in-with-a-limit";
 
 pub struct Tools {
     known: Vec<Tool>,
@@ -342,6 +344,8 @@ enum How {
     Script {
         program: PathBuf,
         scripts: PathBuf,
+        /// What the demo says about its limits. `None` if it has none.
+        left: Option<orchard_runner::WhatIsLeft>,
     },
 }
 
@@ -358,10 +362,13 @@ const CLAUDE: &str = "Only the folder that Orchard gives it, for a task a copy o
     what it reads to Anthropic.";
 
 impl Tools {
-    /// Only the stand-in, so that nothing here costs anything or leaves this computer.
+    /// Only stand-ins, so that nothing here costs anything or leaves this computer.
     pub fn of_demo(program: &Path, scripts: &Path) -> Self {
         Self {
-            known: vec![Tool::stand_in(program, scripts)],
+            known: vec![
+                Tool::stand_in(program, scripts),
+                Tool::limited_stand_in(program, scripts),
+            ],
             holder: None,
             unread: None,
             stop: AtomicBool::new(false),
@@ -732,14 +739,31 @@ impl Tools {
     /// What is known of the limits of this account, and whether its tool has to be asked, which
     /// happens at most once a minute. An error says why nobody asks: a tool that is not ready could
     /// open a browser to sign in.
-    pub fn left(&self, id: &str) -> Result<LeftNow, String> {
+    /// `now` is for what the demo says about itself.
+    pub fn left(&self, id: &str, now: &str) -> Result<LeftNow, String> {
         if let Some(why) = self.why_not(id) {
             return Err(why);
         }
         let silent = || "Its tool does not say what is left.".to_owned();
         let tool = self.find(id).ok_or_else(silent)?;
-        if !matches!(tool.how, How::Installed(_)) {
-            return Err(silent());
+        match &tool.how {
+            How::Installed(_) => {}
+            How::Script {
+                left: Some(left), ..
+            } => {
+                let last = Read {
+                    by: (None, None),
+                    counts: Deadline::after(FRESH),
+                    at: now.into(),
+                    found: Ok(left.clone()),
+                };
+                return Ok(LeftNow {
+                    last: Some(last),
+                    is_reading: false,
+                    begins: None,
+                });
+            }
+            _ => return Err(silent()),
         }
         let by = tool.by().ok_or_else(silent)?;
         let mut left = lock(&tool.left);
@@ -811,7 +835,9 @@ impl Tools {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
             How::Missing { .. } | How::Refused(_) => None,
-            How::Script { program, scripts } => {
+            How::Script {
+                program, scripts, ..
+            } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
                 let answered = answer.map(|answer| show::slug(answer, 60));
                 let answered = answered.map(|answer| format!("{task}.{phase}.{answer}.txt"));
@@ -1045,11 +1071,35 @@ impl Tool {
             how: How::Script {
                 program: program.into(),
                 scripts: scripts.into(),
+                left: None,
             },
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
+        }
+    }
+
+    fn limited_stand_in(program: &Path, scripts: &Path) -> Self {
+        let limit = |name: &str, left, hours: i64| orchard_runner::LeftOf {
+            of: None,
+            name: name.into(),
+            left,
+            resets: Some(now() + hours * 3600),
+        };
+        Self {
+            id: LIMITED_STAND_IN.into(),
+            name: "Second stand-in".into(),
+            pays: "Nobody. Its limits are made up.".into(),
+            how: How::Script {
+                program: program.into(),
+                scripts: scripts.into(),
+                left: Some(orchard_runner::WhatIsLeft {
+                    limits: vec![limit("5 hours", 71, 3), limit("Weekly", 6, 60)],
+                    more: false,
+                }),
+            },
+            ..Self::stand_in(program, scripts)
         }
     }
 
@@ -1218,7 +1268,11 @@ mod tests {
         // An ID that begins like this is always an account that is paid by use.
         assert!(demo.all().all(|tool| !tool.id.starts_with(BY_USE)));
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
-        assert_eq!(ids(&demo), [STAND_IN]);
+        assert_eq!(ids(&demo), [STAND_IN, LIMITED_STAND_IN]);
+        assert_eq!(demo.why_not(LIMITED_STAND_IN), None);
+        let left = demo.left(LIMITED_STAND_IN, AT).unwrap().last.unwrap();
+        assert!(left.found.unwrap().limits.iter().any(|one| one.left < 10));
+        assert!(demo.left(STAND_IN, AT).is_err());
     }
 
     #[test]
@@ -1432,10 +1486,10 @@ mod tests {
 
     /// As a page does it that asks once more after the event. Gives when the last reading was.
     fn left(tools: &Tools, at: &str) -> Option<String> {
-        if let Some(begins) = tools.left("codex").unwrap().begins {
+        if let Some(begins) = tools.left("codex", AT).unwrap().begins {
             tools.read_left("codex", begins, at.into());
         }
-        Some(tools.left("codex").unwrap().last?.at)
+        Some(tools.left("codex", AT).unwrap().last?.at)
     }
 
     #[test]
@@ -1443,7 +1497,7 @@ mod tests {
         let (tools, tool) = told();
         says(&tool, "It is signed out", false);
         tools.ask("codex", Ask::Now, AT);
-        let why = tools.left("codex").err();
+        let why = tools.left("codex", AT).err();
         assert_eq!(why.unwrap(), "It is signed out.");
         assert_eq!(*lock(&tool.read), 0, "it could open a browser");
 
@@ -1466,15 +1520,15 @@ mod tests {
         slept();
         // An older number is no answer to the newer question.
         assert_eq!(left(&tools, "later").unwrap(), "later");
-        let last = tools.left("codex").unwrap().last.unwrap();
+        let last = tools.left("codex", AT).unwrap().last.unwrap();
         assert_eq!(last.found, Err(slow));
         assert_eq!(left(&tools, "soon").unwrap(), "later", "not over and over");
 
         slept();
         tools.stop_reading();
-        assert!(tools.left("codex").unwrap().begins.is_none());
-        assert!(tools.left(STAND_IN).is_err());
-        assert!(tools.left("nobody").is_err());
+        assert!(tools.left("codex", AT).unwrap().begins.is_none());
+        assert!(tools.left(STAND_IN, AT).is_err());
+        assert!(tools.left("nobody", AT).is_err());
     }
 
     /// Neither Codex on a plan nor Antigravity says who is signed in.
@@ -1486,14 +1540,14 @@ mod tests {
         *lock(&tool.left) = Some(Ok(weekly(11)));
         left(&tools, "first").unwrap();
         tools.owner_asked("codex");
-        let now = tools.left("codex").unwrap();
+        let now = tools.left("codex", AT).unwrap();
         assert!(now.last.is_none() && now.is_reading);
         // Still while that one runs, the owner asks once more.
-        let second = tools.left("codex").unwrap();
+        let second = tools.left("codex", AT).unwrap();
         assert!(second.begins.is_none(), "one at a time");
         tools.owner_asked("codex");
         tools.read_left("codex", now.begins.unwrap(), "too early".into());
-        let now = tools.left("codex").unwrap();
+        let now = tools.left("codex", AT).unwrap();
         assert!(now.last.is_none() && now.begins.is_some());
         tools.read_left("codex", now.begins.unwrap(), "after it".into());
         assert_eq!(left(&tools, "soon").unwrap(), "after it");

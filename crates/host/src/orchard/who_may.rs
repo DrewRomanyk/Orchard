@@ -9,6 +9,7 @@ use orchard_core::{
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place},
+    request::{in_the_way, unmet},
 };
 use orchard_store::{
     self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
@@ -324,15 +325,20 @@ impl Orchard {
             let later = act.and_then(|act| act.later.as_ref());
             let part = later.and_then(|one| one.later.part.as_deref());
             let none = Values::new();
-            match choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part) {
-                Ok(_) => {}
-                Err(no) => {
-                    let is_next = one.standing.is_next_try();
-                    if is_next && (self.store.next_try_waits(SPACE, &one, id, &no, now())).await? {
-                        self.changed();
-                    }
-                    continue;
+            let may = choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part);
+            let action = known.action_at(&there.artifact, &one.rule.action);
+            let impossible = action.as_ref().and_then(|it| it.impossible(&one.fields));
+            if may.is_err() || impossible.is_some() {
+                let why = match may {
+                    Err(no) => in_the_way(choice, &no, &one.fields),
+                    Ok(_) => impossible.map(|condition| unmet(condition, &one.fields)),
+                };
+                if let Some(why) = why.filter(|_| one.standing.is_next_try())
+                    && (self.store.next_try_waits(SPACE, &one, id, why, now())).await?
+                {
+                    self.changed();
                 }
+                continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
@@ -407,22 +413,24 @@ impl Orchard {
     ) -> Reply<()> {
         let there = self.store.artifact(SPACE, what.artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-        let Some(action) = known.action_at(&there, what.action) else {
+        let action = known.action_at(&there, what.action);
+        let Some(action) = action.filter(|action| known.impossible(&there, action).is_none())
+        else {
             return Ok(());
         };
+        let of_kind = known.of_kind(&there);
         let nameable = self.nameable(what.artifact).await?;
         let operation = operation();
         let by_agent = what.draft.is_some();
         let said = |given: &Values, version: &str| {
-            if by_agent && known.gives_order(&there, &action.runs, given) {
-                return Err("Something else stands for what this asks for.".into());
+            if by_agent && let Some(same) = known.same_as(&there, (&action, given)) {
+                return Err(format!("This does the same as “{same}”."));
             }
             let input = action.sent(given, version)?;
             nameable.check(&action, given)?;
             let words = words(&action, &input, there.acts_as.clone());
             Ok((input, words))
         };
-        let of_kind = known.of_kind(&there);
         let wanted = ByRule {
             what,
             look,

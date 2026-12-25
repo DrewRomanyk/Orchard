@@ -24,6 +24,10 @@ fn with_a_bot() -> Outside {
             .unwrap()
             .push(json!({"name": "bot", "title": "The bot",
             "type": "choice", "values": ["idle", "at_work", "failed"]}));
+        kind["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "locked", "title": "Locked", "type": "yes_no"}));
         kind["parts"] =
             json!({"title": "Job of the bot", "outcomes": {"timed_out": "ran out of time"}});
         kind["actions"].as_array_mut().unwrap().push(json!({
@@ -33,6 +37,7 @@ fn with_a_bot() -> Outside {
             "didIt": true, "seenByOthers": true, "canBeUndone": true,
             "later": {"happened": [{"field": "state", "is": "off"}],
                 "failed": [{"field": "bot", "is": "failed"}], "minutes": 60},
+            "possibleIf": [{"field": "locked", "is": false}],
             "choices": [{"name": "tested", "title": "When it is tested",
                 "says": "Once the test of this version passed.",
                 "conditions": [{"field": "test", "is": "passed"}]}],
@@ -49,7 +54,7 @@ fn with_a_bot() -> Outside {
     outside.rewrite("main.mjs", |text| {
         text.replace(
             "const { remarks = [], test, last, ...own } = all;",
-            "const { remarks = [], test, last, bot, wishes, jobs, line, ...own } = all;",
+            "const { remarks = [], test, last, bot, locked, wishes, jobs, line, ...own } = all;",
         )
         .replace(
             "function act({ artifact, input, operation }) {\n  const file = read(artifact.id);",
@@ -77,9 +82,9 @@ fn with_a_bot() -> Outside {
       writeFileSync({follow}, follow.map(({{ name, version, own }}) => `${{name}} ${{version}}${{own ? \" own\" : \"\"}}`).join(\", \") + \"\\n\", {{ flag: \"a\" }});
       const said = look(id);
       if (said.reading) {{
-        const {{ jobs = [], bot = \"idle\" }} = read(id).all;
+        const {{ jobs = [], bot = \"idle\", locked = false }} = read(id).all;
         const known = ({{ name, version }}) => follow.some((one) => one.name === name && one.version === version);
-        said.reading.fields.bot = bot;
+        Object.assign(said.reading.fields, {{ bot, locked }});
         if (follow.length && jobs !== \"nobody knows\") said.reading.parts = jobs.filter(known);
       }}
       say(said);
@@ -371,6 +376,31 @@ fn the_last_failure_stands_under_needs_you_and_one_tap_asks_again() {
         (settled["state"].clone(), inbox().len()),
         (json!("asked"), 0)
     );
+    desk.stop();
+}
+
+#[test]
+fn no_next_try_waits_for_what_is_not_possible_any_more() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    desk.host
+        .tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    desk.outside.change("new-menu", |switch| {
+        switch["bot"] = "failed".into();
+        switch["locked"] = true.into();
+    });
+    desk.look();
+    desk.pause_over();
+    let now = until("an end of the tries", || {
+        let now = desk.here();
+        now["actions"][0]["request"]["stopped"]
+            .is_string()
+            .then_some(now)
+    });
+    let request = &now["actions"][0]["request"];
+    assert_eq!(request["stopped"], "condition", "{now}");
+    assert_eq!((&now["asks"], desk.wishes()), (&json!(1), 1), "{now}");
     desk.stop();
 }
 

@@ -11,11 +11,9 @@ use std::{
 use orchard_core::{
     artifact::{
         Condition as OfCore, How as HowOfCore, OF_REQUESTS, Reach, Test, Titled, Type, Value,
-        Values,
+        Values, condition_says,
     },
-    effective::{
-        Effective, Layer, Override, Place, effective, fields, gives_order, orders, settings,
-    },
+    effective::{Effective, Layer, Override, Place, Resolved, resolve, same_as},
 };
 use orchard_packs::{self as packs, Invalid, json_of};
 use orchard_store::{
@@ -126,18 +124,18 @@ impl Known {
 
     /// The same where there is no artifact, such as for a rule of a project, or before one is created.
     pub fn actions_in(&self, place: Place<'_>) -> Vec<Effective> {
-        let Some(different) = &self.different else {
-            return effective(&self.kind.actions, &self.kind.fields, None, place);
-        };
-        match &different.says {
-            Ok(over) => effective(&self.kind.actions, &self.kind.fields, Some(over), place),
-            // Orchard never goes back to what the owner may have forbidden.
-            Err(why) => {
-                let mut all = effective(&self.kind.actions, &self.kind.fields, None, place);
-                all.iter_mut().for_each(|one| one.rests = Some(why.clone()));
-                all
-            }
+        self.at(place).actions
+    }
+
+    pub fn at(&self, place: Place<'_>) -> Resolved {
+        let mut all = resolve(self.kind.says(), self.over(), place);
+        // Orchard never goes back to what the owner may have forbidden.
+        if let Some(Err(why)) = self.different.as_ref().map(|one| &one.says) {
+            all.actions
+                .iter_mut()
+                .for_each(|one| one.rests = Some(why.clone()));
         }
+        all
     }
 
     pub fn action_in(&self, place: Place<'_>, name: &str) -> Option<Effective> {
@@ -171,7 +169,7 @@ impl Known {
     }
 
     pub fn fields_in(&self, place: Place<'_>) -> Vec<Titled> {
-        fields(&self.kind.fields, self.over(), place)
+        self.at(place).fields
     }
 
     pub fn fields_at(&self, there: &ArtifactView) -> Vec<Titled> {
@@ -179,29 +177,34 @@ impl Known {
     }
 
     pub fn settings_in(&self, place: Place<'_>) -> Values {
-        settings(&self.kind.settings, self.over(), place)
+        self.at(place).settings
     }
 
-    /// An agent writes what stands in for another action here, so the owner's choice for that one would
-    /// not count.
-    pub fn gives_order(&self, there: &ArtifactView, runs: &str, given: &Values) -> bool {
-        self.over().is_some_and(|over| {
-            gives_order(
-                &orders(&self.kind.actions, over, self.place(there), runs),
-                given,
-            )
-        })
+    /// The title of another action here that these words would trigger as well, see [`same_as`].
+    pub fn same_as(&self, there: &ArtifactView, what: (&Effective, &Values)) -> Option<String> {
+        same_as(&self.kind.actions, self.over()?, self.place(there), what)
+    }
+
+    /// Why this cannot work now, as far as the last look knows.
+    pub fn impossible(&self, there: &ArtifactView, action: &Effective) -> Option<String> {
+        if there.gone || there.why.is_some() {
+            return None;
+        }
+        let no = action.impossible(&there.fields)?;
+        let only_if = condition_says(no, &self.fields_at(there));
+        Some(format!("That works only if {only_if}."))
     }
 
     /// As it is for this artifact.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
         let place = self.place(there);
-        let titled = self.fields_in(place);
+        let here = self.at(place);
+        let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {
             (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
             _ => Reach::Everywhere,
         };
-        let acts = self.actions_in(place).into_iter();
+        let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
             let who = who.map(|(choice, different)| ChosenOver {
@@ -244,7 +247,7 @@ impl Known {
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
             acts: acts.collect(),
-            settings: self.settings_in(place),
+            settings: here.settings,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }

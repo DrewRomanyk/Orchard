@@ -1,0 +1,124 @@
+// node --test scripts/rust-tests.test.mjs
+// What rust-tests.mjs does with programs that speak like tests of Rust, and a stand-in for cargo.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+let root, atMetadata;
+beforeEach(() => {
+  atMetadata = "true";
+  root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-rust-tests-")));
+  mkdirSync(join(root, "bin"));
+});
+afterEach(() => rmSync(root, { recursive: true }));
+
+const program = (path, text) => {
+  writeFileSync(path, "#!/bin/sh\n" + text);
+  chmodSync(path, 0o755);
+};
+
+/** `tests` has a line of shell for each test. It ends with 0 if the test passes. */
+function run(programs, ...more) {
+  const built = [{ executable: join(root, "orchard"), profile: { test: false } }];
+  program(join(root, "orchard"), "exit 0");
+  for (const [name, tests] of Object.entries(programs)) {
+    const executable = join(root, name), names = Object.keys(tests);
+    program(executable, `case "$*" in
+      "--list --format terse") printf '%s: test\\n' ${names.join(" ")} asleep; exit 0 ;;
+      "--list --format terse --ignored") echo "asleep: test"; exit 0 ;;
+    esac
+    echo "$2" >> "${root}/order"
+    case "$2" in
+      ${Object.entries(tests).map(([name, does]) => `${name}) (${does}) ;;`).join("\n")}
+      *) echo "test result: ok. 0 passed; 0 failed;"; exit 0 ;;
+    esac
+    if [ $? = 0 ]; then echo "test result: ok. 1 passed; 0 failed;"; else echo "test result: FAILED. 0 passed; 1 failed;"; exit 101; fi\n`);
+    built.push({ executable, profile: { test: true }, target: { name, src_path: join(root, name + ".rs") }, manifest_path: join(root, "Cargo.toml") });
+  }
+  writeFileSync(join(root, "built"), built.map(one => JSON.stringify(one)).join("\n"));
+  program(join(root, "bin/cargo"), `case "$1" in metadata) ${atMetadata}
+ echo '{"target_directory": "${root}/target"}' ;; test) cat "${root}/built" ;; esac`);
+  const args = [fileURLToPath(new URL("rust-tests.mjs", import.meta.url)), ...more, "--", "--workspace"];
+  const env = { ...process.env, HOME: root, PATH: join(root, "bin") + delimiter + process.env.PATH };
+  const { status, stdout, stderr } = spawnSync(process.execPath, args, { env, encoding: "utf8" });
+  return { status, said: stdout + stderr };
+}
+
+test("one that fails is named with what it said, and the others are counted", () => {
+  const { status, said } = run({ one: { good: "echo quiet", bad: "echo why it broke; false" }, two: { fine: "true" } });
+  assert.equal(status, 1);
+  assert.match(said, /^test bad \.\.\. FAILED\n---- one bad stdout ----\nwhy it broke$/m);
+  assert.match(said, /^failures:\n {4}one bad$/m);
+  assert.doesNotMatch(said, /quiet/);
+  assert.deepEqual(said.match(/^test result: .*?ignored/gm), ["test result: FAILED. 2 passed; 1 failed; 2 ignored"]);
+});
+
+test("one that passes says why it was not tried, and all it said if somebody wants that", () => {
+  const programs = { one: { good: "echo 'Not tried: no systemd here'; echo quiet" } };
+  const { status, said } = run(programs);
+  assert.equal(status, 0);
+  assert.match(said, /^---- one good stdout ----\nNot tried: no systemd here$/m);
+  assert.doesNotMatch(said, /quiet/);
+  assert.match(run(programs, "--verbose").said, /quiet/);
+});
+
+test("one that dies does not pass, also after its last word, and neither does one that never ran", () => {
+  const never = "true); echo 'test result: ok. 0 passed; 0 failed;'; exit 0; (true";
+  const late = "true); echo 'test result: ok. 1 passed; 0 failed;'; exit 3; (true";
+  const { status, said } = run({ one: { dies: "true); kill -9 $$; (true", late, never, fine: "true" } });
+  assert.equal(status, 1);
+  assert.match(said, /It ended with SIGKILL\./);
+  assert.match(said, /^test result: FAILED\. 1 passed; 3 failed/m);
+});
+
+test("what took the longest last time comes first, and nothing stays behind", () => {
+  const programs = { one: { short: "true", long: "sleep 0.3", middle: "sleep 0.1" }, two: { left_out: "false" } };
+  assert.equal(run(programs, "--at-once", "1", "--without", "two").status, 0);
+  rmSync(join(root, "order"));
+  run(programs, "--at-once", "1", "--without", "two");
+  assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n"), ["long", "middle", "short"]);
+  assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
+});
+
+test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
+  const began = Date.now();
+  const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });
+  assert.equal(status, 0, said);
+  assert(Date.now() - began < 4000);
+});
+
+test("no test at all is no pass", () => {
+  assert.equal(run({}).status, 1);
+});
+
+test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
+  const hangs = `echo so far; sleep 60 & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
+  const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1");
+  assert.equal(status, 1);
+  assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
+  assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
+  assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
+});
+
+test("the times of last time can be missing, empty or impossible to keep", () => {
+  const cache = join(root, ".cache/orchard");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, "rust-tests.json"), "null");
+  assert.equal(run({ one: { good: "true", fine: "true" } }).status, 0);
+  rmSync(join(root, ".cache"), { recursive: true });
+  writeFileSync(join(root, ".cache"), "");
+  const { status, said } = run({ one: { good: "true", bad: "false" } });
+  assert.equal(status, 1);
+  assert.match(said, /^test result: FAILED\. 1 passed; 1 failed/m);
+  assert.match(said, /could not be kept for the next time/);
+});
+
+test("a program that another build replaces is waited for", () => {
+  atMetadata = `mv "${root}/orchard" "${root}/away"; (sleep 0.3; mv "${root}/away" "${root}/orchard") > /dev/null 2>&1 &`;
+  assert.equal(run({ one: { good: '[ -x "$ORCHARD_OWN_PROGRAMS/orchard" ]' } }).status, 0);
+});

@@ -625,7 +625,7 @@ impl OwnerDesk for Orchard {
         kind: &str,
         look: LookAtOverride,
     ) -> Reply<OverrideLook> {
-        self.would_change(kind, &look.text).await
+        self.would_change(kind, look.text.as_deref()).await
     }
 
     async fn set_override(&self, owner: &str, kind: &str, new: SetOverride) -> Reply<Kinds> {
@@ -920,7 +920,7 @@ impl OwnerDesk for Orchard {
             return Ok(unknown(why));
         }
         let now = self.store.now().await?;
-        let known = match self.tools.left(account) {
+        let known = match self.tools.left(account, &now) {
             Ok(known) => known,
             Err(why) => return Ok(unknown(&why)),
         };

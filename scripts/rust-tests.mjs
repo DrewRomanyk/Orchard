@@ -1,0 +1,170 @@
+// Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first:
+//
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--verbose] -- <which, as for cargo test>
+//
+// It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
+// said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
+// example because a test hangs, reads which ones still ran.
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, homedir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const { values: flags, positionals: which } = parseArgs({
+  allowPositionals: true,
+  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] }, verbose: { type: "boolean" } },
+});
+const atOnce = Number(flags["at-once"] ?? availableParallelism());
+if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
+
+const ask = (command, args, stderr = "pipe") => execFileSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", stderr] });
+const built = ask("cargo", ["test", "--no-run", "--locked", "--message-format=json", ...which], "inherit")
+  .split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line)).filter(one => one.executable);
+const target = JSON.parse(ask("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"])).target_directory;
+
+const temporary = join(target, "tmp");
+mkdirSync(temporary, { recursive: true });
+for (const name of readdirSync(temporary)) {
+  const [, pid] = /^rust-tests-(\d+)$/.exec(name) ?? [];
+  if (pid && !runs(Number(pid))) rmSync(join(temporary, name), { recursive: true });
+}
+const own = join(temporary, `rust-tests-${process.pid}`);
+mkdirSync(own);
+process.on("exit", () => rmSync(own, { recursive: true, force: true }));
+
+function runs(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+// A Mac looks through each new program before its first start, so these are taken once and not by each test.
+for (const { executable } of built.filter(one => !one.profile.test)) {
+  const to = join(own, basename(executable));
+  // Another build can replace one, and then it is missing for a moment.
+  for (const end = Date.now() + 10_000; ;) {
+    try {
+      if (process.platform === "darwin") copyFileSync(executable, to, constants.COPYFILE_FICLONE);
+      else linkSync(executable, to);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT" || Date.now() > end) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
+
+// Beside the worktrees of a computer, because a new one would not know what is long.
+const last = join(homedir(), ".cache/orchard/rust-tests.json");
+const before = (() => {
+  try {
+    return JSON.parse(readFileSync(last, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
+})();
+
+const programs = built.filter(one => one.profile.test && !flags.without.includes(one.target.name)).map(({ executable, target, manifest_path }) => {
+  const names = (...more) => ask(executable, ["--list", "--format", "terse", ...more]).split("\n")
+    .filter(line => line.endsWith(": test")).map(line => line.slice(0, -": test".length));
+  const ignored = new Set(names("--ignored"));
+  const tests = names().filter(name => !ignored.has(name));
+  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size };
+});
+const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` })));
+// One that nobody has timed yet can be long.
+tests.sort((a, b) => (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
+
+const from = performance.now();
+const waiting = [...tests], running = new Map();
+let stopped;
+function signal(name) {
+  for (const { pid } of [...running.values()].filter(child => child.pid)) {
+    try {
+      process.kill(-pid, name);
+    } catch (error) {
+      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+    }
+  }
+}
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(name, () => {
+    stopped = name;
+    waiting.length = 0;
+    signal("SIGTERM");
+    setTimeout(() => signal("SIGKILL"), 2000).unref();
+  });
+}
+async function work() {
+  for (let test; (test = waiting.shift());) await run(test);
+}
+
+function run(test) {
+  const began = performance.now();
+  // In a file, because something that a test leaves behind can hold a pipe open for good.
+  const file = join(own, `${tests.indexOf(test)}.out`), out = openSync(file, "a");
+  const { executable, folder } = test.program;
+  const child = spawn(executable, ["--exact", test.name, "--show-output"], {
+    // In a group of its own, so that stopping it also reaches what it started.
+    cwd: folder, stdio: ["ignore", out, out], detached: true,
+    env: { ...process.env, CARGO_MANIFEST_DIR: folder, ORCHARD_OWN_PROGRAMS: own },
+  });
+  closeSync(out);
+  running.set(test, child);
+  return new Promise((done) => {
+    child.on("error", error => done(error.message));
+    child.on("exit", (code, signal) => done(code ?? signal));
+  }).then((ended) => {
+    running.delete(test);
+    test.said = readFileSync(file, "utf8");
+    rmSync(file);
+    // A wrong name would pass too, with no test at all.
+    test.passed = ended === 0 && /^test result: ok\. 1 passed;/m.test(test.said);
+    // Counted once, by the last line of all.
+    test.said = test.said.replace(/^test result: .*\n(?![^]*^test result: )/m, "").trim();
+    test.took = (performance.now() - began) / 1000;
+    test.isCut = !test.passed && stopped !== undefined;
+    if (!test.passed) test.said += test.isCut ? `\nIt still ran after ${test.took.toFixed(1)} s, when ${stopped} came.` : `\nIt ended with ${ended}.`;
+  });
+}
+await Promise.all(Array.from({ length: atOnce }, work));
+
+const ran = tests.filter(test => test.took !== undefined);
+for (const program of programs) {
+  const its = ran.filter(test => test.program === program);
+  // In the words of cargo, which others read.
+  console.log(`     Running ${program.source} (${relative(root, program.executable)})`);
+  for (const test of its) {
+    if (!test.passed) console.log(`test ${test.name} ... FAILED`);
+    const tells = test.passed && !flags.verbose ? test.said.split("\n").filter(line => line.includes("Not tried: ")).join("\n") : test.said;
+    if (tells) console.log(`---- ${test.is} stdout ----\n${tells}`);
+  }
+}
+const failed = ran.filter(test => !test.passed);
+const ignored = programs.reduce((all, one) => all + one.ignored, 0);
+const longest = ran.toSorted((a, b) => b.took - a.took).slice(0, 5);
+console.log(`\nThe longest: ${longest.map(test => `${test.is} ${test.took.toFixed(1)} s`).join(", ")}`);
+const names = (some) => some.map(test => "    " + test.is).join("\n");
+const [cut, wrong] = [failed.filter(test => test.isCut), failed.filter(test => !test.isCut)];
+if (wrong.length > 0) console.log(`\nfailures:\n${names(wrong)}`);
+if (stopped) console.log(`\n${stopped} stopped this. ${tests.length - ran.length} never began. These still ran:\n${names(cut)}`);
+const isGood = !stopped && failed.length === 0 && tests.length > 0;
+console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; 0 filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
+process.exitCode = isGood ? 0 : 1;
+
+if (!stopped) {
+  const took = Object.fromEntries(ran.map(test => [test.is, Number(test.took.toFixed(2))]));
+  const written = `${last}.${process.pid}`;
+  try {
+    mkdirSync(dirname(last), { recursive: true });
+    writeFileSync(written, JSON.stringify({ ...before, ...took }));
+    renameSync(written, last);
+  } catch (error) {
+    console.error(`How long each took could not be kept for the next time: ${error.message}`);
+  }
+}

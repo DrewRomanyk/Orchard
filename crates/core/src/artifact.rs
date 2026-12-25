@@ -430,6 +430,32 @@ pub enum Test {
 }
 
 impl Condition {
+    pub fn fits(&self, fields: &[Titled]) -> Result<(), String> {
+        if let Of::Part(name) = &self.of {
+            let states = PartState::ALL.map(PartState::name);
+            return match &self.test {
+                Test::Is(Value::Text(state)) if states.contains(&&**state) => Ok(()),
+                _ => Err(format!(
+                    "“{name}” is missing, running, passed, failed or skipped, and nothing else."
+                )),
+            };
+        }
+        let field = titled(fields, &self.of);
+        let Some(one) = field.filter(|one| one.field.of.is_closed()) else {
+            return Err(format!("{} cannot be a condition.", self.of.name()));
+        };
+        let fits = match (one.field.of, &self.test) {
+            (Type::Number, Test::AtLeast(_) | Test::AtMost(_) | Test::Is(Value::Number(_))) => true,
+            (Type::YesNo, Test::Is(Value::YesNo(_))) => true,
+            (Type::Choice, Test::Is(Value::Text(value))) => one.values.contains(value),
+            _ => false,
+        };
+        match fits {
+            true => Ok(()),
+            false => Err(format!("{} cannot be compared with this.", one.title)),
+        }
+    }
+
     /// `None` if nobody knows it now. That is no yes.
     pub fn holds(&self, now: &Values) -> Option<bool> {
         let value = now.get(&*self.of.key())?;
@@ -869,27 +895,7 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
         return Err("Nothing happens by itself without a condition.".into());
     }
     for condition in &choice.conditions {
-        if let Of::Part(name) = &condition.of {
-            let states = PartState::ALL.map(PartState::name);
-            if !matches!(&condition.test, Test::Is(Value::Text(state)) if states.contains(&&**state))
-            {
-                return Err(format!("{name} cannot be compared with this."));
-            }
-            continue;
-        }
-        let field = titled(fields, &condition.of);
-        let Some(one) = field.filter(|one| one.field.of.is_closed()) else {
-            return Err(format!("{} cannot be a condition.", condition.of.name()));
-        };
-        let fits = match (one.field.of, &condition.test) {
-            (Type::Number, Test::AtLeast(_) | Test::AtMost(_) | Test::Is(Value::Number(_))) => true,
-            (Type::YesNo, Test::Is(Value::YesNo(_))) => true,
-            (Type::Choice, Test::Is(Value::Text(value))) => one.values.contains(value),
-            _ => false,
-        };
-        if !fits {
-            return Err(format!("{} cannot be compared with this.", one.title));
-        }
+        condition.fits(fields)?;
     }
     if let Some(other) = (choice.input.keys()).find(|n| !inputs.iter().any(|i| i.name == **n)) {
         return Err(format!("It has no input {other}."));

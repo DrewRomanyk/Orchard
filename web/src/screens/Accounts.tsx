@@ -13,6 +13,7 @@ import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
+import { hasLimits } from "./whatIsLeft.ts";
 
 export function AccountsPage() {
   return (
@@ -98,8 +99,8 @@ function Row({ account }: { account: Account }) {
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
           : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
         ["Budget", budgetWord[account.budget]],
-        // A script has no limits, and a tool that is not ready is not asked.
-        ...((account.available || account.limit) && account.kind !== "stand_in" ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
+        // A tool that is not ready is not asked.
+        ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
       ]} />}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <RiskOf account={account} />

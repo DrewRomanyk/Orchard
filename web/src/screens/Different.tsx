@@ -3,6 +3,7 @@ import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Kind, KindOverride, Kinds, LookAtOverride, OverrideLook, OverrideProblem, RemoveOverride, SetOverride } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { DialogFooter } from "../components/dialog.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
 import { fromWord, valueSaid } from "../ui/kinds.ts";
@@ -11,6 +12,7 @@ import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
+import { useEarly } from "./ActOn.tsx";
 
 // What is different for the owner at a kind: one text that Orchard keeps, and the yes to exactly that text.
 
@@ -33,32 +35,36 @@ export function DifferentNow({ of: { changes, rests, unusedPlaces } }: { of: Kin
   );
 }
 
-/** First what a text would change, then the yes to it. Whatever was seen of another text or another kind counts for nothing. */
-export function LookThenYes({ kind, text, off, sent, say, done, children }: {
-  kind: Kind; text: string; off?: string | undefined; sent: string; say: string; done?: () => void; children: ReactNode;
+/**
+ * First what a text would change, then the yes to it. Without a text, all of it goes. Whatever was seen of another text or
+ * another kind counts for nothing.
+ */
+export function LookThenYes({ kind, text, off, sent, say, done, inDialog, children }: {
+  kind: Kind; text: string | undefined; off?: string | undefined; sent: string; say: string; done?: () => void; inDialog?: boolean; children: ReactNode;
 }) {
-  const about = JSON.stringify([text, kind.shown, kind.override?.number]);
+  const about = JSON.stringify([text ?? null, kind.shown, kind.override?.number]);
   const [seen, see] = useState<{ about: string; look: OverrideLook }>();
   const look = useChange();
   const shown = useNothingShown();
   const now = seen?.about === about ? seen.look : undefined;
+  const next = now && !now.problems.length ? <Yes key={about} kind={kind} text={text} look={now} sent={sent} say={say} done={done}>{children}</Yes> : (
+    <Act look={text === undefined ? "stop" : "go"} change={look} shown={shown} off={off} sending="Looking…" onAct={() => void look.send<OverrideLook, LookAtOverride>(`${paths.kind(kind.id)}/override/look`, text === undefined ? {} : { text }, {
+      say: ({ problems }) => (problems.length ? "Orchard cannot take this" : "Nothing is different yet. Read what would change."), done: (answer) => see({ about, look: answer }), focus: `would ${kind.id}`,
+    })}>{text === undefined ? "Take all of it away…" : "See what would change"}</Act>
+  );
   return (
     <>
-      {now && <Would of={now} />}
-      {now && !now.problems.length ? <Yes key={about} kind={kind} text={text} look={now} sent={sent} say={say} done={done}>{children}</Yes> : (
-        <Act look="go" change={look} shown={shown} off={off} sending="Looking…" onAct={() => void look.send<OverrideLook, LookAtOverride>(`${paths.kind(kind.id)}/override/look`, { text }, {
-          say: ({ problems }) => (problems.length ? "Orchard cannot take this" : "Nothing is different yet. Read what would change."), done: (answer) => see({ about, look: answer }),
-        })}>See what would change</Act>
-      )}
+      {now && <Would id={`would ${kind.id}`} of={now} none={text === undefined ? `Then “${kind.title}” is as it came.` : "Nothing would be different."} />}
+      {inDialog ? <DialogFooter className="justify-start">{next}</DialogFooter> : next}
     </>
   );
 }
 
-function Would({ of: { problems, changes, atOnce } }: { of: OverrideLook }) {
-  if (problems.length) return <div role="alert" className="note bad grid gap-1"><p className="font-semibold">Orchard cannot take this:</p><Sentences of={problems.map(problem)} /></div>;
+function Would({ id, of: { problems, changes, atOnce }, none }: { id: string; of: OverrideLook; none: string }) {
+  if (problems.length) return <div role="alert" id={id} tabIndex={-1} className="note bad grid gap-1"><p className="font-semibold">Orchard cannot take this:</p><Sentences of={problems.map(problem)} /></div>;
   return (
-    <section aria-label="What would change" className="grid gap-2 rounded-md bg-muted px-3 py-2.5">
-      {changes.length ? <><p className="font-semibold">This is different for you then:</p><Sentences of={changes} /></> : <p>Nothing would be different.</p>}
+    <section aria-label="What would change" id={id} tabIndex={-1} className="grid gap-2 rounded-md bg-muted px-3 py-2.5">
+      {changes.length ? <><p className="font-semibold">This is different for you then:</p><Sentences of={changes} /></> : <p><Inert text={none} /></p>}
       {atOnce.length > 0 && (
         <>
           <p className="font-semibold">Something would happen right after your yes, without another tap, at:</p>
@@ -69,13 +75,15 @@ function Would({ of: { problems, changes, atOnce } }: { of: OverrideLook }) {
   );
 }
 
-function Yes({ kind, text, look, sent, say, done, children }: { kind: Kind; text: string; look: OverrideLook; sent: string; say: string; done: (() => void) | undefined; children: ReactNode }) {
+function Yes({ kind, text, look, sent, say, done, children }: { kind: Kind; text: string | undefined; look: OverrideLook; sent: string; say: string; done: (() => void) | undefined; children: ReactNode }) {
   const change = useChange();
   const shown = useShown({ text, look, files: kind.shown, after: kind.override?.number ?? 0 }, { text: "the text", look: "what it would change", files: "the files of its kind", after: "what is different for you" });
+  const then = { say, shows: paths.read.kinds, sent, ...(done && { done }), focus: `kind-${kind.id}` };
+  const early = useEarly(true);
   return (
-    <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Kinds, SetOverride>(`${paths.kind(kind.id)}/override`, { text: was.text, after: was.after, files: was.files }, {
-      say, shows: paths.read.kinds, sent, ...(done && { done }), focus: `kind-${kind.id}`,
-    })}>{children}</Act>
+    <Act look={text === undefined ? "stop" : "go"} change={change} shown={shown} off={early} onAct={({ text: its, after, files }) => void (its === undefined
+      ? change.send<Kinds, RemoveOverride>(`${paths.kind(kind.id)}/override/remove`, { after, files }, then)
+      : change.send<Kinds, SetOverride>(`${paths.kind(kind.id)}/override`, { text: its, after, files }, then))}>{children}</Act>
   );
 }
 
@@ -112,18 +120,12 @@ export function Different({ kind }: { kind: Kind }) {
         {draft !== undefined && override && <Button variant="ghost" onClick={() => set(undefined)}>Back to what counts now</Button>}
       </div>
       <LookThenYes kind={kind} text={text} sent={key} say="This is different for you from now on" off={!text.trim() ? "Write or choose a text first." : text === override?.text ? "This counts already." : undefined}>Use this from now on</LookThenYes>
-      {override && <Remove kind={kind} override={override} />}
-    </>
-  );
-}
-
-function Remove({ kind: { id, title }, override: { number } }: { kind: Kind; override: KindOverride }) {
-  const change = useChange();
-  const shown = useShown({ number }, { number: "what is different for you" });
-  return (
-    <>
-      <p>Without it, everything about “<Inert text={title} />” is as it came. What you chose for a project, a task or one artifact stays.</p>
-      <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Kinds, RemoveOverride>(`${paths.kind(id)}/override/remove`, { after: was.number }, { say: `“${title}” is as it came again`, shows: paths.read.kinds, focus: `kind-${id}` })}>Take all of it away</Act>
+      {override && (
+        <>
+          <p>Without it, everything about “<Inert text={kind.title} />” is as it came. What you chose for a project, a task or one artifact counts again as you chose it.</p>
+          <LookThenYes kind={kind} text={undefined} sent={key} say={`“${kind.title}” is as it came again`}>Take all of it away</LookThenYes>
+        </>
+      )}
     </>
   );
 }

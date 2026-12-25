@@ -2,12 +2,15 @@
 //! again. The kind, its program and the workers are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
+mod cuts;
+#[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     artifact::{Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},

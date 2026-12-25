@@ -621,7 +621,7 @@ impl Orchard {
             can: known.map_or_else(Vec::new, |known| {
                 actions(known, known.actions_at(&whole.artifact))
             }),
-            actions: self.actions_here(id).await?,
+            actions: self.actions_here(known, there).await?,
             rules: self.rules_at(known, there).await?,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),

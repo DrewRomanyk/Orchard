@@ -1,13 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ActOnArtifact, Artifact, ArtifactAction, ArtifactEntry, DeclineAction, InputValue, Kind, KindAction, KindInput, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { openRequest, requestNeedsYou, requestSaid } from "../ui/asked.ts";
-import { changesSaid, clean, fixedNow, fromWord, impossible, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
+import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
@@ -31,21 +31,29 @@ export interface Question {
 
 export const keyOf = (artifact: Artifact, { action, from, againOf, after }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? after ?? ""}`;
 
-export function AskToAct({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void }) {
+export function AskToAct({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void; tell: (came: string) => void }) {
+  const opened = question !== undefined;
+  const from = useRef<Element>(null);
+  useLayoutEffect(() => { if (opened) from.current = document.activeElement; }, [opened]);
   return (
-    <Dialog open={question !== undefined} onOpenChange={(open) => {
+    <Dialog open={opened} onOpenChange={(open) => {
       if (open) return;
       question?.answered?.({ state: "declined", says: "" });
       close();
     }}>
-      <DialogContent className="max-w-lg">
-        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} />}
+      <DialogContent className="max-w-lg" finalFocus={() => {
+        // A draft goes away with its button once it is sent.
+        if (from.current?.isConnected) return true;
+        document.getElementById("artifact")?.focus({ preventScroll: true });
+        return false;
+      }}>
+        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} tell={tell} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: Kind; question: Question; close: () => void }) {
+function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question; close: () => void; tell: (came: string) => void }) {
   const { action, from, againOf, answered } = question;
   const draft = typeof from === "string" ? undefined : from;
   const key = keyOf(artifact, question);
@@ -71,6 +79,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
   const fixed = fixedNow(action, artifact.version);
   const afterwards = changesSaid(action.changes, [...named(sent, action.input, artifact), ...fixed.map(({ name, value, valueTitle }) => ({ name, value: valueTitle ?? value }))], [...action.input, ...fixed.map(asInput)]);
   const early = useEarly(answered !== undefined);
+  const became = ({ state, says = "" }: ArtifactAction) => (state === "did" ? says || `Done: ${action.title}` : state === "asked" ? `“${action.title}” was asked for. It is not done yet.` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened.");
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
     <>
@@ -81,6 +90,7 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
         </DialogDescription>
       </DialogHeader>
       {draft?.why && <p className="border-l-3 border-input pl-3"><Quote text={draft.why} /></p>}
+      {draft && <SameAs draft={draft} />}
       {againOf !== undefined && <p className="note bad">Nobody knows whether the last try happened. If it did, this does it a second time.</p>}
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
       <Facts rows={[
@@ -92,31 +102,34 @@ function Asked({ artifact, kind, question, close }: { artifact: Artifact; kind: 
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
           {action.later && <li>{action.from.later === undefined ? "It can take its time, such as in a line." : "This only asks for it."} {action.later.part !== undefined ? <>Orchard follows “<Inert text={action.later.part} />” and says how it went.</> : "Orchard goes on looking and says how it went."}</li>}
           {action.standsInFor && <li>It takes the place of “<Inert text={action.standsInFor} />”.</li>}
+          {notSo(action, artifact).map((one) => <li key={one}><b className="font-semibold"><Inert text={one} /></b></li>)}
           {action.unprotected && <li><Inert text={action.unprotected} /></li>}
           {action.risk && <li><Inert text={action.risk} /></li>}
           <li className="text-muted-foreground"><Inert text={action.protects} /></li>
         </ul>],
       ]} />
-      <div className="flex flex-wrap items-start gap-2.5">
+      <DialogFooter className="justify-start">
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Asking its program…" late="Its program is still at work…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading: seen.reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
           }, {
-            say: ({ state, says = "" }) => (state === "did" ? says || `Done: ${action.title}` : state === "asked" ? `“${action.title}” was asked for. It is not done yet.` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened. Look at it below."), sent: key,
-            done: ({ state, says = "" }) => {
+            say: became, sent: key,
+            done: (ended) => {
+              const { state, says = "" } = ended;
+              tell(became(ended));
               answered?.(state === "asked" ? { state, says: says || "It was asked for, and is not done yet." } : { state: state === "did" || state === "refused" ? state : "unsure", says });
               close();
-            }, focus: "happened",
+            },
           })}><Inert text={action.title} /></Act>
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
-      </div>
+      </DialogFooter>
     </>
   );
 }
 
-/** A panel chooses when its question comes. A tap that was meant for what stood there before must not be the yes. */
-function useEarly(panel: boolean): string | undefined {
-  const [early, setEarly] = useState(panel);
+/** For a yes that comes without the owner choosing when, or right where they tapped. A tap that was meant for what stood there before must not be the yes. */
+export function useEarly(itself: boolean): string | undefined {
+  const [early, setEarly] = useState(itself);
   useEffect(() => {
     if (!early) return undefined;
     const timer = setTimeout(() => setEarly(false), 700);
@@ -161,6 +174,8 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
     return entry ? `${entry.by ?? "Somebody"} wrote: “${entry.text}”` : `${field?.title ?? of?.fixed.find((one) => one.name === name)?.title ?? name}: ${valueSaid(field, value)}`;
   }).join(" · ");
 
+const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undefined ? null : <p className="note"><b>{whoProposed(draft)} wrote words that do the same as “<Inert text={draft.sameAs} />”.</b></p>);
+
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
 export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
@@ -169,11 +184,12 @@ export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction;
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
       <div className="grid gap-0.5">
-        <h3 id={`draft-${draft.id}`} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
+        <h3 id={`draft-${draft.id}`} tabIndex={-1} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
         <p className="text-sm text-muted-foreground">{draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} /></p>
       </div>
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
+      <SameAs draft={draft} />
       <div className="flex flex-wrap items-start gap-2.5">
         {action && <Button onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
         <Dismiss draft={draft} />
@@ -190,14 +206,14 @@ export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction
   const change = useChange();
   const shown = useShown({ id: action.id }, { id: "the action" });
   const settle = (yes: boolean) => ({ id }: { id: string }) => {
-    void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen", focus: "happened" });
+    void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen" });
   };
   const request = action.state === "asked" ? action.request : undefined;
   const failed = request?.state === "failed";
   const again = failed ? { after: action.id } : { againOf: action.id };
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
-      <h3 id={`unsure-${action.id}`} className="text-lg font-semibold">{failed ? <>It failed, and there is no try left: <Inert text={action.title} /></> : <>Did it happen: <Inert text={action.title} />?</>}</h3>
+      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <>It failed, and there is no try left: <Inert text={action.title} /></> : <>Did it happen: <Inert text={action.title} />?</>}</h3>
       {request ? <><p><Inert text={`It ${requestSaid(request)}.`} />{!failed && " An answer that comes later still counts."}</p><CameOf request={request} kind={kind} version={action.version} open={open} /></> : <p>Its program ended without an answer. Orchard does not try it again by itself. Look there, and say what you see.{action.says && <> It said: <Quote text={action.says} /></>}</p>}
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>

@@ -1308,7 +1308,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetOverride",
             json!({"requestId": "1", "text": OVERRIDE, "after": 1, "files": "f1"}),
         ),
-        ("RemoveOverride", json!({"requestId": "1", "after": 2})),
+        (
+            "RemoveOverride",
+            json!({"requestId": "1", "after": 2, "files": "f1"}),
+        ),
         (
             "ConfirmPlace",
             json!({"requestId": "1", "place": "shop/new"}),
@@ -2293,6 +2296,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
         request: Some(asked_outside(AskedState::Failed)),
+        same_as: Some(s("Give it to everybody")),
     }
 }
 
