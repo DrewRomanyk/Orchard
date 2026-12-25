@@ -382,6 +382,22 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host.stop();
 }
 
+#[test]
+fn a_run_through_a_plugin_does_not_end_without_its_brief() {
+    let shop = Workshop::new("yes", "hang\n");
+    let task = shop.begin();
+    let view = shop.host.until_status(&task, "Implement", "working");
+    let done = json!({ "summary": "Done", "gaps": [] });
+    ends_only_with_its_brief(
+        &shop.place,
+        phase(&view, "Implement"),
+        "finish_phase",
+        &done,
+    );
+    shop.host.until_status(&task, "Implement", "result");
+    shop.host.stop();
+}
+
 /// An update is a new build beside the old one, or a folder with another name.
 #[test]
 fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
@@ -1532,7 +1548,8 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
     let dark = json!({ "proves": "yes", "blind": true });
     behaves(&shop.place, &dark);
     shop.until_said(&task, lost);
-    behaves(&shop.place, &json!({ "proves": "yes" }));
+    // It may say in both ways that it does not know which model it asked for.
+    behaves(&shop.place, &json!({ "proves": "yes", "asked": null }));
     shop.until_said(&task, "Orchard sees this agent again.");
     behaves(&shop.place, &dark);
     let began = Instant::now();
@@ -1540,6 +1557,14 @@ fn each_time_that_orchard_loses_sight_of_an_agent_is_told() {
         assert!(began.elapsed().as_secs() < 20, "{}", shop.log(&task));
         std::thread::sleep(Duration::from_millis(100));
     }
+    // A line that nobody can read is told as well, with the reason.
+    behaves(&shop.place, &json!({ "proves": "yes", "model": 5 }));
+    shop.until_said(
+        &task,
+        "does not say how this agent is. That does not end it",
+    );
+    let log = shop.log(&task);
+    assert!(log.contains("Orchard cannot read its answer."), "{log}");
     shop.host.stop();
 }
 

@@ -481,14 +481,48 @@ told! {
         news_left_out: i64,
         /// Only for a Lead or in a thread. What the owner and its agents wrote, oldest first.
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        conversation: Vec<LeadMessage>,
+        conversation: Vec<TalkLine>,
         /// How many are left out. In a thread, one that waits can stand before them.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_left_out: i64,
         /// How many newer ones of the owner wait until these are answered.
         #[serde(skip_serializing_if = "is_zero")]
         conversation_more: i64,
+        /// Only for a Lead. The threads that the owner handed over in that conversation.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<ThreadToRead>,
     }
+
+    /// What the owner or one of these agents wrote. It names a thread only by its ID, because the
+    /// thread's own words stand in `threads`, where a note says how to take them.
+    struct TalkLine {
+        n: i64,
+        from: With,
+        by: String,
+        at: String,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<TalkState>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thread: Option<HandedThread>,
+    }
+
+    struct HandedThread { thread_id: Id, newest: i64, }
+
+    /// A talk of the owner with an agent that knows no project.
+    struct ThreadToRead {
+        thread_id: Id,
+        /// What it is, before the agent reads it.
+        note: &'static str,
+        /// Oldest first. Empty if nothing of it fitted beside the other threads.
+        messages: Vec<ThreadLine>,
+        /// How many older ones are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        left_out: i64,
+    }
+
+    /// Not called `from`, because an entry with that is what the owner says to this Lead.
+    struct ThreadLine { who: Speaker, at: String, text: String, }
 
     struct Handed {
         #[serde(flatten)]
@@ -871,6 +905,7 @@ taken! {
         workflow: String,
         initiative: Option<Id>,
         flag: Option<String>,
+        thread: Option<Id>,
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,

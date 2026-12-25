@@ -4,7 +4,7 @@ import { Inert } from "../text/Text.tsx";
 import type { Change } from "../ui/use.ts";
 import { accountsChanged, terms } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
-import { Send, type Partner, type Written } from "./Talk.tsx";
+import { Send, type HandedOver, type Partner, type Written } from "./Talk.tsx";
 
 // The Lead of a project, as whom the owner writes to.
 
@@ -24,12 +24,12 @@ export function Starts({ account }: { account: Account }) {
 }
 
 /** Sends a message to the Lead, or without a text only starts it for those that have no answer. */
-export function ToLead({ project, paused, lead, talk, written, focus, change }: {
-  project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change;
+export function ToLead({ project, paused, lead, talk, written, focus, change, thread, next }: {
+  project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; written?: Written; focus: string; change: Change; thread?: HandedOver; next?: () => void;
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} payer={{
+    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} payer={{
       account,
       facts: { accounts: account ? [terms(account)] : [] },
       // What a start costs is nothing to a message that starts none. Another account is another reader.

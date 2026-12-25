@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 /** The owner has to do something first. */
 export class Missing extends Error {}
 
-// Omnigent changes what it says from one version to the next.
+// Omnigent changes what it says from one version to the next, and Codex could change what keeps an
+// agent in its sandbox. Another version belongs here only after journeys/real-omnigent.rs passed with it.
 const OMNIGENT = "0.27.0";
+export const CODEX = "0.180.0";
 const TMUX = "/usr/bin/tmux";
 export const LAUNCHER = realpathSync(fileURLToPath(new URL("./inside.sh", import.meta.url)));
 

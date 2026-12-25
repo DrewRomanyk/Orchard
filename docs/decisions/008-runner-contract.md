@@ -233,7 +233,7 @@ The owner wants T3 Code to run the agents soon. So the Lead moved a run through 
 | e | The Host starts such a run and follows it. Like a built-in one it has no time limit, and the owner stops it. What the product waits for stands in the log, with the place to settle it. A whole run goes through [a plugin that starts the stand-in](../../journeys/run-through-a-plugin.rs). **Done.** | c, d |
 | f | The owner accepts `detached` once for an account, with its date, and can [take it back](#settled-for-now). It frees the place only after the last lines are in. **Done.** | c |
 | g | [The plugin for T3 Code](../../runners/t3-code/README.md). **Written,** tried with a stand-in agent only. | a |
-| h | [The plugin for Omnigent](../../runners/omnigent/README.md), a trial on Linux with one Codex in a closed room. **Begun:** it shows its account and its room, and starts nothing. | a, and the room |
+| h | [The plugin for Omnigent](../../runners/omnigent/README.md), a trial on Linux with one Codex in a closed room. **Begun:** it starts, watches and ends a run with a made-up model. What the agent does stands only in Omnigent. | a, and the room |
 
 #### What the owner agrees to
 

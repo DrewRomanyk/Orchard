@@ -74,9 +74,15 @@ pub use sendings::{
 };
 pub use sessions::Role;
 pub use sqlx::Error;
-pub use talk::{Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView};
-pub use tasks::{Approve, NewPhase, NewTask, Published};
-pub use threads::{Finds, Folder, FolderRead, NewFolder, ReadAt, ThreadView};
+pub use talk::{
+    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WithThread,
+    Word,
+};
+pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
+pub use threads::{
+    Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
+    ReadAt, ThreadView,
+};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
@@ -138,7 +144,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-const VERSION: i64 = 36;
+const VERSION: i64 = 37;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

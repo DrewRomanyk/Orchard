@@ -29,6 +29,8 @@ class Bench:
 
     account = None
     patience = 5
+    # Its agents run only in a room that Orchard builds, so they end with it.
+    lives_in_a_room = False
     # A first message for each agent that a case needs.
     agents = {}
 
@@ -38,6 +40,9 @@ class Bench:
 
     def command(self):
         raise NotImplementedError
+
+    def close_room(self, files):
+        """Orchard ends the room of a run before each stop. This is for a bench with agents in it."""
 
     def is_waiting(self, since):
         """Whether the call that was sent then waits by now. This is only a guess, for a bench
@@ -165,6 +170,8 @@ class World:
     def send(self, call, run=True, **fields):
         if call == "go" and self.has_rooms:
             self.open_room()
+        if call == "stop" and "room" in self.calls:
+            self.bench.close_room(self.files)
         request = {"call": call, **(self.run if run else {}), **fields}
         process = Call(self.bench, request)
         self.processes.append(process)
@@ -447,7 +454,8 @@ class RunnerCases(unittest.TestCase):
                 self.assertEqual(world.look()["is"], "unseen")
                 self.assertNotEqual(world.ask("go")["is"], "started")
                 self.assertEqual(world.close()["left"], "unknown")
-                self.assertEqual((world.bench.starts(), world.bench.running()), (2, 2))
+                alive = 1 if world.bench.lives_in_a_room else 2
+                self.assertEqual((world.bench.starts(), world.bench.running()), (2, alive))
 
     # Ending.
 
@@ -519,8 +527,9 @@ class RunnerCases(unittest.TestCase):
         world = self.world().begin()
         world.bench.cut()
         self.assertEqual(world.look()["is"], "unseen")
-        self.assertEqual(world.close()["left"], "unknown")
         self.assertGreater(world.bench.running(), 0)
+        self.assertEqual(world.close()["left"], "unknown")
+        self.assertEqual(world.bench.running() == 0, world.bench.lives_in_a_room)
         world.bench.mend()
         self.assertEqual(world.until("working", "over")["is"], "seen")
 
@@ -543,11 +552,14 @@ class RunnerCases(unittest.TestCase):
         for agent in ("works", "limited"):
             with self.subTest(agent=agent):
                 world = self.world(agent).begin()
+                before = world.look()
                 world.bench.restart_product()
                 now = world.until("working", "over")
                 if now["state"]["is"] == "working":
                     self.assertNotEqual(world.can["goesOn"], "no", "The owner was told that it never does")
-                    self.assertIn("problem", [line["kind"] for line in now["lines"]])
+                    # Something can have stood there before, and that says nothing about this.
+                    new = world.look(after=before.get("next"))["lines"]
+                    self.assertIn("problem", [line["kind"] for line in new])
                     self.assertTrue(world.bench.agent_has_tools())
                     self.assertFalse(world.bench.another_session_has_tools())
                 alive = int(now["state"]["is"] == "working")

@@ -298,6 +298,15 @@ class Goes_on_in_silence(Runner):
         return super().seen(state, [one for one in lines if "kind" not in one], *args, **more)
 
 
+class Has_said_it_before(Runner):
+    """Its first line says that this can happen, and then nothing says when it did."""
+    def picture(self, ask, notes, agent):
+        told = super().picture(ask, notes, agent)
+        lines = [line for line in told["lines"] if line["kind"] != "problem"]
+        always = {"kind": "problem", "text": "It can go on by itself.", "sent": False}
+        return {**told, "lines": [always, *lines] if ask["after"] is None else lines}
+
+
 class Helps_it_go_on(Runner):
     """Its product goes on by itself, and so there are two."""
     def picture(self, ask, notes, agent):

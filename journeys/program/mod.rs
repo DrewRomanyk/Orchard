@@ -1126,6 +1126,16 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
     }
 }
 
+/// Nobody can end a run that never got its brief, and everyone can once it did. Its agent has to hang,
+/// because the stand-in gets the brief by itself.
+pub fn ends_only_with_its_brief(place: &Place, run: &Value, tool: &str, given: &Value) {
+    let refused = call(place, run, tool, given).unwrap_err();
+    let why = "You never got your brief, so nothing was saved. Call get_brief";
+    assert!(refused.starts_with(why), "{refused}");
+    call(place, run, "get_brief", &json!({})).unwrap();
+    call(place, run, tool, given).unwrap();
+}
+
 /// More than a log can hold. Then it goes on, hands in a save and ends badly.
 pub const WRITES_TOO_MUCH: &str = "flood 1100 4000\nsay After the flood.\n\
     call save_progress {\"note\": \"Still at work\"}\ncrash 3";

@@ -17,10 +17,10 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, ByItself, Decide, Dropping, Finished, Handed, Impossible, NewPhase,
-    NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, Reach, Report, Saving, Says,
-    Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict,
-    Wording, Worker,
+    Approve, Asked, Asking, Began, ByItself, Decide, Dropping, Finished, Handed, Impossible,
+    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, Reach, Report,
+    Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes,
+    Verdict, Wording, Worker,
 };
 use sqlx::Result;
 
@@ -141,6 +141,10 @@ impl Desk {
     }
 
     pub async fn task(&self, title: &str) -> Result<String> {
+        Ok(done(self.new_task(title, None).await?))
+    }
+
+    pub async fn new_task(&self, title: &str, began: Option<Began<'_>>) -> Result<Tapped<String>> {
         let phase = |name| NewPhase {
             name,
             purpose: "",
@@ -158,7 +162,7 @@ impl Desk {
             snapshot: "{}",
             phases: &PHASES.map(phase),
         };
-        Ok(done(self.store.create_task(tap(), task, None).await?))
+        self.store.create_task(tap(), task, began).await
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
