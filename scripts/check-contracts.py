@@ -403,7 +403,10 @@ class ContractTests(unittest.TestCase):
             "kind.json": (kind, load("artifact", "example/kind.json")),
             "reading": (reading, news["reading"]),
             "did": (answer, did),
-            "panel": (validator("artifact", "panel.schema.json"), {"look": True}),
+            "panel": (validator("artifact", "panel.schema.json"), {
+                "jsonrpc": "2.0", "id": 1, "method": "orchard/suggest",
+                "params": {"action": "set_percent", "input": {"percent": 25}},
+            }),
         })
 
     def test_extensions(self):

@@ -23,6 +23,8 @@
   { "why": "done and an answer in one line", "file": "did", "change": { "done": true } },
   { "why": "that it happened and that it was refused", "file": "did", "change": { "refused": "No." } },
   { "why": "that something happened, without a word", "file": "did", "change": { "did": true } },
-  { "why": "a panel that says yes", "file": "panel", "change": { "allow": true } },
-  { "why": "a panel that names an artifact", "file": "panel", "change": { "ask": { "id": "1", "action": "set_percent", "input": {}, "artifact": "other" } } }
+  { "why": "a panel that says yes", "file": "panel", "change": { "method": "orchard/approve" } },
+  { "why": "a panel that names an artifact", "file": "panel", "change": { "params": { "action": "set_percent", "input": {}, "artifact": "other" } } },
+  { "why": "a panel that opens a script", "file": "panel", "change": { "method": "ui/open-link", "params": { "url": "javascript:alert(1)" } } },
+  { "why": "a panel that calls a tool", "file": "panel", "change": { "method": "tools/call", "params": { "name": "merge", "arguments": {} } } }
 ]

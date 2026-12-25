@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, Condition, HandleNews, How, Kind, KindAction, Kinds, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, HandleNews, How, Kind, KindAction, Kinds, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/dialog.tsx";
@@ -13,7 +13,7 @@ import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/part
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useStatus } from "../ui/use.ts";
-import { count, isFinished, list } from "../ui/words.ts";
+import { isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, first, inputSaid, keyOf, Unsure, versionSaid, type Question } from "./ActOn.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
@@ -164,7 +164,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
         )}</More>
       )}
-      {here && kind && <Wants link={here} kind={kind} artifact={artifact} task={task} />}
+      {here?.confirmed && kind && <Wants link={here} kind={kind} artifact={artifact} task={task} />}
       {here && <More title="Take it off this task">{() => <Leave link={here} artifact={artifact} task={task} />}</More>}
 
       {kind && <AskToAct artifact={artifact} kind={kind} question={question} close={() => ask(undefined)} />}
@@ -235,11 +235,11 @@ function useSeen({ id, unseen, news }: Artifact): number {
   return before;
 }
 
-export function Entry({ entry: { by, text, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
+export function Entry({ entry: { by, byId, text, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
   return (
     <div className="grid gap-1 border-l-3 border-input pl-3">
       <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
-        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b><Inert text={sort} />{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
+        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
       {link && open && <button type="button" className="link justify-self-start text-sm" onClick={() => open(link)}>Open it there<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
@@ -330,9 +330,11 @@ function Held({ at: { linkId, held, asksAgain }, artifact, task }: { at: TaskArt
 export function Trust({ kindId, person, name, chosen = false }: { kindId: string; person: string | undefined; name: string; chosen?: boolean }) {
   const change = useChange();
   const shown = useShown({ person }, { person: "who it is" });
+  // Anybody can choose the name of somebody else, but not their account.
+  const who = person !== undefined && person !== name && <span className="font-normal text-muted-foreground"> (<Inert text={person} />)</span>;
   return (
     <Act change={change} shown={shown} onAct={() => void change.send<Kinds, ChoosePerson>(`${paths.kind(kindId)}/people`, { ...(person !== undefined && { person, name }), choose: !chosen }, { say: chosen ? `What ${name} writes waits for you again` : `What ${name} writes goes to agents from now on`, shows: paths.read.kinds })}>
-      {chosen ? "Ask me again about" : "Always send what comes from"} <Inert text={name} />
+      {chosen ? "Ask me again about" : "Always send what comes from"} <Inert text={name} />{who}
     </Act>
   );
 }
@@ -404,5 +406,3 @@ function Leave({ link, artifact, task }: { link: ArtifactLink; artifact: Artifac
   );
 }
 
-export const newsSaid = (n: number) => count(n, "new", "new");
-export type { Condition };
