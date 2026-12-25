@@ -171,16 +171,17 @@ enum How {
     },
 }
 
-const CODEX: &str = "Its own copy of the project. Commands it runs have no network and cannot \
-    read your home folder. Codex itself runs as you, with your sign-in, and sends what it reads \
-    to OpenAI.";
-const ANTIGRAVITY: &str = "Its own copy of the project. Commands it runs have no network and \
-    cannot read your home folder, but they can use the shared temporary folder. Antigravity \
-    itself runs as you, with your sign-in, and sends what it reads to Google. Orchard blocks its \
-    web search, browser and helper agents.";
-const CLAUDE: &str = "Its own copy of the project. By its documentation, commands it runs have \
-    no network and cannot read your home folder, but Orchard has not tested that yet. Claude \
-    Code itself runs as you, with your sign-in, and sends what it reads to Anthropic.";
+const CODEX: &str = "Only the folder that Orchard gives it, for a task a copy of the project. \
+    Commands it runs have no network and cannot read your home folder. Codex itself runs as you, \
+    with your sign-in, and sends what it reads to OpenAI.";
+const ANTIGRAVITY: &str = "Only the folder that Orchard gives it, for a task a copy of the \
+    project. Commands it runs have no network and cannot read your home folder, but they can use \
+    the shared temporary folder. Antigravity itself runs as you, with your sign-in, and sends what \
+    it reads to Google. Orchard blocks its web search, browser and helper agents.";
+const CLAUDE: &str = "Only the folder that Orchard gives it, for a task a copy of the project. \
+    By its documentation, commands it runs have no network and cannot read your home folder, but \
+    Orchard has not tested that yet. Claude Code itself runs as you, with your sign-in, and sends \
+    what it reads to Anthropic.";
 
 impl Tools {
     /// Only the stand-in, so that nothing here costs anything or leaves this computer.
@@ -692,7 +693,9 @@ impl Tool {
             id: STAND_IN.into(),
             name: "Stand-in".into(),
             kind: Plan::StandIn,
-            reach: "Its own copy of the project. It follows a script and asks no model.".into(),
+            reach: "Only the folder that Orchard gives it, for a task a copy of the project. It \
+                    follows a script and asks no model."
+                .into(),
             pays: "Nobody. It costs nothing.".into(),
             by_use: None,
             named: vec![],
